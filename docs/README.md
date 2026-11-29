@@ -26,6 +26,16 @@ and the physical-car profile.
 - [Sensor integration](reference/sensor-integration.md): camera and C1
   acquisition contracts, driver provenance and limitations.
 
+## Active design work
+
+- [Code quality review](development/code-quality-review.md): codebase-wide
+  findings, stock ROS 2/Nav2 reuse assessment, tentative file scope and migration
+  impacts. This is the latest architecture recommendation; no refactor is implemented.
+- [Planning and control comparison](development/planning-control-comparison.md):
+  source-backed comparison with Simon Li AD and proposed module ownership.
+  Its earlier planning-owned FSM proposal is superseded by the review above;
+  the source comparison remains useful.
+
 ## Evidence and history
 
 The [archive index](archive/README.md) links the original Round 1 plan and dated
