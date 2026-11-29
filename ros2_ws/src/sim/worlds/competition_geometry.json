@@ -1,0 +1,71 @@
+{
+  "reference": "User-supplied 1600 x 1065 track sketch; hand-traced approximation",
+  "scale_m_per_pixel": 0.0173,
+  "image_origin_px": [
+    5,
+    1052
+  ],
+  "nominal_narrow_clear_width_m": 0.4494,
+  "line_width_m": 0.035,
+  "ramp_height_m": 0.08,
+  "spawn": [
+    16.7637,
+    2.3874,
+    0.05,
+    -0.35
+  ],
+  "features": {
+    "start": [
+      15.4835,
+      2.5258
+    ],
+    "parking": [
+      14.6185,
+      0.4844
+    ],
+    "bus_lane": [
+      14.6185,
+      4.6364
+    ],
+    "traffic_light_intersection": [
+      3.5292,
+      4.8786
+    ],
+    "random_start_area": [
+      3.5465,
+      9.0306
+    ],
+    "ramp": [
+      5.4495,
+      15.7949
+    ],
+    "speed_curve_tunnel": [
+      5.6743999999999994,
+      12.092699999999999
+    ],
+    "highway": [
+      13.926499999999999,
+      15.1375
+    ],
+    "roundabout": [
+      21.4001,
+      13.926499999999999
+    ],
+    "variable_lane_width": [
+      21.4001,
+      15.864099999999999
+    ],
+    "missing_markings": [
+      26.8496,
+      15.691099999999999
+    ]
+  },
+  "limitations": [
+    "No surveyed dimensions or official competition geometry",
+    "Signals are static red visual props, without control or ROS topics",
+    "Random-start area is fixed geometry; spawn remains deterministic",
+    "No route graph, mission, lap counting, parking or traffic behavior",
+    "Tunnel and ramp geometry are provisional; no fog weather simulation",
+    "Local flat-ground lane projection is not slope compensation"
+  ]
+}

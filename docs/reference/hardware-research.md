@@ -61,3 +61,21 @@ firmware, protocol, electrical levels, wheel-speed sensing, neutral outputs,
 E-stop circuit or stopping performance. Follow the [setup guide](../setup.md) and commissioning checklist before enabling actuation.
 
 The [Dinoco interface research](dinoco-hardware-interface.md) identifies a candidate serial interface; it does not establish these physical details.
+
+## Additional mounting evidence: 2026-11-29
+
+A supplied note screenshot lists ESP32 “extreme top,” LiDAR “extreme bottom,”
+and camera “mid top.” It does not define a coordinate system or give dimensions.
+A subsequent front three-quarter photograph shows a gray forward-facing camera,
+a black LiDAR puck above and behind it, a dark equipment enclosure/deck and a
+red button toward the opposite end. The user explicitly identifies the puck as
+LiDAR. The photo is `codex-clipboard-23e37b41-d8d2-4dee-ac24-de4f5876d8bc.png`
+in the Windows temporary folder; it is not copied into Git.
+
+This establishes relative visual placement only. Camera optical center and tilt,
+LiDAR scan-plane height/orientation, IMU and ESP32 positions, exact sensor offsets
+and cutoff wiring remain unmeasured. The screenshot's access credentials and
+cropped links are not reproduced here. Its shell snippets are not project
+operating instructions. The [simulation vehicle](../../ros2_ws/src/description/README.md#photo-informed-simulation-appearance)
+uses explicitly provisional offsets and simple visual equipment based on the
+photo; the real hardware profile still requires measured transforms.

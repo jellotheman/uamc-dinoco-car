@@ -1,0 +1,7 @@
+world: worlds/competition.sdf
+rviz_config: config/dashboard.rviz
+spawn:
+  x: 16.7637
+  y: 2.3874
+  z: 0.05
+  yaw: -0.35

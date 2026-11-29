@@ -88,7 +88,30 @@ def test_sensor_mounts_stay_above_simplified_chassis(robot):
     # Stock height does not locate the added sensors on the modified car.
     body = robot.find("./link[@name='base_link']/collision")
     top = values(body.find('origin'), 'xyz')[2] + values(body.find('./geometry/box'), 'size')[2] / 2
-    for name, expected in (('camera_mount', (.20, 0, .17)), ('laser_mount', (.23, 0, .13))):
+    for name, expected in (('camera_mount', (.23, 0, .17)), ('laser_mount', (.105, 0, .215))):
         xyz = values(robot.find(f"./joint[@name='{name}']/origin"), 'xyz')
         assert xyz == pytest.approx(expected)
         assert xyz[2] > top
+
+
+def test_photo_layout_keeps_lidar_above_and_behind_camera(robot):
+    camera = values(robot.find("./joint[@name='camera_mount']/origin"), 'xyz')
+    laser = values(robot.find("./joint[@name='laser_mount']/origin"), 'xyz')
+    assert camera[0] > laser[0]
+    assert laser[2] > camera[2]
+    # Added equipment is appearance only; do not silently alter the dynamics.
+    for name in ('camera_link', 'laser_link', 'equipment_visuals'):
+        link = robot.find(f"./link[@name='{name}']")
+        assert link.findall('visual')
+        assert not link.findall('collision')
+        assert link.find('inertial') is None
+    # The housing stays behind the optical origin; the puck stays below scan z=0.
+    for visual in robot.findall("./link[@name='camera_link']/visual"):
+        x = values(visual.find('origin'), 'xyz')[0]
+        shape = visual.find('./geometry/box')
+        half_length = (values(shape, 'size')[0] / 2 if shape is not None else
+                       float(visual.find('./geometry/cylinder').get('length')) / 2)
+        assert x + half_length < 0
+    puck = robot.find("./link[@name='laser_link']/visual")
+    assert (values(puck.find('origin'), 'xyz')[2] +
+            float(puck.find('./geometry/cylinder').get('length')) / 2) < 0

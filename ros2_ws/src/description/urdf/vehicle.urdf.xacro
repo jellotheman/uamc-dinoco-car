@@ -51,9 +51,28 @@
   <xacro:wheel name="front_right" x="${wheelbase}" y="${-wheel_track / 2}" front="${True}"/>
   <xacro:wheel name="rear_left" x="0" y="${wheel_track / 2}" front="${False}"/>
   <xacro:wheel name="rear_right" x="0" y="${-wheel_track / 2}" front="${False}"/>
-  <link name="camera_link"/><joint name="camera_mount" type="fixed"><parent link="base_link"/><child link="camera_link"/><origin xyz="0.20 0 0.17" rpy="0 0.30 0"/></joint>
+  <!-- Photo-informed simulation approximation (2026-11-29), not measured TF.
+       Forward camera sits below/ahead of the LiDAR puck. Camera pitch is the
+       existing provisional 0.30 rad; a photo cannot calibrate optical geometry.
+       Housings are visual only and stay behind the lens / below scan plane. -->
+  <link name="camera_link">
+    <visual name="camera_housing"><origin xyz="-0.026 0 -0.006"/><geometry><box size="0.045 0.075 0.042"/></geometry><material name="camera_gray"><color rgba="0.62 0.64 0.66 1"/></material></visual>
+    <visual name="camera_lens"><origin xyz="-0.0025 0 0" rpy="0 1.57079632679 0"/><geometry><cylinder radius="0.011" length="0.003"/></geometry><material name="lens"><color rgba="0.015 0.02 0.025 1"/></material></visual>
+  </link>
+  <joint name="camera_mount" type="fixed"><parent link="base_link"/><child link="camera_link"/><origin xyz="0.23 0 0.17" rpy="0 0.30 0"/></joint>
   <link name="camera_optical_frame"/><joint name="camera_optical_joint" type="fixed"><parent link="camera_link"/><child link="camera_optical_frame"/><origin rpy="-1.57079632679 0 -1.57079632679"/></joint>
-  <link name="laser_link"/><joint name="laser_mount" type="fixed"><parent link="base_link"/><child link="laser_link"/><origin xyz="0.23 0 0.13"/></joint>
+  <link name="laser_link">
+    <visual name="lidar_puck"><origin xyz="0 0 -0.018"/><geometry><cylinder radius="0.028" length="0.032"/></geometry><material name="lidar_black"><color rgba="0.035 0.04 0.045 1"/></material></visual>
+  </link>
+  <joint name="laser_mount" type="fixed"><parent link="base_link"/><child link="laser_link"/><origin xyz="0.105 0 0.215"/></joint>
+  <link name="equipment_visuals">
+    <visual name="equipment_deck"><origin xyz="0.085 0 0.132"/><geometry><box size="0.21 0.13 0.012"/></geometry><material name="deck"><color rgba="0.12 0.13 0.15 1"/></material></visual>
+    <visual name="computer_enclosure"><origin xyz="0.05 0 0.16"/><geometry><box size="0.085 0.075 0.042"/></geometry><material name="computer"><color rgba="0.04 0.07 0.13 1"/></material></visual>
+    <visual name="lidar_pedestal"><origin xyz="0.105 0 0.161"/><geometry><box size="0.055 0.055 0.04"/></geometry><material name="pedestal"><color rgba="0.10 0.11 0.13 1"/></material></visual>
+    <visual name="camera_bracket"><origin xyz="0.205 0 0.14"/><geometry><box size="0.022 0.065 0.05"/></geometry><material name="bracket"><color rgba="0.32 0.34 0.36 1"/></material></visual>
+    <visual name="cutoff_button"><origin xyz="-0.015 0.045 0.16"/><geometry><cylinder radius="0.013" length="0.018"/></geometry><material name="cutoff_red"><color rgba="0.8 0.025 0.02 1"/></material></visual>
+  </link>
+  <joint name="equipment_visual_mount" type="fixed"><parent link="base_link"/><child link="equipment_visuals"/></joint>
   <link name="imu_link"/><joint name="imu_mount" type="fixed"><parent link="base_link"/><child link="imu_link"/><origin xyz="0.10 0 0.10"/></joint>
   <gazebo reference="camera_link">
     <sensor name="camera" type="camera"><always_on>true</always_on><update_rate>20</update_rate>

@@ -1,0 +1,939 @@
+<?xml version='1.0' encoding='utf-8'?>
+<sdf version="1.9">
+  <world name="competition">
+    <physics name="physics" type="ignored">
+      <max_step_size>.002</max_step_size>
+      <real_time_factor>1</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics" />
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands" />
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster" />
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu" />
+    <scene>
+      <ambient>.4 .4 .4 1</ambient>
+      <background>.15 .18 .22 1</background>
+    </scene>
+    <light name="sun" type="directional">
+      <pose>0 0 15 0 0 0</pose>
+      <diffuse>.9 .9 .9 1</diffuse>
+      <specular>.1 .1 .1 1</specular>
+      <direction>-.4 .1 -.9</direction>
+    </light>
+    <model name="ground">
+      <static>true</static>
+      <pose>13.70000000 9.00000000 -0.05000000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>30.00000000 21.00000000 0.10000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.06 .06 .06 1</ambient>
+            <diffuse>.06 .06 .06 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>30.00000000 21.00000000 0.10000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="white_paint">
+      <static>true</static>
+      <link name="paint">
+        <visual name="paint">
+          <geometry>
+            <mesh>
+              <uri>competition_assets/white.dae</uri>
+            </mesh>
+          </geometry>
+          <cast_shadows>false</cast_shadows>
+          <material>
+            <ambient>1 1 1 1</ambient>
+            <diffuse>1 1 1 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="bus_lane_0">
+      <static>true</static>
+      <pose>10.49245000 4.64505000 0.00200000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>2.88910000 0.43250000 0.00100000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.8 .025 .03 1</ambient>
+            <diffuse>.8 .025 .03 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="bus_lane_1">
+      <static>true</static>
+      <pose>16.34850000 4.64505000 0.00200000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>7.50820000 0.43250000 0.00100000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.8 .025 .03 1</ambient>
+            <diffuse>.8 .025 .03 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="ramp_0">
+      <static>true</static>
+      <pose>4.06550000 15.80355000 0.01996662 0.00000000 -0.05773922 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>1.38631021 1.05530000 0.04000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.06 .06 .06 1</ambient>
+            <diffuse>.06 .06 .06 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>1.38631021 1.05530000 0.04000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="ramp_1">
+      <static>true</static>
+      <pose>5.44950000 15.80355000 0.06000000 0.00000000 -0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>1.38400000 1.05530000 0.04000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.06 .06 .06 1</ambient>
+            <diffuse>.06 .06 .06 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>1.38400000 1.05530000 0.04000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="ramp_2">
+      <static>true</static>
+      <pose>6.83350000 15.80355000 0.01996662 0.00000000 0.05773922 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>1.38631021 1.05530000 0.04000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.06 .06 .06 1</ambient>
+            <diffuse>.06 .06 .06 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>1.38631021 1.05530000 0.04000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_roof_0">
+      <static>true</static>
+      <pose>4.67209026 12.98416930 0.58000000 0.00000000 0.00000000 -0.45665435</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.29728033 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.29728033 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_leg_0_-1">
+      <static>true</static>
+      <pose>4.41634056 12.46360029 0.28000000 0.00000000 0.00000000 -0.45665435</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_leg_0_1">
+      <static>true</static>
+      <pose>4.92783995 13.50473831 0.28000000 0.00000000 0.00000000 -0.45665435</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_roof_4">
+      <static>true</static>
+      <pose>4.91281559 12.85127075 0.58000000 0.00000000 0.00000000 -0.55118488</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.30328249 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.30328249 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_roof_8">
+      <static>true</static>
+      <pose>5.14520676 12.69452148 0.58000000 0.00000000 0.00000000 -0.63495524</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.30783779 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.30783779 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_roof_12">
+      <static>true</static>
+      <pose>5.36721623 12.51756869 0.58000000 0.00000000 0.00000000 -0.71058706</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.31037297 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.31037297 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_leg_12_-1">
+      <static>true</static>
+      <pose>4.98889449 12.07794083 0.28000000 0.00000000 0.00000000 -0.71058706</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_leg_12_1">
+      <static>true</static>
+      <pose>5.74553797 12.95719656 0.28000000 0.00000000 0.00000000 -0.71058706</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_roof_16">
+      <static>true</static>
+      <pose>5.57679646 12.32405957 0.58000000 0.00000000 0.00000000 -0.78049831</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.31048309 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.31048309 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_roof_20">
+      <static>true</static>
+      <pose>5.77189990 12.11764131 0.58000000 0.00000000 0.00000000 -0.84694569</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.30789341 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.30789341 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_roof_24">
+      <static>true</static>
+      <pose>5.95047899 11.90196110 0.58000000 0.00000000 0.00000000 -0.91214006</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.30243439 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.30243439 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_leg_24_-1">
+      <static>true</static>
+      <pose>5.49180607 11.54696934 0.28000000 0.00000000 0.00000000 -0.91214006</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_leg_24_1">
+      <static>true</static>
+      <pose>6.40915191 12.25695286 0.28000000 0.00000000 0.00000000 -0.91214006</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_roof_28">
+      <static>true</static>
+      <pose>6.11048621 11.68066613 0.58000000 0.00000000 0.00000000 -0.97841530</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.29402951 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.29402951 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_roof_32">
+      <static>true</static>
+      <pose>6.24987399 11.45740360 0.58000000 0.00000000 0.00000000 -1.04846136</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.28269666 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.28269666 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_roof_36">
+      <static>true</static>
+      <pose>6.36659479 11.23582070 0.58000000 0.00000000 0.00000000 -1.12565850</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.26856652 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.26856652 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_leg_36_-1">
+      <static>true</static>
+      <pose>5.84311502 10.98608298 0.28000000 0.00000000 0.00000000 -1.12565850</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_leg_36_1">
+      <static>true</static>
+      <pose>6.89007456 11.48555842 0.28000000 0.00000000 0.00000000 -1.12565850</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.05500000 0.05500000 0.56000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_roof_40">
+      <static>true</static>
+      <pose>6.45860107 11.01956462 0.58000000 0.00000000 0.00000000 -1.21457642</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.25192695 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.25192695 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="tunnel_roof_44">
+      <static>true</static>
+      <pose>6.51878482 10.83691209 0.58000000 0.00000000 0.00000000 -1.30695115</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.18309517 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.22 .25 .28 1</ambient>
+            <diffuse>.22 .25 .28 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.18309517 1.16000000 0.05000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="roundabout_island">
+      <static>true</static>
+      <pose>21.40010000 13.92650000 0.02500000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="island">
+        <visual name="visual">
+          <geometry>
+            <cylinder>
+              <radius>0.5536</radius>
+              <length>.05</length>
+            </cylinder>
+          </geometry>
+          <material>
+            <ambient>.18 .28 .15 1</ambient>
+            <diffuse>.18 .28 .15 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <cylinder>
+              <radius>0.5536</radius>
+              <length>.05</length>
+            </cylinder>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="signal_pole_0">
+      <static>true</static>
+      <pose>3.21780000 5.24190000 0.22000000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.03500000 0.03500000 0.44000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.25 .25 .25 1</ambient>
+            <diffuse>.25 .25 .25 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.03500000 0.03500000 0.44000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="signal_head_0">
+      <static>true</static>
+      <pose>3.21780000 5.24190000 0.49000000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.06500000 0.07000000 0.16000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.12 .12 .12 1</ambient>
+            <diffuse>.12 .12 .12 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.06500000 0.07000000 0.16000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="signal_red_0">
+      <static>true</static>
+      <pose>3.21780000 5.20490000 0.53500000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.04200000 0.00800000 0.03600000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>1 .02 .02 1</ambient>
+            <diffuse>1 .02 .02 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="signal_pole_1">
+      <static>true</static>
+      <pose>3.82330000 4.53260000 0.22000000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.03500000 0.03500000 0.44000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.25 .25 .25 1</ambient>
+            <diffuse>.25 .25 .25 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.03500000 0.03500000 0.44000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="signal_head_1">
+      <static>true</static>
+      <pose>3.82330000 4.53260000 0.49000000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.06500000 0.07000000 0.16000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.12 .12 .12 1</ambient>
+            <diffuse>.12 .12 .12 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.06500000 0.07000000 0.16000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="signal_red_1">
+      <static>true</static>
+      <pose>3.82330000 4.49560000 0.53500000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.04200000 0.00800000 0.03600000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>1 .02 .02 1</ambient>
+            <diffuse>1 .02 .02 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="signal_pole_2">
+      <static>true</static>
+      <pose>6.24530000 8.68460000 0.22000000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.03500000 0.03500000 0.44000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.25 .25 .25 1</ambient>
+            <diffuse>.25 .25 .25 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.03500000 0.03500000 0.44000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="signal_head_2">
+      <static>true</static>
+      <pose>6.24530000 8.68460000 0.49000000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.06500000 0.07000000 0.16000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.12 .12 .12 1</ambient>
+            <diffuse>.12 .12 .12 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.06500000 0.07000000 0.16000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="signal_red_2">
+      <static>true</static>
+      <pose>6.24530000 8.64760000 0.53500000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.04200000 0.00800000 0.03600000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>1 .02 .02 1</ambient>
+            <diffuse>1 .02 .02 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+    <model name="signal_pole_3">
+      <static>true</static>
+      <pose>0.91690000 4.61910000 0.22000000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.03500000 0.03500000 0.44000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.25 .25 .25 1</ambient>
+            <diffuse>.25 .25 .25 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.03500000 0.03500000 0.44000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="signal_head_3">
+      <static>true</static>
+      <pose>0.91690000 4.61910000 0.49000000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.06500000 0.07000000 0.16000000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>.12 .12 .12 1</ambient>
+            <diffuse>.12 .12 .12 1</diffuse>
+          </material>
+        </visual>
+        <collision name="collision">
+          <geometry>
+            <box>
+              <size>0.06500000 0.07000000 0.16000000</size>
+            </box>
+          </geometry>
+        </collision>
+      </link>
+    </model>
+    <model name="signal_red_3">
+      <static>true</static>
+      <pose>0.91690000 4.58210000 0.53500000 0.00000000 0.00000000 0.00000000</pose>
+      <link name="body">
+        <visual name="visual">
+          <geometry>
+            <box>
+              <size>0.04200000 0.00800000 0.03600000</size>
+            </box>
+          </geometry>
+          <material>
+            <ambient>1 .02 .02 1</ambient>
+            <diffuse>1 .02 .02 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+  </world>
+</sdf>

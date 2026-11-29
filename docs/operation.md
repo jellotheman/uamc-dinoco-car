@@ -28,13 +28,14 @@ The source also provides a provisional longer `hairpin` scenario:
 ```bash
 ./scripts/sim.sh scenario:=practice
 ./scripts/sim.sh scenario:=hairpin gui:=true
+./scripts/sim.sh scenario:=competition gui:=true
 ```
 
 Run one command at a time. Each scenario selects a packaged world, RViz view
 and starting pose; invalid names and missing or malformed assets are rejected
 before launching processes. Rebuild after changing scenario assets. The
-hairpin includes broad left and right U-turns and a final obstacle. Both
-courses provide 45 cm of nominal clear width between the inner edges of
+hairpin includes broad left and right U-turns and a final obstacle. Practice
+and hairpin provide 45 cm of nominal clear width between the inner edges of
 the white markings (48.5 cm between marking centers). The car uses the
 [supplied chassis dimensions](../ros2_ws/src/description/README.md); sensor
 mounts and dynamics still need measurement. The
@@ -42,6 +43,15 @@ shared RViz dashboard shows local sensors and paths, not a full-course SDF map.
 See the [simulation validation](archive/simulation-validation.md) for measured
 results and the limits of sampled checks and wheel odometry. These checks
 are simulator evidence, not physical qualification.
+
+The exploratory `competition` scenario approximates the supplied full track
+sketch, including intersections, roundabout, parking, bus lane, ramp, tunnel
+and missing markings. Narrow streets have about 45 cm clear width; scale and
+geometry are provisional. The car spawns just past the start line. Static red
+signal props do not implement traffic rules. The existing local lane-following
+stack can stop where markings, slopes or junctions exceed its capabilities;
+it does not execute a full competition mission. See the
+[course details and regeneration instructions](../ros2_ws/src/sim/README.md#competition-reference-course).
 
 The optional `params_file:=/absolute/path/to/file.yaml` argument selects a
 ROS 2 named-node parameter file at startup. Use only validated tuning:

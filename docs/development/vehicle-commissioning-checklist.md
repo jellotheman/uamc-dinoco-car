@@ -59,26 +59,37 @@ the stated real-data and physical acceptance conditions are met.
 
 - [ ] **R3 — Supply genuine motion feedback and hardware health to ROS.** Connect
   or adapt actual sources for `/odometry/wheel`, `/imu/data` and independent
-  `/hardware/status`. First establish what hardware and producers the car already
-  has; implement only the missing integration. Finish with measured values in
-  the correct units/frames, usable timestamps and honest cutoff/fault reporting,
-  including sensor loss. The existing gate consumes these topics already; the
-  teammate host repo does not supply them. They need not come from the ESP32.
+  `/hardware/status`. The team confirms that the car uses a **BNO055 IMU**;
+  selecting the IMU model is not an open task. Establish its connection and the
+  remaining feedback sources, then implement only the missing integration.
+  Finish with measured values in the correct units/frames, usable timestamps
+  and honest cutoff/fault reporting, including sensor loss. The existing gate
+  consumes these topics already; the teammate host repo does not supply them.
+  Their producers need not come from the ESP32.
 
-  - **Can do now:** Define the integration and acceptance checks for the three
-    existing ROS input contracts: units, frames, timestamps, rate/freshness and
-    missing-data behavior. Identify candidate producers from the team's hardware
-    inventory, firmware and driver code. Once a protocol or authentic sample is
-    available, implement and test the missing adapters offline, including loss,
-    invalid-data and cutoff/fault reporting. This software work does not require
-    waiting for every other commissioning task.
-  - **Completion blockers:** The actual wheel-motion source, IMU interface and
-    independent health/cutoff signals are not yet established here. Their source
-    identity and interface details are needed to implement the right adapters;
-    target access is then needed to validate measured values, time/frame
-    alignment and real fault reporting. Commands sent to the motor, fabricated
-    feedback and sensor liveness alone cannot stand in for these inputs. Keep
-    the producer choice open until the source and interface questions are resolved.
+  - **Can do now:** Prepare or integrate a BNO055 driver publishing `/imu/data`,
+    with tests for units, axis/frame conventions, timestamps and missing/invalid
+    readings. Confirm the actual bus and breakout configuration before fixing
+    deployment settings; see the [BNO055 reference](../reference/hardware-research.md#bno055-orientation-sensor).
+    The gate already checks input freshness and basic validity; reuse those
+    checks and add diagnostic reporting or coverage where needed. Other adapters
+    can be developed against confirmed protocols or authentic sample data
+    without waiting for the full car to be commissioned.
+  - **Motion-feedback decision:** Wheel odometry estimates motion from measured
+    wheel rotation, usually through encoders and a ROS publisher. No accessible
+    wheel-speed source is confirmed on this car; `/odometry/wheel` is a required
+    software input, not a stream a stock RC car automatically provides. The
+    gate uses its forward speed to establish standstill, and localization also
+    consumes it. A BNO055 does not directly measure wheel speed. Identify usable
+    existing sensing/telemetry, or choose additional sensing or another validated
+    motion estimate and adapt the consuming software explicitly.
+  - **Completion blockers:** The BNO055 wiring/bus, driver configuration and
+    actual output still need target validation. The motion-feedback source and
+    independent health/cutoff signals remain unresolved. Live, fresh sensor
+    topics support communication-health checks; they do not establish physical
+    cutoff state or actuator readiness without corresponding evidence. Validate
+    time/frame alignment, measured motion and real fault reporting on the car;
+    do not substitute outgoing commands or fabricated feedback for measurements.
 
 - [ ] **R4 — Produce the measured camera/model configuration.** Supply camera
   intrinsics/distortion, sensor mounting poses, ground reference and the modified

@@ -185,3 +185,57 @@ illustrated scenario organization, not a Jazzy/Harmonic world selector.
 Imported assets and Classic plugins would require separate compatibility and
 licensing review. SDF filenames need not match internal world names; clock and
 world-qualified bridge topics also need explicit validation.
+
+## Competition reference and photo-informed vehicle: 2026-11-29
+
+The new `competition` scenario approximates the user-supplied track sketch,
+using a provisional 0.0173 m/reference-pixel scale and approximately 0.449 m
+clear width on 28-pixel narrow streets. Its deterministic spawn is just beyond
+the start line, aligned with the start curve. The world includes visual road
+markings and bus lane plus a physical ramp, tunnel and roundabout island.
+Traffic signals are static props; there is no new route, traffic, parking,
+slope-compensation or missing-marking behavior. See the
+[simulation guide](../../ros2_ws/src/sim/README.md#competition-reference-course).
+
+A new vehicle photograph identifies the LiDAR puck above and behind the forward
+camera. The simulated mounts are now provisional `(0.230, 0, 0.170)` m for the
+camera and `(0.105, 0, 0.215)` m for LiDAR relative to `base_link`. Simple visual
+housings and equipment were added; these are not measured physical calibration.
+The real model/profile was not changed.
+
+Both affected packages built. The simulation pytest suite passed 44 cases,
+including packaged dependency, mesh winding, reproducibility and physical
+feature checks; the description suite passed 5 cases. Scoped colcon result
+reports showed no errors or failures (44 simulation entries and 6 description
+entries including its CTest wrapper). The competition SDF passed `gz sdf -k`.
+A headless full-stack run received camera, CameraInfo, scan, IMU, wheel odometry,
+filtered odometry, lane, obstacle and fake vehicle status. At the final spawn,
+perception produced a 20-point lane and valid clear obstacle data. Temporary
+inspection-camera views confirmed the world and vehicle rendered in Gazebo.
+An inspection found and corrected discarded mesh color for the bus lane
+by using native colored visuals, as well as ramp-edge paint heights; the asset checks passed after those corrections.
+
+The competition action was accepted, reached approximately 0.233 m/s, then
+aborted with `invalid lane or path` on the start curve. Its probe observed 50
+nonempty lane messages among 52 samples. Disarm succeeded; a subsequent probe
+confirmed zero wheel speed. This is an observed limit of the current stack,
+not a completed course or a reason to relax lane validity/watchdogs. No full
+lap, traffic compliance, parking, ramp or tunnel driving acceptance is claimed.
+
+A fresh practice regression with the updated vehicle completed successfully:
+`obstacle stop and measured standstill`. All 249 sampled lane messages were
+nonempty, peak wheel speed was approximately 0.300 m/s, and final wheel speed
+was approximately 8e-13 m/s. The vehicle was disarmed afterward. This single
+trial does not establish ground-truth boundary clearance or hardware readiness.
+Temporary logs/probes are under `/tmp/uamc-competition-*` and
+`/tmp/uamc-practice-photo-regression.log`; they are not durable recordings.
+
+
+A subsequent GUI startup opened Gazebo and RViz with diagnostics. The final
+rendered world confirmed the red bus lane and continuous ramp paint after the
+visual corrections. Temporary inspection cameras were removed after capture.
+The final competition spawn again produced a 20-point lane, valid obstacle
+data and essentially zero wheel speed while disarmed. The GUI stack was then
+stopped at the user's request; no GUI driving trial is claimed. Existing
+`gz_frame_id` schema warnings and a startup RViz old-timestamp warning were
+observed; the final sensor probe received all required streams.

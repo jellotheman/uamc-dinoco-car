@@ -9,6 +9,7 @@ setup(
         ('share/' + package_name, ['package.xml']),
         ('share/' + package_name + '/launch', glob('launch/*.launch.py')),
         ('share/' + package_name + '/worlds', glob('worlds/*.sdf') + glob('worlds/*.json') + glob('worlds/*.py')),
+        ('share/' + package_name + '/worlds/competition_assets', glob('worlds/competition_assets/*.dae')),
         ('share/' + package_name + '/config', glob('config/*')),
         ('share/' + package_name + '/scenarios', glob('scenarios/*.yaml')),
     ],
