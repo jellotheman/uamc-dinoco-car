@@ -121,6 +121,10 @@ for recorded scoring, faults, repeatability and replay.
 
 ## References for design decisions
 
+- **Track construction and practice.** The
+  [TechFest racetrack reference](../reference/techfest-racetrack.md)
+  documents the published arena, its BFMC-derived graph and the geometry
+  available for practice scenarios.
 - **Competition authority.** The supplied `UAMC_Problem_Statement_compressed.pdf`
   defines the rounds, judging and safety rules. Page references use the PDF's
   page order. SHA-256
