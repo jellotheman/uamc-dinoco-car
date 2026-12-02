@@ -1,0 +1,129 @@
+"""Default headless Gazebo scene, vehicle, and one-way ROS bridges."""
+import fcntl
+import json
+import os
+import shlex
+from pathlib import Path
+from tempfile import TemporaryDirectory, gettempdir
+
+import xacro
+import yaml
+from ament_index_python.packages import get_package_prefix, get_package_share_path
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, EmitEvent, ExecuteProcess
+from launch.actions import OpaqueFunction, RegisterEventHandler
+from launch.event_handlers import OnProcessExit, OnShutdown
+from launch.events import Shutdown
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
+
+from uamc_sim.scene import write_world
+
+
+def _shutdown_if_exited(action, name):
+    return RegisterEventHandler(OnProcessExit(
+        target_action=action,
+        on_exit=[EmitEvent(event=Shutdown(reason=f'{name} exited'))],
+    ))
+
+
+def _shutdown_if_spawn_failed(event, _context):
+    if event.returncode != 0:
+        return [EmitEvent(event=Shutdown(reason='Gazebo vehicle spawn failed'))]
+    return []
+
+
+def _start(context):
+    share = get_package_share_path('uamc_sim')
+    domain = int(context.environment.get('ROS_DOMAIN_ID', '0'))
+    lock = Path(gettempdir(), f'uamc-practice-{os.getuid()}-{domain}.lock').open('a')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        raise RuntimeError(f'A UAMC practice simulator is active in ROS domain {domain}')
+
+    temporary = TemporaryDirectory(prefix='uamc-practice-')
+    work = Path(temporary.name)
+
+    def cleanup(_context):
+        temporary.cleanup()
+        # Release the lock only once launch exits, after subprocess teardown.
+        return []
+
+    scene = json.loads((share / 'config/practice.json').read_text())
+    obstacle = LaunchConfiguration('obstacle').perform(context)
+    world = work / 'practice.sdf'
+    write_world(share / 'worlds/practice_base.sdf', world, scene, obstacle)
+
+    profile = (share / 'config/profile.yaml').resolve()
+    robot_description = xacro.process_file(
+        str(share / 'urdf/vehicle.urdf.xacro'),
+        mappings={'profile_file': str(profile)},
+    ).toxml()
+    pose = scene['spawn']
+    partition = context.environment.get('GZ_PARTITION', f'uamc_practice_{domain}')
+    gazebo_env = {'GZ_PARTITION': partition}
+    owner = Path(get_package_prefix('uamc_sim'), 'lib/uamc_sim/owned_process')
+    own_child = [str(owner), str(os.getpid())]
+    owner_prefix = shlex.join(own_child)
+    gz_args = [*own_child, 'gz', 'sim', '-r', '-s']
+    if LaunchConfiguration('headless_rendering').perform(context) == 'true':
+        gz_args.append('--headless-rendering')
+    gazebo = ExecuteProcess(cmd=[*gz_args, str(world)], name='practice_gazebo',
+                            additional_env=gazebo_env, output='screen')
+    spawn = Node(package='ros_gz_sim', executable='create', name='spawn_practice_vehicle', prefix=owner_prefix,
+                 arguments=['-world', scene['world'], '-name', 'uamc',
+                            '-topic', 'robot_description', '-x', str(pose['x']),
+                            '-y', str(pose['y']), '-z', str(pose['z']),
+                            '-Y', str(pose['yaw'])],
+                 additional_env=gazebo_env, output='screen')
+    state = Node(package='robot_state_publisher', executable='robot_state_publisher',
+                 name='practice_robot_state_publisher', prefix=owner_prefix,
+                 parameters=[{'robot_description': ParameterValue(robot_description, value_type=str),
+                              'use_sim_time': True}], output='screen')
+
+    hidden_topics = set()
+    if LaunchConfiguration('camera').perform(context) == 'false':
+        hidden_topics.update(('/camera/image_raw', '/camera/camera_info'))
+    if LaunchConfiguration('lidar').perform(context) == 'false':
+        hidden_topics.add('/scan')
+    binding = yaml.safe_load((share / 'config/sensors.yaml').read_text())
+    sensor_config = work / 'sensors.yaml'
+    sensor_config.write_text(yaml.safe_dump(
+        [entry for entry in binding if entry['ros_topic_name'] not in hidden_topics]))
+    sensors = Node(package='ros_gz_bridge', executable='parameter_bridge',
+                   name='practice_sensor_bridge', prefix=owner_prefix,
+                   parameters=[{'config_file': str(sensor_config)}],
+                   additional_env=gazebo_env, output='screen')
+    command = Node(package='ros_gz_bridge', executable='parameter_bridge',
+                   name='practice_command_bridge', prefix=owner_prefix,
+                   parameters=[{'config_file': str(share / 'config/command.yaml')}],
+                   additional_env=gazebo_env, output='screen')
+    # Capture the lock for lifetime of launch. Closing the descriptor releases
+    # it after all launched processes have finished.
+    def on_shutdown(_event, _context):
+        lock.fileno()
+        return [OpaqueFunction(function=cleanup)]
+
+    return [
+        _shutdown_if_exited(gazebo, 'Gazebo'),
+        _shutdown_if_exited(command, 'Gazebo command bridge'),
+        RegisterEventHandler(OnProcessExit(target_action=spawn,
+                                          on_exit=_shutdown_if_spawn_failed)),
+        RegisterEventHandler(OnShutdown(on_shutdown=on_shutdown)),
+        gazebo, sensors, command, state, spawn,
+    ]
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('obstacle', default_value='in_path',
+                              choices=['in_path', 'adjacent', 'absent']),
+        DeclareLaunchArgument('camera', default_value='true', choices=['true', 'false']),
+        DeclareLaunchArgument('lidar', default_value='true', choices=['true', 'false']),
+        DeclareLaunchArgument('headless_rendering', default_value='true',
+                              choices=['true', 'false']),
+        OpaqueFunction(function=_start),
+    ])

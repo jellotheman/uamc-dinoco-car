@@ -1,0 +1,92 @@
+"""Inspect a practice recording in an isolated ROS domain with no drive sinks."""
+
+import json
+import math
+from pathlib import Path
+
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, SetEnvironmentVariable
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+
+ORIGINAL_INPUTS = ('/tf_static', '/camera/image_raw', '/camera/camera_info')
+HISTORICAL_TOPICS = (
+    '/tf_static', '/tf', '/camera/image_raw', '/camera/camera_info', '/scan', '/sim/truth',
+    '/feedback/motion', '/perception/lane', '/perception/stopping', '/mission/status',
+    '/mission/result', '/authority/status', '/session/setup', '/session/recorder',
+    '/drive/request', '/drive/authorized',
+)
+
+
+def capture_end_reason(directory):
+    try:
+        data = json.loads((directory / 'session_end.json').read_text())
+    except (OSError, ValueError):
+        data = None
+    if isinstance(data, dict) and isinstance(data.get('reason'), str) and data['reason']:
+        return data['reason']
+    return 'Launch end reason unavailable'
+
+
+def assemble(context):
+    directory = Path(LaunchConfiguration('record').perform(context)).expanduser().resolve()
+    settings = directory / 'session.json'
+    bag = directory / 'bag'
+    if not settings.is_file() or not (bag / 'metadata.yaml').is_file():
+        raise ValueError('record must name a practice evidence directory with session.json and a closed bag')
+    data = json.loads(settings.read_text())
+    if data.get('ros_domain_id') == '97':
+        raise ValueError('Recording belongs to the reserved replay domain')
+    recompute = LaunchConfiguration('recompute_lane').perform(context) == 'true'
+    start_offset = float(LaunchConfiguration('start_offset').perform(context))
+    if not math.isfinite(start_offset) or start_offset < 0:
+        raise ValueError('start_offset must be finite and nonnegative')
+    if recompute and start_offset > 0:
+        raise ValueError('Lane recomputation must start at the beginning to receive recorded static TF')
+    topics = tuple(dict.fromkeys((*HISTORICAL_TOPICS, *ORIGINAL_INPUTS)))
+    player = ExecuteProcess(
+        cmd=[
+            'ros2', 'bag', 'play', str(bag), '--clock', '100', '--delay', '2',
+            '--start-offset', str(start_offset), '--disable-keyboard-controls',
+            '--topics', *topics,
+            '--remap', '/drive/request:=/historical/drive/request',
+            '/drive/authorized:=/historical/drive/authorized',
+        ], output='screen',
+    )
+    result = [
+        SetEnvironmentVariable('ROS_DOMAIN_ID', '97'),
+        SetEnvironmentVariable('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST'),
+        player,
+    ]
+    if LaunchConfiguration('headless').perform(context) != 'true':
+        result.append(Node(
+            package='uamc_operator', executable='practice_view', output='screen',
+            parameters=[{
+                'replay': True, 'settings_path': str(settings), 'use_sim_time': True,
+                'capture_end_reason': capture_end_reason(directory),
+            }],
+        ))
+    if recompute:
+        result.append(Node(
+            package='uamc_practice', executable='lane_perception', name='recompute_lane', output='screen',
+            parameters=[{
+                'use_sim_time': True,
+                'paint_center_spacing_m': (
+                    data['scene']['clear_lane_width_m'] + data['scene']['paint_width_m']
+                ),
+                **data['profile'], **data['limits'],
+            }],
+            remappings=[('/perception/lane', '/recomputed/perception/lane')],
+        ))
+    return result
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('record'),
+        DeclareLaunchArgument('headless', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('recompute_lane', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('start_offset', default_value='0.0'),
+        OpaqueFunction(function=assemble),
+    ])

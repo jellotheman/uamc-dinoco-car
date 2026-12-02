@@ -179,9 +179,12 @@ assessment. [v1 swept footprint assessment](https://github.com/jellotheman/uamc-
 **Operator Start → mission. Mission → tracker, authorization, operator
 and recording.** Start identifies the selected task, profile and current
 arm. Mission registers the proposed run with authorization against that
-arm before accepting Start. Authorization serializes registration, Stop
-and terminal revocation, and records the cause of each decision. Accept
-at most one compatible run while ready and armed. A duplicated, late or
+arm before accepting Start. In practice registration reserves the arm for
+the proposed run and waits for a fresh matching intent before activating it.
+A reservation that gets no intent expires and disarms the session.
+Authorization serializes registration, Stop and terminal revocation, and
+records the cause of each decision. Accept at most one compatible run while
+ready and armed. A duplicated, late or
 rejected Start cannot create a second run or regain a previous arm. A
 client with an uncertain response checks authoritative run/arm status
 before allowing a new Start.

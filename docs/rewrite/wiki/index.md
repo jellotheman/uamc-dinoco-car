@@ -11,3 +11,5 @@ for current work, document ownership and the latest verification evidence.
   records the user's direction on simplifying the run and reusing useful views.
 - [2026-12-02 whole-project planning review](2026-12-02-whole-project-planning-review.md)
   records the shift to cumulative coverage across the full competition and the design and evidence decisions it exposed.
+- [2026-12-02 qualification rehearsal](2026-12-02-qualification-rehearsal.md)
+  records simulation scores, controlled faults, replay evidence and open gates.

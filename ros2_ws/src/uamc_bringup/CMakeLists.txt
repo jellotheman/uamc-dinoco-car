@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.16)
+project(uamc_bringup)
+
+find_package(ament_cmake REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(uamc_interfaces REQUIRED)
+
+add_executable(sim_adapter src/sim_adapter.cpp)
+target_compile_features(sim_adapter PRIVATE cxx_std_17)
+ament_target_dependencies(sim_adapter geometry_msgs nav_msgs rclcpp uamc_interfaces)
+
+add_executable(session_monitor src/session_monitor.cpp)
+target_compile_features(session_monitor PRIVATE cxx_std_17)
+ament_target_dependencies(session_monitor rclcpp uamc_interfaces)
+
+install(TARGETS sim_adapter session_monitor DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/score_practice DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
+ament_package()

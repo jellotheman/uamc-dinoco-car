@@ -1,0 +1,42 @@
+# Practice bringup
+
+This package launches qualification practice, checks recorder discovery and
+runs the simulation command adapter. The adapter starts neutral and checks
+the authorized session, decision sequence, command age and motion envelope.
+It sends neutral on command expiry, a paused clock or missing command bridge.
+Launch exits if the adapter or simulator command bridge dies.
+
+Run the practice session after building and sourcing the workspace.
+
+```bash
+ros2 launch uamc_bringup practice.launch.py
+```
+
+The default domain is 78 unless `ROS_DOMAIN_ID` was already set. The launch
+prints the ROS domain, evidence directory and result location. It reserves
+domain 97 for replay. Each live launch uses a new Gazebo partition and backend
+session. The adapter converts Ackermann motion to Twist. It exposes only the
+steering system's odometry twist to the operational graph. The separate
+Gazebo world pose is for scoring and display.
+
+The launch writes the effective scene, selected obstacle, simulation profile,
+limits and source revision before starting the recorder. An open or interrupted
+session has no inferred terminal outcome. Use the mission result and independent
+measurements in the bag for that claim. The recorder uses the simulation clock
+and starts writing after its first clock sample.
+
+For headless use, pass `headless:=true`. Camera, LiDAR and recorder fault
+overrides and adjacent/absent obstacle scenes are for verification. See the
+[verification plan](../../../docs/rewrite/verification-validation.md#first-increment-acceptance).
+
+Inspect a closed recording with the read-only replay launch. Relaunch to
+restart playback, or set `start_offset:=SECONDS` to seek from a new process.
+The replay viewer displays the recorded capture end reason if the mission did
+not record a terminal result.
+`recompute_lane:=true` sends original image, calibration and TF to the lane node.
+Its output appears on `/recomputed/perception/lane`. Start from the
+beginning when recomputing so the lane node receives the recorded static TF.
+
+```bash
+ros2 launch uamc_bringup replay.launch.py record:=/path/to/practice/session
+```

@@ -1,0 +1,15 @@
+string session_id
+string arm_id
+string task
+---
+uint8 COMPLETED=1
+uint8 CANCELLED=2
+uint8 FAULTED=3
+uint8 outcome
+string run_id
+string reason
+float64 progress_m
+---
+string phase
+string reason
+float64 progress_m

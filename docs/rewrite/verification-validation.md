@@ -1,7 +1,11 @@
 # Verification and validation
 
-All v2 acceptance checks are pending. Each increment adds an operating
-scenario to the same system and preserves earlier task behavior. Use the
+Qualification practice passed its simulation and replay software gate on
+the `qualification_sim_2` rehearsal profile. Commissioning, physical
+qualification and event acceptance remain open. See the
+[2026-12-02 qualification record](wiki/2026-12-02-qualification-rehearsal.md).
+Each increment adds an operating scenario to the same system and preserves
+earlier task behavior. Use the
 [delivery plan](README.md#event-mapping) to see when the capabilities are
 needed, the [requirements](system-requirements.md) for the pass criteria and
 the [interfaces](interface-control.md) for the signals to observe.

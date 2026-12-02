@@ -1,0 +1,226 @@
+"""Run the qualification rehearsal in one launch-owned simulation session."""
+
+import fcntl
+import json
+import os
+import shlex
+from pathlib import Path
+import subprocess
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import (
+    DeclareLaunchArgument, EmitEvent, ExecuteProcess, IncludeLaunchDescription, LogInfo,
+    OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable,
+)
+from launch.event_handlers import OnProcessExit, OnShutdown
+from launch.events import Shutdown
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+import yaml
+
+
+REPLAY_DOMAIN = '97'
+RECORD_TOPICS = (
+    '/clock', '/tf_static', '/tf', '/camera/image_raw', '/camera/camera_info', '/scan',
+    '/imu/data', '/sim/truth', '/sim/odometry', '/sim/cmd_vel', '/sim/backend',
+    '/feedback/motion', '/perception/lane', '/perception/stopping',
+    '/mission/intent', '/mission/status', '/mission/result', '/drive/request',
+    '/drive/authorized', '/authority/status', '/session/setup', '/session/recorder',
+)
+OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf')
+RECORD_SERVICES = (
+    '/authority/control', '/mission/drive_practice/_action/send_goal',
+    '/mission/drive_practice/_action/cancel_goal',
+)
+
+
+def source_revision():
+    """Describe the checkout that supplied this installed launch, when discoverable."""
+    for parent in Path(__file__).resolve().parents:
+        if (parent / '.git').exists():
+            sha = subprocess.run(
+                ['git', '-C', str(parent), 'rev-parse', 'HEAD'],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            status = subprocess.run(
+                ['git', '-C', str(parent), 'status', '--porcelain'],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            return sha + ('+worktree' if status else '')
+    return 'installed checkout; source revision unavailable'
+
+
+def assemble(context):
+    domain = os.environ.get('ROS_DOMAIN_ID', '78')
+    if domain == REPLAY_DOMAIN:
+        raise RuntimeError(f'ROS domain {REPLAY_DOMAIN} is reserved for isolated rehearsal replay')
+    # One practice graph per domain, with a separate Gazebo partition per launch.
+    (Path.home() / '.cache').mkdir(exist_ok=True)
+    lock = open(Path.home() / '.cache' / f'uamc-practice-{domain}.lock', 'a+')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        raise RuntimeError(f'A UAMC practice session already owns ROS domain {domain}') from None
+
+    def value(name):
+        return LaunchConfiguration(name).perform(context)
+
+    sim_share = Path(get_package_share_directory('uamc_sim'))
+    own_share = Path(get_package_share_directory('uamc_bringup'))
+    owner = Path(get_package_prefix('uamc_sim'), 'lib/uamc_sim/owned_process')
+    own_child = [str(owner), str(os.getpid())]
+    owner_prefix = shlex.join(own_child)
+    profile = yaml.safe_load((sim_share / 'config' / 'profile.yaml').read_text())
+    scene = json.loads((sim_share / 'config' / 'practice.json').read_text())
+    limits = yaml.safe_load((own_share / 'config' / 'practice_limits.yaml').read_text())
+    obstacle = value('obstacle')
+    if obstacle not in scene['obstacles']:
+        raise ValueError(f'Unknown practice obstacle variant {obstacle!r}')
+    session = uuid4().hex
+    partition = 'uamc-' + session
+    backend = uuid4().hex
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    record_dir = Path(value('record_root')).expanduser().resolve() / f'{stamp}-{session[:8]}'
+    record_dir.mkdir(parents=True)
+    bag = record_dir / 'bag'
+    settings_path = record_dir / 'session.json'
+    revision = source_revision()
+    settings = {
+        'environment': 'Simulation', 'mode': 'Autonomous practice', 'task': 'obstacle_stop',
+        'session_id': session, 'backend_session_id': backend, 'revision': revision,
+        'ros_domain_id': domain, 'gz_partition': partition, 'profile': profile,
+        'scene': scene, 'obstacle': obstacle, 'limits': limits,
+        'camera': value('camera') == 'true', 'lidar': value('lidar') == 'true',
+    }
+    settings_path.write_text(json.dumps(settings, indent=2) + '\n')
+    # Written first so a killed launch still leaves an explicitly incomplete capture.
+    end_path = record_dir / 'session_end.json'
+    end_path.write_text(json.dumps({'state': 'open_or_interrupted'}, indent=2) + '\n')
+
+    shutdown_recorded = False
+
+    def session_shutdown(event, _context):
+        nonlocal shutdown_recorded
+        if shutdown_recorded:
+            return []
+        pending_metadata = end_path.with_suffix('.json.tmp')
+        pending_metadata.write_text(json.dumps({
+            'state': 'shutdown_requested', 'reason': event.reason,
+            'outcome_source': 'Recorded /mission/result, if present',
+        }, indent=2) + '\n')
+        pending_metadata.replace(end_path)
+        shutdown_recorded = True
+        # Keep the lock referenced by this handler until the launch process exits.
+        _ = lock.fileno()
+        return [LogInfo(msg=f'Practice evidence directory {record_dir}')]
+
+    def adapter_exit(_event, launch_context):
+        if launch_context.is_shutdown:
+            return []
+        return [EmitEvent(event=Shutdown(reason='Simulator adapter exited'))]
+
+    def recorder_exit(event, _context):
+        readable = (bag / 'metadata.yaml').is_file()
+        (record_dir / 'capture_end.json').write_text(json.dumps({
+            'state': 'closed' if readable else 'incomplete',
+            'recorder_returncode': event.returncode,
+        }, indent=2) + '\n')
+        return [LogInfo(msg=f'Practice bag {"closed" if readable else "incomplete"} at {bag}')]
+
+    simulation = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(str(sim_share / 'launch' / 'practice_sim.launch.py')),
+        launch_arguments={
+            'obstacle': obstacle, 'camera': value('camera'), 'lidar': value('lidar'),
+        }.items(),
+    )
+    standard_parameters = {
+        'use_sim_time': True, 'session_id': session,
+        'paint_center_spacing_m': float(scene['clear_lane_width_m'] + scene['paint_width_m']),
+        **{key: val for key, val in profile.items() if key != 'profile_revision'},
+        **limits,
+    }
+
+    adapter = Node(
+        package='uamc_bringup', executable='sim_adapter', exec_name='sim_adapter',
+        prefix=owner_prefix, output='screen',
+        parameters=[{**standard_parameters, 'backend_session_id': backend}],
+    )
+    monitor = Node(
+        package='uamc_bringup', executable='session_monitor', exec_name='session_monitor',
+        prefix=owner_prefix, output='screen',
+        parameters=[{
+            'use_sim_time': True, 'bag_path': str(bag), 'settings_path': str(settings_path),
+            'profile': profile['profile_revision'], 'course': scene['scene_revision'],
+            'obstacle': obstacle, 'revision': revision,
+            'start_x_m': float(scene['spawn']['x']), 'start_y_m': float(scene['spawn']['y']),
+            'start_yaw_rad': float(scene['spawn']['yaw']),
+            'required_topics': [
+                topic for topic in RECORD_TOPICS
+                if topic not in OPTIONAL_RECORD_TOPICS and topic != value('omit_record_topic')
+            ] + ([value('omit_record_topic')] if value('omit_record_topic') else []),
+        }],
+    )
+    recorder = ExecuteProcess(
+        cmd=[
+            *own_child, 'ros2', 'bag', 'record', '--node-name', 'uamc_recorder', '--use-sim-time',
+            '--disable-keyboard-controls', '--storage-preset-profile', 'zstd_fast',
+            '--output', str(bag), '--topics',
+            *[topic for topic in RECORD_TOPICS if topic != value('omit_record_topic')],
+            '--services', *RECORD_SERVICES,
+        ],
+        output='screen',
+        name='uamc_recorder', sigterm_timeout='12',
+    )
+    drive = [
+        Node(
+            package='uamc_practice', executable=executable, exec_name=executable,
+            prefix=owner_prefix, output='screen',
+            parameters=[standard_parameters],
+        )
+        for executable in ('lane_perception', 'stopping_assessment', 'motion_authority', 'practice_mission')
+    ]
+    children = [simulation, recorder, monitor, adapter, *drive]
+    if value('headless') != 'true':
+        children.append(Node(
+            package='uamc_operator', executable='practice_view', exec_name='practice_view',
+            prefix=owner_prefix, output='screen',
+            parameters=[{'use_sim_time': True, 'settings_path': str(settings_path)}],
+        ))
+
+    return [
+        SetEnvironmentVariable('ROS_DOMAIN_ID', domain),
+        SetEnvironmentVariable('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST'),
+        SetEnvironmentVariable('GZ_PARTITION', partition),
+        RegisterEventHandler(OnShutdown(on_shutdown=session_shutdown)),
+        RegisterEventHandler(OnProcessExit(
+            target_action=adapter,
+            on_exit=adapter_exit,
+        )),
+        RegisterEventHandler(OnProcessExit(
+            target_action=recorder,
+            on_exit=recorder_exit,
+        )),
+        LogInfo(msg=f'Simulation practice in ROS domain {domain}. Evidence at {record_dir}'),
+        *children,
+    ]
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('headless', default_value='false', choices=['true', 'false']),
+        DeclareLaunchArgument('obstacle', default_value='in_path', choices=['in_path', 'adjacent', 'absent']),
+        DeclareLaunchArgument('camera', default_value='true', choices=['true', 'false']),
+        DeclareLaunchArgument('lidar', default_value='true', choices=['true', 'false']),
+        DeclareLaunchArgument('omit_record_topic', default_value='', description='Recorder fault trial'),
+        DeclareLaunchArgument(
+            'record_root', default_value=str(Path(os.environ.get(
+                'XDG_STATE_HOME', str(Path.home() / '.local' / 'state')
+            )) / 'uamc' / 'practice'),
+        ),
+        OpaqueFunction(function=assemble),
+    ])

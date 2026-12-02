@@ -1,0 +1,18 @@
+uint8 ARM=1
+uint8 STOP=2
+uint8 RESET=3
+uint8 REGISTER=4
+uint8 COMPLETE=5
+uint8 FAULT=6
+uint8 operation
+string session_id
+uint64 revision
+string arm_id
+string run_id
+string reason
+---
+bool accepted
+string reason
+string session_id
+uint64 revision
+string arm_id

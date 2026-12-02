@@ -1,0 +1,6 @@
+ackermann_msgs/AckermannDriveStamped command
+string session_id
+string backend_session_id
+string arm_id
+string run_id
+uint64 sequence

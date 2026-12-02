@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Score a closed practice recording using independent Gazebo world poses."""
+
+from argparse import ArgumentParser
+from collections import Counter
+from itertools import pairwise
+import json
+import math
+from pathlib import Path
+
+from rclpy.serialization import deserialize_message
+from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
+from rosidl_runtime_py.utilities import get_message
+
+
+def stamp(header):
+    return header.stamp.sec + header.stamp.nanosec / 1e9
+
+
+def yaw(quaternion):
+    x, y, z, w = quaternion.x, quaternion.y, quaternion.z, quaternion.w
+    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+
+def point(pose, x, y):
+    px, py, angle = pose
+    return px + x * math.cos(angle) - y * math.sin(angle), py + x * math.sin(angle) + y * math.cos(angle)
+
+
+def footprint(pose, front, rear, half_width):
+    return [point(pose, x, y) for x, y in (
+        (-rear, -half_width), (front, -half_width), (front, half_width), (-rear, half_width)
+    )]
+
+
+def edges(polygon):
+    return zip(polygon, polygon[1:] + polygon[:1])
+
+
+def projection_distance(point_xy, start, end):
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    fraction = ((point_xy[0] - start[0]) * dx + (point_xy[1] - start[1]) * dy) / (dx*dx + dy*dy)
+    fraction = max(0.0, min(fraction, 1.0))
+    return math.dist(point_xy, (start[0] + fraction * dx, start[1] + fraction * dy)), fraction
+
+
+def course_position(point_xy, segments):
+    offset = 0.0
+    best = (math.inf, 0.0)
+    for segment in segments:
+        sx, sy, heading = segment['start']
+        length = segment['length_m']
+        if segment['kind'] == 'arc':
+            radius, turn = segment['radius_m'], segment['turn_rad']
+            center_x, center_y = point(segment['start'], 0, math.copysign(radius, turn))
+            start = math.atan2(sy - center_y, sx - center_x)
+            target = math.atan2(point_xy[1] - center_y, point_xy[0] - center_x)
+            delta = math.remainder(target - start, math.tau)
+            fraction = max(0.0, min(delta / turn, 1.0))
+            angle = start + turn * fraction
+            distance = math.dist(point_xy, (center_x + radius*math.cos(angle), center_y + radius*math.sin(angle)))
+        else:
+            distance, fraction = projection_distance(point_xy, segment['start'][:2], segment['end'][:2])
+        best = min(best, (distance, offset + fraction * length))
+        offset += length
+    return best
+
+
+def min_separation(first, second):
+    # Separating axes from both convex polygons detect overlap and touching.
+    separate = False
+    for a, b in list(edges(first)) + list(edges(second)):
+        nx, ny = b[1] - a[1], a[0] - b[0]
+        left = [nx*x + ny*y for x, y in first]
+        right = [nx*x + ny*y for x, y in second]
+        if max(left) < min(right) or max(right) < min(left):
+            separate = True
+            break
+    if not separate:
+        return 0.0
+    return min(
+        projection_distance(vertex, a, b)[0]
+        for vertices, polygon in [(first, second), (second, first)]
+        for vertex in vertices
+        for a, b in edges(polygon)
+    )
+
+
+def samples_on_rectangle(polygon, spacing):
+    for a, b in edges(polygon):
+        steps = max(1, math.ceil(math.dist(a, b) / spacing))
+        for index in range(steps):
+            fraction = index / steps
+            yield a[0] + fraction*(b[0] - a[0]), a[1] + fraction*(b[1] - a[1])
+
+
+def open_record(directory):
+    settings = json.loads((directory / 'session.json').read_text())
+    reader = SequentialReader()
+    reader.open(StorageOptions(uri=str(directory / 'bag')), ConverterOptions('', ''))
+    types = {item.name: item.type for item in reader.get_all_topics_and_types()}
+    wanted = {'/sim/truth', '/mission/result', '/mission/status', '/drive/authorized', '/feedback/motion'}
+    classes = {name: get_message(types[name]) for name in wanted & types.keys()}
+    counts, decoded = Counter(), {name: [] for name in wanted}
+    while reader.has_next():
+        name, data, _ = reader.read_next()
+        counts[name] += 1
+        if name in classes:
+            decoded[name].append(deserialize_message(data, classes[name]))
+    return settings, counts, decoded
+
+
+def score(directory):
+    settings, counts, decoded = open_record(directory)
+    results = decoded['/mission/result']
+    report = {
+        'revision': settings['revision'], 'profile': settings['profile']['profile_revision'],
+        'course': settings['scene']['scene_revision'], 'obstacle': settings['obstacle'],
+        'session_id': settings['session_id'], 'topic_counts': dict(sorted(counts.items())),
+        'results': [
+            {'run_id': item.run_id, 'outcome': item.outcome, 'reason': item.reason,
+             'progress_m': item.progress_m, 'time_s': stamp(item.header)}
+            for item in results
+        ],
+    }
+    if not results or results[-1].outcome != 1:
+        return report
+
+    result = results[-1]
+    truth = [item for item in decoded['/sim/truth'] if 0 < stamp(item.header) <= stamp(result.header)]
+    if len(truth) < 2:
+        report['geometry_pass'] = False
+        report['geometry_error'] = 'Insufficient independent pose samples'
+        return report
+    profile, scene, limits = settings['profile'], settings['scene'], settings['limits']
+    target = scene['obstacles'][settings['obstacle']]
+    if target is None or settings['obstacle'] != 'in_path':
+        report['geometry_pass'] = False
+        report['geometry_error'] = 'Obstacle completion without an in-path fixture'
+        return report
+    length, width, _ = target['size_m']
+    obstacle = footprint(target['pose'], length/2, length/2, width/2)
+    poses = [(item.pose.position.x, item.pose.position.y, yaw(item.pose.orientation)) for item in truth]
+    spacing = 0.010
+    lane_margins, clearances, progress = [], [], []
+    for pose in poses:
+        polygon = footprint(pose, profile['footprint_front'], profile['footprint_rear'], profile['footprint_half_width'])
+        worst = max(course_position(vertex, scene['segments'])[0]
+                    for vertex in samples_on_rectangle(polygon, spacing))
+        lane_margins.append(scene['clear_lane_width_m'] / 2 - worst)
+        progress.append(course_position(pose[:2], scene['segments'])[1])
+        clearances.append(min_separation(polygon, obstacle))
+    gaps = [stamp(b.header) - stamp(a.header) for a, b in pairwise(truth)]
+    max_gap = max(gaps)
+    radius = math.hypot(max(profile['footprint_front'], profile['footprint_rear']), profile['footprint_half_width'])
+    max_corner_speed = profile['max_speed'] * (1 + radius * math.tan(profile['max_steering']) / profile['wheelbase'])
+    # Distance-to-course is 1-Lipschitz. Account for between-edge samples and
+    # between-pose samples using half spatial spacing and half the worst time gap.
+    timing_margin = max_corner_speed * max_gap / 2
+    lane_margin = min(lane_margins) - timing_margin - spacing/2
+    final_gap = stamp(result.header) - stamp(truth[-1].header)
+    final_uncertainty = max_corner_speed * final_gap
+    min_clearance = min(clearances) - timing_margin
+    dwell_start = stamp(result.header) - limits['standstill_dwell_s']
+    independent_dwell = [(a, b) for a, b in pairwise(truth) if stamp(b.header) > dwell_start]
+    independent_max = max((
+        math.hypot(b.pose.position.x - a.pose.position.x, b.pose.position.y - a.pose.position.y) /
+        (stamp(b.header) - stamp(a.header))
+        for a, b in independent_dwell if stamp(b.header) > stamp(a.header)
+    ), default=math.inf)
+    post_result = [
+        item for item in decoded['/drive/authorized']
+        if stamp(item.command.header) >= stamp(result.header) and item.session_id == result.session_id
+    ]
+    report.update({
+        'sample_count': len(truth), 'max_truth_gap_s': max_gap,
+        'min_lane_margin_lower_bound_m': lane_margin,
+        'min_obstacle_clearance_lower_bound_m': min_clearance,
+        'finish_clearance_m': clearances[-1], 'finish_clearance_uncertainty_m': final_uncertainty,
+        'independent_standstill_max_speed_mps': independent_max if math.isfinite(independent_max) else None,
+        'course_progress_m': max(progress),
+        'authorized_neutral_after_result': bool(post_result) and all(item.command.drive.speed == 0.0 for item in post_result),
+    })
+    report['geometry_pass'] = (
+        all(gap > 0 for gap in gaps) and max_gap <= 0.10 and final_gap <= 0.10
+        and lane_margin > 0 and min_clearance > 0
+        and limits['stop_near_m'] <= clearances[-1] - final_uncertainty
+        and clearances[-1] + final_uncertainty <= limits['stop_far_m']
+        and max(progress) > sum(segment['length_m'] for segment in scene['segments'][:-1])
+        and bool(independent_dwell) and stamp(independent_dwell[0][0].header) <= dwell_start
+        and independent_max <= limits['standstill_speed_mps']
+        and report['authorized_neutral_after_result']
+    )
+    return report
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('--expect', choices=['completed', 'cancelled', 'faulted', 'interrupted'])
+    arguments = parser.parse_args()
+    report = score(arguments.directory)
+    print(json.dumps(report, indent=2, allow_nan=False))
+    if arguments.expect is None:
+        return 0
+    expected = {'completed': [1], 'cancelled': [2], 'faulted': [3], 'interrupted': []}
+    outcomes = [result['outcome'] for result in report['results']]
+    if outcomes != expected[arguments.expect]:
+        return 1
+    return int(arguments.expect == 'completed' and not report.get('geometry_pass'))
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

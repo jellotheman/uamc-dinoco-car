@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.16)
+project(uamc_operator)
+
+find_package(ament_cmake REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(rclcpp_action REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(uamc_interfaces REQUIRED)
+find_package(Qt5 REQUIRED COMPONENTS Widgets)
+
+add_executable(practice_view src/practice_view.cpp src/course_view.cpp)
+target_compile_features(practice_view PRIVATE cxx_std_17)
+target_link_libraries(practice_view Qt5::Widgets)
+ament_target_dependencies(practice_view geometry_msgs rclcpp rclcpp_action sensor_msgs uamc_interfaces)
+install(TARGETS practice_view DESTINATION lib/${PROJECT_NAME})
+ament_package()

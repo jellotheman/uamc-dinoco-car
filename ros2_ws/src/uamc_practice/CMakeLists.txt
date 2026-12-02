@@ -1,0 +1,32 @@
+cmake_minimum_required(VERSION 3.16)
+project(uamc_practice)
+
+find_package(ament_cmake REQUIRED)
+find_package(cv_bridge REQUIRED)
+find_package(OpenCV REQUIRED COMPONENTS core)
+find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(rclcpp_action REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(uamc_interfaces REQUIRED)
+
+function(practice_node target)
+  add_executable(${target} src/${target}.cpp)
+  target_compile_features(${target} PRIVATE cxx_std_17)
+  target_include_directories(${target} PRIVATE include)
+  ament_target_dependencies(${target} rclcpp uamc_interfaces ${ARGN})
+endfunction()
+
+practice_node(lane_perception cv_bridge geometry_msgs nav_msgs sensor_msgs tf2 tf2_geometry_msgs tf2_ros)
+target_link_libraries(lane_perception ${OpenCV_LIBS})
+practice_node(stopping_assessment geometry_msgs sensor_msgs tf2 tf2_geometry_msgs tf2_ros)
+practice_node(motion_authority sensor_msgs)
+practice_node(practice_mission rclcpp_action)
+
+install(TARGETS lane_perception stopping_assessment motion_authority practice_mission
+  DESTINATION lib/${PROJECT_NAME})
+ament_package()

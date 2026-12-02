@@ -19,9 +19,9 @@ cancellation and faults end the run and require a fresh arm and Start.
 [Course and rule inputs](interface-control.md#if-course)
 
 The design targets ROS 2 Jazzy, Gazebo Harmonic and C++17 in the
-[v2 worktree](../../AGENTS.md). v2 has design documents and pending
-implementation and acceptance. The v1 practice stop is prior simulator
-evidence. Physical output stays disabled until the installed controller,
+[v2 worktree](../../AGENTS.md). The [ROS 2 workspace](../../ros2_ws/src/README.md)
+contains the qualification practice stack. The v1 practice stop is prior
+simulator evidence. Physical output stays disabled until the installed controller,
 firmware, wiring, feedback, calibration and independent cutoff are verified.
 
 ## Event mapping
@@ -77,21 +77,20 @@ Keep dated decisions in the [rewrite wiki](wiki/index.md).
 
 ## First working simulation
 
-The next proposed build is a repeatable Gazebo practice run with a marked
-straight and curve and a fixed obstruction. This is the first exercise of the
-shared vehicle and run interfaces. Follow the
-[initial implementation design](system-architecture.md#first-increment) and
-[first demonstration checks](verification-validation.md#first-working-simulation).
-Publish the actual build and launch commands when the implementation lands.
+The default [qualification practice scene](../../ros2_ws/src/uamc_sim/README.md)
+has a marked straight and curve and a fixed obstruction. After
+[building and sourcing the workspace](../../ros2_ws/src/README.md), launch it
+with the operator view and automatic recording.
 
-1. Bring up the default scene, simulated vehicle, task and start together.
-   Check camera, scan, frames and clock. Supply separately identified
-   measurements for scoring motion, lane position and clearance.
-2. Connect the simulated adapter, motion authorization and basic operator
-   view. Show readiness and its blockers and verify neutral output before
-   enabling tracking.
-3. Connect lane and obstruction perception, mission and tracking. Follow the
-   lane, stop with measured clearance and standstill, and record the result.
+```bash
+ros2 launch uamc_bringup practice.launch.py
+```
+
+Use [practice bringup](../../ros2_ws/src/uamc_bringup/README.md) for recording,
+headless operation and isolated replay. The
+[first demonstration checks](verification-validation.md#first-working-simulation)
+and [first-increment acceptance](verification-validation.md#first-increment-acceptance)
+specify the evidence required.
 
 ### The practice operator's path
 

@@ -1,0 +1,13 @@
+# Provisional limits for the qualification rehearsal. Units are SI.
+sensor_timeout_s: 0.35
+command_timeout_s: 0.20
+clock_timeout_s: 0.20
+stop_margin_m: 0.12
+stop_target_m: 0.22
+stop_near_m: 0.12
+stop_far_m: 0.32
+standstill_speed_mps: 0.015
+standstill_dwell_s: 0.45
+assessment_horizon_m: 0.85
+lookahead_m: 0.60
+cruise_speed_mps: 0.16

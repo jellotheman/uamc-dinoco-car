@@ -1,0 +1,87 @@
+{
+  "scene_revision": "qualification_practice_1",
+  "world": "practice",
+  "spawn": {
+    "x": 0.0,
+    "y": 0.0,
+    "z": 0.052,
+    "yaw": 0.0
+  },
+  "clear_lane_width_m": 0.35,
+  "paint_width_m": 0.02,
+  "segments": [
+    {
+      "kind": "straight",
+      "start": [
+        -0.5,
+        0.0,
+        0.0
+      ],
+      "end": [
+        1.5,
+        0.0,
+        0.0
+      ],
+      "length_m": 2.0
+    },
+    {
+      "kind": "arc",
+      "start": [
+        1.5,
+        0.0,
+        0.0
+      ],
+      "end": [
+        2.5224581400350012,
+        0.40246669668926865,
+        0.75
+      ],
+      "length_m": 1.125,
+      "radius_m": 1.5,
+      "turn_rad": 0.75
+    },
+    {
+      "kind": "straight",
+      "start": [
+        2.5224581400350012,
+        0.40246669668926865,
+        0.75
+      ],
+      "end": [
+        4.3882647557,
+        2.1406455347,
+        0.75
+      ],
+      "length_m": 2.55
+    }
+  ],
+  "obstacles": {
+    "in_path": {
+      "name": "practice_obstacle",
+      "pose": [
+        3.2541470089,
+        1.0841054567,
+        0.75
+      ],
+      "size_m": [
+        0.27,
+        0.18,
+        0.31
+      ]
+    },
+    "adjacent": {
+      "name": "practice_obstacle",
+      "pose": [
+        2.9542259545,
+        1.406048559,
+        0.75
+      ],
+      "size_m": [
+        0.27,
+        0.18,
+        0.31
+      ]
+    },
+    "absent": null
+  }
+}

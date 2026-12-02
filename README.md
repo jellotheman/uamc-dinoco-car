@@ -7,6 +7,7 @@ Practice, simulation and replay support the same driving system. The target
 platform is ROS 2 Jazzy, C++17 and Gazebo Harmonic.
 
 Start with the [rewrite plan](docs/rewrite/README.md) for the intended vehicle,
-cumulative delivery and evidence needed at each checkpoint. This checkout
-contains the v2 design. The first proposed build is a repeatable practice
-simulation.
+cumulative delivery and evidence needed at each checkpoint. The
+[ROS 2 workspace](ros2_ws/src/README.md) covers setup, and
+[practice bringup](ros2_ws/src/uamc_bringup/README.md) gives the simulation and
+replay commands.

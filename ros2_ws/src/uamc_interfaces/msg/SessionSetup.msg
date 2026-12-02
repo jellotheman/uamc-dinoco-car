@@ -1,0 +1,12 @@
+std_msgs/Header header
+string environment
+string mode
+string profile
+string course
+string task
+string obstacle
+string revision
+string settings_path
+float64 start_x_m
+float64 start_y_m
+float64 start_yaw_rad

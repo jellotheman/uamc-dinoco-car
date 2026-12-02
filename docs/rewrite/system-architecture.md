@@ -187,9 +187,11 @@ selection can first bind when a task needs them. [Practice checks](verification-
 
 ### Reuse the dashboard where it saves operator work
 
-Start with v1's saved RViz layout and C++ panel/client. Keep **Follow car**
-and **Overhead**, the vehicle footprint/model, camera and scan, and the
-selected lane path. In the default simulation view show the car's position
+The practice Qt view carries forward **Follow car**, **Overhead**, the
+vehicle footprint, camera and scan, and the selected lane path from the v1
+operator workflow. It reads the effective course and session settings
+directly so the first scene and controls fit in one window. RViz remains
+available for additional diagnostics. In the default simulation view show the car's position
 and heading relative to the actual lane and obstruction. v1's RViz layout shows sensor data and paths. Add course boundaries and the
 obstruction from the scene through a simulation-only overlay in the same
 reference frame. Keep the overlay on

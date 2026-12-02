@@ -1,0 +1,287 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="uamc">
+  <xacro:arg name="profile_file" default="../config/profile.yaml" />
+  <!-- Simulation profile only. base_link is at the rear-axle centre. -->
+  <xacro:property name="profile" value="${xacro.load_yaml('$(arg profile_file)')}" />
+  <xacro:property name="overall_length" value="${profile.body_length}" />
+  <xacro:property name="wheelbase" value="${profile.wheelbase}" />
+  <xacro:property name="wheel_track" value="${profile.wheel_track}" />
+  <xacro:property name="tire_width" value="${profile.tire_width}" />
+  <xacro:property name="wheel_radius" value="${profile.rear_axle_height}" />
+  <xacro:property name="body_width" value="${profile.body_width}" />
+  <xacro:property name="body_height" value="${profile.body_height}" />
+  <xacro:property name="body_center_z" value="${0.015 + body_height / 2}" />
+  <link name="base_link">
+    <inertial>
+      <origin xyz="${wheelbase / 2} 0 0.04" />
+      <mass value="2.0" />
+      <inertia ixx="0.008" ixy="0" ixz="0" iyy="0.024" iyz="0" izz="0.028" />
+    </inertial>
+    <visual>
+      <origin xyz="${wheelbase / 2} 0 ${body_center_z}" />
+      <geometry>
+        <box size="${overall_length} ${body_width} ${body_height}" />
+      </geometry>
+      <material name="body">
+        <color rgba="0.05 0.18 0.65 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="${wheelbase / 2} 0 ${body_center_z}" />
+      <geometry>
+        <box size="${overall_length} ${body_width} ${body_height}" />
+      </geometry>
+    </collision>
+  </link>
+  <xacro:macro name="wheel" params="name x y front">
+    <xacro:if value="${front}">
+      <link name="${name}_knuckle">
+        <inertial>
+          <mass value="0.03" />
+          <inertia ixx="0.00001" ixy="0" ixz="0" iyy="0.00001" iyz="0" izz="0.00001" />
+        </inertial>
+      </link>
+      <joint name="${name}_steer_joint" type="revolute">
+        <parent link="base_link" />
+        <child link="${name}_knuckle" />
+        <origin xyz="${x} ${y} 0" />
+        <axis xyz="0 0 1" />
+        <limit lower="-0.65" upper="0.65" effort="10" velocity="5" />
+      </joint>
+    </xacro:if>
+    <link name="${name}_wheel">
+      <inertial>
+        <mass value="0.10" />
+        <inertia ixx="0.00006" ixy="0" ixz="0" iyy="0.00010" iyz="0" izz="0.00006" />
+      </inertial>
+      <visual>
+        <origin rpy="1.57079632679 0 0" />
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${tire_width}" />
+        </geometry>
+        <material name="tire">
+          <color rgba="0.08 0.08 0.08 1" />
+        </material>
+      </visual>
+      <collision>
+        <origin rpy="1.57079632679 0 0" />
+        <geometry>
+          <cylinder radius="${wheel_radius}" length="${tire_width}" />
+        </geometry>
+      </collision>
+    </link>
+    <joint name="${name}_wheel_joint" type="continuous">
+      <xacro:if value="${front}">
+        <parent link="${name}_knuckle" />
+        <origin xyz="0 0 0" />
+      </xacro:if>
+      <xacro:unless value="${front}">
+        <parent link="base_link" />
+        <origin xyz="${x} ${y} 0" />
+      </xacro:unless>
+      <child link="${name}_wheel" />
+      <axis xyz="0 1 0" />
+      <limit effort="10" velocity="30" />
+    </joint>
+    <gazebo reference="${name}_wheel">
+      <mu1>1.0</mu1>
+      <mu2>1.0</mu2>
+    </gazebo>
+  </xacro:macro>
+  <xacro:wheel name="front_left" x="${wheelbase}" y="${wheel_track / 2}" front="${True}" />
+  <xacro:wheel name="front_right" x="${wheelbase}" y="${-wheel_track / 2}" front="${True}" />
+  <xacro:wheel name="rear_left" x="0" y="${wheel_track / 2}" front="${False}" />
+  <xacro:wheel name="rear_right" x="0" y="${-wheel_track / 2}" front="${False}" />
+  <link name="camera_link">
+    <visual name="camera_housing">
+      <origin xyz="-0.026 0 -0.006" />
+      <geometry>
+        <box size="0.045 0.075 0.042" />
+      </geometry>
+      <material name="camera_gray">
+        <color rgba="0.62 0.64 0.66 1" />
+      </material>
+    </visual>
+    <visual name="camera_lens">
+      <origin xyz="-0.0025 0 0" rpy="0 1.57079632679 0" />
+      <geometry>
+        <cylinder radius="0.011" length="0.003" />
+      </geometry>
+      <material name="lens">
+        <color rgba="0.015 0.02 0.025 1" />
+      </material>
+    </visual>
+  </link>
+  <joint name="camera_mount" type="fixed">
+    <parent link="base_link" />
+    <child link="camera_link" />
+    <origin xyz="${profile.camera_x} ${profile.camera_y} ${profile.camera_z}" rpy="0 ${profile.camera_pitch} 0" />
+  </joint>
+  <link name="camera_optical_frame" />
+  <joint name="camera_optical_joint" type="fixed">
+    <parent link="camera_link" />
+    <child link="camera_optical_frame" />
+    <origin rpy="-1.57079632679 0 -1.57079632679" />
+  </joint>
+  <link name="laser_link">
+    <visual name="lidar_puck">
+      <origin xyz="0 0 -0.018" />
+      <geometry>
+        <cylinder radius="0.028" length="0.032" />
+      </geometry>
+      <material name="lidar_black">
+        <color rgba="0.035 0.04 0.045 1" />
+      </material>
+    </visual>
+  </link>
+  <joint name="laser_mount" type="fixed">
+    <parent link="base_link" />
+    <child link="laser_link" />
+    <origin xyz="${profile.laser_x} ${profile.laser_y} ${profile.laser_z}" />
+  </joint>
+  <link name="equipment_visuals">
+    <visual name="equipment_deck">
+      <origin xyz="0.085 0 0.132" />
+      <geometry>
+        <box size="0.21 0.13 0.012" />
+      </geometry>
+      <material name="deck">
+        <color rgba="0.12 0.13 0.15 1" />
+      </material>
+    </visual>
+    <visual name="computer_enclosure">
+      <origin xyz="0.05 0 0.16" />
+      <geometry>
+        <box size="0.085 0.075 0.042" />
+      </geometry>
+      <material name="computer">
+        <color rgba="0.04 0.07 0.13 1" />
+      </material>
+    </visual>
+    <visual name="lidar_pedestal">
+      <origin xyz="0.105 0 0.161" />
+      <geometry>
+        <box size="0.055 0.055 0.04" />
+      </geometry>
+      <material name="pedestal">
+        <color rgba="0.10 0.11 0.13 1" />
+      </material>
+    </visual>
+    <visual name="camera_bracket">
+      <origin xyz="0.205 0 0.14" />
+      <geometry>
+        <box size="0.022 0.065 0.05" />
+      </geometry>
+      <material name="bracket">
+        <color rgba="0.32 0.34 0.36 1" />
+      </material>
+    </visual>
+    <visual name="cutoff_button">
+      <origin xyz="-0.015 0.045 0.16" />
+      <geometry>
+        <cylinder radius="0.013" length="0.018" />
+      </geometry>
+      <material name="cutoff_red">
+        <color rgba="0.8 0.025 0.02 1" />
+      </material>
+    </visual>
+  </link>
+  <joint name="equipment_visual_mount" type="fixed">
+    <parent link="base_link" />
+    <child link="equipment_visuals" />
+  </joint>
+  <link name="imu_link" />
+  <joint name="imu_mount" type="fixed">
+    <parent link="base_link" />
+    <child link="imu_link" />
+    <origin xyz="0.10 0 0.10" />
+  </joint>
+  <gazebo reference="camera_link">
+    <sensor name="camera" type="camera">
+      <always_on>true</always_on>
+      <update_rate>20</update_rate>
+      <topic>/camera/image_raw</topic>
+      <gz_frame_id>camera_optical_frame</gz_frame_id>
+      <camera>
+        <camera_info_topic>/camera/camera_info</camera_info_topic>
+        <horizontal_fov>${profile.camera_horizontal_fov}</horizontal_fov>
+        <image>
+          <width>${profile.camera_width}</width>
+          <height>${profile.camera_height}</height>
+          <format>R8G8B8</format>
+        </image>
+        <clip>
+          <near>0.03</near>
+          <far>15</far>
+        </clip>
+      </camera>
+    </sensor>
+  </gazebo>
+  <gazebo reference="laser_link">
+    <sensor name="lidar" type="gpu_lidar">
+      <always_on>true</always_on>
+      <update_rate>10</update_rate>
+      <topic>/scan</topic>
+      <gz_frame_id>laser_link</gz_frame_id>
+      <lidar>
+        <scan>
+          <horizontal>
+            <samples>${profile.laser_samples}</samples>
+            <resolution>1</resolution>
+            <min_angle>${profile.laser_min_angle}</min_angle>
+            <max_angle>${profile.laser_max_angle}</max_angle>
+          </horizontal>
+        </scan>
+        <range>
+          <min>0.05</min>
+          <max>12</max>
+          <resolution>0.01</resolution>
+        </range>
+      </lidar>
+    </sensor>
+  </gazebo>
+  <gazebo reference="imu_link">
+    <sensor name="imu" type="imu">
+      <always_on>true</always_on>
+      <update_rate>50</update_rate>
+      <topic>/imu/data</topic>
+      <gz_frame_id>imu_link</gz_frame_id>
+    </sensor>
+  </gazebo>
+  <gazebo>
+    <plugin filename="gz-sim-ackermann-steering-system" name="gz::sim::systems::AckermannSteering">
+      <left_joint>rear_left_wheel_joint</left_joint>
+      <right_joint>rear_right_wheel_joint</right_joint>
+      <left_steering_joint>front_left_steer_joint</left_steering_joint>
+      <right_steering_joint>front_right_steer_joint</right_steering_joint>
+      <wheel_separation>${wheel_track}</wheel_separation>
+      <kingpin_width>${wheel_track}</kingpin_width>
+      <wheel_base>${wheelbase}</wheel_base>
+      <wheel_radius>${wheel_radius}</wheel_radius>
+      <steering_limit>${profile.max_steering}</steering_limit>
+      <topic>/model/uamc/cmd_vel</topic>
+      <odom_topic>/model/uamc/unused_wheel_odometry</odom_topic>
+      <frame_id>simulation_wheel_odometry</frame_id>
+      <child_frame_id>base_link</child_frame_id>
+      <min_velocity>0</min_velocity>
+      <max_velocity>${profile.max_speed}</max_velocity>
+      <min_acceleration>${-profile.max_deceleration}</min_acceleration>
+      <max_acceleration>${profile.max_acceleration}</max_acceleration>
+    </plugin>
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+      <topic>/joint_states</topic>
+    </plugin>
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>simulation_motion_reference</odom_frame>
+      <robot_base_frame>base_link</robot_base_frame>
+      <odom_topic>/model/uamc/measured_odometry</odom_topic>
+      <odom_publish_frequency>30</odom_publish_frequency>
+    </plugin>
+    <plugin filename="gz-sim-pose-publisher-system" name="gz::sim::systems::PosePublisher">
+      <publish_link_pose>false</publish_link_pose>
+      <publish_model_pose>true</publish_model_pose>
+      <use_pose_vector_msg>false</use_pose_vector_msg>
+      <update_frequency>50</update_frequency>
+    </plugin>
+  </gazebo>
+</robot>

@@ -1,0 +1,6 @@
+ackermann_msgs/AckermannDriveStamped command
+string source
+string session_id
+string arm_id
+string run_id
+builtin_interfaces/Time lane_stamp
