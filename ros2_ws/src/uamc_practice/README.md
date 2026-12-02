@@ -15,7 +15,9 @@ the rear-corner sweep during a turn. Invalid, occluded or insufficient
 coverage yields unknown. The horizontal 360-degree simulation scan assumes
 an obstacle intersects the scan plane and uses positive infinity for an
 observed clear ray. Full physical coverage and obstacle observability remain
-commissioning checks.
+commissioning checks. The [ROS-free assessment library](../uamc_assessment/README.md)
+computes swept geometry. The stopping node owns scan and request freshness,
+TF lookup at acquisition time, and assessment provenance.
 
 Motion authority independently checks the live arm, run, intent, lane, scan,
 matched request, assessment, backend, recorder and motion feedback before it

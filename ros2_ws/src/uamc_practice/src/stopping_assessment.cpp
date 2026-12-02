@@ -1,12 +1,10 @@
 #include <algorithm>
-#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <iterator>
-#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <vector>
 
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
@@ -14,6 +12,7 @@
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "tf2_ros/buffer.hpp"
 #include "tf2_ros/transform_listener.hpp"
+#include "uamc_assessment/assessment.hpp"
 #include "uamc_interfaces/msg/drive_request.hpp"
 #include "uamc_interfaces/msg/stopping_assessment.hpp"
 #include "uamc_practice/sample.hpp"
@@ -25,207 +24,11 @@ namespace
 using Scan = sensor_msgs::msg::LaserScan;
 using Request = uamc_interfaces::msg::DriveRequest;
 using Assessment = uamc_interfaces::msg::StoppingAssessment;
-constexpr double CONTACT_STEP = 0.01;
-constexpr double FOOTPRINT_PADDING = 0.009;
-constexpr double FULL_CIRCLE = 6.283185307179586;
-constexpr double GEOMETRY_EPSILON = 1e-6;
+using uamc_assessment::Coverage;
 
-struct Footprint
-{
-  double front;
-  double rear;
-  double half_width;
-};
-
-struct Position
-{
-  double x;
-  double y;
-  double cos_yaw;
-  double sin_yaw;
-};
-
-Position at_travel(double travel, double curvature)
-{
-  if (std::abs(curvature) < 1e-7) {
-    return {travel, 0.0, 1.0, 0.0};
-  }
-  const double angle = curvature * travel;
-  return {
-    std::sin(angle) / curvature, (1.0 - std::cos(angle)) / curvature,
-    std::cos(angle), std::sin(angle)
-  };
-}
-
-double separation(double x, double y, const Footprint & footprint)
-{
-  return std::hypot(
-    std::max({0.0, x - footprint.front, -footprint.rear - x}),
-    std::max(0.0, std::abs(y) - footprint.half_width));
-}
-
-enum class BeamState {Invalid, Clear, Return};
-
-struct Beam
-{
-  BeamState state{BeamState::Invalid};
-  double dx{0.0};
-  double dy{0.0};
-  double initial_reach{0.0};
-  double needed{0.0};
-  bool in_path{false};
-};
-
-bool valid_scan(const Scan & scan)
-{
-  if (scan.ranges.size() < 3 || scan.ranges.size() > 10000) {
-    return false;
-  }
-  const double span = scan.angle_increment * (scan.ranges.size() - 1);
-  return
-    std::isfinite(scan.angle_min) && std::isfinite(scan.angle_increment) &&
-    scan.angle_increment > 0.0 && scan.angle_increment <= 0.01 &&
-    span <= FULL_CIRCLE + GEOMETRY_EPSILON &&
-    span + scan.angle_increment + GEOMETRY_EPSILON >= FULL_CIRCLE &&
-    std::isfinite(scan.range_min) && std::isfinite(scan.range_max) &&
-    scan.range_min >= 0.0 && scan.range_max > scan.range_min;
-}
-
-// Intersect one ray with a slab and narrow the interval along the ray.
-bool clip_slab(double origin, double direction, double low, double high, double & near, double & far)
-{
-  if (std::abs(direction) <= GEOMETRY_EPSILON) {
-    return origin >= low && origin <= high;
-  }
-  const double a = (low - origin) / direction;
-  const double b = (high - origin) / direction;
-  near = std::max(near, std::min(a, b));
-  far = std::min(far, std::max(a, b));
-  return near <= far;
-}
-
-double ray_reach(
-  double origin_x, double origin_y, double direction_x, double direction_y,
-  const Footprint & footprint)
-{
-  double near = 0.0;
-  double far = std::numeric_limits<double>::infinity();
-  const bool intersects = clip_slab(
-    origin_x, direction_x, -footprint.rear, footprint.front, near, far) &&
-    clip_slab(origin_y, direction_y, -footprint.half_width, footprint.half_width, near, far);
-  return intersects ? far : 0.0;
-}
-
-void evaluate(
-  const Scan & scan, const tf2::Transform & base_from_scan, const Footprint & footprint,
-  double curvature, double horizon, Assessment & result)
-{
-  if (!valid_scan(scan)) {
-    result.reason = "Practice requires a full azimuth scan with valid range and angular geometry";
-    return;
-  }
-  const auto & normal = base_from_scan.getBasis().getColumn(2);
-  if (std::hypot(normal.x(), normal.y()) > 0.05 || normal.z() < 0.99) {
-    result.reason = "Scan plane is not horizontal";
-    return;
-  }
-
-  const auto & scanner = base_from_scan.getOrigin();
-  if (!(std::isfinite(scanner.x()) && std::isfinite(scanner.y()) &&
-    separation(scanner.x(), scanner.y(), footprint) == 0.0))
-  {
-    result.reason = "Scan origin must lie inside the practice footprint";
-    return;
-  }
-
-  // Bound motion of any corner between neighboring path samples. The padding
-  // expands the coverage and detects contact conservatively along the curve.
-  const double corner_radius = std::hypot(
-    std::max(footprint.front, footprint.rear), footprint.half_width);
-  const double padding = std::max(
-    FOOTPRINT_PADDING, CONTACT_STEP / 2.0 * (1.0 + std::abs(curvature) * corner_radius));
-  const Footprint padded{
-    footprint.front + padding, footprint.rear + padding, footprint.half_width + padding};
-
-  std::vector<Beam> beams(scan.ranges.size());
-  for (std::size_t n = 0; n < beams.size(); ++n) {
-    const double range = scan.ranges[n];
-    auto & beam = beams[n];
-    const double bearing = scan.angle_min + n * scan.angle_increment;
-    const auto direction = base_from_scan.getBasis() * tf2::Vector3(
-      std::cos(bearing), std::sin(bearing), 0.0);
-    beam.dx = direction.x();
-    beam.dy = direction.y();
-    beam.initial_reach = ray_reach(scanner.x(), scanner.y(), beam.dx, beam.dy, padded);
-    if (std::isinf(range) && range > 0.0) {
-      beam.state = BeamState::Clear;
-    } else if (std::isfinite(range) && range >= scan.range_min && range <= scan.range_max) {
-      beam.state = BeamState::Return;
-    }
-  }
-
-  const auto steps = static_cast<unsigned>(std::ceil(horizon / CONTACT_STEP));
-  double contact = std::numeric_limits<double>::infinity();
-  double clearance = contact;
-
-  for (unsigned step = 0; step <= steps; ++step) {
-    const double travel = horizon * step / steps;
-    const auto pose = at_travel(travel, curvature);
-    const double relative_x = scanner.x() - pose.x;
-    const double relative_y = scanner.y() - pose.y;
-    const double origin_x = relative_x * pose.cos_yaw + relative_y * pose.sin_yaw;
-    const double origin_y = -relative_x * pose.sin_yaw + relative_y * pose.cos_yaw;
-
-    // For every sampled pose interrogate the entire rectangle, including the
-    // side swept by the rear corner during steering. The initial envelope
-    // is the baseline for newly traversed space, and is also checked for hits.
-    for (std::size_t n = 0; n < beams.size(); ++n) {
-      auto & beam = beams[n];
-      const double dx = beam.dx * pose.cos_yaw + beam.dy * pose.sin_yaw;
-      const double dy = -beam.dx * pose.sin_yaw + beam.dy * pose.cos_yaw;
-      beam.needed = std::max(beam.needed, ray_reach(origin_x, origin_y, dx, dy, padded));
-
-      const double range = scan.ranges[n];
-      if (beam.state == BeamState::Return && !beam.in_path &&
-        separation(origin_x + range * dx, origin_y + range * dy, padded) == 0.0)
-      {
-        beam.in_path = true;
-        contact = std::min(contact, travel);
-        const double x = scanner.x() + range * beam.dx;
-        const double y = scanner.y() + range * beam.dy;
-        clearance = std::min(clearance, separation(x, y, footprint));
-      }
-    }
-  }
-
-  for (std::size_t index = 0; index < beams.size(); ++index) {
-    const auto & beam = beams[index];
-    if (beam.needed <= beam.initial_reach + GEOMETRY_EPSILON) {
-      continue;
-    }
-    if (beam.needed > scan.range_max || beam.initial_reach < scan.range_min) {
-      result.reason = "Swept footprint extends outside scan ranges";
-      return;
-    }
-    if (beam.state == BeamState::Invalid) {
-      result.reason = "Invalid beam inside swept footprint";
-      return;
-    }
-    if (beam.state == BeamState::Return && !beam.in_path &&
-      scan.ranges[index] + GEOMETRY_EPSILON < beam.needed)
-    {
-      result.reason = "Occluded swept footprint";
-      return;
-    }
-  }
-
-  result.coverage = std::isfinite(contact) ? Assessment::OCCUPIED : Assessment::CLEAR;
-  result.horizon_m = horizon;
-  result.contact_travel_m = contact;
-  result.nearest_separation_m = clearance;
-  result.reason = result.coverage == Assessment::OCCUPIED ?
-    "LiDAR return in swept footprint" : "Clear to assessed horizon";
-}
+static_assert(static_cast<int>(Coverage::Unknown) == Assessment::UNKNOWN);
+static_assert(static_cast<int>(Coverage::Clear) == Assessment::CLEAR);
+static_assert(static_cast<int>(Coverage::Occupied) == Assessment::OCCUPIED);
 }  // namespace
 
 class StoppingAssessment : public rclcpp::Node
@@ -300,7 +103,23 @@ private:
         "base_link", scan.header.frame_id, rclcpp::Time(scan.header.stamp));
       tf2::Transform base_from_scan;
       tf2::fromMsg(transform.transform, base_from_scan);
-      evaluate(scan, base_from_scan, footprint_, std::tan(result.steering_rad) / wheelbase_, horizon_, result);
+      const auto & origin = base_from_scan.getOrigin();
+      const auto & basis = base_from_scan.getBasis();
+      const uamc_assessment::ScanTransform scan_transform{
+        origin.x(), origin.y(), {{
+          {basis[0][0], basis[0][1], basis[0][2]},
+          {basis[1][0], basis[1][1], basis[1][2]},
+          {basis[2][0], basis[2][1], basis[2][2]}
+        }}};
+      const uamc_assessment::Scan scan_values{
+        scan.angle_min, scan.angle_increment, scan.range_min, scan.range_max, scan.ranges};
+      const auto geometry = uamc_assessment::assess(
+        scan_values, scan_transform, footprint_, std::tan(result.steering_rad) / wheelbase_, horizon_);
+      result.coverage = static_cast<uint8_t>(geometry.coverage);
+      result.horizon_m = geometry.horizon_m;
+      result.contact_travel_m = geometry.contact_travel_m;
+      result.nearest_separation_m = geometry.nearest_separation_m;
+      result.reason = geometry.reason;
     } catch (const tf2::TransformException &) {
       result.reason = "Scan transform unavailable at acquisition time";
     }
@@ -313,7 +132,7 @@ private:
   double max_steering_{};
   double sensor_timeout_{};
   double command_timeout_{};
-  Footprint footprint_{};
+  uamc_assessment::Footprint footprint_{};
   tf2_ros::Buffer transforms_;
   tf2_ros::TransformListener listener_;
   Sample<Scan::ConstSharedPtr> scan_;

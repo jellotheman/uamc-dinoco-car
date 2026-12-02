@@ -13,5 +13,6 @@ source install/setup.bash
 Use [practice bringup](uamc_bringup/README.md) for the live launch and replay.
 The [simulator](uamc_sim/README.md) owns the provisional vehicle and scene.
 The [practice graph](uamc_practice/README.md) uses the typed [ROS interfaces](uamc_interfaces/README.md).
+The [assessment library](uamc_assessment/README.md) computes swept stopping coverage.
 The [operator view](uamc_operator/README.md) shows the course and run. Find
 the operating scenarios and acceptance criteria in the [rewrite index](../../docs/rewrite/README.md).
