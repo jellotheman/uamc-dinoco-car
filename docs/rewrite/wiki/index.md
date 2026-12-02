@@ -13,3 +13,8 @@ for current work, document ownership and the latest verification evidence.
   records the shift to cumulative coverage across the full competition and the design and evidence decisions it exposed.
 - [2026-12-02 qualification rehearsal](2026-12-02-qualification-rehearsal.md)
   records simulation scores, controlled faults, replay evidence and open gates.
+- [2026-12-02 Increment 2 architecture review](../../development/increment-2-architecture-plan.md)
+  (with [operator Q&A](../../development/increment-2-qa.md)) records the package
+  layout, migration sequence and operator decisions for the next delivery. It
+  lives in [docs/development](../../development/) as increment work, not a rewrite
+  decision; bindings it proposes stay open until adopted into the rewrite docs.
