@@ -1,87 +1,72 @@
 # UAMC rewrite
 
-This is the entry point for the rewrite. It records the current work, links
-the documents that govern it, maps capabilities to event milestones and
-identifies evidence still needed. The car's operating behavior lives in the
-[Concept of Operations](concept-of-operations.md).
-The [rewrite wiki](wiki/index.md) keeps dated decision records.
+## Start here
 
-## Current checkpoint
+The v2 checkout contains the design. The first implementation is a repeatable
+Gazebo run on one marked straight and curve, ending in a controlled stop at a
+stationary obstacle. Work in the v2 checkout with ROS 2 Jazzy, Gazebo Harmonic
+and C++17. The [project instructions](../../AGENTS.md) identify the checkout.
+Practice simulation can proceed while vehicle access and official course
+details are pending.
 
-The five design documents cover the full operating scope and detail the first
-increment: a repeatable practice lane and obstruction run with visible status
-and replay. The design is documented. Implementation and acceptance are pending.
+### The practice operator's path
 
-Start implementation with one practice scene and the standard launch and
-recording path. Exercise the tracker trial and the authority and stale-input
-interfaces using the planned verification cases. Measure the profile's timing
-and stopping behavior, then record the acceptance values and evidence beside
-the requirements they affect. Practice simulation and replay can proceed
-while vehicle access and organizer data are pending.
+1. Launch the default practice session from one documented entry point. It
+   selects the scene, simulated vehicle profile, task, start and obstacle, and
+   opens the operator view. The session starts disarmed with automatic
+   recording.
+2. Check the displayed practice setup and wait for **Ready** or read the
+   reason it is blocked. Select **Arm**, wait for confirmation, then select
+   **Start**. The view shows what the system has accepted.
+3. Follow progress and use **Stop** to end the active run early. Read the
+   result and its reason. Use measured standstill to confirm the stop. If
+   status is missing, the view shows the live state as unknown.
+4. End the launch and use the reported recording location to review it.
+   Launch again to repeat from the same starting conditions.
+
+These steps specify the workflow to build. Add the actual command and build
+instructions when the implementation lands. Use the same launch and defaults
+for headless checks. Scene overrides, additional RViz displays and playback
+are developer options. The standard visual run needs one terminal.
+
+### First working simulation
+
+| Build | Done when |
+| --- | --- |
+| Bring up the default practice scene. | One launch starts a disarmed session on a straight and curve with a fixed obstacle. It reports the effective setup, checks camera, scan, frames and clock, and exposes separate simulator evidence for motion and clearance. |
+| Connect motion authorization, the simulated adapter and a minimal operator view. | A teammate can explain a blocked start and verify neutral output before enabling tracking. The view shows explicit Arm, Start and Stop decisions, measured motion and the recording location. |
+| Connect perception, mission and tracking for the first moving run. | The car follows the marked lane and stops at the obstruction with clearance. The result follows measured standstill. A teammate can repeat the launch, use Stop and open the recordings. |
+
+Read [the practice and interrupted-run scenarios](concept-of-operations.md#operating-scenarios)
+before choosing the first task behavior. Use the [requirements](system-requirements.md)
+and [acceptance plan](verification-validation.md) to define the scene and how to
+measure the outcome. The [architecture](system-architecture.md) gives component
+ownership and the reuse trials. The [interface control document](interface-control.md)
+defines what each owner must publish and enforce. Use the same scene and interfaces for the
+tracking and obstacle component trials. Close the [first-increment checks](verification-validation.md#first-increment-acceptance)
+for fault handling, replay and headless repeatability after the
+[first working simulation](verification-validation.md#first-working-simulation).
+Retain the evidence against the tested revision.
 
 ## How the five documents evolve
 
-Keep one set of documents across increments. Later scenarios inform shared
-boundaries today. Detail the next behavior, acceptance criteria and affected
-interfaces together before implementing that behavior.
+| Document | Update when |
+| --- | --- |
+| [Concept of Operations](concept-of-operations.md) | A teammate's goals, operating conditions or workflow change. |
+| [System requirements](system-requirements.md) | Observable behavior or acceptance criteria change. Keep IDs stable and record the source of measured limits. |
+| [System architecture](system-architecture.md) | A responsibility, deployment or component choice changes. Record which trial result informed a significant choice. |
+| [Interface control](interface-control.md) | A producer, consumer, wire binding, timing or authority rule changes. |
+| [Verification and validation](verification-validation.md) | A criterion needs a check, or an execution produces evidence against a specific revision and environment. |
 
-| Document | What it owns | Current status |
-| --- | --- | --- |
-| [Concept of Operations](concept-of-operations.md) | People, conditions, modes and end-to-end behavior. Update it when operating behavior or expectations change. | Full operating scope written. |
-| [System requirements](system-requirements.md) | Observable behavior and constraints, with stable IDs and links to a scenario or rule. | Requirements and acceptance criteria written. Measurement and organizer inputs are listed separately. |
-| [System architecture](system-architecture.md) | Responsibilities, deployment, package choices and evidence for significant reuse decisions. | First design and later additions described. Tracker and controller choices have explicit trial or commissioning gates. |
-| [Interface control document](interface-control.md) | Ownership, payload semantics, units, frames, timing, freshness, authority and fault behavior. | First contracts described. Conditional wire bindings and profile limits remain marked. |
-| [Verification and validation matrix](verification-validation.md) | Requirement and scenario checks, methods, pass conditions and evidence by environment and revision. | Checks planned. v2 results pending. |
-
-### Maintain this index
-
-- Update **Current checkpoint** and the document status when a deliverable
-  lands or work moves to another increment. Link each document when it exists.
-- Put design decisions, contracts and test evidence in their owning documents.
-  At a checkpoint, link the tested revision and evidence from this index and
-  identify the remaining checks. Use the same requirement IDs in design and
-  tests. Keep simulation, replay, bench and physical results distinguishable.
-- Update **Event mapping** if an organizer rule or a demonstration changes.
-  Update **External dependencies** when new evidence changes what can proceed.
-  Resolve routine decisions from source material or a bounded test. Record
-  provisional assumptions where they affect the work. Bring a question to the
-  team only when its answer materially changes a decision and available
-  evidence cannot resolve it.
-
-For example, the [lane and obstruction scenario](concept-of-operations.md#follow-a-lane-and-stop-at-an-obstruction)
-defines what a completed stop looks like and how an operator can distinguish
-it from a fault. The first requirements specify the needed clearance and define
-evidence for standstill. The architecture identifies who requests motion and
-who authorizes it. The interface description defines what happens when an
-observation expires or a command is withdrawn. The verification matrix links
-those requirements to a normal obstacle stop and a sensor-loss run. To validate
-the workflow, a teammate starts a representative practice run and uses status
-and the recording to explain whether the stop was completion or a fault.
-Physical evidence remains pending until commissioning. Later crossing scenarios
-add a healthy wait-and-resume behavior with its own criteria and checks. The
-obstacle-stop scenario remains valid for tasks that use it.
-
-## Build one system in increments
-
-Start with one complete practice run working through the normal
-launch, with recording, visible run status and a clear stop condition. That
-run establishes the basis for later capabilities. Read ahead for decisions
-that are shared, such as who can move the car, how a run can wait or end, and
-which data a developer needs to see. The first course can use visible lane
-markings and local observations. Later route guidance can supply intended
-movements where the lane alone leaves a choice.
-
-For the first simulation, verify vehicle geometry, sensor topics, transforms,
-simulation time and clean shutdown through that launch. Exercise the initial
-vehicle profile with the inputs expected on the car. Keep a simulated wheel
-encoder or ground-truth pose available to measure results independently.
+Keep the documents current as increments land. At each checkpoint update this
+index with the tested revision, evidence and next open check. The
+[rewrite wiki](wiki/index.md) holds dated decision records.
 
 ## Event mapping
 
-Use the event's rounds to prioritize additions and plan demonstrations. Use
-organizer rules and course data to define the event conditions for operating
-the same vehicle. Keep supported variation in task and course inputs. A new
-rule that needs an unimplemented behavior requires development and testing.
+Use the rounds to prioritize additions to the same system. The organizer's
+course data and rules govern each event demonstration. Rehearse with labeled
+practice assumptions while event details are pending.
 
 | Increment | Operating scenario and addition | Show that it works |
 | --- | --- | --- |
@@ -112,34 +97,6 @@ organizer's interpretation governs when a run can continue or restart.
 | Official course layout, route assignment and any map or graph data | The organizer. The PDF says qualifiers receive the layout (p. 1). The available BFMC screenshot is an illustrative practice reference. | Use team-defined practice scenes and named routes. Keep official course validation and route import pending. |
 | Event procedures and maneuver criteria | The organizer's rules for starts, restarts, interventions, static avoidance, stop and parking criteria, speed zones and the final surprise rule. | Use labeled rehearsal assumptions. The controlled obstacle finish for qualification is already specified (p. 4). |
 | Installed controller, genuine feedback, measurements and independent cutoff | Inspect and test the car when Pi and vehicle access return. Published Dinoco code is interface evidence. | Simulation and replay continue. Capture sensors with movement disabled once available. Physical actuation and acceptance remain pending until commissioned. |
-
-## Start with maintained components
-
-Use standard ROS launch and include upstream launch descriptions for common
-nodes. Begin with Gazebo's documented ROS launch, its `ros_gz_bridge` mappings
-for needed topics, and saved RViz displays. Start with an SDF world, a vehicle
-model and launch arguments for selecting the world and start pose. Keep the
-first scenario as data and add configuration only when a variation needs it.
-Use `rosbag2` to record and replay the topics needed to diagnose a run. Compose
-the launch first and consider in-process node composition when a documented
-need warrants it.
-[ROS 2 Jazzy launch](https://docs.ros.org/en/jazzy/How-To-Guides/Launch-file-different-formats.html) ·
-[Gazebo Harmonic ROS integration](https://gazebosim.org/docs/harmonic/ros2_integration/) ·
-[RViz displays and configurations](https://github.com/ros2/rviz/blob/jazzy/rviz2/doc/index.rst) ·
-[Jazzy rosbag2](https://github.com/ros2/rosbag2/tree/jazzy)
-
-Keep team-owned code at the differences that matter for this car and course.
-Before writing a controller or a collision filter, compare a maintained
-candidate against the task using its documented inputs, output and operating
-assumptions. For tracking that includes the rolling lane path, stop and cancel,
-Ackermann motion limits, sensor age and available compute. The earlier
-geometric tracker gives us a reference run. Compare it with a small trial of
-Jazzy Nav2 Controller Server and Regulated Pure Pursuit before choosing the
-tracking implementation. Choose integrations that can be tested in isolation.
-Add project code where an upstream feature leaves a specific responsibility
-unmet.
-[Jazzy Controller Server](https://github.com/ros-navigation/navigation2/blob/94d1c2a345dda6ff637e6a72c9101d927ee99f19/nav2_controller/src/controller_server.cpp) ·
-[Jazzy Regulated Pure Pursuit](https://docs.nav2.org/jazzy/configuration_and_development/configuration_guide/controller_plugins/configuring_regulated_pp/)
 
 ## References for design decisions
 

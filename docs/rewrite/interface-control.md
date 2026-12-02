@@ -1,308 +1,308 @@
 # Interface control document
 
-Proposed contracts for the practice lane and obstruction run, its interrupted
-cases, and diagnosis by simulation and replay. The [ConOps](concept-of-operations.md)
-defines the intended behavior. The [system requirements](system-requirements.md)
-define observable acceptance conditions and the [architecture](system-architecture.md)
-assigns endpoint responsibilities. The [rewrite index](README.md) tracks
-the implementation checkpoint. Review changes to these contracts with both endpoint
-owners and update the associated requirements and verification cases together.
-[NASA Systems Engineering Handbook, §6.3](https://www.nasa.gov/reference/6-0-crosscutting-technical-management/)
-
-The IDs name logical interfaces. ROS types named below are proposed bindings.
-Names shown for v1 are references to working interfaces at that revision.
-Component selection, node placement, topic names and effective QoS are launch
-decisions. Exercise publisher/subscriber compatibility and freshness at the
-configured input rates before setting acceptance limits. Physical operation
-starts disarmed and remains disabled until commissioning clears the profile.
+These contracts describe the **planned** practice lane and obstacle-stop run.
+The IDs identify producers, consumers and failure behavior. Listed sensor and
+geometry types are the first integration choices. Project message and action
+names have yet to be installed. Bind them, their remappable names and their
+effective QoS in the first launch and test them at both endpoints before
+publishing a run command. A logical boundary inside one process may use a
+C++ value. [Responsibilities](system-architecture.md#responsibilities-and-command-flow) ·
+[Requirements](system-requirements.md) · [Verification cases](verification-validation.md)
 
 ## Conventions shared by the active increment
 
-- Use metres, seconds and radians. Use a right-handed body frame with x
-  forward, y left and z up. Place `base_link` at the rear-axle centre for the
-  proposed control reference. Sensor frame poses come from the vehicle
-  description. Resolve dynamic transforms at the observation or explicitly
-  identified coordinate-reference time. One owner publishes each TF edge.
-  [REP 105](https://raw.githubusercontent.com/ros-infrastructure/rep/master/rep-0105.rst) ·
-  [v1 vehicle description](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/description/README.md)
-- ROS stamps use the session time domain. On the vehicle this is ROS time
-  backed by system time, with sensor times mapped into that domain. In
-  simulation or timed replay it uses the selected `/clock`. Acquisition
-  time, coordinate-reference time, assessment or command production time,
-  and receipt time have distinct meanings. Carry or correlate original
-  acquisition stamps of the actual observations used, through transforms,
-  path generation and command updates. Where an operation uses multiple
-  observations, check each required source against its own age budget.
-- Check source age in the ROS domain and elapsed time since local receipt
-  with a monotonic watchdog. Reject required data that are missing, invalid,
-  too old, stamped too far in the future or from an earlier session. A
-  repeated stamp still ages even when receipt is recent. Invalidate buffered
-  inputs and motion authority on time reset, mode or authority change, or
-  backend restart. Require fresh inputs and new authorization after recovery.
-  An unstarted or paused simulation clock cannot keep motion authorized.
-- The profile fixes required sources, expected rates, source and receipt
-  age limits, allowed clock skew, motion bounds and geometry. Record the
-  effective values with the run. Derive limits from sensor and processing
-  timing, stopping evidence and each backend's watchdog. The v1 settings
-  provide trial inputs. Confirm the physical values by measurement and
-  commissioning. Commands use bounded queues so expired samples never
-  acquire authority when delivered late.
-  [v1 safety gate](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/control/uamc_control/safety_gate.py#L100)
+- Use metres, seconds and radians. For first integration choose rear-axle
+  centre as `base_link` control origin, x forward, y left, z up. Sensor
+  mounts, wheelbase and footprint come from the selected vehicle profile.
+  Keep physical values provisional until measured. For every transform
+  identify its single publisher, frame convention and reference time.
+  [REP 105](https://raw.githubusercontent.com/ros-infrastructure/rep/master/rep-0105.rst)
+- Acquisition, frame reference, command production and receipt are distinct.
+  Use ROS time in one session domain, with mapped sensor time on the car
+  and one selected clock in simulation or replay. Carry the original stamp
+  and identity of each required observation through derived outputs. Assess
+  source age in ROS time. Use a steady clock for local receipt, source
+  advancement and command-delivery watchdogs. Repetition with a new
+  receipt time or a paused simulation clock cannot renew motion permission.
+- Declare which sources each profile requires, their rates, age and skew
+  tolerances, bounded response times, stopping envelope and measured
+  standstill criterion. Reject missing, future-dated beyond tolerance,
+  invalid, expired or obsolete inputs. Clock rollback, backend restart and
+  authority changes invalidate previous requests. Use distinct session and
+  arm identities across restarts. Establish values from measurements and
+  record the effective profile with the run.
+- Start with sensor-data QoS for streaming sensors, a compatible recorder
+  and viewer, and volatile latest-value delivery for motion commands.
+  Match the static TF publisher's durability for late join and playback.
+  Test endpoint discovery, startup, reconnect, delayed delivery and expiry.
+  A queue depth or reliable transport alone supplies no authority guarantee.
+  [Harmonic bridge configuration](https://gazebosim.org/docs/harmonic/ros2_integration/) ·
+  [Jazzy recording and playback](https://github.com/ros2/rosbag2/blob/jazzy/README.md)
 
 ## Active interfaces
 
 ### IF-SENSORS
 
-**Acquisition or simulator bridge → perception, state estimation and
-recording.** Use `sensor_msgs/msg/Image` and `CameraInfo` for the calibrated
-camera, `LaserScan` if the profile selects planar lidar, and `Imu` if the profile
-selects a verified IMU. The camera header identifies the optical frame
-(x right, y down, z forward) and image acquisition time. Bind intrinsics and
-distortion to the stream and image size. A scan is sourced at first-ray
-acquisition, with angles in radians and ranges in metres in the lidar frame.
-Use the scan timing when compensating for motion. IMU samples use the IMU
-frame, with rad/s and m/s². Honor covariance and availability flags. Missing
-calibration, unavailable time-matched TF, invalid or unsupported samples
-invalidate any assessment depending on them. Confirm actual ROS drivers,
-mounts, rates, coverage and timestamp behavior before enabling the vehicle
-profile. A simulator-supplied or optional feed becomes a required source
-only when the profile declares the dependency.
+**Drivers or simulation bridge → perception, state estimation and recording.**
+The default scene supplies `sensor_msgs/msg/Image`, `sensor_msgs/msg/CameraInfo`
+and `sensor_msgs/msg/LaserScan`. Camera data carry the acquisition time and
+optical frame (x right, y down, z forward). Match calibration to the frame,
+image size and source. A scan identifies its frame and first ray time, angles
+in radians and ranges in metres. Account for scan motion when material to
+the declared error margin. An optional verified `sensor_msgs/msg/Imu`
+supplies its IMU frame, rad/s, m/s² and covariance/availability indicators.
+Missing calibration, unusable ranges or missing acquisition-time TF
+invalidate dependent assessments. Resolve actual field drivers, mounts,
+coverage, rates and clock mapping in disarmed capture.
 [v1 perception guide](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/perception/README.md)
 
 ### IF-STATE
 
-**Vehicle description and state estimation → perception, tracker, motion
-authorization and recording.** Use TF for `base_link` to sensor frames and,
-when available, `odom` to `base_link`. Proposed `nav_msgs/msg/Odometry` carries
-pose in `odom`, body twist in `base_link` and the state reference time. `odom`
-is continuous within a session and can drift. No global frame is needed for
-the first run. Record estimate validity and the ages of required inputs
-separately when propagating an estimate forward. If a lookup at the required
-time fails or the state loses required quality, mark the affected path or
-decision invalid. The physical car has no wheel odometer. A derived IMU
-estimate may be evaluated for local tracking. Standstill requires the
-independently qualified observation in [IF-FEEDBACK](#if-feedback).
-[REP 105](https://raw.githubusercontent.com/ros-infrastructure/rep/master/rep-0105.rst) ·
-[ConOps constraints](concept-of-operations.md#operating-constraints-and-open-decisions)
+**Description and state provider → perception, tracker, view and recorder.**
+The description supplies fixed sensor-to-body geometry through TF. When the
+profile has qualified local state, its estimator owns `odom` → `base_link`
+and may publish `nav_msgs/msg/Odometry` with pose in `odom`, twist in
+`base_link`, reference stamp and covariance. Record quality and ages of
+inputs used by a propagated estimate. Missing odometry leaves local sensors
+viewable in `base_link`. A consumer requiring dynamic TF or velocity must
+declare and check that dependency. The car lacks wheel odometry. Qualify
+any substitute for its purpose, including the separate standstill check.
+[Standstill evidence](#if-feedback) · [First deployment choices](system-architecture.md#deployment-and-evidence)
 
 ### IF-LANE
 
-**Lane perception or local path generation → mission, tracker and motion
-authorization.** Use `nav_msgs/msg/Path` for the ordered, forward centreline
-poses in metres. Carry lane validity, reason and source image stamp with the
-assessment or correlate them unambiguously with that exact path. A body-frame
-path describes the body at its reference time. A consumer that reuses a
-rolling path across vehicle motion must transform it through valid state at
-that time to a continuous local frame, or evaluate it with an equivalent
-time-aware transform. Empty geometry, invalid lane, unknown timestamp,
-unavailable required transform and expiry all make the path unusable. An
-intentional hold comes from the mission, with a reason. The mission selects
-the path for the active run and passes its identity, speed target in m/s
-or hold intent, and the path's source validity to the tracker. The v1 lane node
-preserves the original image stamp, while its tracker creates a fresh request
-stamp on each tick.
-[v1 lane publication](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/perception/uamc_perception/lane_node.py#L45) ·
-[v1 tracker](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/control/uamc_control/path_controller.py#L28)
+**Lane perception → mission, tracking and authorization.** A lane assessment
+pairs the source image identity and acquisition stamp with validity/reason
+and an ordered metric centreline (`nav_msgs/msg/Path`), with frame and
+coordinate-reference time. A small aggregate is the proposed cross-process
+binding. The saved RViz layout may consume a display projection of the path.
+An empty or nonfinite path, expired observation or unavailable transform is
+invalid. The practice mission selects the observed lane directly.
+
+A sensor-relative tracker can compute once on each fresh body-frame observation
+with an age bound justified by the maximum unmodeled motion. Reusing a
+rolling path after body motion requires a valid time-aware transform or
+equivalent motion compensation. Transforming or republishing the path keeps
+its source image identity. A valid mission hold uses an explicit zero-speed
+intent and reason. [v1 lane publisher](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/perception/uamc_perception/lane_node.py) ·
+[v1 tracking review](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/docs/development/code-quality-review.md#f2--replace-the-identity-relay-with-a-validated-tracking-contract)
 
 ### IF-OBSTACLE
 
-**Obstacle assessment → mission and motion authorization.** Report
-`occupied`, `clear` within the observed horizon, or `unknown`, with reason,
-original observation stamp, checked corridor and its pose/time reference,
-and the motion geometry used to evaluate it. For an occupied corridor,
-longitudinal clearance is forward travel in metres along the path to first
-contact of the swept footprint. Zero can mean current contact. Verification
-of final clearance uses the required footprint-to-obstruction separation.
-Clear means no obstruction observed within a stated, adequately observed
-horizon. Missing coverage, invalid scan, stale assessment or a corridor
-that no longer covers the proposed motion yields unknown. Keep clearance
-unknown when it cannot be measured. The authorization check covers the
-motion about to be permitted, including when preparing to move from rest.
-The run profile sets the needed coverage and stopping margin for the
-authorized speed. The mission uses the valid obstruction and standstill
-evidence to finish the task. Authorization can inhibit motion independently.
-Any Collision Monitor or Detector trial stays upstream of authorization
-and must preserve the validity, coverage and expiry semantics above.
-[v1 obstacle algorithm](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/perception/uamc_perception/obstacle.py) ·
-[v1 assessment message](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/interfaces/msg/Obstacle.msg)
+**Tracker candidate geometry and scan → obstacle assessment → mission and
+authorization.** While disarmed, assess the default starting corridor from live scans so
+readiness does not require an accepted run or nonzero output. Before the
+first nonzero command, check coverage against the actual proposed motion.
+Evaluate the intended steering or curvature through turns. Report the original scan stamp, assessment frame/time,
+footprint, assessed geometry and observed horizon. Proposed binding is one
+assessment carrying **occupied**, **clear to the stated horizon** or
+**unknown**, reason and valid distance fields. A new request can use a
+recent assessment only when its swept stopping envelope is covered. Check
+coverage again after any change to steering or speed limits. This permits a
+conservative envelope covering several admissible steering angles.
+
+For braking, report forward travel along the assessed curve to first swept
+footprint contact. For the task finish, supply a fresh estimate of nearest
+footprint-to-target separation (or bounds demonstrating it lies inside the
+declared finish interval). These distances can differ on a curve. Mission
+recognizes a valid in-lane target on a moving approach, commands a controlled
+stop, and tests the finish evidence and measured standstill. An adjacent
+object, a stop at startup or an unknown target cannot produce success.
+Occlusion, missing scan/TF, invalid ranges or insufficient horizon for the
+motion make that motion ineligible. Loss of required obstacle evidence
+during practice faults the run. Independent verification measures separation
+against course geometry; operational inputs never consume the scorer.
+[v1 swept footprint assessment](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/perception/uamc_perception/obstacle.py) ·
+[Qualification requirements](system-requirements.md#qualification-practice-lane-and-obstruction)
 
 ### IF-RUN
 
-**Operator → mission owner, with feedback and result → operator and
-recording.** Use a ROS action for the proposed run binding. Identify the
-selected task and effective profile, and correlate feedback and result
-with the goal ID. Only one active run can request autonomous motion.
-Accept start after separate arming and readiness checks. Feedback includes
-activity and current stop reason when applicable. Accepted cancellation
-invalidates the run's motion request and initiates disarm within the
-configured response bound. Report a terminal outcome and reason, including
-cancellation, fault, completion, or timeout for a timed task, with last
-known progress and standstill evidence or unknown. Completion requires an
-obstruction stop with the required clearance and fresh standstill evidence.
-Completion revokes authorization even if the obstruction clears. A new
-run requires a new arm and start. The v1 `DriveRound1` action accepts no
-external target and is a reference for lifecycle behavior.
-[v1 run action](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/interfaces/action/DriveRound1.action)
+**Operator Start → mission; mission → tracker, authorization, operator and
+recording.** Use a project ROS action for an autonomous run. The proposed
+goal carries the selected task/profile reference and current arm identity.
+The action goal UUID identifies the run. Mission registers its proposed run
+with authorization against the current arm before accepting Start. Serialize
+registration, Stop and terminal revocation at authorization. Resolve races
+by its decision order and recorded cause. Accept at most one compatible
+goal while ready and armed. A duplicated, late or rejected Start cannot
+create a second run or regain a previous arm. An uncertain client looks
+up authoritative run/arm status before allowing a new Start.
+
+Mission sends the selected path identity and allowed speed or hold to
+tracking. It also periodically supplies authorization with the accepted
+run and arm identities, active intent and allowed speed or hold. Authority
+expires that independent input if mission stalls, even while tracking
+continues to publish plausible requests. Hold, cancellation, fault and
+termination each have a distinct reason. Mission alone issues terminal
+results. Confirm terminal revocation before reporting successful completion.
+
+When Stop wins the authority decision for an active run, mission records
+it as cancelled. If Stop wins before a Start is registered, the old arm is
+invalid and there is no new run result. An already committed terminal result survives
+later replies, Stops and reconnection. A goal client's accepted action
+cancel uses the same revoke-and-end behavior. No client needs to own the
+goal to use operator Stop. A fault ends the run as faulted. When timed tasks
+are added, expiration ends the run as timed out. Indicate standstill
+evidence or unknown separately for each outcome. [Operator Stop](#if-auth) ·
+[v1 action reference](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/interfaces/action/DriveRound1.action)
 
 ### IF-AUTH
 
-**Operator, mission and interlocks → motion authorization.** Use explicit
-arm, disarm and fault-reset operations with accepted/rejected responses
-and reasons. Authority is scoped to the selected mode and current arm
-session. An autonomous arm permits a subsequent task start. A manual
-commissioning profile requires a fresh held enable associated with its
-selected manual input, and ends motion on release or expiry. Transfer
-mode only when stopped and disarmed. Cutoff, interlock failure, disarm,
-cancel or invalid required input takes priority over a motion request.
-Fault or emergency-stop recovery requires the cause cleared, standstill
-confirmed, readiness verified and explicit reset before another arm.
-Reset clears prior run and command authority. Reset and arm are distinct.
-[ConOps modes and authority](concept-of-operations.md#modes-and-authority)
+**Operator and interlocks → motion authorization; authorization → mission
+and operator.** Explicit Arm, Stop/disarm and fault Reset are request/reply
+operations. The reply reports accepted/rejected and a reason. Arming enables
+one selected mode and gives it a new arm identity. The live operator Stop
+targets the current vehicle session, including a pending or unowned goal.
+It invalidates the arm and any pending start eligibility even while disarmed.
+Reject a delayed Arm issued against an earlier authority state. A proposed
+binding uses a fresh authority revision as an Arm precondition and publishes
+the updated revision and active run on authority status. Exercise delayed
+Arm, Start, Stop and replies across disarm, reconnect and server restart.
+
+An accepted Stop withdraws permission within the declared bound without
+waiting for mission acknowledgement, the dashboard or standstill. Notify
+mission of the revoked run and reason. If Stop delivery/acknowledgement is
+uncertain, display that uncertainty. A software Stop depends on its live
+delivery path; the vehicle has a separate physical emergency cutoff.
+Reset requires cleared fault/interlock, confirmed standstill and readiness,
+and returns disarmed. Manual commissioning additionally requires a fresh
+held enable and selected request; release or expiry ends permission. Mode
+transfer requires confirmed standstill while disarmed.
+[Authority requirements](system-requirements.md#motion-authority-and-vehicle-readiness)
 
 ### IF-REQUEST
 
 **Selected tracker or manual input adapter → motion authorization.** Use
-`ackermann_msgs/msg/AckermannDriveStamped` as the proposed motion payload,
-with command production time and `base_link`. Speed is signed m/s at the rear
-axle (first autonomous profile is forward only), and steering is the virtual
-front-wheel angle in radians, positive left. Carry or correlate the current
-authority session, run ID for autonomous motion, and the source path or
-observations used by the request. An unselected source, obsolete session,
-expired dependency, invalid numeric value or out-of-contract request cannot
-authorize motion. Zero speed requests a stop or hold. The mission identifies
-which holds are intentional and when a task ends. Document effective rate
-limits in the profile. A stock zero steering-rate, acceleration or jerk
-field requests the fastest response the receiver permits. Authorization and
-the backend still enforce configured limits.
-[Stock Ackermann drive fields](https://raw.githubusercontent.com/ros-drivers/ackermann_msgs/ros2/msg/AckermannDrive.msg)
+`ackermann_msgs/msg/AckermannDriveStamped` as the motion payload. Its
+stamp is production time, frame `base_link`, speed in m/s at the rear
+axle and steering the virtual front-wheel angle in radians, positive left.
+The first autonomous task is forward only. At the process boundary propose
+one project message wrapping that payload with the arm identity, active
+run for autonomy, and the selected source reference/observation identity.
+A receiver must be able to reject a late request from an earlier arm or
+lane without correlating by arrival order. A zero speed requests stop or
+hold. Check finite values, effective rate/direction bounds and original
+observation ages. Stock zero steering-angle velocity, acceleration and jerk fields
+request the fastest response for their respective quantities. The profile still
+bounds achievable motion. [Ackermann payload semantics](https://raw.githubusercontent.com/ros-drivers/ackermann_msgs/ros2/msg/AckermannDrive.msg)
 
-If the Controller Server trial proceeds, `nav2_msgs/action/FollowPath`,
-the trial's configured Twist output and any required path transformation or
-conversion are internal tracker wires. Verify the deployed output type.
-For a Twist-to-Ackermann adapter use `delta = atan(L * omega / v)` only for
-valid supported forward speeds, with wheelbase `L` in metres and yaw rate
-`omega` in rad/s. Define a zero/near-zero test range and reject in-place
-turning and infeasible steering. The adapter must correlate requests with
-the active lane reference and invalidate them on cancellation or expiry.
-The trial consumes observations under the same source-age rules and its
-action result cannot declare mission completion.
-[v1 tracking reuse assessment](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/docs/development/code-quality-review.md#tracking-try-controller-server-and-rpp-first)
+If using Nav2, `nav2_msgs/action/FollowPath` and its configurable velocity
+output are internal tracker bindings. Check the installed wire type. Convert
+a valid supported forward twist with `delta = atan(L * omega / v)`, where
+`L` is wheelbase in metres. Define a measured near-zero range, reject
+in-place or infeasible turning, and invalidate outputs from a superseded
+path or cancelled goal. The tracker must prove which active reference produced
+a velocity before publishing its request. [Jazzy Controller Server](https://github.com/ros-navigation/navigation2/blob/94d1c2a345dda6ff637e6a72c9101d927ee99f19/nav2_controller/src/controller_server.cpp)
 
 ### IF-ACTUATION
 
-**Motion authorization → one selected backend.** The proposed payload is
-`AckermannDriveStamped` with the same units and frame as [IF-REQUEST](#if-request).
-Its stamp marks the authorization decision. Motion authorization alone
-publishes final commands. Enforce the selected session and the effective
-limits before authorizing nonzero output. The backend accepts only current
-authorized output and falls back to its safe stop on expiry, shutdown or
-loss of authorization. Bind each accepted command to the current backend
-session. Discard queued commands on disconnect or restart.
-The stop convention is zero speed and the configured safe steering and
-traction behavior. A zero command is a request. Observed stopping comes
-from [IF-FEEDBACK](#if-feedback).
-[v1 vehicle command architecture](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/docs/reference/vehicle-command-architecture.md#one-command-contract-different-backend-outputs)
+**Motion authorization → one selected backend.** Use the same Ackermann
+units/frame as the request, with a new authorization decision stamp. The
+proposed final message binds that payload to the current backend session,
+arm and monotonically increasing decision sequence. Start the backend
+inhibited, establish its session with authorization, and reject queued or
+out-of-order nonzero commands from obsolete sessions or decisions. A bare Ackermann payload lacks the session and decision fields. Configure
+one command publisher; dashboard, tracker, replay and Nav2 output have
+no direct route to the backend in the deployed graph.
 
-The physical serial binding is conditional. At Dinoco revision `8b8262d`,
-the Pi sends `S,<steer>,<throttle>\n` with three decimal places and normalized
-fields in [-1, 1]. It applies steering trim and waits for `READY`. The
-published ESP32 sketch listens at 115200 baud. It describes positive steer
-as right and configures GPIO 18 for steering, GPIO 19 for ESC, 50 Hz output,
-1500 µs neutral with respective ±400 and ±300 µs ranges, and a 300 ms
-watchdog. These are repository settings. Confirm controller identity,
-flashed build, pins, wiring, signalling, signs, steering and throttle
-calibration, neutral, braking and time-to-stop on the real car. Measure
-the independent cutoff and confirm it brings the vehicle to a safe state
-with host or link unavailable. The v1 serial adapter and simulated
-calibration remain implementation evidence. Choose the physical binding
-and authorize motion only after the profile is commissioned.
-[Dinoco Pi sender](https://github.com/iamepic24/dinoco-autonomous-car/blob/8b8262dc1074f3d1216be4f0959e61e6c54dd76f/uamc_pi/esp_link.py) ·
-[Dinoco ESP32 sketch](https://github.com/iamepic24/dinoco-autonomous-car/blob/8b8262dc1074f3d1216be4f0959e61e6c54dd76f/ESP%20servo%20control) ·
-[v1 serial adapter](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/io/uamc_io/vehicle_io.py#L91)
+The adapter checks freshness and session locally and issues the configured
+safe stop on expiry, loss of authorization or orderly shutdown. Its deadline
+and controller-side watchdog cover different failures. Record how zero
+traction, braking/coasting and steering affect stopping for each target.
+A serial write or a requested neutral cannot confirm actual standstill.
+
+Physical transport selection awaits a disarmed inspection of the installed
+controller. Published Dinoco code is evidence for a candidate normalized
+serial steering/throttle protocol, startup neutral and a firmware timeout.
+The repository settings do not establish calibration, brake behavior, cutoff
+status, health feedback or stopping time on this car. Keep output disabled
+until commissioning establishes the actual binding, sign, bounds, watchdog,
+feedback, wiring and independent cutoff. Verify permission before copying
+external code. [Dinoco host sender](https://github.com/iamepic24/dinoco-autonomous-car/blob/8b8262dc1074f3d1216be4f0959e61e6c54dd76f/uamc_pi/esp_link.py) ·
+[Dinoco firmware](https://github.com/iamepic24/dinoco-autonomous-car/blob/8b8262dc1074f3d1216be4f0959e61e6c54dd76f/ESP%20servo%20control)
 
 ### IF-FEEDBACK
 
-**Backend and independent vehicle measurements → motion authorization,
-mission and recording.** Report link readiness, fault and cutoff state
-as known, unavailable or expired, with source timestamps and reasons.
-Standstill evidence uses fresh, qualified speed in m/s at the rear axle
-or an independently qualified equivalent, with the threshold and duration
-set in the effective profile. Distinguish stationary, moving and unknown.
-Use the measurement's stamp and a validity indicator, even if the measurement
-comes over a separate channel. A successful ROS publish, serial write,
-`READY` or commanded zero speed only indicates its own event. The published sketch has no motion or
-cutoff-state measurements. Confirm the available physical feedback and
-cutoff-state source and keep actuation disabled where required evidence
-is unavailable. The physical cutoff acts independently of ROS status.
-[Dinoco ESP32 sketch](https://github.com/iamepic24/dinoco-autonomous-car/blob/8b8262dc1074f3d1216be4f0959e61e6c54dd76f/ESP%20servo%20control) ·
-[ConOps commissioning constraints](concept-of-operations.md#operating-constraints-and-open-decisions)
+**Backend and motion measurement → authorization, mission, view and recorder.**
+Report link readiness, fault and cutoff evidence with source time, validity
+and reason. Report measured motion independently of command delivery. For
+practice, use fresh speed magnitude in m/s at the rear axle below a declared
+threshold for a declared continuous dwell, or a separately qualified
+equivalent. A gap or stale measurement invalidates the dwell. Distinguish
+stationary, moving and unknown. Distinguish qualification of the source
+from a single sample being current. Identify simulation-only feedback
+explicitly. A physical source of standstill and genuine health feedback
+remains to be qualified. `READY`, an accepted goal, zero output, wheel
+setpoint and integrated IMU acceleration alone provide no such qualification.
+[Commissioning constraints](concept-of-operations.md#operating-constraints-and-open-decisions)
 
 ### IF-STATUS
 
-**Mission and motion authorization → operator and recording.** A current
-snapshot identifies the session, run, selected course, task and setup,
-mode, readiness, authorization, activity, outcome and reason, and
-standstill validity. Report which source
-or check blocked motion and enough age information to distinguish stale
-inputs from stale commands. Distinguish requested, authorized and observed
-motion. Mark stale or absent live status unknown, including after reconnect
-until fresh status arrives. The run action result and recorded terminal
-event retain the outcome already established for that run. Wires may use
-action feedback and focused status messages. Neither subscriber status nor
-a retained result grants authorization.
-[v1 safety status](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/interfaces/msg/SafetyStatus.msg) ·
-[ConOps interruption](concept-of-operations.md#handle-an-interrupted-run)
+**Mission, authorization and measurement owners → operator and recording.**
+Mission owns task, goal identity, progress and terminal result. Authorization
+owns current session/arm, readiness, permission and blocker. The measurement
+source owns motion confirmation. Correlate snapshots by session and run,
+check each stream's freshness independently and show conflicting or missing
+information as unknown. Expose original ages, requested, authorized and
+measured values so a teammate can explain an unexpected stop.
+
+The operator view exposes Arm, Start and Stop. Show Reset only for fault
+recovery. Keep Stop reachable in a live session when Start is pending,
+status expires, or a different client started the run. Show command sent,
+permission withdrawn and measured standstill separately. Use the action
+result for the client and a recordable terminal status/event including
+run ID, settings reference, outcome, reason and last progress. A restarted
+viewer can display that confirmed historical result even while live status
+is unknown. Replay identifies recorded state and disables all live controls.
+[v1 dashboard behaviors](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/dashboard/README.md) ·
+[Dashboard adaptation](system-architecture.md#reuse-the-dashboard-where-it-saves-operator-work)
 
 ### IF-SIM
 
-**Scenario selection → launch and Gazebo. Bridge → ROS acquisition.
-Actuation backend → Gazebo. Independent truth → verification.** Record
-world, start pose, vehicle profile and clock source. Bridge sensor data
-and TF inputs for the selected profile. The simulator publishes one
-`/clock` for the session. Preserve the [IF-ACTUATION](#if-actuation) payload
-on the ROS side. If using the v1-style combined Twist backend, send
-`linear.x = v` and `angular.z = v * tan(delta) / L`; this wire carries no
-steering position when stopped. Keep simulator truth labelled and on an
-instrumentation path for independent clearance, motion and standstill
-verification. If a simulated wheel or other measurement serves as an
-operational input, preserve its provenance separately from the truth
-channel. Reset returns the world to its starting state with obsolete
-authority and samples invalidated. Shutdown expires the backend command
-and ends the run.
-[v1 bridge mappings](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/sim/config/bridge.yaml) ·
-[v1 simulator adapter](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/sim/uamc_sim/ackermann_adapter.py)
+**Default scenario → bringup; sensor bridge → ROS; selected adapter → Gazebo;
+independent world state → scorer.** One launch starts the configured world,
+pose, robot, practice task, view and recorder. Record the selected values.
+Use one `/clock` source. Use explicit Gazebo-to-ROS sensor bridges. On the
+combined Ackermann backend use one ROS-to-Gazebo
+`geometry_msgs/msg/Twist` → `gz.msgs.Twist` bridge. Set `linear.x = v`
+and `angular.z = v * tan(delta) / L`. This wire cannot express independent
+stationary steering; qualify another binding for a maneuver that needs it.
+The stock steering system stores its last target. The adapter expires
+authorized commands on a steady deadline. Bringup ends the simulation on
+adapter or command bridge exit. Record a session interruption when torn down;
+claim stopped only if observed. Reset invalidates old sessions and data.
+[Harmonic steering system](https://github.com/gazebosim/gz-sim/blob/gz-sim8/src/systems/ackermann_steering/AckermannSteering.cc) ·
+[v1 bridge example](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/sim/config/bridge.yaml)
 
 ### IF-REPLAY
 
-**Live run → recorder and run record. Bag player → isolated analysis
-consumers.** Record scenario and settings, software revision, time domain,
-TF, relevant original inputs and stamps, assessments, requests, authorized
-output, measurements and terminal events. Preserve topic types, observation
-stamps and frame semantics. Choose a single playback clock strategy and
-prevent competing publishers per replayed input. On replay seek, loop or
-restart, invalidate cached data and prior inferred state. Publish only
-the inputs selected for recomputation, or inspect recorded outputs separately.
-Replay has no connection to physical actuation, including when recorded
-command topics are displayed. Keep replay results identified with their
-source recording and playback configuration.
-[v1 recording workflow](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/docs/recording.md)
+**Live graph → recorder; bag player → isolated diagnostic consumers.** Start
+practice recording automatically, confirm clock and required subscriptions
+before enabling practice arm, and show the record location. Save settings,
+revision, interventions, clock, TF, original inputs and derived observations,
+requested/authorized/measured motion, both status streams and terminal
+event. Preserve the last confirmed observations after interruption; label
+a missing terminal outcome unknown. On orderly exit flush and close the bag.
+Jazzy simulation-time recording waits for the first clock message.
+[Jazzy rosbag2](https://github.com/ros2/rosbag2/blob/jazzy/README.md)
+
+Replay uses a distinct ROS domain isolated from the live command graph,
+one playback clock and zero physical or simulated drive sinks. Inspect
+recorded outputs or replay only the selected inputs for recomputation.
+Distinguish recomputed outputs from historical ones. Reset consumers on
+loop, restart or seek. A bag containing a recorded command, service event
+or arm/start state must remain observational. Validate isolation while a
+separate live graph is present. [Replay verification](verification-validation.md)
 
 ## Later interfaces and their gates
 
-- **Traffic and maneuver observations.** Add signal, sign, occupied crossing,
-  moving-object or parking observations when the corresponding task requires
-  them. Associate observations with the relevant course feature, carry
-  time/frame and unknown state, and establish the observed coverage needed
-  to continue. A mission wait can resume only with current evidence, valid
-  authorization and a still-active task.
-- **Course and route input.** Introduce a binding after the first routed
-  task and organizer or practice course evidence establish the needed route
-  choices, localization reference and format. Carry course revision, route
-  assignment and allowed movements. An ambiguous, unsupported or missing
-  required movement leaves the mission holding or ending with a reason.
-- **Course restrictions and task limits.** When speed zones, closures or
-  passing rules become active, bind them to the selected course revision and
-  mission. Define their scope and activation conditions from course evidence
-  before validating the associated maneuver. For a timed task, define who
-  supplies the deadline and which clock governs it before binding the timer
-  or external end signal to the run. Backend watchdogs use monotonic time.
+- For crossings, signals, traffic or parking, carry feature identity,
+  frame, sample time, coverage and unknown state. A continuing mission
+  can resume a valid hold only with fresh evidence and current permission.
+- For a route, bind course revision, assigned movements, usable localization
+  reference and permitted alternatives when a real routed task establishes
+  the format. Ambiguous required guidance holds or ends the task with a reason.
+- For restrictions, bind speed zones, closures and passing conditions to
+  their course revision and activation rules. For a timed task, determine
+  the source and clock of its deadline from the actual operating rules.
+  Expiry uses the same terminal revocation path as other run ends.
