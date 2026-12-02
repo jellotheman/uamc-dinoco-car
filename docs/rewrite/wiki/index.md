@@ -1,0 +1,9 @@
+# Rewrite wiki
+
+This index points to dated decisions. Use the [rewrite index](../README.md)
+for current work, document ownership and the latest verification evidence.
+
+## Rewrite decisions
+
+- [2026-12-02 design baseline](2026-12-02-design-baseline.md) records how the
+  five documents were scoped and the evidence used to define the first run.
