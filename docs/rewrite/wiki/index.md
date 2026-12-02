@@ -9,3 +9,5 @@ for current work, document ownership and the latest verification evidence.
   five documents were scoped and the evidence used to define the first run.
 - [2026-12-02 operator workflow review](2026-12-02-operator-workflow-review.md)
   records the user's direction on simplifying the run and reusing useful views.
+- [2026-12-02 whole-project planning review](2026-12-02-whole-project-planning-review.md)
+  records the shift to cumulative coverage across the full competition and the design and evidence decisions it exposed.

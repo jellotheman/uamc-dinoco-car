@@ -27,3 +27,8 @@ checks, headless repeatability and isolated replay. The
 [architecture](../system-architecture.md#first-increment) tied operator Stop
 to independent motion authorization and kept the useful dashboard assets as
 reuse candidates for that workflow.
+
+Later on 2026-12-02, the [whole-project planning review](2026-12-02-whole-project-planning-review.md)
+moved the practice workflow under the cumulative delivery map and extended
+the shared run workflow through waits, maneuver handoffs and full-course
+evidence.

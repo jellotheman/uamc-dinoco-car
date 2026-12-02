@@ -1,102 +1,123 @@
 # UAMC rewrite
 
-## Start here
+UAMC is an autonomous RC car for marked, controlled courses. The target is a
+complete urban run: follow lanes, obey signs and signals, yield at crossings
+and roundabouts, navigate an assigned route where required, avoid obstacles,
+park, and handle moving traffic under the applicable rules. The timed drive
+runs onboard. The team prepares the car and course, observes the run and
+reviews the evidence, with independent emergency cutoff available on the
+physical car.
 
-The v2 checkout contains the design. The first implementation is a repeatable
-Gazebo run on one marked straight and curve, ending in a controlled stop at a
-stationary obstacle. Work in the v2 checkout with ROS 2 Jazzy, Gazebo Harmonic
-and C++17. The [project instructions](../../AGENTS.md) identify the checkout.
-Practice simulation can proceed while vehicle access and official course
-details are pending.
+The same driving system supports a short practice lane, progressively richer
+courses and the full competition. Each task selects a course, start, allowed
+maneuvers and finish. The mission owns the run's progress and outcome.
+Motion authorization independently decides what the vehicle may execute.
+A traffic wait can continue the same run when conditions permit. Completion,
+cancellation and faults end the run and require a fresh arm and Start.
+[Operating workflow](concept-of-operations.md#operating-scenarios) ·
+[System responsibilities](system-architecture.md#responsibilities-and-command-flow) ·
+[Course and rule inputs](interface-control.md#if-course)
+
+The design targets ROS 2 Jazzy, Gazebo Harmonic and C++17 in the
+[v2 worktree](../../AGENTS.md). v2 has design documents and pending
+implementation and acceptance. The v1 practice stop is prior simulator
+evidence. Physical output stays disabled until the installed controller,
+firmware, wiring, feedback, calibration and independent cutoff are verified.
+
+## Event mapping
+
+Build capabilities cumulatively on the same run, vehicle and motion
+interfaces. This is the proposed delivery sequence. The organizer's brief
+defines event obligations and scoring. Team-defined scenes and rules support
+practice until the official layout, route instructions and procedures are
+confirmed. Prepare vehicle commissioning in parallel with simulation and
+replay. Later routed and parking tasks also need qualified vehicle state and
+maneuver limits for the selected profile.
+[Scenario gates](verification-validation.md#scenario-validation-and-increment-gates)
+
+| Delivery checkpoint | What the vehicle does | What this adds to the system | Design details |
+| --- | --- | --- | --- |
+| [Qualification practice](concept-of-operations.md#follow-a-lane-and-stop-at-an-obstruction) | Follow a marked straight and curve, then finish at measured standstill with clearance from a stationary obstruction. | Establish one reproducible session with perception, local tracking, run control, independent authorization, operator Stop and a readable record. Collect actual qualification evidence on the team's track after commissioning. | [Requirements](system-requirements.md#qualification-practice-lane-and-obstruction) · [Practice bindings](interface-control.md#first-practice-bindings) |
+| [Basic Navigation Heat](concept-of-operations.md#drive-a-course-with-stops-crossings-and-a-static-obstruction) | Stop at an intersection, yield at a crossing and take a permitted clear bypass before continuing to the finish. | Add traffic observations, rule-based waits and local maneuver references. Preserve run progress during a hold and verify a lawful return to the lane. | [Requirements](system-requirements.md#basic-heat) · [Observations](interface-control.md#if-observations) · [References](interface-control.md#if-reference) |
+| [Intermediate Navigation Heat](concept-of-operations.md#follow-a-route-and-park) | Add a signal-controlled intersection, roundabout and autonomous parking to the preceding driving capabilities. | Select legal branches and a designated bay from the task's course and route inputs. Qualify the state and steering each maneuver needs. Prove parking with measured standstill and the required bay position. | [Requirements](system-requirements.md#intermediate-heat) · [Vehicle state](interface-control.md#if-state) · [Route](interface-control.md#if-course) |
+| [Semifinal](concept-of-operations.md#complete-a-combined-course) | Complete the earlier events in one continuous circuit while obeying applicable speed zones. Repeat from a fresh start. | Carry progress and applicable rules across transitions and holds. Exercise different valid placements or timing and retain evidence of scored events, interventions and the run outcome. | [Requirements](system-requirements.md#semifinal) · [Run contract](interface-control.md#if-run) |
+| [Grand Finale](concept-of-operations.md#respond-to-moving-traffic-and-a-changed-course-rule) | Run the full circuit with moving traffic, a pass when legal and clear, and the organizer's announced rule. | Qualify moving-object and gap evidence. Rehearse following, stopping, passing and returning to the lane. Test a practice rule change and check what the actual rule requires when announced. | [Requirements](system-requirements.md#grand-finale) · [Design decisions](system-architecture.md#competition-capabilities-and-decisions) |
+
+The brief specifies the round sequence on p. 4 and scores speed-zone
+compliance on p. 6. Include speed-zone behavior wherever the selected
+course and rules require it. The brief calls for onboard autonomy and a
+working emergency stop during timed operation, and for battery output
+protection and shielding of hazardous parts at inspection (pp. 1–3, 7).
+Officials govern interventions and restarts. Scoring distinguishes touching
+or intervening from the disqualification rule for live remote control
+(pp. 6–7).
+
+For remote qualification the team leader submits a 3–5 minute video of
+the autonomous practice-track run with no visible remote control and a
+1–2 page design document covering sensors, compute and control, perception,
+emergency stop and failure handling (p. 4). Use the applicable organizer
+instructions for submission and the on-site inspections and timed runs.
+[Competition requirements](system-requirements.md#competition-acceptance)
+
+## How the five documents evolve
+
+| Document | What it owns |
+| --- | --- |
+| [Concept of Operations](concept-of-operations.md) | Who operates the car, what happens on each type of course and how a run starts, waits, ends and recovers. |
+| [System requirements](system-requirements.md) | Observable behavior, requirement IDs and the acceptance conditions for each capability. |
+| [System architecture](system-architecture.md) | Enduring responsibilities, information and command flow, deployment profiles and component decisions. |
+| [Interface control](interface-control.md) | Data and authority between owners, including source age, validity, run identity and the bindings selected as capabilities are built. |
+| [Verification and validation](verification-validation.md) | Requirement checks, scenario gates, regressions and [evidence by environment](verification-validation.md#evidence-by-environment). |
+
+When a capability changes, update its scenario, affected requirements,
+owners and interfaces, and verification checks together. Keep IDs stable and
+record measured limits with their sources. At a checkpoint, record the
+revision, profile, result and next open check here or link to its evidence.
+Keep dated decisions in the [rewrite wiki](wiki/index.md).
+
+## First working simulation
+
+The next proposed build is a repeatable Gazebo practice run with a marked
+straight and curve and a fixed obstruction. This is the first exercise of the
+shared vehicle and run interfaces. Follow the
+[initial implementation design](system-architecture.md#first-increment) and
+[first demonstration checks](verification-validation.md#first-working-simulation).
+Publish the actual build and launch commands when the implementation lands.
+
+1. Bring up the default scene, simulated vehicle, task and start together.
+   Check camera, scan, frames and clock. Supply separately identified
+   measurements for scoring motion, lane position and clearance.
+2. Connect the simulated adapter, motion authorization and basic operator
+   view. Show readiness and its blockers and verify neutral output before
+   enabling tracking.
+3. Connect lane and obstruction perception, mission and tracking. Follow the
+   lane, stop with measured clearance and standstill, and record the result.
 
 ### The practice operator's path
 
 1. Launch the default practice session from one documented entry point. It
-   selects the scene, simulated vehicle profile, task, start and obstacle, and
-   opens the operator view. The session starts disarmed with automatic
-   recording.
-2. Check the displayed practice setup and wait for **Ready** or read the
-   reason it is blocked. Select **Arm**, wait for confirmation, then select
-   **Start**. The view shows what the system has accepted.
-3. Follow progress and use **Stop** to end the active run early. Read the
-   result and its reason. Use measured standstill to confirm the stop. If
-   status is missing, the view shows the live state as unknown.
-4. End the launch and use the reported recording location to review it.
-   Launch again to repeat from the same starting conditions.
+   opens the operator view, starts automatic recording and stays disarmed.
+2. Verify the displayed practice setup and wait for **Ready** or read the
+   blocker. Select **Arm**, wait for confirmation, then select **Start**.
+3. Follow run progress and use **Stop** to end an active run. Read the
+   confirmed outcome and reason, and use measured motion to confirm
+   standstill. The view marks missing live status as unknown.
+4. End the launch and open the recording from its reported location. Launch
+   again to repeat from the same starting conditions.
 
-These steps specify the workflow to build. Add the actual command and build
-instructions when the implementation lands. Use the same launch and defaults
-for headless checks. Scene overrides, additional RViz displays and playback
-are developer options. The standard visual run needs one terminal.
-
-### First working simulation
-
-| Build | Done when |
-| --- | --- |
-| Bring up the default practice scene. | One launch starts a disarmed session on a straight and curve with a fixed obstacle. It reports the effective setup, checks camera, scan, frames and clock, and exposes separate simulator evidence for motion and clearance. |
-| Connect motion authorization, the simulated adapter and a minimal operator view. | A teammate can explain a blocked start and verify neutral output before enabling tracking. The view shows explicit Arm, Start and Stop decisions, measured motion and the recording location. |
-| Connect perception, mission and tracking for the first moving run. | The car follows the marked lane and stops at the obstruction with clearance. The result follows measured standstill. A teammate can repeat the launch, use Stop and open the recordings. |
-
-Read [the practice and interrupted-run scenarios](concept-of-operations.md#operating-scenarios)
-before choosing the first task behavior. Use the [requirements](system-requirements.md)
-and [acceptance plan](verification-validation.md) to define the scene and how to
-measure the outcome. The [architecture](system-architecture.md) gives component
-ownership and the reuse trials. The [interface control document](interface-control.md)
-defines what each owner must publish and enforce. Use the same scene and interfaces for the
-tracking and obstacle component trials. Close the [first-increment checks](verification-validation.md#first-increment-acceptance)
-for fault handling, replay and headless repeatability after the
-[first working simulation](verification-validation.md#first-working-simulation).
-Retain the evidence against the tested revision.
-
-## How the five documents evolve
-
-| Document | Update when |
-| --- | --- |
-| [Concept of Operations](concept-of-operations.md) | A teammate's goals, operating conditions or workflow change. |
-| [System requirements](system-requirements.md) | Observable behavior or acceptance criteria change. Keep IDs stable and record the source of measured limits. |
-| [System architecture](system-architecture.md) | A responsibility, deployment or component choice changes. Record which trial result informed a significant choice. |
-| [Interface control](interface-control.md) | A producer, consumer, wire binding, timing or authority rule changes. |
-| [Verification and validation](verification-validation.md) | A criterion needs a check, or an execution produces evidence against a specific revision and environment. |
-
-Keep the documents current as increments land. At each checkpoint update this
-index with the tested revision, evidence and next open check. The
-[rewrite wiki](wiki/index.md) holds dated decision records.
-
-## Event mapping
-
-Use the rounds to prioritize additions to the same system. The organizer's
-course data and rules govern each event demonstration. Rehearse with labeled
-practice assumptions while event details are pending.
-
-| Increment | Operating scenario and addition | Show that it works |
-| --- | --- | --- |
-| Round 1 qualification | [Lane and obstruction](concept-of-operations.md#follow-a-lane-and-stop-at-an-obstruction). Launch, observe and record a short practice run. | Repeat the simulated run and explain the stop from the recording. Verify that cancellation and sensor loss end motion and report the reason. Verify the required physical behavior after commissioning. |
-| Basic Navigation Heat | [Stops, crossings and a static obstruction](concept-of-operations.md#drive-a-course-with-stops-crossings-and-a-static-obstruction). Add intersection and crossing decisions and the on-site static obstacle behavior. | Drive the three events in one basic run. Recheck qualification stop and fault handling. |
-| Intermediate Navigation Heat | [Route and park](concept-of-operations.md#follow-a-route-and-park). Add signal handling, roundabout navigation and parking. | Drive the intended route into a valid parking position. Recheck the basic behaviors at any changed interfaces. |
-| Semifinal | [Combined course](concept-of-operations.md#complete-a-combined-course). Integrate earlier events into one continuous run. | Repeat combined runs with different valid event placements or timing. Inspect transition and scoring evidence. |
-| Grand Finale | [Moving traffic and a changed rule](concept-of-operations.md#respond-to-moving-traffic-and-a-changed-course-rule). Add dynamic obstacle response and permitted overtaking. Apply the organizer's surprise rule. | Show both a permitted maneuver and the response when its conditions are unmet. Rehearse a representative restriction and check the actual rule once announced. Recheck the combined course. |
-
-The event rules require onboard autonomy during timed runs and a working
-emergency stop (PDF pp. 1–3, 7). The team leader submits a 3–5 minute
-qualification video with no visible remote control and a 1–2 page technical
-design document covering sensors, compute and control, perception, emergency
-stop and failure handling. The video shows the autonomous run on the team's
-test track (p. 4). Event inspection and qualification evidence are separate
-from simulation milestones.
-
-The PDF also requires battery output protection and shielding of hazardous
-parts for inspection (p. 2). Its scoring includes static avoidance, speed
-zones, and penalties for touching or intervening (pp. 6–7). Apply the event's
-intervention rules separately from the prohibition on remote driving. The
-organizer's interpretation governs when a run can continue or restart.
+The standard visual run needs one terminal. Use the same launch and defaults
+for headless checks. Scene overrides, additional RViz displays and isolated
+playback support development and diagnosis. After the first working
+demonstration, close the [first-increment checks](verification-validation.md#first-increment-acceptance)
+for recorded scoring, faults, repeatability and replay.
 
 ## External dependencies
 
-| Evidence | Where it comes from | Effect while pending |
+| Evidence | Where it comes from | Work that can proceed |
 | --- | --- | --- |
-| Official course layout, route assignment and any map or graph data | The organizer. The PDF says qualifiers receive the layout (p. 1). The available BFMC screenshot is an illustrative practice reference. | Use team-defined practice scenes and named routes. Keep official course validation and route import pending. |
-| Event procedures and maneuver criteria | The organizer's rules for starts, restarts, interventions, static avoidance, stop and parking criteria, speed zones and the final surprise rule. | Use labeled rehearsal assumptions. The controlled obstacle finish for qualification is already specified (p. 4). |
-| Installed controller, genuine feedback, measurements and independent cutoff | Inspect and test the car when Pi and vehicle access return. Published Dinoco code is interface evidence. | Simulation and replay continue. Capture sensors with movement disabled once available. Physical actuation and acceptance remain pending until commissioned. |
+| Official course layout, route instructions and any map or graph data | The organizer. The brief says qualifiers receive the exact layout (p. 1). The available BFMC screenshot is a practice reference. | Use team-defined straight, curved and multi-event scenes and named routes. Keep official course validation pending. |
+| Event procedures and maneuver criteria | The organizer's interpretation of starts, restarts, interventions, stop and parking criteria, speed zones, static avoidance and the surprise rule. The qualification obstacle finish is specified in the brief (p. 4). | Exercise expected behaviors with labeled rehearsal assumptions. Recheck them with the actual event inputs. |
+| Installed controller, genuine feedback, measurements and independent cutoff | Inspection and tests of the actual car when Pi and vehicle access return. Published Dinoco code provides interface evidence. | Continue simulation and replay. Capture sensors with movement disabled once access returns. Commission the vehicle before physical driving or acceptance. |
 
 ## References for design decisions
 

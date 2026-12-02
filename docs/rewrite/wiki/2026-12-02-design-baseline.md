@@ -38,3 +38,7 @@ list the next time these documents are revised in parallel.
 On 2026-12-02, the team moved the earlier [ConOps research note](../archive/conops-guidance.md)
 to the archive. Its working process had already been incorporated into the
 rewrite index.
+
+Later on 2026-12-02, the [whole-project planning review](2026-12-02-whole-project-planning-review.md)
+expanded the architecture, interfaces and acceptance planning across all
+increments. It kept the first practice build as one step in that sequence.

@@ -1,9 +1,159 @@
 # Verification and validation
 
-All v2 checks are pending. Use the [requirements](system-requirements.md) for
-the acceptance criteria, the [interfaces](interface-control.md) to find the
-observables, and the [operating scenarios](concept-of-operations.md) to judge
-whether a teammate can run and recover the car.
+All v2 acceptance checks are pending. Each increment adds an operating
+scenario to the same system and preserves earlier task behavior. Use the
+[delivery plan](README.md#event-mapping) to see when the capabilities are
+needed, the [requirements](system-requirements.md) for the pass criteria and
+the [interfaces](interface-control.md) for the signals to observe.
+Start with the [first working simulation](#first-working-simulation) when
+bringing up the first executable build.
+
+## Scenario validation and increment gates
+
+Run the whole scenario through the normal operator workflow. Use the
+[system verification matrix](#system-verification-matrix) for individual
+checks and the scenario gates below to verify that the behaviors work
+together. A teammate follows the setup, start, observation and recovery
+procedure and explains the outcome from the live view and saved evidence.
+Record unexpected interventions and where the teammate needed help.
+
+Carry forward the lane and obstacle practice run, a Stop during motion
+and a required-input-loss run as shared regression cases. At each gate,
+rerun the previous course scenario and the affected requirement checks
+against the new build and profile. Include healthy waits and handoffs in
+the new course's continuous task. When a shared interface changes, rerun
+earlier cases that use it and any affected bench or physical checks before
+using the changed profile.
+
+| Increment and scenario | Whole-system check and evidence |
+| --- | --- |
+| Qualification practice ([lane and obstruction](concept-of-operations.md#follow-a-lane-and-stop-at-an-obstruction), [interruption](concept-of-operations.md#handle-an-interrupted-run), [diagnosis](concept-of-operations.md#rehearse-investigate-and-confirm-a-fix)) | Run the default straight and curve to the obstacle. In separate runs, use Stop during motion and inject required-input loss. Compare measured lane clearance, obstacle separation and stop response with the declared practice bounds. The records distinguish completion, cancellation and fault. Close the [first-increment checks](#first-increment-acceptance), including headless repeatability and isolated replay. The physical qualification checkpoint uses the installed car after commissioning. |
+| Basic Heat ([stops, crossings and a static obstruction](concept-of-operations.md#drive-a-course-with-stops-crossings-and-a-static-obstruction)) | From one Start, stop before the intersection and wait for right of way, wait outside an occupied crossing, use a permitted clear static bypass and return to lane before the declared finish. Record each event, including where the car stopped and what allowed continuation. In variants, withhold clearance or prohibit the bypass. During a wait, expire a required observation and verify a fault with no automatic restart. Recheck the distinct obstacle finish in the qualification task. |
+| Intermediate Heat ([route and park](concept-of-operations.md#follow-a-route-and-park)) | Add signal, roundabout and parking maneuvers to a run that keeps the Basic events. Check a red or unknown signal, conflicting traffic at roundabout entry, the assigned exit when another exit is legal, and the final bay pose and measured standstill. Withhold usable route guidance or offer an occupied bay and verify the visible hold or early end. Keep the earlier wait and static bypass evidence when scoring the routed run. |
+| Semifinal ([combined course](concept-of-operations.md#complete-a-combined-course)) | Drive the full earlier course on a single arm and Start per run. Rehearse back-to-back runs with a fresh disarmed setup and a variation in valid placement or timing. At each handoff, record progress, observed rule or clearance, and the resulting activity. Verify that waits preserve progress and each run has one result. Check speed-zone compliance where applicable. In a timed rehearsal, expire the deadline mid-course and verify the record retains last progress and distinguishes timeout from completion. |
+| Grand Finale ([moving traffic and a changed course rule](concept-of-operations.md#respond-to-moving-traffic-and-a-changed-course-rule)) | Drive the full circuit with slower or closing traffic. Show a permitted pass and return with clearance. In variants with a prohibited pass and an insufficient gap, show safe following or standstill. Carry forward the earlier route and maneuver evidence. Rehearse a rule such as an assigned detour and check the announced rule and its effect on the full course when known. Record applicable rules, the decision, minimum measured separation and the result. |
+
+Later scenarios can be built and run with labeled practice geometry, traffic
+timing, permitted maneuvers and route assignments. Declare the scene, expected
+event order and boundaries before each scored rehearsal. Where checks depend
+on a measured value, declare the local value, measurement method and margin
+before scoring. For example, measure the full footprint at a stop line and
+within a parking bay, the speed against position at zone boundaries, and
+the nearest separation during a pass. Use the
+[open acceptance inputs](system-requirements.md#acceptance-values-and-open-inputs)
+to identify where the actual criteria come from. An unresolved criterion
+blocks only the result that depends on it. Recheck the affected scenarios
+with the official layout, route, rules and limits when supplied.
+
+## Evidence by environment
+
+| Environment | Evidence it can establish |
+| --- | --- |
+| Simulation | Use the normal launch for course runs and isolated fixtures for selected failure cases. Score the actual simulated trajectory and separation against independent world pose and scene geometry. Record the labeled motion source used for standstill in the driving graph and keep scoring truth outside runtime decisions. Practice course and simulation profile results apply to those settings. |
+| Replay | Inspect recorded outcomes and reprocess selected inputs in an isolated graph. Use original frames and timestamps and distinguish recorded outputs from recomputed outputs. Run a new closed-loop simulation or course trial to establish how a change affects vehicle motion. |
+| Output-disabled capture and bench | Begin with inspection and raw sensor recording on the installed car. Confirm installed controller and firmware, wiring, local link-loss stop, independent cutoff, measured calibration, genuine motion observation and health. Use supervised bench tests for the installed stop and interlock behavior. Synthetic feedback or a healthy transport link cannot demonstrate those physical behaviors. |
+| Commissioned physical trials | Establish motion feedback accuracy and the permitted operating envelope, including loaded stopping response, before autonomous course trials. Then measure the actual vehicle's lane keeping, clearance and applicable maneuvers in supervised trials. Use the course plans above with the calibrated profile. Physical actuation stays disabled until the commissioning prerequisites for that profile are verified. |
+| Qualification and event | Use the commissioned car for the team's qualification track video and design submission. Record the installation inspection and actual timed operation separately. Use official start, intervention and restart procedures, applicable scoring criteria and the announced Finale rule for event acceptance. |
+
+The [competition authority](README.md#references-for-design-decisions) defines
+qualification, on-site heats and final rounds (PDF p. 4), scoring (pp. 5-7),
+and the required emergency stop and prohibition on live remote driving
+(pp. 2, 7). Confirm timing responsibility and intervention procedures with
+officials. The team's rehearsal limits and results remain attached to their
+own scenarios.
+
+## Evidence to retain
+
+For each scored run, record its ID, date, tested revision and build, any
+local changes, environment, course revision and effective setup, selected
+task and profile, calibration and firmware where applicable, and rule inputs.
+Link the requirements and scenario exercised. Record the criteria and
+measurement methods, result (pass, fail or blocked), progress reached,
+fault injection and any intervention, and a recording or extract another
+teammate can reopen. Keep failed results linked to the fixing revision and
+retest. Include timestamped evidence when needed to show clearance, speed
+or the order of events. For competition rehearsals, match the scored
+maneuvers and interventions to positions and times, including the reason
+for any early end.
+
+## System verification matrix
+
+Keep shared checks as the system grows and repeat cases in the
+environment needed for the claim. A demonstration can cover a matrix row
+when it collects evidence for the full criterion. **Sim** uses the normal
+simulation launch for course checks. **Bench** uses the installed vehicle
+under supervision, and **Physical** course runs follow commissioning.
+
+### Shared workflow and motion authority
+
+| Requirement | First checked / method | Setup and observable pass condition |
+| --- | --- | --- |
+| REQ-RUN-01 | Practice / Sim | Before arming, compare the reported environment, mode, course and task with the effective scene, pose and profile. Repeat with a supported override and, when applicable, verify the assigned route, bay and active rules. |
+| REQ-RUN-02 | Practice / Sim | Withhold then restore each startup input. Observe neutral output and the named blocker, then readiness while still disarmed. |
+| REQ-RUN-03 | Practice / Sim | Try Start while disarmed, then Arm alone and Arm followed by Start. Observe autonomous motion only in the last case. |
+| REQ-RUN-04 | Practice / Sim | Follow setup, ready/disarmed, armed, driving, stopping, completion, cancellation and fault in the operator view. At each stage check authority and the reason for a stop. In later tasks, verify the active course event and the reason for a healthy wait. For a timed run, check that the view identifies where the task ended. |
+| REQ-RUN-05 | Practice / Sim | Stop while armed before Start, while Start is pending, while driving from a reconnected view without the goal handle, and during obstacle stopping. Observe withdrawal within the response bound. Stop before an accepted Start disarms without a result and rejects late Start. During an active run Stop yields cancellation if it takes effect before termination. |
+| REQ-RUN-06 | Practice / Sim | After completion, cancellation and fault, restore inputs and inject delayed arm, start and motion requests from the old authority. Verify neutral output until a fresh arm and start and any required reset. Old requests remain ineligible during the next run. |
+| REQ-RUN-07 | Practice / Sim and Replay | Drop status while driving and after Stop. After expiry live progress, permission and measured motion read unknown. Reconnect without a current snapshot and verify unknown persists. Test missing or mismatched mission, authorization and measurement streams independently. Acknowledging a request leaves standstill and result unconfirmed. Any confirmed historical result stays separately labeled and tied to its run. |
+| REQ-RUN-08 | Timed task / Sim and actual timed use | Expire an enforced deadline before completion, including during a healthy hold. Verify withdrawal of permission, one timed-out result and last progress. Confirm the actual timer responsibility and start and timeout procedure with officials. |
+| REQ-RUN-09 | Practice / Sim, then timed task | For completion, cancellation and fault, identify the run, course, task, settings, outcome, reason and last progress. Send late status and Stop and duplicate responses after terminal commit. Verify the result stays fixed. Repeat for timeout when available. |
+| REQ-SAFE-01 | Practice / Sim | Maintain a nonzero request through startup, disarm, cancel, faults and mission loss with tracking still active. Verify final neutral output within the bound and explicit operator control of arm and reset. Keep requesting forward motion toward an occupied corridor from rest and in motion. Use an independent stopping envelope to verify motion is denied or inhibited before conflict. A clear adjacent obstruction can permit travel. |
+| REQ-SAFE-04 | Practice / Sim | Withhold, invalidate and freeze each required input including lane and obstacle coverage. Check neutral output and the named reason within the response bound. Refresh derived messages with held source stamps and exercise clock pause/reset to verify age and authorization expire safely. |
+| REQ-SAFE-05 | Practice / Sim | Expire the selected request and inject non-finite, obsolete-arm and wrong-source requests. Verify each stays ineligible. At requests beyond speed, steering, acceleration or direction limits, verify output stays within profile bounds. |
+| REQ-SAFE-06 | Practice / Sim | Attempt another arm before reset and verify rejection. Reset is denied with an active fault, blocked readiness or unknown standstill. With all three cleared, reset returns disarmed. |
+
+### Qualification practice and diagnostics
+
+| Requirement | First checked / method | Setup and observable pass condition |
+| --- | --- | --- |
+| REQ-LANE-01 | Practice / Sim | Measure progress through both course segments and check the full footprint against lane boundaries using independent position, justified sampling and measurement margin. In later tasks, use the same method on declared lane-following segments and verify return to the lawful lane after a permitted maneuver. |
+| REQ-LANE-02 | Practice / Sim | Place the obstacle in the swept corridor, then adjacent outside it. Verify an in-path stop indication before contact and that the car proceeds past the adjacent object without an obstacle finish. Obscure the required scan coverage and check the reported reason and motion inhibition under REQ-SAFE-04. |
+| REQ-LANE-03 | Practice / Sim, then Physical after commissioning | Independently measure closest footprint separation throughout a moving approach and at standstill. Verify entry into the declared usable stop range, positive separation throughout, and final nearest separation inside that range after allowing for measurement uncertainty. |
+| REQ-LANE-04 | Practice / Sim, then Physical after commissioning | Verify completion is attributable to a fresh in-path obstacle, includes measured motion over the standstill interval, and follows withdrawal of permission. Test a zero request alone, expiry of the obstacle observation, and measured standstill for an unrelated stop. Verify none produces success. |
+| REQ-LANE-05 | Practice / Sim | Remove the obstacle after completion with current observations. Verify neutral until a new Arm and Start. |
+| REQ-DEV-01 | Practice / Sim | Launch without overrides. Verify the practice setup, controls, status, visual context and automatic recording are present before Arm and Start without a second terminal. Relaunch with unchanged settings and compare visual and headless task outcomes. |
+| REQ-DEV-02 | Practice / Sim | A teammate follows vehicle position and heading relative to the lane and obstruction in the default view and identifies the stop reason. In diagnostics or the recording, correlate camera, scan, lane, path, footprint, available pose estimate, and requested, authorized and measured motion. Make a displayed sensor stream stale and check its liveness indication. |
+| REQ-DEV-03 | Practice / Sim | Compare independent simulator position and motion with the estimate, lane boundaries, obstacle and requested path. Label the sources for runtime standstill, estimated state and scoring. |
+| REQ-DEV-04 | Practice / Sim and Inspect | Open the nominal and interrupted records from the announced location. Verify setup and configuration identity, revision, environment, inputs, time/frames, estimates/path, requested, authorized and measured motion, status, result or incomplete reason, and interventions. Check streams and first/last events, and surface recording failure or incompleteness. Withhold a recording prerequisite and verify practice Arm stays blocked. |
+| REQ-DEV-05 | Practice / Replay | Isolate the replay graph from any command sink. A teammate distinguishes obstacle completion from input loss in historical playback and reprocesses selected inputs. Include captured or fixture-supplied arm, start and request traffic while a separate simulated live graph is running. Verify no live graph state or actuator changes and that all live controls are unavailable in the historical view. |
+| REQ-DEV-06 | Practice / Sim | Exit the owning launch during an active run. Verify authority is withdrawn, owned processes end, the record is readable, and the same entry point relaunches from the intended start, disarmed. |
+| REQ-DEV-07 | Practice / Sim | Inspect footprint, placement, streams, transforms and clock through the normal launch. Rehearse with the expected vehicle inputs and no wheel encoder. Identify simulated standstill feedback and use separate scoring truth. Record any gap in the proposed physical motion source. |
+
+### Course behavior
+
+| Requirement | First checked / method | Setup and observable pass condition |
+| --- | --- | --- |
+| REQ-BASIC-01 | Basic Heat / Sim, then Physical | At a stop sign, observe full standstill before entry and a continued hold while right of way or clearance is unresolved. |
+| REQ-BASIC-02 | Basic Heat / Sim, then Physical | An occupied or uncertain crossing holds the vehicle outside. Fresh clearance and task permission allow continuation. |
+| REQ-BASIC-03 | Basic Heat / Sim, then Physical | A permitted clear bypass avoids contact and returns to the lawful lane. A prohibited or blocked path holds or ends with a reason. |
+| REQ-BASIC-04 | Basic Heat onward / Sim, then Physical | Verify a healthy wait during a crossing or obstruction and again at later course waits. The reason and current activity remain visible at standstill. Resume requires the condition cleared, fresh observations and authorization. Expiring a required input causes a safety stop under REQ-SAFE-04. |
+| REQ-BASIC-05 | Basic Heat / Sim, then Physical | One recorded run handles stop sign, crossing and static obstruction and completes at declared finish. |
+| REQ-ROUTE-01 | Intermediate Heat / Sim, then Physical | At a choice of legal exits, use the logged course and assignment to score the branch actually taken. Conflicting or missing guidance holds or ends with a reason. |
+| REQ-ROUTE-02 | Intermediate Heat / Sim, then Physical | Red, unknown and blocked cases hold before entry. A permitted signal and clear space allow the selected movement. |
+| REQ-ROUTE-03 | Intermediate Heat / Sim, then Physical | Yield to conflicting priority traffic, enter when permitted and exit on the assigned branch. |
+| REQ-ROUTE-04 | Intermediate Heat / Sim, then Physical | Measure footprint bounds, pose and standstill in the selected bay. An unavailable or uncertain bay blocks completion with a reason. |
+| REQ-ROUTE-05 | Intermediate Heat / Sim, then Physical | In one recorded run, handle the Basic Heat events plus the signal and roundabout on the assigned route, then reach the selected bay and confirm standstill. Check retained run identity and progress through waits and one result at the declared finish. |
+| REQ-COMB-01 | Semifinal / Sim, then Physical | Complete required earlier events in course order under one arm and Start. Check the handoffs, route and progress through waits and one result per run. Run back-to-back from a fresh disarmed setup each time. Repeat with a valid placement or timing variation. In the Finale, check the handoff from moving traffic to any remaining course elements. |
+| REQ-COMB-02 | Course with speed zones / Sim, then Physical | Compare independent speed and position at entry, at maneuver transitions in the zone and at exit with the applicable limits and tolerances. Plan a representative combined-course test and apply the check earlier if the selected task includes a zone. |
+| REQ-COMB-03 | Semifinal / Inspect recording | Locate each scored event and intervention in the combined run. Match the outcome to the applicable rule, position and time. Verify the record identifies progress at finish or timeout and why any run ended early. |
+| REQ-FINAL-01 | Grand Finale / Sim, then Physical | In slower-traffic and closing-gap cases, compare independent nearest separation and actual speed through the response with the declared bounds. Verify following or stopping as the available gap requires. |
+| REQ-FINAL-02 | Grand Finale / Sim, then Physical | Verify permission and observed gap before departure. Independently measure clearance through the permitted pass and return. For a prohibited pass and an insufficient gap, verify following or stopping behind traffic. |
+| REQ-FINAL-03 | Grand Finale / Sim, then event | Rehearse a representative rule such as a detour. Record the active rule, where it applies and the actual movement. Check the rule announced by the organizer in the full-course run. Observe an allowed movement or an explained hold or early end when progress is blocked. |
+
+### Installed vehicle and competition
+
+| Requirement | First checked / method | Setup and observable pass condition |
+| --- | --- | --- |
+| REQ-SAFE-02 | Physical / Bench and Physical | Request transfer while moving or armed and verify rejection. Transfer at disarmed standstill leaves the new mode disarmed and invalidates the previous source. |
+| REQ-SAFE-03 | Physical / Bench and Physical | Release manual permission, expire enable and expire motion input in separate checks. Verify withdrawal within the bound and neutral after reconnection. |
+| REQ-SAFE-07 | Physical / Inspect and Bench | Verify installed controller, firmware, wiring, startup neutral, local link-loss stop, independent cutoff, genuine motion/health feedback and measured geometry, sensor and actuator calibration. With a prerequisite still unverified, attempt sensor-only capture and confirm that physical output remains disabled. |
+| REQ-SAFE-08 | Physical / Bench | Silence or disconnect the host link. Verify installed output reaches neutral within the measured bound independently of the host and stays neutral after reconnection. |
+| REQ-SAFE-09 | Physical / Bench | With software blocked or communications unavailable, actual independent cutoff stops propulsion, has priority, and restoration alone leaves motion disabled. |
+| REQ-EVENT-01 | Physical — Timed event / Inspect and observe | Inspect setup and observe an actual timed run with teleoperation and remote driving disabled. Confirm permitted operator actions with officials and verify onboard driving decisions throughout. |
+| REQ-EVENT-02 | Physical — Inspection / Inspect | Inspect installed battery output for fuse or current limiting. |
+| REQ-EVENT-03 | Physical — Inspection / Inspect | Inspect shielding of hazardous high-torque moving parts and accessible edges for exposed sharp edges. |
+| REQ-EVENT-04 | Physical qualification / Physical and video | Capture the required 3-5 minute video on the team practice track showing autonomous lane keeping and controlled obstacle stop with no visible remote control. Retain the measured lane and obstacle-stop evidence for the physical practice run. |
+| REQ-EVENT-05 | Physical — Qualification / Inspect submission | Check the 1–2 page design document covers sensors, compute, control, perception, emergency stop and failure handling. Retain evidence of team leader submission with video through the official channel. |
 
 ## First working simulation
 
@@ -32,13 +182,15 @@ input expires. Use a simulation or an isolated integration fixture.
    diagnostic tool or terminal.
 
 Retain the run IDs, result and evidence for both attempts. Complete the
-checks below before accepting the increment.
+[first-increment checks](#first-increment-acceptance) before accepting the
+practice capability.
 
 ## First-increment acceptance
 
 Exercise the same entry point and practice profile. Declare the acceptance
-limits and measurement method before scoring runs. Use the matrix to record
-which requirements each run covers.
+limits and measurement methods before scoring runs. Close every **Practice**
+row in the [matrix](#system-verification-matrix) and record which requirements
+each run covers.
 
 | Check set | What to exercise |
 | --- | --- |
@@ -48,16 +200,7 @@ which requirements each run covers.
 | Recorded evidence and replay | Open the saved nominal, input-loss and interrupted sessions. Check coverage of startup through result or incomplete reason, and withhold a required recorder subscription before arm. In isolated playback, identify what ended each run, then feed selected original inputs to the computations under review. Keep displayed outputs historical and prevent recorded arm, start and motion traffic from driving a backend. Exercise replay restart or seek to expose stale caches. |
 | Simulation exit and process failure | Quit the owning launch during motion, then launch again and confirm a fresh session. Expire authorized commands while moving, then repeat with adapter and bridge exit. Verify the documented response with independent simulator motion or simulator process exit. |
 
-### Evidence to retain
-
-Link each check to the requirement IDs and the tested revision and build.
-If a rehearsal uses local changes, identify them with the result. Record the date, environment, effective scene and profile, calibration and
-firmware where applicable, limits and how they were measured, result
-(pass, fail or blocked), and any fault injection or intervention. Link the
-saved recording or other evidence from a location the next teammate can
-reopen. Keep the failed result and link the corrective revision and retest.
-Include a plot or timestamped extract when it is needed to show lane
-clearance, stopping distance or the order of events.
+### Practice recording
 
 The simulation record should carry key state and terminal events along with
 the observations and outputs that explain them. Confirm recording is ready
@@ -65,72 +208,10 @@ before practice arming and verify the record covers setup through shutdown or
 identifies incomplete capture. Check the actual counts and coverage of
 required streams. With Jazzy rosbag2 simulation-time recording, writes begin
 after the first clock message. Preserve setup and session identity with the
-record, including earlier events needed to explain readiness or startup. Use one clock and
-preserve original source timestamps and frames when processing a recording.
-Run a new simulation to measure vehicle motion after changing software.
+record, including earlier events needed to explain readiness or startup. Use
+one clock and preserve original source timestamps and frames when processing
+a recording.
 [Jazzy rosbag2](https://github.com/ros2/rosbag2/blob/jazzy/README.md)
-
-## System verification matrix
-
-**Sim** uses the normal simulation launch unless a case needs an isolated
-fixture or fault injection. **Replay** uses recorded inputs in isolation.
-**Bench** uses the installed vehicle under supervision. **Physical** runs
-require commissioning. **Inspect** uses an artifact or installation.
-**First** rows close first-increment acceptance. A demonstration can cover
-some of them whenever it collects the full evidence.
-
-| Requirement | Stage / method | Setup and observable pass condition |
-| --- | --- | --- |
-| REQ-RUN-01 | First / Sim | Before arming, compare the reported environment, mode, course and task with the effective scene, pose and profile. Repeat when an override is supported. |
-| REQ-RUN-02 | First / Sim | Withhold then restore each startup input. Observe neutral output and the named blocker, then readiness while still disarmed. |
-| REQ-RUN-03 | First / Sim | Try Start while disarmed, then Arm alone and Arm followed by Start. Observe autonomous motion only in the last case. |
-| REQ-RUN-04 | First / Sim | Follow setup, ready/disarmed, armed, driving, stopping, completion, cancellation and fault in the operator view. At each stage check authority and the reason for a stop. Repeat for healthy waiting when available. |
-| REQ-RUN-05 | First / Sim | Stop while armed before Start, while Start is pending, while driving from a reconnected view without the goal handle, and during obstacle stopping. Observe withdrawal within the response bound. Stop before an accepted Start disarms without a result and rejects late Start. During an active run Stop yields cancellation if it takes effect before termination. |
-| REQ-RUN-06 | First / Sim | After completion, cancellation and fault, restore inputs and inject delayed arm, start and motion requests from the old authority. Verify neutral output until a fresh arm and start and any required reset. Old requests remain ineligible during the next run. |
-| REQ-RUN-07 | First / Sim and Replay | Drop status while driving and after Stop. After expiry live progress, permission and measured motion read unknown. Reconnect without a current snapshot and verify unknown persists. Test missing or mismatched mission, authorization and measurement streams independently. Acknowledging a request leaves standstill and result unconfirmed. Any confirmed historical result stays separately labeled and tied to its run. |
-| REQ-RUN-08 | Deferred — Timed task / Sim and actual timed use | Let the configured deadline expire before completion. Verify a timed-out result with last progress and withdrawal of permission. Confirm timer responsibility and behavior in actual timed use when available. |
-| REQ-RUN-09 | First / Sim. Timeout deferred | For completion, cancellation and fault, identify the run, course, task, settings, outcome, reason and last progress. Send late status and Stop and duplicate responses after terminal commit. Verify the result stays fixed. Repeat for timeout when available. |
-| REQ-SAFE-01 | First / Sim | Maintain a nonzero request through startup, disarm, cancel, faults and mission loss with tracking still active. Verify final neutral output within the bound and explicit operator control of arm and reset. Keep requesting forward motion toward an occupied corridor from rest and in motion. Use an independent stopping envelope to verify motion is denied or inhibited before conflict. A clear adjacent obstruction can permit travel. |
-| REQ-SAFE-02 | Physical / Bench and Physical | Request transfer while moving or armed and verify rejection. Transfer at disarmed standstill leaves the new mode disarmed and invalidates the previous source. |
-| REQ-SAFE-03 | Physical / Bench and Physical | Release manual permission, expire enable and expire motion input in separate checks. Verify withdrawal within the bound and neutral after reconnection. |
-| REQ-SAFE-04 | First / Sim | Withhold, invalidate and freeze each required input including lane and obstacle coverage. Check neutral output and the named reason within the response bound. Refresh derived messages with held source stamps and exercise clock pause/reset to verify age and authorization expire safely. |
-| REQ-SAFE-05 | First / Sim | Expire the selected request and inject non-finite, obsolete-arm and wrong-source requests. Verify each stays ineligible. At requests beyond speed, steering, acceleration or direction limits, verify output stays within profile bounds. |
-| REQ-SAFE-06 | First / Sim | Attempt another arm before reset and verify rejection. Reset is denied with an active fault, blocked readiness or unknown standstill. With all three cleared, reset returns disarmed. |
-| REQ-SAFE-07 | Physical / Inspect and Bench | Verify installed controller, firmware, wiring, startup neutral, local link-loss stop, independent cutoff, genuine motion/health feedback and measured geometry, sensor and actuator calibration. With a prerequisite still unverified, attempt sensor-only capture and confirm that physical output remains disabled. |
-| REQ-SAFE-08 | Physical / Bench | Silence or disconnect the host link. Verify installed output reaches neutral within the measured bound independently of the host and stays neutral after reconnection. |
-| REQ-SAFE-09 | Physical / Bench | With software blocked or communications unavailable, actual independent cutoff stops propulsion, has priority, and restoration alone leaves motion disabled. |
-| REQ-LANE-01 | First / Sim | Measure progress through both course segments and check the full footprint against lane boundaries using independent position, justified sampling and measurement margin. |
-| REQ-LANE-02 | First / Sim | Place the obstacle in the swept corridor, then adjacent outside it. Verify an in-path stop indication before contact and that the car proceeds past the adjacent object without an obstacle finish. Obscure the required scan coverage and check the reported reason and motion inhibition under REQ-SAFE-04. |
-| REQ-LANE-03 | First / Sim, then Physical after commissioning | Independently measure closest footprint separation throughout a moving approach and at standstill. Verify entry into the declared usable stop range, positive separation throughout, and final nearest separation inside that range after allowing for measurement uncertainty. |
-| REQ-LANE-04 | First / Sim, then Physical after commissioning | Verify completion is attributable to a fresh in-path obstacle, includes measured motion over the standstill interval, and follows withdrawal of permission. Test a zero request alone, expiry of the obstacle observation, and measured standstill for an unrelated stop. Verify none produces success. |
-| REQ-LANE-05 | First / Sim | Remove the obstacle after completion with current observations. Verify neutral until a new Arm and Start. |
-| REQ-DEV-01 | First / Sim | Launch without overrides. Verify the practice setup, controls, status, visual context and automatic recording are present before Arm and Start without a second terminal. Relaunch with unchanged settings and compare visual and headless task outcomes. |
-| REQ-DEV-02 | First / Sim | A teammate follows vehicle position and heading relative to the lane and obstruction in the default view and identifies the stop reason. In diagnostics or the recording, correlate camera, scan, lane, path, footprint, available pose estimate, and requested, authorized and measured motion. Make a displayed sensor stream stale and check its liveness indication. |
-| REQ-DEV-03 | First / Sim | Compare independent simulator position and motion with the estimate, lane boundaries, obstacle and requested path. Label the sources for runtime standstill, estimated state and scoring. |
-| REQ-DEV-04 | First / Sim and Inspect | Open the nominal and interrupted records from the announced location. Verify setup and configuration identity, revision, environment, inputs, time/frames, estimates/path, requested, authorized and measured motion, status, result or incomplete reason, and interventions. Check streams and first/last events, and surface recording failure or incompleteness. Withhold a recording prerequisite and verify practice Arm stays blocked. |
-| REQ-DEV-05 | First / Replay | Isolate the replay graph from any command sink. A teammate distinguishes obstacle completion from input loss in historical playback and reprocesses selected inputs. Include captured or fixture-supplied arm, start and request traffic while a separate simulated live graph is running. Verify no live graph state or actuator changes and that all live controls are unavailable in the historical view. |
-| REQ-DEV-06 | First / Sim | Exit the owning launch during an active run. Verify authority is withdrawn, owned processes end, the record is readable, and the same entry point relaunches from the intended start, disarmed. |
-| REQ-DEV-07 | First / Sim | Inspect footprint, placement, streams, transforms and clock through the normal launch. Rehearse with the expected vehicle inputs and no wheel encoder. Identify simulated standstill feedback and use separate scoring truth. Record any gap in the proposed physical motion source. |
-| REQ-BASIC-01 | Deferred — Basic Heat / Sim, then Physical | At a stop sign, observe full standstill before entry and a continued hold while right of way or clearance is unresolved. |
-| REQ-BASIC-02 | Deferred — Basic Heat / Sim, then Physical | An occupied or uncertain crossing holds the vehicle outside. Fresh clearance and task permission allow continuation. |
-| REQ-BASIC-03 | Deferred — Basic Heat / Sim, then Physical | A permitted clear bypass avoids contact and returns to the lawful lane. A prohibited or blocked path holds or ends with a reason. |
-| REQ-BASIC-04 | Deferred — Basic Heat / Sim, then Physical | A crossing or obstruction produces a healthy wait at zero motion with an active task and reason. Resume requires the condition cleared, fresh observations and authorization. Input loss invokes a safety stop. |
-| REQ-BASIC-05 | Deferred — Basic Heat / Sim, then Physical | One recorded run handles stop sign, crossing and static obstruction and completes at declared finish. |
-| REQ-ROUTE-01 | Deferred — Intermediate Heat / Sim, then Physical | Take the assigned route at a choice of legal exits. Conflicting or missing guidance holds or ends with a reason. |
-| REQ-ROUTE-02 | Deferred — Intermediate Heat / Sim, then Physical | Red, unknown and blocked cases hold before entry. A permitted signal and clear space allow the selected movement. |
-| REQ-ROUTE-03 | Deferred — Intermediate Heat / Sim, then Physical | Yield to conflicting priority traffic, enter when permitted and exit on the assigned branch. |
-| REQ-ROUTE-04 | Deferred — Intermediate Heat / Sim, then Physical | Park in the selected available bay within the declared boundary and pose with confirmed standstill. An unavailable or uncertain bay blocks completion with a reason. |
-| REQ-COMB-01 | Deferred — Semifinal / Sim, then Physical | Complete earlier events in course order as one task. Holds preserve route and progress and one result closes the run. Repeat with another valid placement or timing. |
-| REQ-COMB-02 | Deferred — Semifinal / Sim, then Physical | Compare independent speed and position through zone entry and exit with applicable limits and tolerances. |
-| REQ-COMB-03 | Deferred — Semifinal / Inspect recording | Locate each scored event and intervention. The record identifies each outcome and when, where and why early stops or interventions occurred. |
-| REQ-FINAL-01 | Deferred — Grand Finale / Sim, then Physical | Introduce slower traffic or a closing gap. Independently measure separation while the vehicle slows or stops and compare with the required separation. |
-| REQ-FINAL-02 | Deferred — Grand Finale / Sim, then Physical | A permitted clear pass returns with clearance. A prohibited pass or insufficient gap produces following or stopping behind traffic. |
-| REQ-FINAL-03 | Deferred — Grand Finale / Sim, then event | Rehearse a supported restriction and check the actual announced rule. Choose an allowed movement or hold with a reason if unable to proceed. |
-| REQ-EVENT-01 | Physical — Timed event / Inspect and observe | Inspect setup and observe an actual timed run with teleoperation and remote driving disabled. Confirm permitted operator actions with officials and verify onboard driving decisions throughout. |
-| REQ-EVENT-02 | Physical — Inspection / Inspect | Inspect installed battery output for fuse or current limiting. |
-| REQ-EVENT-03 | Physical — Inspection / Inspect | Inspect shielding of hazardous high-torque moving parts and accessible edges for exposed sharp edges. |
-| REQ-EVENT-04 | Physical — Qualification / Physical and video | Capture required 3–5 minute video on team practice track showing autonomous lane keeping and controlled obstacle stop with no visible remote control. |
-| REQ-EVENT-05 | Physical — Qualification / Inspect submission | Check the 1–2 page design document covers sensors, compute, control, perception, emergency stop and failure handling. Retain evidence of team leader submission with video through the official channel. |
 
 ### Simulator process failures
 
@@ -157,41 +238,21 @@ For tracking, verify rolling path replacement with preserved source age,
 valid TF and available odometry, stop/cancel/hold behavior, and bounded
 Ackermann output near zero speed. Replacing a rolling path or reaching its
 endpoint leaves mission completion under the task's own criteria. Report
-the compute and timing results and any simulation-only prerequisites. For obstacle filtering, compare curved
-swept coverage, in-path and adjacent obstacles, invalid or stale scans and
-the observed stop. Compare along-path stopping distance and footprint-to-
-obstacle separation in a curve. Record any failed fit criterion. Apply the same relevant
-checks to the selected implementation.
-
-## Scenario validation and increment gates
-
-A teammate new to the workflow follows the documented entry point, then
-explains the outcome using the view and saved evidence. Record where the
-teammate needed help and any unexpected intervention. Repeat affected
-checks when a later increment changes a shared interface.
-
-| Increment and ConOps scenario | Representative validation and evidence |
-| --- | --- |
-| Qualification — [lane and obstruction](concept-of-operations.md#follow-a-lane-and-stop-at-an-obstruction), [interruption](concept-of-operations.md#handle-an-interrupted-run), [diagnosis](concept-of-operations.md#rehearse-investigate-and-confirm-a-fix) | Teammate launches the default practice run, explains completion, then distinguishes operator Stop from loss of a required input. Close all first-increment rows in simulation and replay. Commission the installed vehicle before collecting physical qualification evidence. |
-| Basic Heat — [stops, crossing and static obstruction](concept-of-operations.md#drive-a-course-with-stops-crossings-and-a-static-obstruction) | Follow one task through all three events, distinguish healthy wait from failure, and explain the final outcome. Recheck qualification stops and faults. |
-| Intermediate Heat — [route and park](concept-of-operations.md#follow-a-route-and-park) | Select route and observe signal, roundabout and selected-bay finish. Explain blocked guidance or unavailable bay. Recheck affected basic interfaces. |
-| Semifinal — [combined course](concept-of-operations.md#complete-a-combined-course) | Repeat continuous runs with changed valid placement or timing. Follow progress across holds and locate scored events and interventions in the record. |
-| Grand Finale — [moving traffic and changed rule](concept-of-operations.md#respond-to-moving-traffic-and-a-changed-course-rule) | Observe permitted overtake and prohibited or insufficient-gap response, apply a rehearsal restriction and check the actual announced rule when available. Recheck combined course. |
-
-Use labeled practice assumptions until official layout, timing and maneuver
-rules are available. Recheck the affected behaviors with the organizer's
-actual inputs. Before physical qualification or heats, record commissioning
-results from the installed vehicle. Then collect the qualification video,
-submission and event inspection or timed-operation evidence required by the
-[event mapping](README.md#event-mapping).
+the compute and timing results and any simulation-only prerequisites. For
+obstacle filtering, compare curved swept coverage, in-path and adjacent
+obstacles, invalid or stale scans and the observed stop. Compare along-path
+stopping distance and footprint-to-obstacle separation in a curve. Record
+any failed fit criterion. Apply the relevant checks to the selected
+implementation.
 
 ## v1 lessons carried into these checks
 
-- The v1 practice run reached simulated standstill. Its full-course
-  reference lost the lane at the start curve, earlier odometry drifted
-  from simulator pose, and some detailed evidence remained in temporary
-  files. Use independent motion and clearance measurements, exercise loss
-  of a required observation and retain the actual trace. [Simulation validation](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/docs/archive/simulation-validation.md)
+- The v1 practice run reached simulated standstill. The provisional
+  full-course run aborted with an invalid lane or path on the start curve.
+  Estimated odometry drifted from simulator pose in earlier runs, and some
+  traces remained in temporary files. Use an independent pose to score
+  clearance. Include the start curve in provisional course practice and
+  retain the trace when lane observations are lost. [Simulation validation](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/docs/archive/simulation-validation.md)
 - v1 could report a stale heartbeat and retained image frames. Its action
   client treated late Start as uncertain and cancellation was tied to the
   viewer's own goal. Reuse the legible layout and current-versus-stale

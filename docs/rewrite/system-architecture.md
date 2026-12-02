@@ -1,48 +1,198 @@
 # UAMC v2 system architecture
 
-The first implementation is a practice car that follows a marked straight
-and curve and stops at an obstruction. This design targets ROS 2 Jazzy,
-Gazebo Harmonic and C++17. No v2 launch, ROS package or vehicle profile
-has been commissioned. The same mission and motion boundaries must support
-later continuous runs through junctions, traffic and parking.
-[Operating concept](concept-of-operations.md) · [Requirements](system-requirements.md) ·
-[Interface contracts](interface-control.md) · [Verification and validation](verification-validation.md)
+UAMC is one onboard autonomous vehicle for the full competition. It follows
+lanes, negotiates crossings and junctions, takes assigned routes, parks and
+responds to traffic and course restrictions. The same run lifecycle, vehicle
+model and independent motion authorization apply to each task. Practice,
+simulation and replay serve development and verification of that vehicle.
+ROS 2 Jazzy, Gazebo Harmonic and C++17 are the implementation targets.
+The responsibilities below are proposed. Implementation and acceptance
+evidence remain pending. [Operating concept](concept-of-operations.md) ·
+[Requirements](system-requirements.md) · [Interface contracts](interface-control.md) ·
+[Verification and validation](verification-validation.md)
+
+## Responsibilities and command flow
+
+~~~mermaid
+flowchart TB
+    course["Course, task and rules"] --> route["Route selection"]
+    course --> mission["Mission"]
+    route --> mission
+    sensors["Onboard observations"] --> state["State estimation and course matching"]
+    sensors --> perception["Lane, feature and traffic perception"]
+    state --> mission
+    perception --> mission
+    state --> reference["Maneuver reference generation"]
+    perception --> reference
+    mission -->|"Selected maneuver"| reference
+    reference --> tracker["Tracking"]
+    state --> tracker
+    start["Operator Start"] --> mission
+    mission -->|"Run intent, speed cap or hold"| auth["Independent motion authorization"]
+    tracker -->|"Attributable motion request"| auth
+    tracker -->|"Candidate geometry"| clearance["Swept stopping assessment"]
+    sensors --> clearance
+    clearance --> mission
+    clearance --> auth
+    feedback["Backend health and measured motion"] --> mission
+    feedback --> auth
+    controls["Arm, Stop, Reset and interlocks"] --> auth
+    auth --> adapter["Selected adapter"]
+    adapter --> controller["Vehicle controller"]
+    controller --> actuators["Actuators"]
+    cutoff["Independent physical emergency cutoff"] -->|"Drive enable"| actuators
+~~~
+
+Motion authorization runs independently and checks required safety inputs
+from their sources. The operator view and recorder consume observations,
+progress, permission decisions and measured response from their respective
+owners. Operator controls send requests to mission or motion authorization.
+
+| Owner | Responsibility |
+| --- | --- |
+| Bringup and vehicle description | Select the operating context and compose the graph. Publish effective configuration. One revisioned profile supplies wheelbase, dimensions, footprint, sensor mounting/calibration, supported directions and motion bounds to all consumers. |
+| Acquisition and perception | Source-stamp sensor observations. Interpret lane geometry, control lines and features, signal indications, crossing occupancy and traffic or bay evidence as tasks require them. Carry the frame, time, applicability and uncertainty of each observation. Assess stopping clearance and observed coverage against candidate geometry as a distinct product. |
+| State estimation and course matching | Provide the metric vehicle state and transforms needed by each consumer. Where the course needs it, associate observations and vehicle progress with a lane, segment or feature on the selected course revision. Report ambiguous or unavailable associations and their evidence. |
+| Course and route selection | Resolve the applicable course revision, assigned movements, available connections and permitted alternatives. Provide the selected route and its revision to mission. A named sequence of movements can serve a known assignment. A graph becomes useful when the layout and task require the system to choose among alternatives. |
+| Mission | Own one run action, the current task and progress, the maneuver selected under the route and applicable rules, and one authoritative terminal outcome. Select a travel reference or explicit hold with a speed cap, and renew that intent to motion authorization. Determine whether the task can continue after a wait and recognize its declared finish. |
+| Maneuver reference generation | Supply feasible local geometry for the movement mission selected. A lane centreline can already be suitable. A turn, bypass, pass and return, or parking approach may need a generated reference that connects the currently observed vehicle state to the intended lane or target pose. Carry the identity, frame, direction and source dependencies needed by tracking and authorization. |
+| Tracking | Track the selected current reference within its motion constraints and issue an attributable Ackermann request. Preserve its original observation and reference ages, report inability to track, and honor explicit zero-speed intent. The tracker reaching a local endpoint is evidence for mission to evaluate. |
+| Motion authorization | Run independently of mission and tracker. Own arm, disarm, reset, fault state and the sole final motion output. Independently check session and run intent, requested motion, original source ages, the speed cap or hold, swept stopping coverage, measured motion and interlocks. Veto propulsion for occupancy in the stopping envelope even while mission requests travel. Revoke permission when a required safety input expires or fails. |
+| Vehicle adapter and controller | Accept only current authorized output for this backend session. Translate into the target's measured envelope, expire delivery locally and report link, health and available measurements. A verified local link-loss stop and independent physical emergency cutoff protect the physical car. |
+| Operator view and recording | Show the effective setup, blockers, mission progress, permission and last confirmed outcome with provenance. Display requested, authorized and measured motion separately. Record inputs, decisions, transitions, interventions and results. |
+
+Use `ament_cmake`, `rclcpp` and straightforward C++17 under `ros2_ws/src`.
+Keep launch and configuration in bringup. These responsibilities define who
+decides and what evidence crosses a boundary. Mission and reference logic
+may use ordinary C++ values in one process. Mission and tracking may share
+one process or library. Add a package or ROS endpoint
+where deployment, dependencies or an independent owner warrants one.
+Use standard ROS payloads where they carry the necessary semantics and small
+typed bindings for missing provenance or authority fields at process
+boundaries. [Interface conventions](interface-control.md#shared-conventions) ·
+[v1 mission and safety ownership review](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/docs/development/code-quality-review.md#f1--separate-mission-execution-from-safety-authority)
+
+### Course position, observations and maneuver references
+
+The course says which movements connect and which rules apply. A route
+says which of those movements the car should take. Metric state tells where
+the car is and how it is moving in a suitable frame. An observed lane can
+supply a body-relative path for a local task. A routed junction can use an
+observed feature to identify the current lane or approach if the association
+is reliable enough to select the correct movement. A parking maneuver needs
+metric position and heading relative to the bay, with error compatible with
+its tolerances. Specify which representation each decision needs. A route
+assignment, a single local pose and the independent scorer's true trajectory
+serve different consumers. [Course and rules](interface-control.md#if-course) ·
+[State](interface-control.md#if-state) · [Observations](interface-control.md#if-observations)
+
+At a signalized junction, the selected route identifies the movement, the
+associated signal and occupancy observations establish the evidence for
+entry, and mission decides when to select the turn. Reference generation
+and tracking then supply candidate motion. At a static bypass or moving pass,
+mission also needs evidence that the approach, departure and return are
+permitted and that the candidate has observed clearance. Moving traffic
+requires time-aligned relative motion, uncertainty and evidence over the
+decision horizon. A clear scan along the current lane alone only supports the
+stopping-envelope decision it actually assessed. Motion authorization checks the candidate's stopping envelope throughout
+any permitted maneuver.
+[Maneuver reference](interface-control.md#if-reference) ·
+[Stopping assessment](interface-control.md#if-obstacle)
+
+### Run state and permission to move
+
+Mission progress, permission and measured motion remain independently
+observable throughout a run. A requested hold is explicit and current.
+Authorization independently inhibits unsafe output, even before mission
+responds. An observed transient obstruction can veto motion while a
+continuing task stays active. The mission may continue when the rule,
+observations and motion authorization support that decision. A latched fault
+or emergency stop revokes the arm. Clear the cause, establish measured
+standstill and readiness, then reset explicitly before a fresh arm and Start.
+
+| Condition | Mission and authorization |
+| --- | --- |
+| Stop sign, occupied crossing, blocked signal or uncertain right of way | Slow or hold before entry. Preserve run and route progress while evidence sources remain healthy. Include required standstill, dwell or clearance before proceeding under the selected rule. |
+| Qualification obstacle finish | Approach, stop inside the declared interval and confirm fresh approach evidence, clearance and measured standstill. Commit completion after permission is withdrawn. |
+| Parking finish | Confirm the selected bay, final footprint/pose and measured standstill. Withdraw permission before reporting completion. |
+| Operator Stop, deadline or fault | Withdraw permission promptly and end the run with its recorded cause and progress. Report measured motion separately. A completed result stays fixed. |
+
+Stop goes directly to motion authorization independently of the goal
+client's state. Manual commissioning uses one separately selected requester
+with a fresh held enable. Transfer modes only while disarmed and at confirmed
+standstill. Timed event driving decisions stay onboard. Event procedures
+determine which observer and operator actions are permitted.
+[Run lifecycle](interface-control.md#if-run) · [Authority](interface-control.md#if-auth)
+
+## Competition capabilities and decisions
+
+Each new maneuver exercises the same evidence, reference and permission
+paths in one vehicle. In a combined run mission carries one run ID, the
+selected route, current maneuver and scored progress across waits. Speed
+caps reflect the current movement, vehicle profile and active zone. When a
+named timed task has a deadline, mission and authorization observe it through
+the same terminal withdrawal path. A supported restriction can remove a
+movement or limit a zone. Mission can choose a permitted alternative if the
+route assignment allows one and hold or end with a reason if it cannot
+proceed. The actual final rule may require additional capability.
+
+| Choice | Evidence that decides it |
+| --- | --- |
+| Course data and route representation | Obtain the official layout, assignments, legal connections and restriction semantics. Use labeled named practice routes to exercise movement selection. Choose a graph or another representation if needed for actual alternatives, and demonstrate correct movement under ambiguity and closure. |
+| Localization and feature association | Define errors and coverage from junction, zone and parking tolerances. Qualify usable local and course-relative observations on the no-wheel-odometer profile. Evaluate `robot_localization` for supported inputs and mapped localization where the task and available data call for it. |
+| Maneuver generation and tracking | Exercise crossing entry, roundabout exit, static bypass and parking against the measured turning and stopping envelope, available sensing and compute. Qualify reverse, visibility and any stationary steering needed by an applicable maneuver before enabling them. Evaluate optimization or navigation orchestration against those tasks. |
+| Dynamic traffic and rule changes | Use controlled practice traffic to measure time alignment, gap and clearance evidence for following, yielding and pass/return. Exercise unavailable observations and prohibited maneuvers. Verify the organizer's actual restriction and timing criteria when available. |
+
+The v1 comparison traces AD's control-side maneuver selection and
+graph/spline planner. Use that distinction to evaluate concrete course and
+motion needs. Select the UAMC representations and components against the
+actual course, permitted movements and measured state.
+[AD controller](https://github.com/simonli357/AD/blob/cb73d5ad6a407273e125e53a8b559687431cc6f0/src/control/src/Controller.cpp#L42-L52) ·
+[AD planner](https://github.com/simonli357/AD/blob/cb73d5ad6a407273e125e53a8b559687431cc6f0/src/planning/src/PathPlanner.cpp#L109-L155) ·
+[Event mapping](README.md#event-mapping) · [Course and event dependencies](README.md#external-dependencies)
+
+## Deployment and evidence
+
+| Profile | Boundary and evidence |
+| --- | --- |
+| Simulation | Feed the driving graph camera and LiDAR observations. A labeled simulated motion observation can establish standstill for the software run. Use independent world pose with the known scene geometry to score lane envelope, separation and actual motion. Keep evaluator truth out of perception, tracking and authorization. Rehearse the intended no-wheel-odometer profile and report any unsupported input. The final adapter sends a one-way Twist to Harmonic's Ackermann steering system. Expire authorizations in the adapter. Stop the simulation on adapter or bridge exit because the steering system retains the last target. A simulation terminated during a run reports an interruption. Standstill requires a measurement. |
+| Replay | Use an isolated ROS domain with no actuator adapter, no route to a live vehicle and a read-only operator view. Inspect recorded outputs or run selected compute nodes from original inputs with separately identified outputs. Choose one clock and reset consumers on seek/loop. Replay explains a decision. A new simulation observes the changed vehicle trajectory. |
+| Physical | Start with output-disabled onboard sensor capture. Verify installed firmware, actuator and sensor calibration, dimensions, wiring, health, commanded neutral and genuine motion feedback. Demonstrate a local watchdog on host/link loss and an independent cutoff on the actual car. Loss/recovery of the link or release of the cutoff cannot restore permission. Commission the permitted envelope on measured hardware. With no wheel odometer, qualify another source of standstill and any state the selected tracker needs. Keep unsupported physical motion gated. |
+
+[Harmonic Ackermann system source](https://github.com/gazebosim/gz-sim/blob/gz-sim8/src/systems/ackermann_steering/AckermannSteering.cc) ·
+[Physical interface and provenance](interface-control.md#if-actuation) ·
+[v1 commissioning evidence and open checks](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/docs/development/vehicle-commissioning-checklist.md)
 
 ## First increment
 
-After the documented build and environment setup, **one ROS launch entry
-point with no required arguments** opens the practice run. It selects the
-world, vehicle, pose, task and obstruction together. Bringup starts Gazebo,
-the driving graph, the operator view and the recorder. The operator sees
-**Simulation**, the selected task and either **Ready · disarmed** or the
-specific blocker. Recording is ready before practice motion is enabled.
-The operator selects **Arm**, then **Start**. Finishing the obstacle stop
-disarms the car and leaves the result and recording location visible.
-**Stop** withdraws permission even after a dashboard reconnect or a start
-whose response was lost. Closing a viewer is distinct from stopping the
-task. Exiting the entire simulation launch ends the session, flushes the
-bag on orderly exit and releases its processes.
+Use the first practice simulation to exercise the lifecycle from setup
+through a measured obstacle finish. After the documented build and environment
+setup, **one ROS launch entry point with no required arguments** selects a
+marked straight and curve, simulated vehicle, start, stationary obstruction
+and task. Bringup starts Gazebo, the driving graph, operator view and recorder.
+The view shows **Simulation**, the selected task and **Ready · disarmed**
+or a specific blocker. The recorder is ready before arming. The operator
+selects **Arm** and then **Start**. The stopped and disarmed finish leaves
+its result and recording location visible. **Stop** remains available after
+reconnect or an uncertain Start. The viewer may close independently of the
+run. Exiting the owning launch ends the session, flushes the bag on orderly
+exit and releases its processes.
 
-This is a proposed operator path. Publish the actual command and build
-instructions with the first executable launch. Headless tests use the same
-launch, scenario and ROS operations with the viewer disabled. Choosing
-another scene, opening Gazebo's GUI or enabling expensive diagnostic overlays
-are optional. Keep replay explicitly separate from a live session. The
-physical deployment starts onboard in a selected, disarmed profile. Its
-driving decisions and stop handling must work with a remote viewer
-disconnected. Event procedures determine which observer and operator
-actions are permitted. [Development requirements](system-requirements.md#simulation-and-diagnostic-workflow) ·
-[Run interface](interface-control.md#if-run) · [Deployment and evidence](#deployment-and-evidence)
+Publish the actual command and build instructions with the executable launch.
+Headless checks use the same launch, scene and operations with the viewer
+disabled. The practice task selects the observed lane directly. Its obstacle
+finish is a mission-specific success condition. Course matching and route
+selection can first bind when a task needs them. [Practice checks](verification-validation.md#first-working-simulation) ·
+[Run interface](interface-control.md#if-run) · [First practice bindings](interface-control.md#first-practice-bindings)
 
 ### Reuse the dashboard where it saves operator work
 
 Start with v1's saved RViz layout and C++ panel/client. Keep **Follow car**
 and **Overhead**, the vehicle footprint/model, camera and scan, and the
 selected lane path. In the default simulation view show the car's position
-and heading relative to the actual lane and obstruction. v1's RViz layout
-shows sensor data and paths; the SDF course is not rendered there. A simple
-simulation-only overlay of course boundaries and obstruction from the scene
-in the same reference frame can supply that context. Keep the overlay on
+and heading relative to the actual lane and obstruction. v1's RViz layout shows sensor data and paths. Add course boundaries and the
+obstruction from the scene through a simulation-only overlay in the same
+reference frame. Keep the overlay on
 the observation path. Show one path when the lane is the reference. Make
 the lane diagnostic, assessed obstacle corridor and estimated history
 available for investigation. Use the local `base_link` view when odometry
@@ -66,40 +216,6 @@ on these contracts. [v1 C++ client](https://github.com/jellotheman/uamc-dinoco-c
 [v1 dashboard tests](https://github.com/jellotheman/uamc-dinoco-car/tree/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/dashboard/test) ·
 [v1 review, finding F6](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/docs/development/code-quality-review.md)
 
-## Responsibilities and command flow
-
-~~~text
-Operator Arm / Stop / Reset ────────────────────────────► Motion authorization
-Operator Start ─► Mission ─── reference + speed / hold ─► Tracker
-                     └──── current run + intent ───────► Motion authorization
-Tracker ───────────── attributable motion request ──────► Motion authorization
-Lane, obstacle assessment, backend state, measured motion ─► Mission / authorization
-Motion authorization ─► Selected adapter ─► Controller ─► Actuators
-Independent physical emergency cutoff ─────────────────► Drive enable
-~~~
-
-| Owner | First implementation |
-| --- | --- |
-| Bringup | Install one default scenario and vehicle profile. Use standard ROS launch and upstream includes for scene, model, one-way bridges, recorder and viewer. Record effective configuration and expose readiness. Use launch exit handling for critical simulation processes. |
-| Acquisition and perception | Source-stamp the camera, calibration and scan. Produce a metric local lane and a scan-based assessment of the proposed swept footprint, including coverage, clearance and the steering geometry assessed. Publish invalid/unknown observations explicitly. |
-| Mission | Own one run action, the selected reference, allowed speed or hold, progress and immutable terminal outcome. Bind the accepted start to the current arm. Renew the active intent to authorization. In the practice task, begin a controlled stop for an in-path obstruction and complete after fresh standstill, valid finish evidence and withdrawal of permission. |
-| Tracking | Follow the current lane at or below mission's speed limit, report the reference used and issue a bounded Ackermann request. A stopped wait has explicit zero-speed intent. A tracker cannot renew an old mission or image. |
-| Motion authorization | Run independently of mission and tracker in its own process. Own arm, disarm, reset, fault state and the sole final command. Check run intent, requested motion, observation ages, swept stopping envelope, feedback and interlocks directly. Occupancy inside the needed stopping envelope vetoes propulsion even if mission fails to stop. Unknown required coverage or loss of a required source during a run revokes permission. |
-| Vehicle adapter and controller | Accept only current authorized output for this backend session. Translate to the target, expire delivery locally and report link/health and available measurements. A physical controller needs an independently verified link-loss stop. The physical emergency cutoff must remain effective through host, communications or controller software failure. |
-| Operator view and recording | Display requested, authorized and measured motion separately. Show the live blocker, run identity and last result with provenance. Record the inputs, decisions, feedback, interventions and result. Neither observation nor recording produces a drive command. |
-
-The authority also checks the current mission speed cap or hold. Loss of
-mission must end permission even if the tracker still publishes. A valid
-obstruction is a normal input to the practice stop. Revocation due to an
-invalid input is a fault, and must not be misreported as an obstacle finish.
-An operator Stop cancels a still-active run. Faults and emergency stops
-need cause clearance, measured standstill, readiness and explicit reset.
-Later tasks may wait and resume while run intent and safety evidence remain
-current. Manual commissioning uses one separately selected requester with
-a fresh held enable. Transfer modes only while disarmed and stopped.
-[Run and authority](interface-control.md#if-auth) · [Tracking requests](interface-control.md#if-request) ·
-[v1 mission and safety ownership review](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/docs/development/code-quality-review.md#f1--separate-mission-execution-from-safety-authority)
-
 ### Build and component decisions
 
 Build the disarmed path first. A teammate should see a plausible robot,
@@ -108,8 +224,8 @@ default launch. Next connect the motion authority and simulated adapter,
 prove neutral on blocked startup and loss, then connect perception,
 mission and tracking for the first moving run. Repeat with a missing
 sensor and with Stop while moving. A first engineering trace may use
-labeled simulation-only feedback. Record exactly which inputs remain unavailable for rehearsal without a
-wheel odometer. v1 completed the practice stop in simulation,
+labeled simulation-only feedback. Record which inputs are unavailable when
+rehearsing without a wheel odometer. v1 completed the practice stop in simulation,
 lost its lane on the provisional competition start curve, and showed odometry
 drift on hairpins. These results motivate a small reproducible scene and a
 separate position reference for scoring. [v1 simulation record](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/docs/archive/simulation-validation.md)
@@ -139,40 +255,3 @@ A controller goal reaching its local endpoint cannot complete the mission.
 [Jazzy Controller Server source](https://github.com/ros-navigation/navigation2/blob/94d1c2a345dda6ff637e6a72c9101d927ee99f19/nav2_controller/src/controller_server.cpp) ·
 [Jazzy RPP](https://github.com/ros-navigation/navigation2/blob/94d1c2a345dda6ff637e6a72c9101d927ee99f19/nav2_regulated_pure_pursuit_controller/README.md) ·
 [Jazzy Collision Monitor and Detector](https://github.com/ros-navigation/navigation2/blob/94d1c2a345dda6ff637e6a72c9101d927ee99f19/nav2_collision_monitor/README.md)
-
-Use `ament_cmake`, `rclcpp` and straightforward C++17 under `ros2_ws/src`.
-Keep launch/configuration in bringup. Mission and tracking may share a
-process or library. Only split packages when their code, dependencies or
-deployment warrant it. Reuse stock ROS payloads. Carry missing authority
-or observation provenance in small typed bindings at real process boundaries.
-[Interface conventions](interface-control.md#conventions-shared-by-the-active-increment)
-
-## Deployment and evidence
-
-| Profile | Boundary and evidence |
-| --- | --- |
-| Simulation | Feed the driving graph camera and LiDAR observations. A labeled simulated motion observation can establish standstill for the software run. Use independent world pose with the known scene geometry to score lane envelope, separation and actual motion. Keep evaluator truth out of perception, tracking and authorization. Rehearse the intended no-wheel-odometer profile and report any unsupported input. The final adapter sends a one-way Twist to Harmonic's Ackermann steering system. Expire authorizations in the adapter. Stop the simulation on adapter or bridge exit because the steering system retains the last target. A simulation terminated during a run reports an interruption. Standstill requires a measurement. |
-| Replay | Use an isolated ROS domain with no actuator adapter, no route to a live vehicle and a read-only operator view. Inspect recorded outputs or run selected compute nodes from original inputs with separately identified outputs. Choose one clock and reset consumers on seek/loop. Replay explains a decision. A new simulation observes the changed vehicle trajectory. |
-| Physical | Start with output-disabled onboard sensor capture. Verify installed firmware, actuator and sensor calibration, dimensions, wiring, health, commanded neutral and genuine motion feedback. Demonstrate a local watchdog on host/link loss and an independent cutoff on the actual car. Loss/recovery of the link or release of the cutoff cannot restore permission. Commission the permitted envelope on measured hardware. With no wheel odometer, qualify another source of standstill and any state the selected tracker needs. Keep unsupported physical motion gated. |
-
-[Harmonic Ackermann system source](https://github.com/gazebosim/gz-sim/blob/gz-sim8/src/systems/ackermann_steering/AckermannSteering.cc) ·
-[Physical interface and provenance](interface-control.md#if-actuation) ·
-[v1 commissioning evidence and open checks](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/docs/development/vehicle-commissioning-checklist.md)
-
-## Cumulative delivery
-
-| Increment | Architecture addition |
-| --- | --- |
-| Qualification | Demonstrate the practice stop, operator Stop, faults, restart, recording and replay. Actual vehicle qualification follows commissioning. |
-| Basic Navigation Heat | Add stop-line and crossing observations, right-of-way waits and a local path for a permitted static bypass. Preserve run identity through waits. |
-| Intermediate Navigation Heat | Add course/route input, signal and roundabout decisions and a parking reference. Qualify pose and steering for each maneuver and reverse before any task requiring it. |
-| Semifinal | Carry route progress and active rules through the combined course. Record transitions, zones, compliance and outcome. |
-| Grand Finale | Add moving-object evidence and gap assessment for following/overtaking. Validate the organizer's surprise condition once known. |
-
-Named practice routes or a small lane graph are candidates when the first
-assignment has ambiguous exits. Simon Li's AD offers a reference for
-control-side maneuver selection and graph/spline planning. Actual course
-data, required movements and independently validated vehicle state govern
-adoption. [AD controller](https://github.com/simonli357/AD/blob/cb73d5ad6a407273e125e53a8b559687431cc6f0/src/control/src/Controller.cpp#L42-L52) ·
-[AD planner](https://github.com/simonli357/AD/blob/cb73d5ad6a407273e125e53a8b559687431cc6f0/src/planning/src/PathPlanner.cpp#L109-L155) ·
-[Course and event dependencies](README.md#external-dependencies)
