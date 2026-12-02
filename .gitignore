@@ -11,3 +11,4 @@ simulation/log/
 simulation/.gz/
 
 .vscode/
+/.agents/
