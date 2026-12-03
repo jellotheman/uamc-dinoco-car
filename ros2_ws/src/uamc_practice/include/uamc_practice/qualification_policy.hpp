@@ -1,8 +1,7 @@
 #ifndef UAMC_PRACTICE__QUALIFICATION_POLICY_HPP_
 #define UAMC_PRACTICE__QUALIFICATION_POLICY_HPP_
 
-#include <cstdint>
-#include <optional>
+#include "uamc_practice/task_policy.hpp"
 
 namespace uamc
 {
@@ -23,22 +22,6 @@ struct StopAssessment
   double steering_rad;
 };
 
-struct MeasuredMotion
-{
-  std::int64_t stamp_ns;
-  double speed_mps;
-};
-
-struct QualificationDecision
-{
-  enum class Outcome {Continue, Complete, ObstacleLost, StopCriteriaUnmet};
-
-  double speed_mps;
-  std::optional<double> hold_steering_rad;
-  bool began_hold;
-  Outcome outcome;
-};
-
 // One policy instance per admitted run. The caller validates the limits and
 // checks sample freshness and source identity.
 class QualificationPolicy
@@ -46,26 +29,17 @@ class QualificationPolicy
 public:
   explicit QualificationPolicy(QualificationLimits limits);
 
-  // Only accepted motion samples advance dwell. An invalid sample breaks it,
-  // and an accepted sample after a gap can start a new dwell.
   void observe_motion(std::optional<MeasuredMotion> motion, bool continuous);
 
-  // Missing inputs are unavailable. A fresh assessment with no finite occupied
-  // separation is still evidence and can invalidate the held obstacle.
-  QualificationDecision step(
+  // Missing inputs cannot qualify a finish. Independent authority handles
+  // source expiry. A fresh nonoccupied sample can invalidate the target.
+  TaskDecision step(
     std::int64_t now_ns, const std::optional<StopAssessment> & assessment,
     const std::optional<MeasuredMotion> & fresh_motion);
 
 private:
-  struct Hold
-  {
-    std::int64_t started_ns;
-    double steering_rad;
-  };
-
   QualificationLimits limits_;
-  std::optional<Hold> hold_;
-  std::int64_t standstill_start_ns_{0};
+  TaskPolicy task_;
   bool saw_moving_approach_{false};
 };
 }  // namespace uamc

@@ -23,6 +23,7 @@
 #include "uamc_practice/lane_steering.hpp"
 #include "uamc_practice/qualification_policy.hpp"
 #include "uamc_practice/sample.hpp"
+#include "uamc_practice/terminal_driver.hpp"
 
 namespace uamc
 {
@@ -113,7 +114,7 @@ public:
         return admit(uuid, *goal);
       },
       [this](const std::shared_ptr<GoalHandle> goal) {
-        if (goal != goal_ || terminal_ || terminal_accepted_ || !control_->service_is_ready()) {
+        if (goal != goal_ || !terminal_driver_->can_request() || !control_->service_is_ready()) {
           return rclcpp_action::CancelResponse::REJECT;
         }
         request_terminal(Control::Request::STOP, "Action cancellation");
@@ -140,10 +141,10 @@ private:
     return request;
   }
 
-  bool reserve_start(const std::string & arm_id, const std::string & run_id)
+  std::optional<std::uint64_t> reserve_start(const std::string & arm_id, const std::string & run_id)
   {
     if (!control_->service_is_ready()) {
-      return false;
+      return std::nullopt;
     }
     auto response = control_->async_send_request(
       authority_request(Control::Request::REGISTER, arm_id, run_id));
@@ -153,27 +154,37 @@ private:
       // admitted goal this mission publishes no run intent, so that reservation
       // never gains motion permission and expires in the authority watchdog.
       RCLCPP_WARN(get_logger(), "Start reservation reply timed out for run %s", run_id.c_str());
-      return false;
+      return std::nullopt;
     }
-    return response.get()->accepted;
+    const auto reply = response.get();
+    if (!reply->accepted || reply->session_id != state_.session_id || reply->arm_id != arm_id) {
+      return std::nullopt;
+    }
+    return reply->revision;
+  }
+
+  void poll_terminal_reply()
+  {
+    if (!terminal_) {
+      return;
+    }
+    if (terminal_->wait_for(0ms) == std::future_status::ready) {
+      terminal_driver_->observe_reply(terminal_->get()->accepted);
+    } else {
+      if (SteadyClock::now() - terminal_sent_ <= 180ms) {
+        return;
+      }
+      control_->remove_pending_request(*terminal_);
+      terminal_driver_->observe_reply(false);
+    }
+    terminal_.reset();
   }
 
   void request_terminal(uint8_t operation, const std::string & reason)
   {
-    if (terminal_) {
-      if (terminal_->wait_for(0ms) != std::future_status::ready) {
-        if (SteadyClock::now() - terminal_sent_ <= 180ms) {
-          return;
-        }
-        control_->remove_pending_request(*terminal_);
-      } else if (terminal_->get()->accepted) {
-        terminal_accepted_ = true;
-      }
-      terminal_.reset();
-    }
-    if (!terminal_accepted_ && control_->service_is_ready()) {
-      // Keep publishing the hold lease while authority handles this request.
-      // Repeated requests cannot revoke a newer run because both IDs must match.
+    if (control_->service_is_ready() && terminal_driver_->begin_request()) {
+      // Finish and fault requests follow a zero-speed hold. Repeated requests
+      // cannot withdraw a newer run because both run and arm must match.
       terminal_sent_ = SteadyClock::now();
       terminal_.emplace(control_->async_send_request(
         authority_request(operation, state_.arm_id, state_.run_id, reason)));
@@ -188,7 +199,8 @@ private:
       return rclcpp_action::GoalResponse::REJECT;
     }
     const std::string run = rclcpp_action::to_string(uuid);
-    if (!reserve_start(goal.arm_id, run)) {
+    const auto registration_revision = reserve_start(goal.arm_id, run);
+    if (!registration_revision) {
       return rclcpp_action::GoalResponse::REJECT;
     }
     state_.run_id = run;
@@ -202,7 +214,7 @@ private:
     last_speed_ = 0.0;
     qualification_.emplace(qualification_limits_);
     previous_publish_ = 0;
-    terminal_accepted_ = false;
+    terminal_driver_.emplace(run, goal.arm_id, *registration_revision);
     return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
   }
 
@@ -237,9 +249,12 @@ private:
 
   void tick()
   {
-    if (goal_ && authority_ && authority_->revoked_run_id == state_.run_id) {
+    if (goal_ && authority_ && terminal_driver_->confirm_revoked(
+        authority_->revision, authority_->arm_id, authority_->revoked_run_id))
+    {
       finish_authoritative();
     }
+    poll_terminal_reply();
     const auto ros_now = now();
     state_.header.stamp = ros_now;
     statuses_->publish(state_);
@@ -291,9 +306,12 @@ private:
     if (decision.began_hold) {
       state_.phase = "stopping";
       state_.reason = "Holding for measured standstill in front of obstacle";
+    } else if (decision.state == TaskState::Travel && state_.phase == "stopping") {
+      state_.phase = "driving";
+      state_.reason = "Tracking camera lane";
     }
 
-    publish_intent(ros_now, decision.hold_steering_rad.has_value(), decision.speed_mps);
+    publish_intent(ros_now, decision.state != TaskState::Travel, decision.speed_mps);
     publish_request(ros_now, decision.speed_mps, decision.hold_steering_rad.value_or(*desired));
     auto feedback = std::make_shared<Drive::Feedback>();
     feedback->phase = state_.phase;
@@ -303,22 +321,28 @@ private:
       goal_->publish_feedback(feedback);
     }
 
-    using Outcome = QualificationDecision::Outcome;
-    switch (decision.outcome) {
-      case Outcome::Continue:
-        break;
-      case Outcome::Complete:
-        request_terminal(
-          Control::Request::COMPLETE, "Obstacle confirmed within stop range at measured standstill");
-        break;
-      case Outcome::ObstacleLost:
-        request_terminal(Control::Request::FAULT, "In-path obstacle evidence lost while stopping");
-        break;
-      case Outcome::StopCriteriaUnmet:
-        request_terminal(
-          Control::Request::FAULT,
-          "Obstacle stop lacks a measured approach or is outside the declared stop range");
-        break;
+    drive_terminal(decision);
+  }
+
+  void drive_terminal(const TaskDecision & decision)
+  {
+    if (decision.state == TaskState::Finish) {
+      request_terminal(
+        Control::Request::COMPLETE, "Obstacle confirmed within stop range at measured standstill");
+    } else if (decision.fault) {
+      switch (*decision.fault) {
+        case TaskFault::ObstacleLost:
+          request_terminal(Control::Request::FAULT, "In-path obstacle evidence lost while stopping");
+          break;
+        case TaskFault::StopCriteriaUnmet:
+          request_terminal(
+            Control::Request::FAULT,
+            "Obstacle stop lacks a measured approach or is outside the declared stop range");
+          break;
+        case TaskFault::RequiredEvidenceLost:
+          request_terminal(Control::Request::FAULT, "Required task observations or motion lost");
+          break;
+      }
     }
   }
 
@@ -376,6 +400,7 @@ private:
     }
     goal_.reset();
     qualification_.reset();
+    terminal_driver_.reset();
   }
 
   Status state_;
@@ -386,7 +411,7 @@ private:
   std::shared_ptr<GoalHandle> goal_;
   std::optional<ControlFuture> terminal_;
   SteadyClock::time_point terminal_sent_;
-  bool terminal_accepted_{false};
+  std::optional<TerminalDriver> terminal_driver_;
   int64_t recent_motion_{0};
   int64_t previous_publish_{0};
   double last_speed_{0.0};

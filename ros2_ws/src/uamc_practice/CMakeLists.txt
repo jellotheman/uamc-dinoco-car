@@ -29,7 +29,10 @@ target_link_libraries(stopping_assessment uamc_assessment::uamc_assessment)
 practice_node(motion_authority sensor_msgs)
 practice_node(practice_mission rclcpp_action)
 
-add_library(practice_driving STATIC src/qualification_policy.cpp)
+add_library(practice_driving STATIC
+  src/qualification_policy.cpp
+  src/task_policy.cpp
+  src/terminal_driver.cpp)
 target_compile_features(practice_driving PUBLIC cxx_std_17)
 target_include_directories(practice_driving PUBLIC include)
 target_link_libraries(practice_mission practice_driving)
@@ -41,6 +44,10 @@ if(BUILD_TESTING)
   target_link_libraries(lane_steering_test practice_driving)
   ament_add_gtest(qualification_policy_test test/test_qualification_policy.cpp)
   target_link_libraries(qualification_policy_test practice_driving)
+  ament_add_gtest(task_policy_test test/test_task_policy.cpp)
+  target_link_libraries(task_policy_test practice_driving)
+  ament_add_gtest(terminal_driver_test test/test_terminal_driver.cpp)
+  target_link_libraries(terminal_driver_test practice_driving)
   ament_add_gtest(sample_freshness_test test/test_sample_freshness.cpp)
   target_include_directories(sample_freshness_test PRIVATE include)
   ament_target_dependencies(sample_freshness_test builtin_interfaces)
