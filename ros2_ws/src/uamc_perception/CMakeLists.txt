@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.16)
+project(uamc_perception LANGUAGES CXX)
+
+find_package(ament_cmake REQUIRED)
+find_package(builtin_interfaces REQUIRED)
+find_package(cv_bridge REQUIRED)
+find_package(OpenCV REQUIRED COMPONENTS core)
+find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(uamc_assessment REQUIRED)
+find_package(uamc_interfaces REQUIRED)
+
+add_library(sample INTERFACE)
+target_compile_features(sample INTERFACE cxx_std_17)
+target_include_directories(sample INTERFACE
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+  "$<INSTALL_INTERFACE:include>")
+target_link_libraries(sample INTERFACE
+  builtin_interfaces::builtin_interfaces__rosidl_generator_cpp)
+
+add_executable(lane_perception src/lane_perception.cpp)
+target_compile_features(lane_perception PRIVATE cxx_std_17)
+ament_target_dependencies(lane_perception
+  cv_bridge geometry_msgs nav_msgs rclcpp sensor_msgs tf2 tf2_geometry_msgs tf2_ros uamc_interfaces)
+target_link_libraries(lane_perception ${OpenCV_LIBS})
+
+add_executable(stopping_assessment src/stopping_assessment.cpp)
+ament_target_dependencies(stopping_assessment
+  geometry_msgs rclcpp sensor_msgs tf2 tf2_geometry_msgs tf2_ros uamc_interfaces)
+target_link_libraries(stopping_assessment sample uamc_assessment::uamc_assessment)
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(sample_freshness_test test/test_sample_freshness.cpp)
+  target_link_libraries(sample_freshness_test sample)
+endif()
+
+install(DIRECTORY include/ DESTINATION include)
+install(TARGETS sample EXPORT export_uamc_perception)
+install(TARGETS lane_perception stopping_assessment DESTINATION lib/${PROJECT_NAME})
+ament_export_dependencies(builtin_interfaces)
+ament_export_targets(export_uamc_perception)
+ament_package()

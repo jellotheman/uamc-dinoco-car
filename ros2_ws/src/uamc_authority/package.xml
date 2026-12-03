@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>uamc_authority</name>
+  <version>0.1.0</version>
+  <description>Independent motion authority for UAMC.</description>
+  <maintainer email="uamc@example.org">UAMC team</maintainer>
+  <license>UNLICENSED</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>uamc_interfaces</depend>
+  <depend>uamc_perception</depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

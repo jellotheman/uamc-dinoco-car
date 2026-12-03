@@ -258,7 +258,7 @@ def test_archive_can_be_replayed_in_isolation_with_recorded_lane_settings(inputs
 
     environment.assert_any_call('ROS_DOMAIN_ID', '97')
     nodes.assert_called_once_with(
-        package='uamc_practice', executable='lane_perception', name='recompute_lane', output='screen',
+        package='uamc_perception', executable='lane_perception', name='recompute_lane', output='screen',
         parameters=[{
             'use_sim_time': True, 'sensor_timeout_s': 0.32,
             'rear_axle_height': 0.06, 'paint_center_spacing_m': 0.32,

@@ -21,7 +21,7 @@ The library uses a near-horizontal full-circle scan with a positive angular
 increment and an origin within the footprint. Positive infinity in a scan
 range represents an observed clear ray. Invalid or occluded rays and
 insufficient sensor range yield unknown when they prevent evaluating the
-sweep. The [ROS adapter](../uamc_practice/README.md) handles source freshness,
+sweep. The [ROS adapter](../uamc_perception/README.md) handles source freshness,
 TF lookup at acquisition time, and request provenance under
 [IF-OBSTACLE](../../../docs/rewrite/interface-control.md#if-obstacle).
 

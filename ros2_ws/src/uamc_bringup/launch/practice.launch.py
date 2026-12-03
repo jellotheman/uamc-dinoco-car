@@ -211,11 +211,16 @@ def assemble(context):
     )
     drive = [
         Node(
-            package='uamc_practice', executable=executable, exec_name=executable,
+            package=package, executable=executable, exec_name=executable,
             prefix=owner_prefix, output='screen',
             parameters=[standard_parameters],
         )
-        for executable in ('lane_perception', 'stopping_assessment', 'motion_authority', 'practice_mission')
+        for package, executable in (
+            ('uamc_perception', 'lane_perception'),
+            ('uamc_perception', 'stopping_assessment'),
+            ('uamc_authority', 'motion_authority'),
+            ('uamc_mission', 'practice_mission'),
+        )
     ]
     children = [simulation, recorder, monitor, adapter, *drive]
     if value('headless') != 'true':

@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>uamc_tracking</name>
+  <version>0.1.0</version>
+  <description>In-process lane reference tracking for UAMC.</description>
+  <maintainer email="uamc@example.org">UAMC team</maintainer>
+  <license>UNLICENSED</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

@@ -10,9 +10,16 @@ colcon build --symlink-install
 source install/setup.bash
 ```
 
+For a workspace previously built with `uamc_practice`, use fresh colcon build
+and install directories. Source the new setup from a fresh shell to use the
+current package index.
+
 Use [practice bringup](uamc_bringup/README.md) for the live launch and replay.
 The [simulator](uamc_sim/README.md) owns the provisional vehicle and scene.
-The [practice graph](uamc_practice/README.md) uses the typed [ROS interfaces](uamc_interfaces/README.md).
+The practice graph combines [perception](uamc_perception/README.md),
+[mission](uamc_mission/README.md), in-process [tracking](uamc_tracking/README.md),
+and independent [motion authority](uamc_authority/README.md) through the
+typed [ROS interfaces](uamc_interfaces/README.md).
 The [assessment library](uamc_assessment/README.md) computes swept stopping coverage.
 The [operator view](uamc_operator/README.md) shows the course and run. Find
 the operating scenarios and acceptance criteria in the [rewrite index](../../docs/rewrite/README.md).

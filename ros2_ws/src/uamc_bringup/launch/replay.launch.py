@@ -71,7 +71,7 @@ def assemble(context):
         ))
     if recompute:
         result.append(Node(
-            package='uamc_practice', executable='lane_perception', name='recompute_lane', output='screen',
+            package='uamc_perception', executable='lane_perception', name='recompute_lane', output='screen',
             parameters=[recorded_lane_parameters(data)],
             remappings=[('/perception/lane', '/recomputed/perception/lane')],
         ))
