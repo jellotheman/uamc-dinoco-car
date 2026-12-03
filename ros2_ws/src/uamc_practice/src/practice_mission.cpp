@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <future>
 #include <iterator>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -21,6 +20,8 @@
 #include "uamc_interfaces/msg/motion_feedback.hpp"
 #include "uamc_interfaces/msg/stopping_assessment.hpp"
 #include "uamc_interfaces/srv/change_authority.hpp"
+#include "uamc_practice/lane_steering.hpp"
+#include "uamc_practice/qualification_policy.hpp"
 #include "uamc_practice/sample.hpp"
 
 namespace uamc
@@ -47,26 +48,31 @@ public:
     state_.task = "obstacle_stop";
     state_.phase = "idle";
     state_.reason = "Waiting for Arm and Start";
-    wheelbase_ = declare_parameter("wheelbase", 0.232);
-    lookahead_ = declare_parameter("lookahead_m", 0.4);
+    tracking_limits_.wheelbase_m = declare_parameter("wheelbase", 0.232);
+    tracking_limits_.lookahead_m = declare_parameter("lookahead_m", 0.4);
     const auto max_speed = declare_parameter("max_speed", 0.24);
-    cruise_speed_ = declare_parameter("cruise_speed_mps", max_speed);
-    max_steering_ = declare_parameter("max_steering", 0.5);
+    qualification_limits_.cruise_speed_mps = declare_parameter("cruise_speed_mps", max_speed);
+    tracking_limits_.max_steering_rad = declare_parameter("max_steering", 0.5);
     timeout_ = declare_parameter("sensor_timeout_s", 0.35);
-    stop_target_ = declare_parameter("stop_target_m", 0.22);
-    stop_near_ = declare_parameter("stop_near_m", 0.12);
-    stop_far_ = declare_parameter("stop_far_m", 0.32);
-    standstill_speed_ = declare_parameter("standstill_speed_mps", 0.015);
-    standstill_dwell_ = declare_parameter("standstill_dwell_s", 0.45);
+    qualification_limits_.stop_target_m = declare_parameter("stop_target_m", 0.22);
+    qualification_limits_.stop_near_m = declare_parameter("stop_near_m", 0.12);
+    qualification_limits_.stop_far_m = declare_parameter("stop_far_m", 0.32);
+    qualification_limits_.standstill_speed_mps = declare_parameter("standstill_speed_mps", 0.015);
+    qualification_limits_.standstill_dwell_s = declare_parameter("standstill_dwell_s", 0.45);
     const double positive_limits[] = {
-      wheelbase_, lookahead_, max_speed, cruise_speed_, max_steering_, timeout_, stop_near_,
-      stop_target_, stop_far_, standstill_speed_, standstill_dwell_
+      tracking_limits_.wheelbase_m, tracking_limits_.lookahead_m, max_speed,
+      qualification_limits_.cruise_speed_mps, tracking_limits_.max_steering_rad, timeout_,
+      qualification_limits_.stop_near_m, qualification_limits_.stop_target_m,
+      qualification_limits_.stop_far_m, qualification_limits_.standstill_speed_mps,
+      qualification_limits_.standstill_dwell_s
     };
     if (state_.session_id.empty() ||
       !std::all_of(std::begin(positive_limits), std::end(positive_limits),
         [](double limit) {return std::isfinite(limit) && limit > 0.0;}) ||
-      cruise_speed_ > max_speed || max_steering_ >= 1.4 ||
-      stop_target_ <= stop_near_ || stop_far_ <= stop_target_)
+      qualification_limits_.cruise_speed_mps > max_speed ||
+      tracking_limits_.max_steering_rad >= 1.4 ||
+      qualification_limits_.stop_target_m <= qualification_limits_.stop_near_m ||
+      qualification_limits_.stop_far_m <= qualification_limits_.stop_target_m)
     {
       throw std::invalid_argument("Invalid simulated mission profile or session");
     }
@@ -194,10 +200,7 @@ private:
     assessment_ = Sample<Assessment>{};
     recent_motion_ = 0;
     last_speed_ = 0.0;
-    standstill_start_ = 0;
-    saw_moving_approach_ = false;
-    hold_ = false;
-    hold_steering_ = 0.0;
+    qualification_.emplace(qualification_limits_);
     previous_publish_ = 0;
     terminal_accepted_ = false;
     return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
@@ -218,47 +221,18 @@ private:
     if (!message.valid || !std::isfinite(message.speed_mps) || message.speed_mps < 0.0 ||
       message.header.frame_id != "base_link")
     {
-      standstill_start_ = 0;
+      qualification_->observe_motion(std::nullopt, false);
       recent_motion_ = 0;
       return;
     }
     const double dt = (current - recent_motion_) * 1e-9;
-    if (recent_motion_ && dt <= timeout_) {
+    const bool continuous = recent_motion_ && dt <= timeout_;
+    if (continuous) {
       state_.progress_m += 0.5 * (last_speed_ + message.speed_mps) * dt;
-    } else {
-      standstill_start_ = 0;
     }
     recent_motion_ = current;
     last_speed_ = message.speed_mps;
-    if (!hold_ || message.speed_mps > standstill_speed_) {
-      standstill_start_ = 0;
-    } else if (!standstill_start_) {
-      standstill_start_ = current;
-    }
-  }
-
-  std::optional<double> lane_steering(const Lane & lane) const
-  {
-    if (!lane.valid || lane.path.header.frame_id != "base_link" || lane.path.poses.empty()) {
-      return std::nullopt;
-    }
-    auto target = std::lower_bound(lane.path.poses.begin(), lane.path.poses.end(), lookahead_,
-      [](const auto & point, double range) {return point.pose.position.x < range;});
-    if (target == lane.path.poses.end()) {
-      --target;
-    }
-    double x = target->pose.position.x;
-    double y = target->pose.position.y;
-    if (target != lane.path.poses.begin() && x > lookahead_) {
-      const auto & previous = std::prev(target)->pose.position;
-      const double fraction = (lookahead_ - previous.x) / (x - previous.x);
-      y = previous.y + (y - previous.y) * fraction;
-      x = lookahead_;
-    }
-    if (!std::isfinite(x) || !std::isfinite(y) || x <= 0.0) {
-      return std::nullopt;
-    }
-    return std::clamp(std::atan2(2.0 * wheelbase_ * y, x*x + y*y), -max_steering_, max_steering_);
+    qualification_->observe_motion(MeasuredMotion{current, message.speed_mps}, continuous);
   }
 
   void tick()
@@ -284,38 +258,43 @@ private:
   void drive(const rclcpp::Time & ros_now)
   {
     const auto now_ns = ros_now.nanoseconds();
-    const auto desired = lane_.current(now_ns, timeout_) ? lane_steering(**lane_.value) : std::nullopt;
+    std::optional<double> desired;
+    if (lane_.current(now_ns, timeout_)) {
+      const auto & lane = **lane_.value;
+      if (lane.valid && lane.path.header.frame_id == "base_link") {
+        desired = lane_steering(lane.path.poses, tracking_limits_,
+          [](const auto & point) -> const auto & {return point.pose.position;});
+      }
+    }
     if (!desired) {
       publish_intent(ros_now, true, 0.0);
       return;
     }
-    const bool assessed = assessment_.current(now_ns, timeout_) &&
-      current_stamp(assessment_.value->header.stamp, now_ns, timeout_);
-    const bool occupied = assessed && assessment_.value->coverage == Assessment::OCCUPIED &&
-      std::isfinite(assessment_.value->nearest_separation_m);
-    const bool fresh_motion = motion_.current(now_ns, timeout_) && motion_.value->valid &&
-      std::isfinite(motion_.value->speed_mps);
-    const double separation = occupied ? assessment_.value->nearest_separation_m :
-      std::numeric_limits<double>::infinity();
-
-    if (assessed && !occupied) {
-      saw_moving_approach_ = false;
-      standstill_start_ = 0;
-    } else if (occupied && fresh_motion && motion_.value->speed_mps > standstill_speed_) {
-      saw_moving_approach_ = true;
+    std::optional<StopAssessment> assessment;
+    if (assessment_.current(now_ns, timeout_) &&
+      current_stamp(assessment_.value->header.stamp, now_ns, timeout_))
+    {
+      const auto & sample = *assessment_.value;
+      assessment = StopAssessment{
+        stamp_ns(sample.request_stamp), std::nullopt, sample.steering_rad};
+      if (sample.coverage == Assessment::OCCUPIED && std::isfinite(sample.nearest_separation_m)) {
+        assessment->occupied_separation_m = sample.nearest_separation_m;
+      }
     }
-    if (!hold_ && separation <= stop_target_) {
-      hold_ = true;
-      hold_steering_ = assessment_.value->steering_rad;
-      hold_started_ = now_ns;
+    std::optional<MeasuredMotion> fresh_motion;
+    if (motion_.current(now_ns, timeout_) && motion_.value->valid &&
+      std::isfinite(motion_.value->speed_mps))
+    {
+      fresh_motion = MeasuredMotion{stamp_ns(motion_.stamp), motion_.value->speed_mps};
+    }
+    const auto decision = qualification_->step(now_ns, assessment, fresh_motion);
+    if (decision.began_hold) {
       state_.phase = "stopping";
       state_.reason = "Holding for measured standstill in front of obstacle";
     }
 
-    const double speed = hold_ ? 0.0 :
-      std::min(cruise_speed_, std::max(0.055, 1.3 * (separation - stop_target_)));
-    publish_intent(ros_now, hold_, speed);
-    publish_request(ros_now, speed, hold_ ? hold_steering_ : *desired);
+    publish_intent(ros_now, decision.hold_steering_rad.has_value(), decision.speed_mps);
+    publish_request(ros_now, decision.speed_mps, decision.hold_steering_rad.value_or(*desired));
     auto feedback = std::make_shared<Drive::Feedback>();
     feedback->phase = state_.phase;
     feedback->reason = state_.reason;
@@ -324,20 +303,22 @@ private:
       goal_->publish_feedback(feedback);
     }
 
-    if (!hold_) {
-      return;
-    }
-    if (assessed && stamp_ns(assessment_.value->request_stamp) > hold_started_ && !occupied) {
-      request_terminal(Control::Request::FAULT, "In-path obstacle evidence lost while stopping");
-      return;
-    }
-    const bool dwell = standstill_start_ && fresh_motion &&
-      (stamp_ns(motion_.stamp) - standstill_start_) * 1e-9 >= standstill_dwell_;
-    if (occupied && dwell) {
-      const bool finish = saw_moving_approach_ && separation >= stop_near_ && separation <= stop_far_;
-      request_terminal(finish ? Control::Request::COMPLETE : Control::Request::FAULT,
-        finish ? "Obstacle confirmed within stop range at measured standstill" :
-        "Obstacle stop lacks a measured approach or is outside the declared stop range");
+    using Outcome = QualificationDecision::Outcome;
+    switch (decision.outcome) {
+      case Outcome::Continue:
+        break;
+      case Outcome::Complete:
+        request_terminal(
+          Control::Request::COMPLETE, "Obstacle confirmed within stop range at measured standstill");
+        break;
+      case Outcome::ObstacleLost:
+        request_terminal(Control::Request::FAULT, "In-path obstacle evidence lost while stopping");
+        break;
+      case Outcome::StopCriteriaUnmet:
+        request_terminal(
+          Control::Request::FAULT,
+          "Obstacle stop lacks a measured approach or is outside the declared stop range");
+        break;
     }
   }
 
@@ -394,6 +375,7 @@ private:
       terminal_.reset();
     }
     goal_.reset();
+    qualification_.reset();
   }
 
   Status state_;
@@ -406,24 +388,13 @@ private:
   SteadyClock::time_point terminal_sent_;
   bool terminal_accepted_{false};
   int64_t recent_motion_{0};
-  int64_t standstill_start_{0};
-  int64_t hold_started_{0};
   int64_t previous_publish_{0};
   double last_speed_{0.0};
-  bool saw_moving_approach_{false};
-  bool hold_{false};
-  double hold_steering_{0.0};
 
-  double wheelbase_{};
-  double lookahead_{};
-  double cruise_speed_{};
-  double max_steering_{};
+  TrackingLimits tracking_limits_{};
+  QualificationLimits qualification_limits_{};
+  std::optional<QualificationPolicy> qualification_;
   double timeout_{};
-  double stop_near_{};
-  double stop_target_{};
-  double stop_far_{};
-  double standstill_speed_{};
-  double standstill_dwell_{};
 
   rclcpp::Subscription<Lane>::SharedPtr lane_sub_;
   rclcpp::Subscription<Assessment>::SharedPtr assessment_sub_;
