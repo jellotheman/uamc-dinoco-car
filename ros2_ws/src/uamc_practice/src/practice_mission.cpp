@@ -50,9 +50,9 @@ public:
     state_.phase = "idle";
     state_.reason = "Waiting for Arm and Start";
     tracking_limits_.wheelbase_m = declare_parameter("wheelbase", 0.232);
-    tracking_limits_.lookahead_m = declare_parameter("lookahead_m", 0.4);
+    tracking_limits_.lookahead_m = declare_parameter("lookahead_m", 0.60);
     const auto max_speed = declare_parameter("max_speed", 0.24);
-    qualification_limits_.cruise_speed_mps = declare_parameter("cruise_speed_mps", max_speed);
+    qualification_limits_.cruise_speed_mps = declare_parameter("cruise_speed_mps", 0.16);
     tracking_limits_.max_steering_rad = declare_parameter("max_steering", 0.5);
     timeout_ = declare_parameter("sensor_timeout_s", 0.35);
     qualification_limits_.stop_target_m = declare_parameter("stop_target_m", 0.22);

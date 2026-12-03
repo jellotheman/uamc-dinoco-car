@@ -52,12 +52,20 @@ def _start(context):
         # Release the lock only once launch exits, after subprocess teardown.
         return []
 
-    scene = json.loads((share / 'config/practice.json').read_text())
+    settings_path = LaunchConfiguration('_practice_session_settings', default='').perform(context)
+    if settings_path:
+        # The combined launch records the validated inputs before starting the simulator.
+        settings = json.loads(Path(settings_path).read_text())
+        scene = settings['scene']
+        profile = work / 'profile.yaml'
+        profile.write_text(yaml.safe_dump(settings['profile']))
+    else:
+        scene = json.loads((share / 'config/practice.json').read_text())
+        profile = (share / 'config/profile.yaml').resolve()
     obstacle = LaunchConfiguration('obstacle').perform(context)
     world = work / 'practice.sdf'
     write_world(share / 'worlds/practice_base.sdf', world, scene, obstacle)
 
-    profile = (share / 'config/profile.yaml').resolve()
     robot_description = xacro.process_file(
         str(share / 'urdf/vehicle.urdf.xacro'),
         mappings={'profile_file': str(profile)},

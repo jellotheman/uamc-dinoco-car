@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(uamc_bringup)
 
 find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_python REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
@@ -18,4 +19,12 @@ ament_target_dependencies(session_monitor rclcpp uamc_interfaces)
 install(TARGETS sim_adapter session_monitor DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS scripts/score_practice DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
+ament_python_install_package(${PROJECT_NAME})
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(effective_session_test test/test_effective_session.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
+endif()
+
 ament_package()

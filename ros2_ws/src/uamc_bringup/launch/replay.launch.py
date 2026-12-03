@@ -9,6 +9,8 @@ from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+from uamc_bringup.effective_session import recorded_lane_parameters
+
 
 ORIGINAL_INPUTS = ('/tf_static', '/camera/image_raw', '/camera/camera_info')
 HISTORICAL_TOPICS = (
@@ -70,13 +72,7 @@ def assemble(context):
     if recompute:
         result.append(Node(
             package='uamc_practice', executable='lane_perception', name='recompute_lane', output='screen',
-            parameters=[{
-                'use_sim_time': True,
-                'paint_center_spacing_m': (
-                    data['scene']['clear_lane_width_m'] + data['scene']['paint_width_m']
-                ),
-                **data['profile'], **data['limits'],
-            }],
+            parameters=[recorded_lane_parameters(data)],
             remappings=[('/perception/lane', '/recomputed/perception/lane')],
         ))
     return result

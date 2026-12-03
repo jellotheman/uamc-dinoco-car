@@ -6,6 +6,7 @@
   <maintainer email="uamc@example.org">UAMC team</maintainer>
   <license>UNLICENSED</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
   <depend>geometry_msgs</depend>
   <depend>nav_msgs</depend>
   <depend>rclcpp</depend>
@@ -21,5 +22,6 @@
   <exec_depend>uamc_sim</exec_depend>
   <exec_depend>uamc_practice</exec_depend>
   <exec_depend>uamc_operator</exec_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

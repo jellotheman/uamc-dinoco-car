@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 from datetime import datetime, timezone
 from uuid import uuid4
+import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
@@ -21,6 +22,8 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import yaml
+
+from uamc_bringup.effective_session import load
 
 
 REPLAY_DOMAIN = '97'
@@ -54,18 +57,37 @@ def source_revision():
     return 'installed checkout; source revision unavailable'
 
 
+def read_config(path, parse):
+    try:
+        with path.open() as stream:
+            return parse(stream)
+    except (OSError, ValueError, yaml.YAMLError, ET.ParseError) as error:
+        raise ValueError(f'{path}: {error}') from error
+
+
+def validate_simulation_world(world_name, sim_share):
+    world_path = sim_share / 'worlds/practice_base.sdf'
+    world = read_config(world_path, ET.parse).find('world')
+    if world is None or not world.get('name'):
+        raise ValueError(f'{world_path}: expected a named world')
+    expected_world = world.get('name')
+    if world_name != expected_world:
+        raise ValueError(
+            f'practice.json.world {world_name!r}: {world_path} defines {expected_world!r}'
+        )
+
+    sensor_path = sim_share / 'config/sensors.yaml'
+    binding = read_config(sensor_path, yaml.safe_load)
+    clock_topics = [entry.get('gz_topic_name') for entry in binding if entry.get('ros_topic_name') == '/clock']
+    expected_clock = f'/world/{expected_world}/clock'
+    if clock_topics != [expected_clock]:
+        raise ValueError(f'{sensor_path}: /clock must bridge {world_path} topic {expected_clock!r}')
+
+
 def assemble(context):
     domain = os.environ.get('ROS_DOMAIN_ID', '78')
     if domain == REPLAY_DOMAIN:
         raise RuntimeError(f'ROS domain {REPLAY_DOMAIN} is reserved for isolated rehearsal replay')
-    # One practice graph per domain, with a separate Gazebo partition per launch.
-    (Path.home() / '.cache').mkdir(exist_ok=True)
-    lock = open(Path.home() / '.cache' / f'uamc-practice-{domain}.lock', 'a+')
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock.close()
-        raise RuntimeError(f'A UAMC practice session already owns ROS domain {domain}') from None
 
     def value(name):
         return LaunchConfiguration(name).perform(context)
@@ -75,12 +97,25 @@ def assemble(context):
     owner = Path(get_package_prefix('uamc_sim'), 'lib/uamc_sim/owned_process')
     own_child = [str(owner), str(os.getpid())]
     owner_prefix = shlex.join(own_child)
-    profile = yaml.safe_load((sim_share / 'config' / 'profile.yaml').read_text())
-    scene = json.loads((sim_share / 'config' / 'practice.json').read_text())
-    limits = yaml.safe_load((own_share / 'config' / 'practice_limits.yaml').read_text())
-    obstacle = value('obstacle')
-    if obstacle not in scene['obstacles']:
-        raise ValueError(f'Unknown practice obstacle variant {obstacle!r}')
+    effective = load(
+        read_config(sim_share / 'config/profile.yaml', yaml.safe_load),
+        read_config(sim_share / 'config/practice.json', json.load),
+        read_config(own_share / 'config/practice_limits.yaml', yaml.safe_load),
+        {'obstacle': value('obstacle'), 'camera': value('camera') == 'true',
+         'lidar': value('lidar') == 'true'},
+    )
+
+    validate_simulation_world(effective.scene['world'], sim_share)
+
+    # One practice graph per domain, with a separate Gazebo partition per launch.
+    (Path.home() / '.cache').mkdir(exist_ok=True)
+    lock = open(Path.home() / '.cache' / f'uamc-practice-{domain}.lock', 'a+')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        raise RuntimeError(f'A UAMC practice session already owns ROS domain {domain}') from None
+
     session = uuid4().hex
     partition = 'uamc-' + session
     backend = uuid4().hex
@@ -93,9 +128,9 @@ def assemble(context):
     settings = {
         'environment': 'Simulation', 'mode': 'Autonomous practice', 'task': 'obstacle_stop',
         'session_id': session, 'backend_session_id': backend, 'revision': revision,
-        'ros_domain_id': domain, 'gz_partition': partition, 'profile': profile,
-        'scene': scene, 'obstacle': obstacle, 'limits': limits,
-        'camera': value('camera') == 'true', 'lidar': value('lidar') == 'true',
+        'ros_domain_id': domain, 'gz_partition': partition, 'profile': effective.profile,
+        'scene': effective.scene, 'obstacle': effective.obstacle, 'limits': effective.limits,
+        'camera': effective.camera, 'lidar': effective.lidar,
     }
     settings_path.write_text(json.dumps(settings, indent=2) + '\n')
     # Written first so a killed launch still leaves an explicitly incomplete capture.
@@ -135,15 +170,13 @@ def assemble(context):
     simulation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(sim_share / 'launch' / 'practice_sim.launch.py')),
         launch_arguments={
-            'obstacle': obstacle, 'camera': value('camera'), 'lidar': value('lidar'),
+            'obstacle': effective.obstacle,
+            'camera': 'true' if effective.camera else 'false',
+            'lidar': 'true' if effective.lidar else 'false',
+            '_practice_session_settings': str(settings_path),
         }.items(),
     )
-    standard_parameters = {
-        'use_sim_time': True, 'session_id': session,
-        'paint_center_spacing_m': float(scene['clear_lane_width_m'] + scene['paint_width_m']),
-        **{key: val for key, val in profile.items() if key != 'profile_revision'},
-        **limits,
-    }
+    standard_parameters = effective.parameters(session_id=session)
 
     adapter = Node(
         package='uamc_bringup', executable='sim_adapter', exec_name='sim_adapter',
@@ -155,10 +188,10 @@ def assemble(context):
         prefix=owner_prefix, output='screen',
         parameters=[{
             'use_sim_time': True, 'bag_path': str(bag), 'settings_path': str(settings_path),
-            'profile': profile['profile_revision'], 'course': scene['scene_revision'],
-            'obstacle': obstacle, 'revision': revision,
-            'start_x_m': float(scene['spawn']['x']), 'start_y_m': float(scene['spawn']['y']),
-            'start_yaw_rad': float(scene['spawn']['yaw']),
+            'profile': effective.profile['profile_revision'], 'course': effective.scene['scene_revision'],
+            'obstacle': effective.obstacle, 'revision': revision,
+            'start_x_m': float(effective.scene['spawn']['x']), 'start_y_m': float(effective.scene['spawn']['y']),
+            'start_yaw_rad': float(effective.scene['spawn']['yaw']),
             'required_topics': [
                 topic for topic in RECORD_TOPICS
                 if topic not in OPTIONAL_RECORD_TOPICS and topic != value('omit_record_topic')

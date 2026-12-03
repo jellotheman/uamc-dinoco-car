@@ -29,8 +29,8 @@ public:
     session_ = declare_parameter("session_id", "");
     backend_ = declare_parameter("backend_session_id", "");
     wheelbase_ = declare_parameter("wheelbase", 0.232);
-    max_speed_ = declare_parameter("max_speed", 0.22);
-    max_steering_ = declare_parameter("max_steering", 0.40);
+    max_speed_ = declare_parameter("max_speed", 0.24);
+    max_steering_ = declare_parameter("max_steering", 0.50);
     if (session_.empty() || backend_.empty() || !(wheelbase_ > 0.0) ||
       !(max_speed_ > 0.0) || !(max_steering_ > 0.0 && max_steering_ < 1.5))
     {
