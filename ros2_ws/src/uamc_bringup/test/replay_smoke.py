@@ -14,7 +14,10 @@ import rclpy
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
-from uamc_interfaces.msg import AuthorizedDrive, AuthorityStatus, LaneObservation, MissionStatus
+from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
+from uamc_bringup.archive import decoded_fields, validate_topics
+from uamc_interfaces.msg import (AuthorizedDrive, AuthorizedDriveV2, AuthorityStatusV2,
+                                 LaneObservation, MissionStatus, MissionStatusV2)
 
 
 @contextmanager
@@ -49,6 +52,13 @@ def main():
     os.environ['ROS_DOMAIN_ID'] = '78'
     os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE'] = 'LOCALHOST'
 
+    reader = SequentialReader()
+    reader.open(StorageOptions(uri=str(args.record / 'bag')), ConverterOptions('', ''))
+    recorded = validate_topics(reader.get_all_topics_and_types())
+    command_type = {'uamc_interfaces/msg/AuthorizedDrive': AuthorizedDrive,
+                    'uamc_interfaces/msg/AuthorizedDriveV2': AuthorizedDriveV2}[recorded['/drive/authorized']]
+    result_type = {'uamc_interfaces/msg/MissionStatus': MissionStatus,
+                   'uamc_interfaces/msg/MissionStatusV2': MissionStatusV2}[recorded['/mission/result']]
     historical_commands = []
     recomputed = []
     results = []
@@ -58,10 +68,10 @@ def main():
     replay = Node('practice_historical_probe', context=replay_context)
     replay_executor = SingleThreadedExecutor(context=replay_context)
     replay_executor.add_node(replay)
-    replay.create_subscription(AuthorizedDrive, '/historical/drive/authorized',
+    replay.create_subscription(command_type, '/historical/drive/authorized',
                                historical_commands.append, 10)
     replay.create_subscription(LaneObservation, '/recomputed/perception/lane', recomputed.append, 10)
-    replay.create_subscription(MissionStatus, '/mission/result', results.append, durable)
+    replay.create_subscription(result_type, '/mission/result', results.append, durable)
     try:
         if args.live:
             with launch(['practice.launch.py', 'headless:=true',
@@ -73,8 +83,8 @@ def main():
                 live_executor.add_node(live)
                 status = []
                 commands = []
-                live.create_subscription(AuthorityStatus, '/authority/status', status.append, 5)
-                live.create_subscription(AuthorizedDrive, '/drive/authorized', commands.append, 5)
+                live.create_subscription(AuthorityStatusV2, '/authority/status', status.append, 5)
+                live.create_subscription(AuthorizedDriveV2, '/drive/authorized', commands.append, 5)
                 try:
                     end = time.monotonic() + 35
                     while time.monotonic() < end and not (status and status[-1].ready):
@@ -83,9 +93,9 @@ def main():
                     evidence = verify(args, settings, replay, replay_executor,
                                       historical_commands, recomputed, results, live_executor)
                     assert commands and all(cmd.command.drive.speed == 0 for cmd in commands)
-                    assert all(status_item.session_id != settings['session_id'] and not status_item.armed
+                    assert all(status_item.identity.session_id != settings['session_id'] and not status_item.armed
                                for status_item in status)
-                    assert all(cmd.session_id != settings['session_id'] for cmd in commands)
+                    assert all(cmd.identity.session_id != settings['session_id'] for cmd in commands)
                     evidence['disarmed_live_commands'] = len(commands)
                 finally:
                     live_executor.shutdown()
@@ -122,23 +132,25 @@ def verify(args, settings, replay, executor, commands, recomputed, results, live
             topics = {name for name, _ in replay.get_topic_names_and_types()}
             assert topics.isdisjoint({'/sim/cmd_vel', '/drive/authorized', '/drive/request'})
             services = {name for name, _ in replay.get_service_names_and_types()}
-            assert '/authority/control' not in services
+            assert services.isdisjoint({'/authority/control', '/authority/arm', '/authority/reset',
+                                        '/authority/stop', '/authority/register_run', '/authority/cancel_run',
+                                        '/authority/complete_run', '/authority/fault_run'})
             if any(item.valid for item in recomputed) and commands and results and args.expect:
                 break
             if args.expect == 0 and 'process has finished cleanly' in log.read_text():
                 break
-    assert commands and all(item.session_id == settings['session_id'] for item in commands)
+    assert commands and all(decoded_fields(item).session_id == settings['session_id'] for item in commands)
     assert any(item.command.drive.speed > 0 for item in commands), 'Replay did not carry a moving command'
     valid = [item for item in recomputed if item.valid]
     assert valid and all(item.path.header.frame_id == 'base_link' for item in valid)
     assert all(item.path.header.stamp.sec or item.path.header.stamp.nanosec for item in valid)
     assert {item.outcome for item in results} == ({args.expect} if args.expect else set())
-    assert all(item.session_id == settings['session_id'] for item in results)
+    assert all(decoded_fields(item).session_id == settings['session_id'] for item in results)
     return {
         'recorded_session': settings['session_id'],
         'historical_commands': len(commands),
         'valid_recomputed_lanes': len(valid),
-        'history': [{'run_id': item.run_id, 'outcome': item.outcome, 'reason': item.reason}
+        'history': [{'run_id': decoded_fields(item).run_id, 'outcome': item.outcome, 'reason': item.reason}
                     for item in results],
     }
 

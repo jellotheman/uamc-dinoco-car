@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <functional>
 #include <string>
 
 #include <QApplication>
@@ -34,7 +35,14 @@
 #include "uamc_interfaces/msg/motion_feedback.hpp"
 #include "uamc_interfaces/msg/recorder_status.hpp"
 #include "uamc_interfaces/msg/stopping_assessment.hpp"
-#include "uamc_interfaces/srv/change_authority.hpp"
+#include "uamc_interfaces/msg/authority_status_v2.hpp"
+#include "uamc_interfaces/msg/mission_status_v2.hpp"
+#include "uamc_interfaces/msg/drive_request_v2.hpp"
+#include "uamc_interfaces/msg/authorized_drive_v2.hpp"
+#include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
+#include "uamc_interfaces/srv/arm_authority.hpp"
+#include "uamc_interfaces/srv/reset_authority.hpp"
+#include "uamc_interfaces/srv/stop_authority.hpp"
 
 namespace uamc
 {
@@ -43,7 +51,9 @@ namespace
 using namespace std::chrono_literals;
 using SteadyClock = std::chrono::steady_clock;
 using Run = uamc_interfaces::action::DrivePractice;
-using Control = uamc_interfaces::srv::ChangeAuthority;
+using Arm = uamc_interfaces::srv::ArmAuthority;
+using Reset = uamc_interfaces::srv::ResetAuthority;
+using Stop = uamc_interfaces::srv::StopAuthority;
 using Authority = uamc_interfaces::msg::AuthorityStatus;
 using Authorized = uamc_interfaces::msg::AuthorizedDrive;
 using DriveRequest = uamc_interfaces::msg::DriveRequest;
@@ -112,6 +122,7 @@ public:
   {
     const std::string path = node_->declare_parameter("settings_path", "");
     replay_ = node_->declare_parameter("replay", false);
+    legacy_replay_topics_ = node_->declare_parameter<std::vector<std::string>>("legacy_replay_topics", std::vector<std::string>{});
     capture_end_reason_ = node_->declare_parameter("capture_end_reason", "");
     settings_ = read_settings(path);
     task_ = settings_.value("task").toString("obstacle_stop").toStdString();
@@ -123,7 +134,9 @@ public:
     build_window();
     connect_sources();
     if (!replay_) {
-      control_ = node_->create_client<Control>("/authority/control");
+      arm_client_ = node_->create_client<Arm>("/authority/arm");
+      reset_client_ = node_->create_client<Reset>("/authority/reset");
+      stop_client_ = node_->create_client<Stop>("/authority/stop");
       action_ = rclcpp_action::create_client<Run>(node_, "/mission/drive_practice");
     }
     executor_.add_node(node_);
@@ -220,10 +233,10 @@ private:
         button->setMinimumHeight(34);
       }
       control_layout->addLayout(buttons);
-      connect(arm_, &QPushButton::clicked, this, [this]() {operate(Control::Request::ARM, "Arm");});
+      connect(arm_, &QPushButton::clicked, this, [this]() {operate_arm();});
       connect(start_, &QPushButton::clicked, this, [this]() {start_run();});
-      connect(stop_, &QPushButton::clicked, this, [this]() {operate(Control::Request::STOP, "Stop");});
-      connect(reset_, &QPushButton::clicked, this, [this]() {operate(Control::Request::RESET, "Reset");});
+      connect(stop_, &QPushButton::clicked, this, [this]() {operate_stop();});
+      connect(reset_, &QPushButton::clicked, this, [this]() {operate_reset();});
     }
     operation_view_ = add_label(control_layout);
     operation_view_->setText(replay_ ? "Read-only playback" : "Waiting for session status");
@@ -250,30 +263,79 @@ private:
       [source](typename Message::ConstSharedPtr item) {source->update(item, item->header.stamp);}));
   }
 
+  template<typename Legacy, typename Current, typename Convert, typename Receive>
+  void subscribe_versioned(const std::string & topic, const rclcpp::QoS & qos,
+    Convert convert, Receive receive)
+  {
+    const bool legacy = replay_ && std::find(legacy_replay_topics_.begin(),
+      legacy_replay_topics_.end(), topic) != legacy_replay_topics_.end();
+    if (legacy) {
+      subscribers_.push_back(node_->create_subscription<Legacy>(topic, qos, receive));
+    } else {
+      subscribers_.push_back(node_->create_subscription<Current>(topic, qos,
+        [convert, receive](typename Current::ConstSharedPtr item) {receive(convert(*item));}));
+    }
+  }
+
   void connect_sources()
   {
-    subscribe("/authority/status", authority_, rclcpp::QoS(10));
-    subscribe("/mission/status", mission_, rclcpp::QoS(10));
+    auto identity = [](auto & old, const auto & current) {
+        old.session_id = current.identity.session_id;
+        old.arm_id = current.identity.arm_id;
+        old.run_id = current.identity.run_id;
+      };
+    auto authority_convert = [identity](const auto & m) {
+        auto out = std::make_shared<Authority>();
+        identity(*out, m); out->header = m.header; out->revision = m.revision;
+        out->backend_session_id = m.backend_session_id; out->ready = m.ready;
+        out->armed = m.armed; out->permitted = m.permitted; out->faulted = m.faulted;
+        out->reason = m.reason; return out;
+      };
+    auto mission_convert = [identity](const auto & m) {
+        auto out = std::make_shared<Mission>();
+        identity(*out, m); out->header = m.header; out->task = m.task;
+        out->phase = m.phase; out->reason = m.reason; out->progress_m = m.progress_m;
+        out->outcome = m.outcome; return out;
+      };
+    subscribe_versioned<Authority, uamc_interfaces::msg::AuthorityStatusV2>(
+      "/authority/status", rclcpp::QoS(10), authority_convert,
+      [this](Authority::ConstSharedPtr m) {authority_.update(m, m->header.stamp);});
+    subscribe_versioned<Mission, uamc_interfaces::msg::MissionStatusV2>(
+      "/mission/status", rclcpp::QoS(10), mission_convert,
+      [this](Mission::ConstSharedPtr m) {mission_.update(m, m->header.stamp);});
     subscribe("/feedback/motion", measured_, rclcpp::QoS(10));
     subscribe("/session/recorder", recorder_, rclcpp::QoS(10));
     subscribe("/sim/truth", truth_, rclcpp::SensorDataQoS());
     subscribe("/scan", scan_, rclcpp::SensorDataQoS());
-    subscribe("/perception/stopping", stopping_, rclcpp::QoS(10));
+    subscribe_versioned<Stopping, uamc_interfaces::msg::StoppingAssessmentV2>(
+      "/perception/stopping", rclcpp::QoS(10), [](const auto & m) {
+        auto out = std::make_shared<Stopping>(); out->header = m.header; out->reason = m.reason;
+        return out;
+      }, [this](Stopping::ConstSharedPtr m) {stopping_.update(m, m->header.stamp);});
     subscribers_.push_back(node_->create_subscription<Lane>("/perception/lane", 5,
       [this](Lane::ConstSharedPtr item) {lane_.update(item, item->path.header.stamp);}));
-    subscribers_.push_back(node_->create_subscription<DriveRequest>(replay_ ? "/historical/drive/request" : "/drive/request", 5,
-      [this](DriveRequest::ConstSharedPtr item) {requested_.update(item, item->command.header.stamp);}));
-    subscribers_.push_back(node_->create_subscription<Authorized>(replay_ ? "/historical/drive/authorized" : "/drive/authorized", 5,
-      [this](Authorized::ConstSharedPtr item) {authorized_.update(item, item->command.header.stamp);}));
-    subscribers_.push_back(node_->create_subscription<Mission>("/mission/result",
-      rclcpp::QoS(1).transient_local(), [this](Mission::ConstSharedPtr item) {
+    subscribe_versioned<DriveRequest, uamc_interfaces::msg::DriveRequestV2>(
+      replay_ ? "/historical/drive/request" : "/drive/request", rclcpp::QoS(5),
+      [identity](const auto & m) {
+        auto out = std::make_shared<DriveRequest>(); identity(*out, m); out->command = m.command;
+        return out;
+      }, [this](DriveRequest::ConstSharedPtr m) {requested_.update(m, m->command.header.stamp);});
+    subscribe_versioned<Authorized, uamc_interfaces::msg::AuthorizedDriveV2>(
+      replay_ ? "/historical/drive/authorized" : "/drive/authorized", rclcpp::QoS(5),
+      [identity](const auto & m) {
+        auto out = std::make_shared<Authorized>(); identity(*out, m); out->command = m.command;
+        out->backend_session_id = m.backend_session_id; return out;
+      }, [this](Authorized::ConstSharedPtr m) {authorized_.update(m, m->command.header.stamp);});
+    subscribe_versioned<Mission, uamc_interfaces::msg::MissionStatusV2>(
+      "/mission/result", rclcpp::QoS(1).transient_local(), mission_convert,
+      [this](Mission::ConstSharedPtr item) {
         if (item->session_id == session_ && item->outcome != 0 &&
           (!result_ || (item->run_id != result_->run_id &&
           rclcpp::Time(item->header.stamp) > rclcpp::Time(result_->header.stamp))))
         {
           result_ = std::move(item);
         }
-      }));
+      });
     subscribers_.push_back(node_->create_subscription<Image>("/camera/image_raw",
       rclcpp::SensorDataQoS(), [this](Image::ConstSharedPtr item) {
         if (!camera_.update(item, item->header.stamp)) {
@@ -305,46 +367,60 @@ private:
 
   void retire_service_request()
   {
-    if (service_request_id_) {
-      control_->remove_pending_request(*service_request_id_);
-      service_request_id_.reset();
+    if (retire_service_) {
+      retire_service_();
+      retire_service_ = {};
     }
   }
 
-  void operate(uint8_t operation, const QString & label)
+  template<typename Service>
+  void operate(const typename rclcpp::Client<Service>::SharedPtr & client,
+    typename Service::Request::SharedPtr request, const QString & label, bool direct_stop)
   {
     retire_service_request();
     pending_operation_.reset();
     start_unresolved_ = false;
     const auto request_id = ++operation_id_;
-    const bool direct_stop = operation == Control::Request::STOP;
-    if (session_.empty() || !control_->service_is_ready() ||
+    if (session_.empty() || !client->service_is_ready() ||
       (!direct_stop && !authority_current(node_->now().nanoseconds())))
     {
       operation_view_->setText(label + " delivery unavailable");
       return;
     }
-    auto request = std::make_shared<Control::Request>();
-    request->operation = operation;
     request->session_id = session_;
-    if (authority_.item) {
-      request->revision = authority_.item->revision;
-      request->arm_id = authority_.item->arm_id;
-    }
     pending_operation_ = SteadyClock::now();
     operation_view_->setText(label + " pending");
-    const auto sent = control_->async_send_request(
-      request, [this, request_id, label](rclcpp::Client<Control>::SharedFuture future) {
-        const auto reply = future.get();
-        if (request_id != operation_id_ || reply->session_id != session_) {
+    const auto sent = client->async_send_request(
+      request, [this, request_id, label](typename rclcpp::Client<Service>::SharedFuture future) {
+        const auto & reply = future.get()->reply;
+        if (request_id != operation_id_ || !pending_operation_ || reply.session_id != session_) {
           return;
         }
-        service_request_id_.reset();
+        retire_service_ = {};
         pending_operation_.reset();
         operation_view_->setText(
-          label + (reply->accepted ? " accepted. " : " rejected. ") + text(reply->reason));
+          label + (reply.accepted ? " accepted. " : " rejected. ") + text(reply.reason));
       });
-    service_request_id_ = sent.request_id;
+    retire_service_ = [client, id = sent.request_id]() {client->remove_pending_request(id);};
+  }
+
+  void operate_arm()
+  {
+    auto request = std::make_shared<Arm::Request>();
+    if (authority_.item) {request->expected_revision = authority_.item->revision;}
+    operate<Arm>(arm_client_, request, "Arm", false);
+  }
+
+  void operate_reset()
+  {
+    auto request = std::make_shared<Reset::Request>();
+    if (authority_.item) {request->expected_revision = authority_.item->revision;}
+    operate<Reset>(reset_client_, request, "Reset", false);
+  }
+
+  void operate_stop()
+  {
+    operate<Stop>(stop_client_, std::make_shared<Stop::Request>(), "Stop", true);
   }
 
   void start_run()
@@ -480,6 +556,7 @@ private:
     if (pending_operation_ && SteadyClock::now() - *pending_operation_ > 2s) {
       retire_service_request();
       pending_operation_.reset();
+      ++operation_id_;
       operation_view_->setText("Command reply unknown. See current run and authority status.");
     }
     arm_->setEnabled(live_authority && !pending_operation_ && authority_.item->ready &&
@@ -533,10 +610,13 @@ private:
   Mission::ConstSharedPtr result_;
   QImage camera_image_;
   std::vector<rclcpp::SubscriptionBase::SharedPtr> subscribers_;
-  rclcpp::Client<Control>::SharedPtr control_;
+  rclcpp::Client<Arm>::SharedPtr arm_client_;
+  rclcpp::Client<Reset>::SharedPtr reset_client_;
+  rclcpp::Client<Stop>::SharedPtr stop_client_;
   rclcpp_action::Client<Run>::SharedPtr action_;
   std::optional<SteadyClock::time_point> pending_operation_;
-  std::optional<int64_t> service_request_id_;
+  std::function<void()> retire_service_;
+  std::vector<std::string> legacy_replay_topics_;
   uint64_t operation_id_{};
   std::string attempted_arm_;
   bool start_unresolved_{false};

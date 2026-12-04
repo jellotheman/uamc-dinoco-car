@@ -10,34 +10,39 @@
 #include "rosgraph_msgs/msg/clock.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
-#include "uamc_interfaces/msg/authority_status.hpp"
+#include "uamc_interfaces/msg/authority_status_v2.hpp"
 #include "uamc_interfaces/msg/backend_status.hpp"
-#include "uamc_interfaces/msg/basic_state.hpp"
+#include "uamc_interfaces/msg/basic_state_v2.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
-#include "uamc_interfaces/msg/drive_intent.hpp"
-#include "uamc_interfaces/msg/drive_request.hpp"
+#include "uamc_interfaces/msg/drive_intent_v2.hpp"
+#include "uamc_interfaces/msg/drive_request_v2.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
 #include "uamc_interfaces/msg/motion_feedback.hpp"
 #include "uamc_interfaces/msg/recorder_status.hpp"
-#include "uamc_interfaces/msg/stopping_assessment.hpp"
+#include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
 #include "uamc_interfaces/srv/change_authority.hpp"
+#include "uamc_interfaces/srv/arm_authority.hpp"
+#include "uamc_interfaces/srv/register_run.hpp"
+#include "uamc_interfaces/srv/complete_run.hpp"
+#include "uamc_interfaces/srv/cancel_run.hpp"
+#include "uamc_interfaces/srv/stop_authority.hpp"
 
 namespace
 {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 using Control = uamc_interfaces::srv::ChangeAuthority;
-using Status = uamc_interfaces::msg::AuthorityStatus;
+using Status = uamc_interfaces::msg::AuthorityStatusV2;
 using Backend = uamc_interfaces::msg::BackendStatus;
-using BasicState = uamc_interfaces::msg::BasicState;
+using BasicState = uamc_interfaces::msg::BasicStateV2;
 using CourseFeatures = uamc_interfaces::msg::CourseFeatures;
-using Intent = uamc_interfaces::msg::DriveIntent;
+using Intent = uamc_interfaces::msg::DriveIntentV2;
 using Lane = uamc_interfaces::msg::LaneObservation;
 using Motion = uamc_interfaces::msg::MotionFeedback;
 using Recorder = uamc_interfaces::msg::RecorderStatus;
-using Request = uamc_interfaces::msg::DriveRequest;
+using Request = uamc_interfaces::msg::DriveRequestV2;
 using Scan = sensor_msgs::msg::LaserScan;
-using Assessment = uamc_interfaces::msg::StoppingAssessment;
+using Assessment = uamc_interfaces::msg::StoppingAssessmentV2;
 using Outcome = uamc_interfaces::action::DrivePractice::Result;
 
 class TerminalContinuity : public testing::Test
@@ -53,6 +58,7 @@ protected:
   virtual double standstill_dwell() const {return 0.20;}
   virtual bool use_sim_clock() const {return false;}
   virtual bool basic_task() const {return false;}
+  virtual bool activate_run() const {return true;}
 
   void SetUp() override
   {
@@ -92,7 +98,7 @@ protected:
     }
     status_sub_ = node_->create_subscription<Status>("/authority/status", 10,
       [this](const Status & message) {status_ = message;});
-    control_ = node_->create_client<Control>("/authority/control");
+
 
     const auto deadline = Clock::now() + 2s;
     while (!status_.ready && Clock::now() < deadline) {
@@ -105,9 +111,11 @@ protected:
     arm_ = arm.arm_id;
     const auto registration = call(Control::Request::REGISTER);
     ASSERT_TRUE(registration.accepted) << registration.reason;
-    hold_for(55ms);
-    ASSERT_EQ(status_.run_id, "test_run");
-    ASSERT_EQ(status_.reason, "Mission hold");
+    if (activate_run()) {
+      hold_for(55ms);
+      ASSERT_EQ(status_.identity.run_id, "test_run");
+      ASSERT_EQ(status_.reason, "Mission hold");
+    }
   }
 
   void pump_for(Clock::duration duration)
@@ -170,7 +178,7 @@ protected:
     Assessment assessment;
     assessment.header.stamp = now;
     assessment.header.frame_id = "base_link";
-    assessment.session_id = "test_session";
+    assessment.identity.session_id = "test_session";
     assessment.coverage = Assessment::OCCUPIED;
     assessment.contact_travel_m = 0.20;
     assessment.nearest_separation_m = 0.20;
@@ -183,9 +191,9 @@ protected:
 
     Intent intent;
     intent.header.stamp = now;
-    intent.session_id = "test_session";
-    intent.arm_id = arm_;
-    intent.run_id = "test_run";
+    intent.identity.session_id = "test_session";
+    intent.identity.arm_id = arm_;
+    intent.identity.run_id = "test_run";
     intent.hold = hold;
     if (basic_) {
       intent.speed_cap_mps = hold ? 0.0 : 0.12;
@@ -199,20 +207,20 @@ protected:
     Request request;
     request.command.header = assessment.header;
     request.command.drive.speed = intent.speed_cap_mps;
-    request.session_id = intent.session_id;
-    request.arm_id = intent.arm_id;
-    request.run_id = intent.run_id;
-    request.lane_stamp = now;
+    request.identity.session_id = intent.identity.session_id;
+    request.identity.arm_id = intent.identity.arm_id;
+    request.identity.run_id = intent.identity.run_id;
+    request.lane_source.stamp = now;
     request.source = "lane_tracker";
     if (delivery == Delivery::InOrder) {
       request_->publish(request);
       executor_->spin_some();
     }
 
-    assessment.arm_id = intent.arm_id;
-    assessment.run_id = intent.run_id;
-    assessment.request_stamp = now;
-    assessment.lane_stamp = now;
+    assessment.identity.arm_id = intent.identity.arm_id;
+    assessment.identity.run_id = intent.identity.run_id;
+    assessment.request_source.stamp = now;
+    assessment.lane_source.stamp = now;
     assessment.coverage = coverage;
     assessment_->publish(assessment);
     executor_->spin_some();
@@ -224,9 +232,9 @@ protected:
     BasicState state;
     state.header = intent.header;
     state.header.frame_id = "base_link";
-    state.session_id = intent.session_id;
-    state.arm_id = intent.arm_id;
-    state.run_id = intent.run_id;
+    state.identity.session_id = intent.identity.session_id;
+    state.identity.arm_id = intent.identity.arm_id;
+    state.identity.run_id = intent.identity.run_id;
     state.phase = basic_phase_;
     state.hold = intent.hold;
     if (last_basic_phase_ != basic_phase_ || last_basic_hold_ != state.hold) {
@@ -235,8 +243,8 @@ protected:
       last_basic_hold_ = state.hold;
     }
     state.reference_since = basic_epoch_;
-    state.camera_stamp = intent.header.stamp;
-    state.scan_stamp = intent.header.stamp;
+    state.camera_source.stamp = intent.header.stamp;
+    state.scan_source.stamp = intent.header.stamp;
     basic_->publish(state);
   }
 
@@ -286,23 +294,42 @@ protected:
     ASSERT_NE(status_.header.stamp, previous);
   }
 
-  Control::Response call(uint8_t operation, uint64_t revision = 0)
+  template<typename Service>
+  Control::Response invoke(const std::string & endpoint, typename Service::Request::SharedPtr request)
   {
-    auto request = std::make_shared<Control::Request>();
-    request->operation = operation;
-    request->session_id = "test_session";
-    request->arm_id = arm_;
-    if (operation != Control::Request::ARM && operation != Control::Request::STOP) {
-      request->run_id = "test_run";
-    }
-    request->revision = revision;
-    request->reason = "Fixture terminal completion";
-    auto reply = control_->async_send_request(request);
-    if (executor_->spin_until_future_complete(reply, 500ms) != rclcpp::FutureReturnCode::SUCCESS) {
-      ADD_FAILURE() << "Timed out waiting for authority service";
+    auto client = node_->create_client<Service>(endpoint);
+    auto future = client->async_send_request(request);
+    if (executor_->spin_until_future_complete(future, 500ms) != rclcpp::FutureReturnCode::SUCCESS) {
+      ADD_FAILURE() << "Timed out waiting for " << endpoint;
       return Control::Response();
     }
-    return *reply.get();
+    const auto result = future.get()->reply;
+    Control::Response reply;
+    reply.accepted = result.accepted; reply.reason = result.reason;
+    reply.session_id = result.session_id; reply.revision = result.revision; reply.arm_id = result.arm_id;
+    return reply;
+  }
+  Control::Response call(uint8_t operation, uint64_t revision = 0)
+  {
+    if (operation == Control::Request::ARM) {
+      auto r = std::make_shared<uamc_interfaces::srv::ArmAuthority::Request>();
+      r->session_id = "test_session"; r->expected_revision = revision;
+      return invoke<uamc_interfaces::srv::ArmAuthority>("/authority/arm", r);
+    }
+    if (operation == Control::Request::STOP) {
+      auto r = std::make_shared<uamc_interfaces::srv::StopAuthority::Request>();
+      r->session_id = "test_session";
+      return invoke<uamc_interfaces::srv::StopAuthority>("/authority/stop", r);
+    }
+    if (operation == Control::Request::REGISTER) {
+      auto r = std::make_shared<uamc_interfaces::srv::RegisterRun::Request>();
+      r->identity.session_id = "test_session"; r->identity.arm_id = arm_; r->identity.run_id = "test_run";
+      return invoke<uamc_interfaces::srv::RegisterRun>("/authority/register_run", r);
+    }
+    auto r = std::make_shared<uamc_interfaces::srv::CompleteRun::Request>();
+    r->identity.session_id = "test_session"; r->identity.arm_id = arm_; r->identity.run_id = "test_run";
+    r->expected_revision = revision; r->reason = "Fixture terminal completion";
+    return invoke<uamc_interfaces::srv::CompleteRun>("/authority/complete_run", r);
   }
 
   std::shared_ptr<rclcpp::Context> context_;
@@ -321,7 +348,6 @@ protected:
   rclcpp::Publisher<BasicState>::SharedPtr basic_;
   rclcpp::Publisher<CourseFeatures>::SharedPtr course_;
   rclcpp::Subscription<Status>::SharedPtr status_sub_;
-  rclcpp::Client<Control>::SharedPtr control_;
   Status status_;
   builtin_interfaces::msg::Time last_readiness_stamp_;
   builtin_interfaces::msg::Time basic_epoch_;
@@ -604,3 +630,48 @@ TEST_F(PausedClockFinish, SameStampRecorderLossInvalidatesDwellDespiteDuplicateP
   EXPECT_TRUE(call(Control::Request::STOP).accepted);
 }
 }  // namespace
+
+class ReservedRun : public TerminalContinuity
+{
+protected:
+  bool activate_run() const override {return false;}
+};
+
+TEST_F(ReservedRun, StaleAndEmptyCancellationCannotRevokeReservation)
+{
+  using Cancel = uamc_interfaces::srv::CancelRun;
+  auto request = std::make_shared<Cancel::Request>();
+  request->identity.session_id = "test_session";
+  request->identity.arm_id = arm_;
+  request->identity.run_id = "obsolete_run";
+  EXPECT_FALSE(invoke<Cancel>("/authority/cancel_run", request).accepted);
+  request->identity.run_id.clear();
+  EXPECT_FALSE(invoke<Cancel>("/authority/cancel_run", request).accepted);
+  request->identity.run_id = "test_run";
+  EXPECT_TRUE(invoke<Cancel>("/authority/cancel_run", request).accepted);
+  EXPECT_FALSE(invoke<Cancel>("/authority/cancel_run", request).accepted);
+}
+
+TEST(TypedAuthorityService, StopIsAvailableForCurrentDisarmedSession)
+{
+  auto context = std::make_shared<rclcpp::Context>();
+  rclcpp::InitOptions init;
+  init.set_domain_id(77);
+  context->init(0, nullptr, init);
+  auto options = rclcpp::NodeOptions().context(context).parameter_overrides({{"session_id", "typed_session"}});
+  auto authority = uamc::make_motion_authority(options);
+  auto client_node = std::make_shared<rclcpp::Node>("typed_stop_fixture", options);
+  auto client = client_node->create_client<uamc_interfaces::srv::StopAuthority>("/authority/stop");
+  ASSERT_TRUE(client->wait_for_service(1s));
+  rclcpp::ExecutorOptions executor_options;
+  executor_options.context = context;
+  rclcpp::executors::SingleThreadedExecutor executor(executor_options);
+  executor.add_node(client_node);
+  executor.add_node(authority);
+  auto request = std::make_shared<uamc_interfaces::srv::StopAuthority::Request>();
+  request->session_id = "typed_session";
+  auto future = client->async_send_request(request);
+  ASSERT_EQ(executor.spin_until_future_complete(future, 1s), rclcpp::FutureReturnCode::SUCCESS);
+  EXPECT_TRUE(future.get()->reply.accepted);
+  context->shutdown("finished");
+}

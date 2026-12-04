@@ -8,12 +8,12 @@
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
-#include "uamc_interfaces/msg/basic_state.hpp"
+#include "uamc_interfaces/msg/basic_state_v2.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
 #include "uamc_interfaces/msg/crossing_occupancy.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
-#include "uamc_interfaces/msg/mission_status.hpp"
-#include "uamc_interfaces/msg/stopping_assessment.hpp"
+#include "uamc_interfaces/msg/mission_status_v2.hpp"
+#include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
 #include "uamc_mission/basic_bypass.hpp"
 #include "uamc_mission/basic_policy.hpp"
 #include "uamc_mission/qualification_policy.hpp"
@@ -26,8 +26,8 @@ class BasicCourse
 {
 public:
   using Lane = uamc_interfaces::msg::LaneObservation;
-  using Assessment = uamc_interfaces::msg::StoppingAssessment;
-  using Status = uamc_interfaces::msg::MissionStatus;
+  using Assessment = uamc_interfaces::msg::StoppingAssessmentV2;
+  using Status = uamc_interfaces::msg::MissionStatusV2;
 
   struct Command
   {
@@ -49,7 +49,7 @@ public:
     std::optional<MeasuredMotion> motion);
 
 private:
-  using State = uamc_interfaces::msg::BasicState;
+  using State = uamc_interfaces::msg::BasicStateV2;
   using Features = uamc_interfaces::msg::CourseFeatures;
   using Occupancy = uamc_interfaces::msg::CrossingOccupancy;
   using Scan = sensor_msgs::msg::LaserScan;

@@ -39,7 +39,9 @@ BASIC_DIAGNOSTICS = (
 )
 OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf')
 RECORD_SERVICES = (
-    '/authority/control', '/mission/drive_practice/_action/send_goal',
+    '/authority/arm', '/authority/reset', '/authority/stop', '/authority/register_run',
+    '/authority/cancel_run', '/authority/complete_run', '/authority/fault_run',
+    '/mission/drive_practice/_action/send_goal',
     '/mission/drive_practice/_action/cancel_goal',
 )
 

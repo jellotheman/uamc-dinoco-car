@@ -8,8 +8,10 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, SetEnvironmentVariable
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
 
 from uamc_bringup.effective_session import recorded_lane_parameters
+from uamc_bringup.archive import PAIRS, validate_topics
 
 
 ORIGINAL_INPUTS = ('/tf_static', '/camera/image_raw', '/camera/camera_info')
@@ -53,6 +55,14 @@ def assemble(context):
     basic = data.get('task') == 'basic_heat'
     diagnostics = BASIC_DIAGNOSTICS if basic else ()
     topics = tuple(dict.fromkeys((*HISTORICAL_TOPICS, *ORIGINAL_INPUTS, *diagnostics)))
+    reader = SequentialReader()
+    reader.open(StorageOptions(uri=str(bag)), ConverterOptions('', ''))
+    recorded = validate_topics(reader.get_all_topics_and_types())
+    legacy = [('/historical' + name if name.startswith('/drive/') else name)
+              for name in topics if name in PAIRS and
+              recorded.get(name) == 'uamc_interfaces/msg/' + PAIRS[name] and
+              name in ('/authority/status', '/mission/status', '/mission/result',
+                       '/perception/stopping', '/drive/request', '/drive/authorized')]
     player = ExecuteProcess(
         cmd=[
             'ros2', 'bag', 'play', str(bag), '--clock', '100', '--delay', '2',
@@ -68,12 +78,15 @@ def assemble(context):
         player,
     ]
     if LaunchConfiguration('headless').perform(context) != 'true':
+        viewer_parameters = {
+            'replay': True, 'settings_path': str(settings), 'use_sim_time': True,
+            'capture_end_reason': capture_end_reason(directory),
+        }
+        if legacy:
+            viewer_parameters['legacy_replay_topics'] = legacy
         result.append(Node(
             package='uamc_operator', executable='practice_view', output='screen',
-            parameters=[{
-                'replay': True, 'settings_path': str(settings), 'use_sim_time': True,
-                'capture_end_reason': capture_end_reason(directory),
-            }],
+            parameters=[viewer_parameters],
         ))
     if recompute:
         parameters = recorded_lane_parameters(data)

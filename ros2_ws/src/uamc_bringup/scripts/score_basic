@@ -246,10 +246,11 @@ BASIC_STATE = '/mission/basic_state'
 FEATURES = '/perception/course_features'
 OCCUPANCY = '/perception/crossing_occupancy'
 CONTROL_EVENTS = '/authority/control/_service_event'
+REGISTER_EVENTS = '/authority/register_run/_service_event'
 START_EVENTS = '/mission/drive_practice/_action/send_goal/_service_event'
 CANCEL_EVENTS = '/mission/drive_practice/_action/cancel_goal/_service_event'
 EXTRA_TOPICS = {
-    BASIC_STATE, FEATURES, OCCUPANCY, CONTROL_EVENTS, START_EVENTS, CANCEL_EVENTS, '/scan', '/clock',
+    BASIC_STATE, FEATURES, OCCUPANCY, CONTROL_EVENTS, REGISTER_EVENTS, START_EVENTS, CANCEL_EVENTS, '/scan', '/clock',
     '/mission/intent', '/authority/status', '/sim/cmd_vel', '/perception/stopping',
 }
 
@@ -373,25 +374,42 @@ def transactions(messages):
     return result.values()
 
 
-def start_proof(decoded, settings, trace):
+def start_proof(decoded, settings, trace, types=None):
     observation = {}
     authority = decoded[CONTROL_EVENTS]
-    if authority:
+    typed = decoded[REGISTER_EVENTS]
+    require_typed = any((types or {}).get(topic) == "uamc_interfaces/msg/MissionStatusV2"
+                        for topic in ("/mission/status", "/mission/result"))
+    if authority or typed or require_typed:
         registrations = []
+        typed_registrations = []
         for requests, responses in transactions(authority):
+            if not requests or any(request != requests[0] for request in requests):
+                raise ValueError('Incomplete or conflicting authority request evidence')
             registrations.extend(
                 (request, responses) for request in requests[:1]
                 if request.operation == request.REGISTER and request.session_id == settings['session_id']
             )
+        for requests, responses in transactions(typed):
+            if not requests or any(request != requests[0] for request in requests):
+                raise ValueError('Incomplete or conflicting REGISTER request evidence')
+            if requests and requests[0].identity.session_id == settings['session_id']:
+                entry = (requests[0].identity, [item.reply for item in responses])
+                registrations.append(entry)
+                typed_registrations.append(entry)
         accepted = []
         for request, responses in registrations:
-            if not responses or len({reply.accepted for reply in responses}) != 1:
+            if not responses or any(reply != responses[0] for reply in responses):
                 raise ValueError('Incomplete or conflicting REGISTER service evidence')
             if responses[0].accepted:
                 if any(reply.session_id != request.session_id or reply.arm_id != request.arm_id
                        for reply in responses):
                     raise ValueError('Accepted REGISTER reply identity differs from its request')
                 accepted.append(request)
+        if require_typed:
+            typed_accepted = [request for request, responses in typed_registrations
+                              if responses and responses[0].accepted]
+            one(typed_accepted, 'accepted REGISTER transaction')
         request = one(accepted, 'accepted REGISTER transaction')
         if request.run_id != trace['run_id'] or request.arm_id != trace['arm_id']:
             raise ValueError('Accepted REGISTER did not bind the recorded run and arm')
@@ -518,6 +536,18 @@ def validate_probe(directory, settings, probe_path):
             raise ValueError('Raw Gazebo evidence does not establish the recorded actor removal')
     return probe
 
+def stale_assessment(rows, received, settings, trace):
+    candidates = [
+        m for m in rows
+        if m.session_id == settings['session_id'] and m.arm_id == trace['arm_id']
+        and m.run_id == trace['run_id'] and stamp_s(m) <= trace['perception_suspended_s']
+        and received[id(m)] <= trace['result_s']
+    ]
+    latest = max(stamp_s(m) for m in candidates)
+    return max((m for m in candidates if stamp_s(m) == latest),
+               key=lambda m: stamp_ns(m.request_stamp))
+
+
 def motion_proof(decoded, received, settings, trace, measurement):
     case = trace['case']
     run = trace['run_id']
@@ -625,13 +655,8 @@ def motion_proof(decoded, received, settings, trace, measurement):
     if case == 'stale':
         reason = trace['reason'].lower()
         if 'request-bound scan assessment' in reason:
-            latest = max(stamp_s(m) for m in decoded['/perception/stopping']
-                         if same_run(m) and stamp_s(m) <= trace['perception_suspended_s'])
-            assessment = first(
-                (m for m in reversed(decoded['/perception/stopping'])
-                 if same_run(m) and stamp_s(m) == latest),
-                'last request-bound assessment before suspension',
-            )
+            assessment = stale_assessment(decoded['/perception/stopping'], received, settings, trace)
+            latest = stamp_s(assessment)
             last_request = stamp_ns(assessment.request_stamp) / 1e9
             expired = min(last_request + limits['command_timeout_s'], latest + limits['sensor_timeout_s'])
         elif 'course scan evidence' in reason:
@@ -704,7 +729,7 @@ def course_proof(decoded, received, settings, trace, measurement):
         m.session_id == settings['session_id'] and m.arm_id == trace['arm_id']
         and m.run_id == trace['run_id'] and trace['start_s'] <= stamp_s(m) <= end
     ]
-    state_type = type(first(states, 'run-bound BasicState publication'))
+    state_type = first(states, 'run-bound BasicState publication')
     phases = check_phase_sequence(states, state_type, case)
     trace['typed_phases'] = phases
     features_by_stamp = {stamp_ns(m.header.stamp): m for m in decoded[FEATURES]}
@@ -852,8 +877,9 @@ def course_proof(decoded, received, settings, trace, measurement):
 
 def score(directory, probe_path, shared):
     receipt_times = {}
+    topic_types = {}
     settings, counts, decoded = shared['open_record'](
-        directory, extra_topics=EXTRA_TOPICS, receipt_times=receipt_times,
+        directory, extra_topics=EXTRA_TOPICS, receipt_times=receipt_times, topic_types=topic_types,
     )
     probe = validate_probe(directory, settings, probe_path)
     trace = dict(probe)
@@ -875,11 +901,16 @@ def score(directory, probe_path, shared):
     if active_ids != {trace['run_id']}:
         raise ValueError(f'Expected exactly one matching run identity, found {sorted(active_ids)}')
 
-    start_proof(decoded, settings, trace)
+    start_proof(decoded, settings, trace, topic_types)
     received = check_receipts(decoded, receipt_times, trace, measurement)
     received.update({
         id(m): stamp / 1e9
         for m, stamp in zip(decoded['/sim/cmd_vel'], receipt_times.get('/sim/cmd_vel', ()), strict=True)
+    })
+    received.update({
+        id(m): stamp / 1e9
+        for m, stamp in zip(decoded['/perception/stopping'],
+                            receipt_times.get('/perception/stopping', ()), strict=True)
     })
     course_proof(decoded, received, settings, trace, measurement)
     motion_proof(decoded, received, settings, trace, measurement)

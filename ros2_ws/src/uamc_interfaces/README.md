@@ -16,3 +16,18 @@ Registration reserves the arm and proposed run. The first fresh intent
 activates the reservation. Completion binds to the active arm and run. Command, lane and scan
 stamps identify distinct source samples. All transport is local to the
 selected ROS session. These bindings do not enable physical output.
+
+## S7 wire declarations
+
+S7 adds `RunIdentity`, stamp-only `SourceRef`, `AuthorityReply` and
+seven versioned messages: `AuthorityStatusV2`, `AuthorizedDriveV2`,
+`DriveIntentV2`, `DriveRequestV2`, `StoppingAssessmentV2`,
+`MissionStatusV2` and `BasicStateV2`. The named source reference identifies
+its input by use site. The existing message, service and action definitions
+remain available unchanged for historical recordings.
+
+The typed authority services and endpoint bindings are specified in the
+[S7 ICD binding](../../../docs/rewrite/interface-control.md#s7-authority-and-provenance-binding).
+These declarations alone do not migrate the runtime or establish replay
+compatibility. The existing `ChangeAuthority` endpoint is deprecated for the
+migration; its schema remains available for archived service events.

@@ -13,14 +13,17 @@
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
-#include "uamc_interfaces/msg/authority_status.hpp"
-#include "uamc_interfaces/msg/drive_intent.hpp"
-#include "uamc_interfaces/msg/drive_request.hpp"
+#include "uamc_interfaces/msg/authority_status_v2.hpp"
+#include "uamc_interfaces/msg/drive_intent_v2.hpp"
+#include "uamc_interfaces/msg/drive_request_v2.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
-#include "uamc_interfaces/msg/mission_status.hpp"
+#include "uamc_interfaces/msg/mission_status_v2.hpp"
 #include "uamc_interfaces/msg/motion_feedback.hpp"
-#include "uamc_interfaces/msg/stopping_assessment.hpp"
-#include "uamc_interfaces/srv/change_authority.hpp"
+#include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
+#include "uamc_interfaces/srv/register_run.hpp"
+#include "uamc_interfaces/srv/cancel_run.hpp"
+#include "uamc_interfaces/srv/complete_run.hpp"
+#include "uamc_interfaces/srv/fault_run.hpp"
 #include "uamc_tracking/lane_steering.hpp"
 #include "uamc_mission/qualification_policy.hpp"
 #include "uamc_perception/sample.hpp"
@@ -30,23 +33,27 @@ namespace uamc
 {
 using namespace std::chrono_literals;
 using Drive = uamc_interfaces::action::DrivePractice;
-using Authority = uamc_interfaces::msg::AuthorityStatus;
-using Assessment = uamc_interfaces::msg::StoppingAssessment;
-using Control = uamc_interfaces::srv::ChangeAuthority;
+using Authority = uamc_interfaces::msg::AuthorityStatusV2;
+using Assessment = uamc_interfaces::msg::StoppingAssessmentV2;
+using Register = uamc_interfaces::srv::RegisterRun;
+using Cancel = uamc_interfaces::srv::CancelRun;
+using Complete = uamc_interfaces::srv::CompleteRun;
+using Fault = uamc_interfaces::srv::FaultRun;
+enum class Terminal {Cancel, Complete, Fault};
 using Lane = uamc_interfaces::msg::LaneObservation;
-using Intent = uamc_interfaces::msg::DriveIntent;
+using Intent = uamc_interfaces::msg::DriveIntentV2;
 using Motion = uamc_interfaces::msg::MotionFeedback;
-using Request = uamc_interfaces::msg::DriveRequest;
-using Status = uamc_interfaces::msg::MissionStatus;
+using Request = uamc_interfaces::msg::DriveRequestV2;
+using Status = uamc_interfaces::msg::MissionStatusV2;
 using GoalHandle = rclcpp_action::ServerGoalHandle<Drive>;
-using ControlFuture = rclcpp::Client<Control>::FutureAndRequestId;
+
 
 class PracticeMission : public rclcpp::Node
 {
 public:
   PracticeMission() : Node("practice_mission")
   {
-    state_.session_id = declare_parameter("session_id", std::string{});
+    state_.identity.session_id = declare_parameter("session_id", std::string{});
     state_.task = declare_parameter("task", std::string("obstacle_stop"));
     state_.phase = "idle";
     state_.reason = "Waiting for Arm and Start";
@@ -68,7 +75,7 @@ public:
       qualification_limits_.stop_far_m, qualification_limits_.standstill_speed_mps,
       qualification_limits_.standstill_dwell_s
     };
-    if (state_.session_id.empty() ||
+    if (state_.identity.session_id.empty() ||
       !std::all_of(std::begin(positive_limits), std::end(positive_limits),
         [](double limit) {return std::isfinite(limit) && limit > 0.0;}) ||
       qualification_limits_.cruise_speed_mps > max_speed ||
@@ -96,20 +103,21 @@ public:
     });
     assessment_sub_ = create_subscription<Assessment>("/perception/stopping", 10,
       [this](const Assessment & message) {
-        if (basic_course_ && message.session_id == state_.session_id) {
+        if (basic_course_ && message.identity.session_id == state_.identity.session_id) {
           basic_course_->observe_straight(message);
         }
-        if (goal_ && message.session_id == state_.session_id &&
-          message.arm_id == state_.arm_id && message.run_id == state_.run_id)
+        if (goal_ && message.identity.session_id == state_.identity.session_id &&
+          message.identity.arm_id == state_.identity.arm_id && message.identity.run_id == state_.identity.run_id)
         {
-          assessment_.update(message, message.request_stamp);
+          assessment_.update(message, message.request_source.stamp);
         }
       });
     motion_sub_ = create_subscription<Motion>("/feedback/motion", 10,
       [this](const Motion & message) {observe_motion(message);});
     authority_sub_ = create_subscription<Authority>("/authority/status", 10,
       [this](const Authority & message) {
-        if (message.session_id == state_.session_id) {
+        if (message.identity.session_id == state_.identity.session_id &&
+          (!authority_ || message.revision >= authority_->revision)) {
           authority_ = message;
         }
       });
@@ -118,17 +126,20 @@ public:
     // reply must arrive before goal admission. The reply callback runs on
     // another executor thread, and the independent Stop remains available.
     control_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
-    control_ = create_client<Control>("/authority/control", rclcpp::ServicesQoS(), control_group_);
+    register_ = create_client<Register>("/authority/register_run", rclcpp::ServicesQoS(), control_group_);
+    cancel_ = create_client<Cancel>("/authority/cancel_run", rclcpp::ServicesQoS(), control_group_);
+    complete_ = create_client<Complete>("/authority/complete_run", rclcpp::ServicesQoS(), control_group_);
+    fault_ = create_client<Fault>("/authority/fault_run", rclcpp::ServicesQoS(), control_group_);
     action_ = rclcpp_action::create_server<Drive>(
       this, "/mission/drive_practice",
       [this](const rclcpp_action::GoalUUID & uuid, std::shared_ptr<const Drive::Goal> goal) {
         return admit(uuid, *goal);
       },
       [this](const std::shared_ptr<GoalHandle> goal) {
-        if (goal != goal_ || !terminal_driver_->can_request() || !control_->service_is_ready()) {
+        if (goal != goal_ || !terminal_driver_->can_request() || !cancel_->service_is_ready()) {
           return rclcpp_action::CancelResponse::REJECT;
         }
-        request_terminal(Control::Request::STOP, "Action cancellation");
+        request_terminal(Terminal::Cancel, "Action cancellation");
         return rclcpp_action::CancelResponse::ACCEPT;
       },
       [this](const std::shared_ptr<GoalHandle> goal) {
@@ -139,76 +150,79 @@ public:
   }
 
 private:
-  Control::Request::SharedPtr authority_request(
-    uint8_t operation, const std::string & arm_id, const std::string & run_id,
-    const std::string & reason = "") const
-  {
-    auto request = std::make_shared<Control::Request>();
-    request->session_id = state_.session_id;
-    request->arm_id = arm_id;
-    request->run_id = run_id;
-    request->operation = operation;
-    request->reason = reason;
-    return request;
-  }
-
   std::optional<std::uint64_t> reserve_start(const std::string & arm_id, const std::string & run_id)
   {
-    if (!control_->service_is_ready()) {
-      return std::nullopt;
-    }
-    auto response = control_->async_send_request(
-      authority_request(Control::Request::REGISTER, arm_id, run_id));
+    if (!register_->service_is_ready()) {return std::nullopt;}
+    auto request = std::make_shared<Register::Request>();
+    request->identity.session_id = state_.identity.session_id;
+    request->identity.arm_id = arm_id;
+    request->identity.run_id = run_id;
+    auto response = register_->async_send_request(request);
     if (response.wait_for(180ms) != std::future_status::ready) {
-      control_->remove_pending_request(response);
-      // A timed-out registration can still arrive at authority. Without an
-      // admitted goal this mission publishes no run intent, so that reservation
-      // never gains motion permission and expires in the authority watchdog.
+      register_->remove_pending_request(response);
       RCLCPP_WARN(get_logger(), "Start reservation reply timed out for run %s", run_id.c_str());
       return std::nullopt;
     }
-    const auto reply = response.get();
-    if (!reply->accepted || reply->session_id != state_.session_id || reply->arm_id != arm_id) {
+    const auto reply = response.get()->reply;
+    if (!reply.accepted || reply.session_id != state_.identity.session_id || reply.arm_id != arm_id) {
       return std::nullopt;
     }
-    return reply->revision;
+    return reply.revision;
+  }
+
+  template<typename Service>
+  void poll_one(std::optional<typename rclcpp::Client<Service>::FutureAndRequestId> & future,
+    const typename rclcpp::Client<Service>::SharedPtr & client)
+  {
+    if (!future) {return;}
+    if (future->wait_for(0ms) == std::future_status::ready) {
+      const auto reply = future->get()->reply;
+      terminal_driver_->observe_reply(reply.accepted && reply.session_id == state_.identity.session_id);
+    } else {
+      if (SteadyClock::now() - terminal_sent_ <= 180ms) {return;}
+      client->remove_pending_request(*future);
+      terminal_driver_->observe_reply(false);
+    }
+    future.reset();
   }
 
   void poll_terminal_reply()
   {
-    if (!terminal_) {
-      return;
-    }
-    if (terminal_->wait_for(0ms) == std::future_status::ready) {
-      terminal_driver_->observe_reply(terminal_->get()->accepted);
-    } else {
-      if (SteadyClock::now() - terminal_sent_ <= 180ms) {
-        return;
-      }
-      control_->remove_pending_request(*terminal_);
-      terminal_driver_->observe_reply(false);
-    }
-    terminal_.reset();
+    poll_one<Cancel>(cancel_pending_, cancel_);
+    poll_one<Complete>(complete_pending_, complete_);
+    poll_one<Fault>(fault_pending_, fault_);
   }
 
-  void request_terminal(uint8_t operation, const std::string & reason)
+  void request_terminal(Terminal operation, const std::string & reason)
   {
-    auto request = authority_request(operation, state_.arm_id, state_.run_id, reason);
-    if (operation == Control::Request::COMPLETE) {
-      if (!authority_ || authority_->arm_id != state_.arm_id || authority_->run_id != state_.run_id) {
-        return;
-      }
-      request->revision = authority_->revision;
-    }
-    if (control_->service_is_ready() && terminal_driver_->begin_request()) {
-      terminal_sent_ = SteadyClock::now();
-      terminal_.emplace(control_->async_send_request(request));
+    if (operation == Terminal::Complete && (!authority_ ||
+      authority_->identity.arm_id != state_.identity.arm_id ||
+      authority_->identity.run_id != state_.identity.run_id)) {return;}
+    const bool ready = operation == Terminal::Cancel ? cancel_->service_is_ready() :
+      operation == Terminal::Complete ? complete_->service_is_ready() : fault_->service_is_ready();
+    if (!ready || !terminal_driver_->begin_request()) {return;}
+    terminal_sent_ = SteadyClock::now();
+    if (operation == Terminal::Cancel) {
+      auto request = std::make_shared<Cancel::Request>();
+      request->identity = state_.identity;
+      cancel_pending_.emplace(cancel_->async_send_request(request));
+    } else if (operation == Terminal::Complete) {
+      auto request = std::make_shared<Complete::Request>();
+      request->identity = state_.identity;
+      request->expected_revision = authority_->revision;
+      request->reason = reason;
+      complete_pending_.emplace(complete_->async_send_request(request));
+    } else {
+      auto request = std::make_shared<Fault::Request>();
+      request->identity = state_.identity;
+      request->reason = reason;
+      fault_pending_.emplace(fault_->async_send_request(request));
     }
   }
 
   rclcpp_action::GoalResponse admit(const rclcpp_action::GoalUUID & uuid, const Drive::Goal & goal)
   {
-    if (goal_ || goal.session_id != state_.session_id || goal.task != state_.task ||
+    if (goal_ || goal.session_id != state_.identity.session_id || goal.task != state_.task ||
       goal.arm_id.empty())
     {
       return rclcpp_action::GoalResponse::REJECT;
@@ -218,8 +232,8 @@ private:
     if (!registration_revision) {
       return rclcpp_action::GoalResponse::REJECT;
     }
-    state_.run_id = run;
-    state_.arm_id = goal.arm_id;
+    state_.identity.run_id = run;
+    state_.identity.arm_id = goal.arm_id;
     state_.phase = "driving";
     state_.reason = "Tracking camera lane";
     state_.outcome = 0;
@@ -278,7 +292,7 @@ private:
   void tick()
   {
     if (goal_ && authority_ && terminal_driver_->confirm_revoked(
-        authority_->revision, authority_->arm_id, authority_->revoked_run_id))
+        authority_->revision, authority_->identity.arm_id, authority_->revoked_run_id))
     {
       finish_authoritative();
     }
@@ -291,7 +305,7 @@ private:
     }
     if (goal_ && goal_->is_canceling()) {
       // Stop renewal even if the scoped Stop cannot be delivered.
-      request_terminal(Control::Request::STOP, "Action cancellation");
+      request_terminal(Terminal::Cancel, "Action cancellation");
       return;
     }
     if (!goal_ || ros_now.nanoseconds() <= previous_publish_) {
@@ -319,9 +333,9 @@ private:
       state_.reason = decision.reason;
       publish_command(ros_now, decision.task, command.steering_rad);
       if (decision.task.state == TaskState::Finish) {
-        request_terminal(Control::Request::COMPLETE, decision.reason);
+        request_terminal(Terminal::Complete, decision.reason);
       } else if (decision.task.fault) {
-        request_terminal(Control::Request::FAULT, decision.reason);
+        request_terminal(Terminal::Fault, decision.reason);
       }
       return;
     }
@@ -335,7 +349,7 @@ private:
     {
       const auto & sample = *assessment_.value;
       assessment = StopAssessment{
-        stamp_ns(sample.request_stamp), std::nullopt, sample.steering_rad};
+        stamp_ns(sample.request_source.stamp), std::nullopt, sample.steering_rad};
       if (sample.coverage == Assessment::OCCUPIED && std::isfinite(sample.nearest_separation_m)) {
         assessment->occupied_separation_m = sample.nearest_separation_m;
       }
@@ -382,19 +396,19 @@ private:
   {
     if (decision.state == TaskState::Finish) {
       request_terminal(
-        Control::Request::COMPLETE, "Obstacle confirmed within stop range at measured standstill");
+        Terminal::Complete, "Obstacle confirmed within stop range at measured standstill");
     } else if (decision.fault) {
       switch (*decision.fault) {
         case TaskFault::ObstacleLost:
-          request_terminal(Control::Request::FAULT, "In-path obstacle evidence lost while stopping");
+          request_terminal(Terminal::Fault, "In-path obstacle evidence lost while stopping");
           break;
         case TaskFault::StopCriteriaUnmet:
           request_terminal(
-            Control::Request::FAULT,
+            Terminal::Fault,
             "Obstacle stop lacks a measured approach or is outside the declared stop range");
           break;
         case TaskFault::RequiredEvidenceLost:
-          request_terminal(Control::Request::FAULT, "Required task observations or motion lost");
+          request_terminal(Terminal::Fault, "Required task observations or motion lost");
           break;
       }
     }
@@ -404,9 +418,9 @@ private:
   {
     Intent intent;
     intent.header.stamp = time;
-    intent.session_id = state_.session_id;
-    intent.arm_id = state_.arm_id;
-    intent.run_id = state_.run_id;
+    intent.identity.session_id = state_.identity.session_id;
+    intent.identity.arm_id = state_.identity.arm_id;
+    intent.identity.run_id = state_.identity.run_id;
     intent.hold = hold;
     intent.speed_cap_mps = speed;
     intents_->publish(intent);
@@ -420,10 +434,10 @@ private:
     request.command.drive.speed = speed;
     request.command.drive.steering_angle = steering;
     request.source = "lane_tracker";
-    request.session_id = state_.session_id;
-    request.arm_id = state_.arm_id;
-    request.run_id = state_.run_id;
-    request.lane_stamp = lane_.stamp;
+    request.identity.session_id = state_.identity.session_id;
+    request.identity.arm_id = state_.identity.arm_id;
+    request.identity.run_id = state_.identity.run_id;
+    request.lane_source.stamp = lane_.stamp;
     requests_->publish(request);
   }
 
@@ -436,7 +450,7 @@ private:
     auto result = std::make_shared<Drive::Result>();
     result->outcome = state_.outcome;
     result->reason = state_.reason;
-    result->run_id = state_.run_id;
+    result->run_id = state_.identity.run_id;
     result->progress_m = state_.progress_m;
     if (goal_->is_canceling()) {
       goal_->canceled(result);
@@ -448,10 +462,9 @@ private:
     }
     state_.header.stamp = now();
     results_->publish(state_);
-    if (terminal_) {
-      control_->remove_pending_request(*terminal_);
-      terminal_.reset();
-    }
+    if (cancel_pending_) {cancel_->remove_pending_request(*cancel_pending_); cancel_pending_.reset();}
+    if (complete_pending_) {complete_->remove_pending_request(*complete_pending_); complete_pending_.reset();}
+    if (fault_pending_) {fault_->remove_pending_request(*fault_pending_); fault_pending_.reset();}
     goal_.reset();
     qualification_.reset();
     if (basic_course_) {
@@ -466,7 +479,9 @@ private:
   Sample<Assessment> assessment_;
   Sample<Motion> motion_;
   std::shared_ptr<GoalHandle> goal_;
-  std::optional<ControlFuture> terminal_;
+  std::optional<rclcpp::Client<Cancel>::FutureAndRequestId> cancel_pending_;
+  std::optional<rclcpp::Client<Complete>::FutureAndRequestId> complete_pending_;
+  std::optional<rclcpp::Client<Fault>::FutureAndRequestId> fault_pending_;
   SteadyClock::time_point terminal_sent_;
   std::optional<TerminalDriver> terminal_driver_;
   int64_t recent_motion_{0};
@@ -488,7 +503,10 @@ private:
   rclcpp::Publisher<Status>::SharedPtr statuses_;
   rclcpp::Publisher<Status>::SharedPtr results_;
   rclcpp::CallbackGroup::SharedPtr control_group_;
-  rclcpp::Client<Control>::SharedPtr control_;
+  rclcpp::Client<Register>::SharedPtr register_;
+  rclcpp::Client<Cancel>::SharedPtr cancel_;
+  rclcpp::Client<Complete>::SharedPtr complete_;
+  rclcpp::Client<Fault>::SharedPtr fault_;
   rclcpp_action::Server<Drive>::SharedPtr action_;
   rclcpp::TimerBase::SharedPtr timer_;
 };

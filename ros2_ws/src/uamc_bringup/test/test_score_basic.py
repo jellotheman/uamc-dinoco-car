@@ -165,3 +165,57 @@ def test_registration_requires_one_transaction_not_one_observed_response():
     decoded[scorer['CONTROL_EVENTS']] += pair(2)
     with raises(ValueError, match='accepted REGISTER transaction'):
         scorer['start_proof'](decoded, {'session_id': 's'}, trace)
+
+
+def test_typed_registration_requires_correlated_accepted_run():
+    scorer = load_scorer()
+    identity = SimpleNamespace(session_id="s", arm_id="a", run_id="r")
+    reply = SimpleNamespace(accepted=True, session_id="s", arm_id="a")
+    info = SimpleNamespace(client_gid=[2] * 16, sequence_number=1)
+    decoded = defaultdict(list)
+    decoded["/authority/register_run/_service_event"] = [
+        SimpleNamespace(info=info, request=[SimpleNamespace(identity=identity)], response=[]),
+        SimpleNamespace(info=info, request=[], response=[SimpleNamespace(reply=reply)]),
+    ]
+    trace = {"run_id": "r", "arm_id": "a"}
+    types = {"/mission/result": "uamc_interfaces/msg/MissionStatusV2"}
+    scorer["start_proof"](decoded, {"session_id": "s"}, trace, types)
+    assert trace["start_evidence"]["accepted_register_transactions"] == 1
+    decoded["/authority/register_run/_service_event"].append(
+        SimpleNamespace(info=info, request=[], response=[SimpleNamespace(
+            reply=SimpleNamespace(accepted=False, session_id="s", arm_id="a"))]))
+    with raises(ValueError, match="conflicting REGISTER"):
+        scorer["start_proof"](decoded, {"session_id": "s"}, trace, types)
+
+
+def test_v2_requires_typed_registration_even_with_legacy_event():
+    scorer = load_scorer()
+    decoded = defaultdict(list)
+    types = {'/mission/status': 'uamc_interfaces/msg/MissionStatusV2',
+             '/mission/result': 'uamc_interfaces/msg/MissionStatusV2'}
+    trace = {'run_id': 'r', 'arm_id': 'a'}
+    with raises(ValueError, match='accepted REGISTER transaction'):
+        scorer['start_proof'](decoded, {'session_id': 's'}, trace, types)
+    info = SimpleNamespace(client_gid=[1] * 16, sequence_number=1)
+    request = SimpleNamespace(operation=4, REGISTER=4, session_id='s', arm_id='a', run_id='r')
+    reply = SimpleNamespace(accepted=True, session_id='s', arm_id='a')
+    decoded[scorer['CONTROL_EVENTS']] = [
+        SimpleNamespace(info=info, request=[request], response=[]),
+        SimpleNamespace(info=info, request=[], response=[reply]),
+    ]
+    with raises(ValueError, match='accepted REGISTER transaction'):
+        scorer['start_proof'](decoded, {'session_id': 's'}, trace, types)
+
+
+def test_stale_assessment_uses_latest_request_received_by_result():
+    scorer = load_scorer()
+    def stamp(seconds):
+        return SimpleNamespace(sec=int(seconds), nanosec=round((seconds % 1) * 1e9))
+    def assessment(request):
+        return SimpleNamespace(header=SimpleNamespace(stamp=stamp(14.2)), request_stamp=stamp(request),
+                               session_id="s", arm_id="a", run_id="r")
+    rows = [assessment(14.244), assessment(14.260), assessment(14.250), assessment(14.304)]
+    received = dict(zip(map(id, rows), [14.246, 14.270, 14.280, 14.462], strict=True))
+    trace = {"arm_id": "a", "run_id": "r", "perception_suspended_s": 14.252, "result_s": 14.454}
+    selected = scorer["stale_assessment"](rows, received, {"session_id": "s"}, trace)
+    assert selected is rows[1]

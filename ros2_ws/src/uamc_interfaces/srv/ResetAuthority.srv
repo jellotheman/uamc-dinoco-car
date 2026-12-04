@@ -1,0 +1,4 @@
+string session_id
+uint64 expected_revision
+---
+AuthorityReply reply

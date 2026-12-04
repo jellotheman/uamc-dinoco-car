@@ -12,36 +12,49 @@
 #include "motion_authority.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
-#include "uamc_interfaces/msg/authority_status.hpp"
-#include "uamc_interfaces/msg/authorized_drive.hpp"
+#include "uamc_interfaces/msg/authority_status_v2.hpp"
+#include "uamc_interfaces/msg/authorized_drive_v2.hpp"
 #include "uamc_interfaces/msg/backend_status.hpp"
-#include "uamc_interfaces/msg/basic_state.hpp"
+#include "uamc_interfaces/msg/basic_state_v2.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
-#include "uamc_interfaces/msg/drive_intent.hpp"
-#include "uamc_interfaces/msg/drive_request.hpp"
+#include "uamc_interfaces/msg/drive_intent_v2.hpp"
+#include "uamc_interfaces/msg/drive_request_v2.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
 #include "uamc_interfaces/msg/motion_feedback.hpp"
 #include "uamc_interfaces/msg/recorder_status.hpp"
-#include "uamc_interfaces/msg/stopping_assessment.hpp"
-#include "uamc_interfaces/srv/change_authority.hpp"
+#include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
+#include "uamc_interfaces/srv/arm_authority.hpp"
+#include "uamc_interfaces/srv/reset_authority.hpp"
+#include "uamc_interfaces/srv/stop_authority.hpp"
+#include "uamc_interfaces/srv/register_run.hpp"
+#include "uamc_interfaces/srv/cancel_run.hpp"
+#include "uamc_interfaces/srv/complete_run.hpp"
+#include "uamc_interfaces/srv/fault_run.hpp"
 #include "uamc_perception/sample.hpp"
 
 namespace uamc
 {
 using namespace std::chrono_literals;
-using AuthorityStatus = uamc_interfaces::msg::AuthorityStatus;
-using Authorized = uamc_interfaces::msg::AuthorizedDrive;
+using AuthorityStatus = uamc_interfaces::msg::AuthorityStatusV2;
+using Authorized = uamc_interfaces::msg::AuthorizedDriveV2;
 using Backend = uamc_interfaces::msg::BackendStatus;
-using BasicState = uamc_interfaces::msg::BasicState;
+using BasicState = uamc_interfaces::msg::BasicStateV2;
 using CourseFeatures = uamc_interfaces::msg::CourseFeatures;
-using Intent = uamc_interfaces::msg::DriveIntent;
+using Intent = uamc_interfaces::msg::DriveIntentV2;
 using Lane = uamc_interfaces::msg::LaneObservation;
 using Motion = uamc_interfaces::msg::MotionFeedback;
 using Recorder = uamc_interfaces::msg::RecorderStatus;
-using Request = uamc_interfaces::msg::DriveRequest;
+using Request = uamc_interfaces::msg::DriveRequestV2;
 using Scan = sensor_msgs::msg::LaserScan;
-using Assessment = uamc_interfaces::msg::StoppingAssessment;
-using Control = uamc_interfaces::srv::ChangeAuthority;
+using Assessment = uamc_interfaces::msg::StoppingAssessmentV2;
+using ArmAuthority = uamc_interfaces::srv::ArmAuthority;
+using ResetAuthority = uamc_interfaces::srv::ResetAuthority;
+using StopAuthority = uamc_interfaces::srv::StopAuthority;
+using RegisterRun = uamc_interfaces::srv::RegisterRun;
+using CancelRun = uamc_interfaces::srv::CancelRun;
+using CompleteRun = uamc_interfaces::srv::CompleteRun;
+using FaultRun = uamc_interfaces::srv::FaultRun;
+using Reply = uamc_interfaces::msg::AuthorityReply;
 using Outcome = uamc_interfaces::action::DrivePractice::Result;
 
 namespace
@@ -73,7 +86,7 @@ public:
   explicit MotionAuthority(const rclcpp::NodeOptions & options)
   : Node("motion_authority", options)
   {
-    state_.session_id = declare_parameter("session_id", std::string{});
+    state_.identity.session_id = declare_parameter("session_id", std::string{});
     state_.revision = 1;
     max_speed_ = declare_parameter("max_speed", 0.24);
     max_steering_ = declare_parameter("max_steering", 0.5);
@@ -92,7 +105,7 @@ public:
       command_timeout_, clock_timeout_, margin_, standstill_speed_, standstill_dwell_,
       stop_near_, stop_far_
     };
-    if (state_.session_id.empty() ||
+    if (state_.identity.session_id.empty() ||
       !std::all_of(std::begin(positive_limits), std::end(positive_limits),
         [](double limit) {return std::isfinite(limit) && limit > 0.0;}) ||
       max_steering_ >= 1.4 || stop_far_ <= stop_near_)
@@ -156,12 +169,41 @@ public:
       [this](Request::ConstSharedPtr message) {receive_request(std::move(message));});
     assessment_sub_ = create_subscription<Assessment>("/perception/stopping", 10,
       [this](Assessment::ConstSharedPtr message) {receive_assessment(*message);});
-    control_ = create_service<Control>("/authority/control",
-      [this](const Control::Request::SharedPtr request, Control::Response::SharedPtr reply) {
-        handle(*request, *reply);
+    arm_authority_ = create_service<ArmAuthority>("/authority/arm",
+      [this](const ArmAuthority::Request::SharedPtr request, ArmAuthority::Response::SharedPtr response) {
+        arm_service(request->session_id, request->expected_revision, true, response->reply);
       });
-    control_->configure_introspection(
-      get_clock(), rclcpp::ServicesQoS(), RCL_SERVICE_INTROSPECTION_CONTENTS);
+    arm_authority_->configure_introspection(get_clock(), rclcpp::ServicesQoS(), RCL_SERVICE_INTROSPECTION_CONTENTS);
+    reset_authority_ = create_service<ResetAuthority>("/authority/reset",
+      [this](const ResetAuthority::Request::SharedPtr request, ResetAuthority::Response::SharedPtr response) {
+        arm_service(request->session_id, request->expected_revision, false, response->reply);
+      });
+    reset_authority_->configure_introspection(get_clock(), rclcpp::ServicesQoS(), RCL_SERVICE_INTROSPECTION_CONTENTS);
+    stop_authority_ = create_service<StopAuthority>("/authority/stop",
+      [this](const StopAuthority::Request::SharedPtr request, StopAuthority::Response::SharedPtr response) {
+        stop_service(request->session_id, response->reply);
+      });
+    stop_authority_->configure_introspection(get_clock(), rclcpp::ServicesQoS(), RCL_SERVICE_INTROSPECTION_CONTENTS);
+    register_run_ = create_service<RegisterRun>("/authority/register_run",
+      [this](const RegisterRun::Request::SharedPtr request, RegisterRun::Response::SharedPtr response) {
+        register_service(request->identity, response->reply);
+      });
+    register_run_->configure_introspection(get_clock(), rclcpp::ServicesQoS(), RCL_SERVICE_INTROSPECTION_CONTENTS);
+    cancel_run_ = create_service<CancelRun>("/authority/cancel_run",
+      [this](const CancelRun::Request::SharedPtr request, CancelRun::Response::SharedPtr response) {
+        cancel_service(request->identity, response->reply);
+      });
+    cancel_run_->configure_introspection(get_clock(), rclcpp::ServicesQoS(), RCL_SERVICE_INTROSPECTION_CONTENTS);
+    complete_run_ = create_service<CompleteRun>("/authority/complete_run",
+      [this](const CompleteRun::Request::SharedPtr request, CompleteRun::Response::SharedPtr response) {
+        terminal_service(request->identity, request->expected_revision, request->reason, true, response->reply);
+      });
+    complete_run_->configure_introspection(get_clock(), rclcpp::ServicesQoS(), RCL_SERVICE_INTROSPECTION_CONTENTS);
+    fault_run_ = create_service<FaultRun>("/authority/fault_run",
+      [this](const FaultRun::Request::SharedPtr request, FaultRun::Response::SharedPtr response) {
+        terminal_service(request->identity, 0, request->reason, false, response->reply);
+      });
+    fault_run_->configure_introspection(get_clock(), rclcpp::ServicesQoS(), RCL_SERVICE_INTROSPECTION_CONTENTS);
     rcl_jump_threshold_t jump{};
     jump.on_clock_change = true;
     jump.min_backward.nanoseconds = -1;
@@ -182,15 +224,15 @@ private:
   template<typename Message>
   bool matches_run(const Message & message) const
   {
-    return !state_.run_id.empty() && message.session_id == state_.session_id &&
-      message.arm_id == state_.arm_id && message.run_id == state_.run_id;
+    return !state_.identity.run_id.empty() && message.identity.session_id == state_.identity.session_id &&
+      message.identity.arm_id == state_.identity.arm_id && message.identity.run_id == state_.identity.run_id;
   }
 
   template<typename Message>
   bool matches_reservation(const Message & message) const
   {
-    return !pending_run_id_.empty() && message.session_id == state_.session_id &&
-      message.arm_id == state_.arm_id && message.run_id == pending_run_id_;
+    return !pending_run_id_.empty() && message.identity.session_id == state_.identity.session_id &&
+      message.identity.arm_id == state_.identity.arm_id && message.identity.run_id == pending_run_id_;
   }
 
   void receive_backend(const Backend & message)
@@ -249,7 +291,7 @@ private:
     }
     const auto wall = SteadyClock::now();
     if (matches_reservation(message) && wall < reservation_deadline_) {
-      state_.run_id.swap(pending_run_id_);
+      state_.identity.run_id.swap(pending_run_id_);
       activated_at_ = wall;
       ++state_.revision;
     }
@@ -291,8 +333,8 @@ private:
   bool basic_state_current(int64_t ros_now) const
   {
     return basic_state_.current(ros_now, command_timeout_) && matches_run(*basic_state_.value) &&
-      current_stamp(basic_state_.value->camera_stamp, ros_now, sensor_timeout_) &&
-      current_stamp(basic_state_.value->scan_stamp, ros_now, sensor_timeout_);
+      current_stamp(basic_state_.value->camera_source.stamp, ros_now, sensor_timeout_) &&
+      current_stamp(basic_state_.value->scan_source.stamp, ros_now, sensor_timeout_);
   }
 
   bool basic_intent_joined(int64_t ros_now) const
@@ -302,7 +344,7 @@ private:
     }
     const auto & state = *basic_state_.value;
     return basic_state_.stamp == intent_.stamp && state.hold == intent_.value->hold &&
-      contains(course_history_, state.camera_stamp) && contains(scan_history_, state.scan_stamp);
+      contains(course_history_, state.camera_source.stamp) && contains(scan_history_, state.scan_source.stamp);
   }
 
   bool basic_finish_hold(int64_t ros_now) const
@@ -373,7 +415,7 @@ private:
 
   void receive_assessment(const Assessment & message)
   {
-    if (message.session_id != state_.session_id) {
+    if (message.identity.session_id != state_.identity.session_id) {
       return;
     }
     if (matches_run(message)) {
@@ -382,14 +424,14 @@ private:
         return;
       }
       if (candidate_.value &&
-        stamp_ns(message.request_stamp) > stamp_ns(candidate_.stamp) &&
+        stamp_ns(message.request_source.stamp) > stamp_ns(candidate_.stamp) &&
         source_gap(candidate_.value->header.stamp, message.header.stamp, sensor_timeout_))
       {
         invalidate_finish_dwell();
       }
-      update_finish_input(candidate_, message, message.request_stamp, command_timeout_);
+      update_finish_input(candidate_, message, message.request_source.stamp, command_timeout_);
       observe_candidate_sources();
-    } else if (message.run_id.empty() && message.arm_id.empty() &&
+    } else if (message.identity.run_id.empty() && message.identity.arm_id.empty() &&
       message.header.frame_id == "base_link")
     {
       starting_.update(message, message.header.stamp);
@@ -528,7 +570,7 @@ private:
       clock_advanced_ = wall;
     }
     clock_ros_ = ros_now;
-    const std::string blocked = blocker(ros_now, state_.run_id.empty());
+    const std::string blocked = blocker(ros_now, state_.identity.run_id.empty());
     state_.ready = blocked.empty();
     if (state_.armed && (!blocked.empty() ||
       state_.backend_session_id != backend_.value->backend_session_id))
@@ -548,7 +590,7 @@ private:
       output(0.0, 0.0, "Start reserved, waiting for mission intent");
       return;
     }
-    if (state_.run_id.empty()) {
+    if (state_.identity.run_id.empty()) {
       const std::string reason = state_.faulted ? fault_reason_ :
         blocked.empty() ? (state_.armed ? "Armed and waiting for Start" : "Ready, disarmed") : blocked;
       output(0.0, 0.0, reason);
@@ -569,15 +611,15 @@ private:
     const PendingRequest & request, int64_t ros_now, SteadyClock::time_point wall) const
   {
     return wall - request.received <= std::chrono::duration<double>(command_timeout_) &&
-      current_stamp(request.value->lane_stamp, ros_now, sensor_timeout_);
+      current_stamp(request.value->lane_source.stamp, ros_now, sensor_timeout_);
   }
 
   const Request * request_for(
     const Assessment & assessment, int64_t ros_now, SteadyClock::time_point wall) const
   {
-    const auto * item = find_request(assessment.request_stamp);
+    const auto * item = find_request(assessment.request_source.stamp);
     if (!item || !request_current(*item, ros_now, wall) ||
-      !contains(lane_history_, item->value->lane_stamp) ||
+      !contains(lane_history_, item->value->lane_source.stamp) ||
       !contains(scan_history_, assessment.header.stamp))
     {
       return nullptr;
@@ -601,7 +643,7 @@ private:
 
   static bool matches_assessment(const Request & request, const Assessment & assessment)
   {
-    return request.lane_stamp == assessment.lane_stamp &&
+    return request.lane_source.stamp == assessment.lane_source.stamp &&
       assessment.steering_rad == request.command.drive.steering_angle;
   }
 
@@ -709,8 +751,8 @@ private:
 
   void revoke(uint8_t outcome, const std::string & reason)
   {
-    if (!state_.run_id.empty() || !pending_run_id_.empty()) {
-      state_.revoked_run_id = state_.run_id.empty() ? pending_run_id_ : state_.run_id;
+    if (!state_.identity.run_id.empty() || !pending_run_id_.empty()) {
+      state_.revoked_run_id = state_.identity.run_id.empty() ? pending_run_id_ : state_.identity.run_id;
       state_.revoked_outcome = outcome;
       state_.revoked_reason = reason;
     }
@@ -719,9 +761,9 @@ private:
       fault_reason_ = reason;
     }
     state_.armed = false;
-    state_.run_id.clear();
+    state_.identity.run_id.clear();
     pending_run_id_.clear();
-    state_.arm_id.clear();
+    state_.identity.arm_id.clear();
     ++state_.revision;
     finish_dwell_complete_ = false;
     invalidate_finish_dwell();
@@ -754,31 +796,34 @@ private:
     message.command.drive.speed = speed;
     message.command.drive.steering_angle = speed > 0.0 ? steering : 0.0;
     message.backend_session_id = state_.backend_session_id;
-    message.session_id = state_.session_id;
-    message.arm_id = state_.arm_id;
-    message.run_id = state_.run_id;
+    message.identity.session_id = state_.identity.session_id;
+    message.identity.arm_id = state_.identity.arm_id;
+    message.identity.run_id = state_.identity.run_id;
     message.sequence = ++sequence_;
     authorized_->publish(message);
     status_->publish(state_);
   }
 
-  void handle(const Control::Request & request, Control::Response & reply)
+  bool current_session(const std::string & session, Reply & reply)
   {
-    if (request.session_id != state_.session_id) {
-      reply.reason = "Authority session no longer current";
-    } else {
-      handle_current(request, reply);
-    }
-    reply.session_id = state_.session_id;
-    reply.revision = state_.revision;
-    reply.arm_id = state_.arm_id;
+    if (session == state_.identity.session_id) {return true;}
+    reply.reason = "Authority session no longer current";
+    return false;
   }
 
-  void arm_or_reset(const Control::Request & request, Control::Response & reply, int64_t ros_now)
+  void finish_reply(Reply & reply)
   {
-    const bool arm = request.operation == Control::Request::ARM;
+    reply.session_id = state_.identity.session_id;
+    reply.revision = state_.revision;
+    reply.arm_id = state_.identity.arm_id;
+  }
+
+  void arm_service(const std::string & session, uint64_t revision, bool arm, Reply & reply)
+  {
+    if (!current_session(session, reply)) {finish_reply(reply); return;}
+    const auto ros_now = now().nanoseconds();
     const std::string blocked = blocker(ros_now, true);
-    if (request.revision != state_.revision) {
+    if (revision != state_.revision) {
       reply.reason = "Authority revision is obsolete";
     } else if (state_.armed || (arm && state_.faulted) || (!arm && !state_.faulted)) {
       reply.reason = "Operation not available in current authority state";
@@ -794,12 +839,13 @@ private:
       state_.armed = arm;
       state_.backend_session_id = backend_.value->backend_session_id;
       if (arm) {
-        state_.arm_id = state_.session_id + "-" + std::to_string(state_.revision);
+        state_.identity.arm_id = state_.identity.session_id + "-" + std::to_string(state_.revision);
       }
       reply.accepted = true;
       reply.reason = arm ? "Armed and waiting for Start" : "Reset, disarmed";
       output(0.0, 0.0, reply.reason);
     }
+    finish_reply(reply);
   }
 
   FinishEvidence finish_assessment(const Sample<Assessment> & sample, int64_t ros_now) const
@@ -811,7 +857,7 @@ private:
     const auto & assessment = *sample.value;
     const double needed = stopping_distance(motion_.value->speed_mps);
     if (!current_stamp(assessment.header.stamp, ros_now, sensor_timeout_) ||
-      !current_stamp(assessment.lane_stamp, ros_now, sensor_timeout_) ||
+      !current_stamp(assessment.lane_source.stamp, ros_now, sensor_timeout_) ||
       !covers_stopping_distance(assessment, needed))
     {
       return FinishEvidence::Invalid;
@@ -828,11 +874,11 @@ private:
       return FinishEvidence::Invalid;
     }
 
-    const auto * item = find_request(assessment.request_stamp);
-    if (basic_ && stamp_ns(assessment.request_stamp) < stamp_ns(basic_state_.value->reference_since)) {
+    const auto * item = find_request(assessment.request_source.stamp);
+    if (basic_ && stamp_ns(assessment.request_source.stamp) < stamp_ns(basic_state_.value->reference_since)) {
       return FinishEvidence::Invalid;
     }
-    if (basic_ && stamp_ns(assessment.request_stamp) > stamp_ns(basic_state_.stamp)) {
+    if (basic_ && stamp_ns(assessment.request_source.stamp) > stamp_ns(basic_state_.stamp)) {
       return FinishEvidence::AwaitingSources;
     }
     if (item && (!request_current(*item, ros_now, SteadyClock::now()) ||
@@ -840,7 +886,7 @@ private:
     {
       return FinishEvidence::Invalid;
     }
-    if (!item || !contains(lane_history_, assessment.lane_stamp) ||
+    if (!item || !contains(lane_history_, assessment.lane_source.stamp) ||
       !contains(scan_history_, assessment.header.stamp))
     {
       return FinishEvidence::AwaitingSources;
@@ -877,68 +923,85 @@ private:
     return FinishEvidence::Invalid;
   }
 
-  void handle_current(const Control::Request & request, Control::Response & reply)
+  void stop_service(const std::string & session, Reply & reply)
   {
-    const auto ros_now = now().nanoseconds();
-    switch (request.operation) {
-      case Control::Request::ARM:
-      case Control::Request::RESET:
-        arm_or_reset(request, reply, ros_now);
-        break;
-      case Control::Request::STOP:
-        if (!request.run_id.empty() && !matches_run(request) && !matches_reservation(request)) {
-          reply.reason = "Cancellation targets an obsolete run";
-          break;
-        }
-        revoke(Outcome::CANCELLED, request.run_id.empty() ? "Operator Stop" : "Action cancellation");
+    if (current_session(session, reply)) {
+      revoke(Outcome::CANCELLED, "Operator Stop");
+      reply.accepted = true;
+      reply.reason = "Stop accepted";
+      output(0.0, 0.0, state_.faulted ? fault_reason_ : reply.reason);
+    }
+    finish_reply(reply);
+  }
+
+  void cancel_service(const uamc_interfaces::msg::RunIdentity & identity, Reply & reply)
+  {
+    if (current_session(identity.session_id, reply)) {
+      if (!matches_run_identity(identity) && !matches_reservation_identity(identity)) {
+        reply.reason = "Cancellation targets an obsolete run";
+      } else {
+        revoke(Outcome::CANCELLED, "Action cancellation");
         reply.accepted = true;
         reply.reason = "Stop accepted";
         output(0.0, 0.0, state_.faulted ? fault_reason_ : reply.reason);
-        break;
-      case Control::Request::REGISTER: {
-        const std::string blocked = blocker(ros_now, true);
-        if (!state_.armed || state_.faulted || !state_.run_id.empty() || !pending_run_id_.empty() ||
-          request.arm_id != state_.arm_id || request.run_id.empty())
-        {
-          reply.reason = "Start requires a current unused arm";
-        } else if (!blocked.empty() || motion_.value->speed_mps > standstill_speed_) {
-          reply.reason = blocked.empty() ? "Measured standstill required to Start" : blocked;
-        } else {
-          pending_run_id_ = request.run_id;
-          reservation_deadline_ = SteadyClock::now() +
-            std::chrono::duration_cast<SteadyClock::duration>(
-              std::chrono::duration<double>(2.0 * command_timeout_));
-          ++state_.revision;
-          reply.accepted = true;
-          reply.reason = "Start reserved, waiting for mission intent";
-          output(0.0, 0.0, reply.reason);
-        }
-        break;
       }
-      case Control::Request::COMPLETE:
-      case Control::Request::FAULT: {
-        const bool complete = request.operation == Control::Request::COMPLETE;
-        const auto evidence = complete ? check_finish_evidence(ros_now) : FinishEvidence::Invalid;
-        if (!matches_run(request)) {
-          reply.reason = "Run is no longer active";
-        } else if (complete && request.revision != state_.revision) {
-          reply.reason = "Authority revision is obsolete";
-        } else if (complete &&
-          (!finish_dwell_complete_ || evidence != FinishEvidence::Qualified))
-        {
-          reply.reason = basic_ ? "Finish requires the current marker and continuous measured standstill" :
-            "Finish requires a current obstacle and continuous measured standstill";
-        } else {
-          revoke(complete ? Outcome::COMPLETED : Outcome::FAULTED, request.reason);
-          reply.accepted = true;
-          reply.reason = state_.revoked_reason;
-          output(0.0, 0.0, reply.reason);
-        }
-        break;
-      }
-      default:
-        reply.reason = "Unsupported authority operation";
     }
+    finish_reply(reply);
+  }
+
+  bool matches_run_identity(const uamc_interfaces::msg::RunIdentity & identity) const
+  {
+    return !state_.identity.run_id.empty() && identity == state_.identity;
+  }
+  bool matches_reservation_identity(const uamc_interfaces::msg::RunIdentity & identity) const
+  {
+    return !pending_run_id_.empty() && identity.session_id == state_.identity.session_id &&
+      identity.arm_id == state_.identity.arm_id && identity.run_id == pending_run_id_;
+  }
+
+  void register_service(const uamc_interfaces::msg::RunIdentity & identity, Reply & reply)
+  {
+    if (current_session(identity.session_id, reply)) {
+      const auto ros_now = now().nanoseconds();
+      const std::string blocked = blocker(ros_now, true);
+      if (!state_.armed || state_.faulted || !state_.identity.run_id.empty() || !pending_run_id_.empty() ||
+        identity.arm_id != state_.identity.arm_id || identity.run_id.empty()) {
+        reply.reason = "Start requires a current unused arm";
+      } else if (!blocked.empty() || motion_.value->speed_mps > standstill_speed_) {
+        reply.reason = blocked.empty() ? "Measured standstill required to Start" : blocked;
+      } else {
+        pending_run_id_ = identity.run_id;
+        reservation_deadline_ = SteadyClock::now() + std::chrono::duration_cast<SteadyClock::duration>(
+          std::chrono::duration<double>(2.0 * command_timeout_));
+        ++state_.revision;
+        reply.accepted = true;
+        reply.reason = "Start reserved, waiting for mission intent";
+        output(0.0, 0.0, reply.reason);
+      }
+    }
+    finish_reply(reply);
+  }
+
+  void terminal_service(const uamc_interfaces::msg::RunIdentity & identity, uint64_t revision,
+    const std::string & reason, bool complete, Reply & reply)
+  {
+    if (current_session(identity.session_id, reply)) {
+      const auto evidence = complete ? check_finish_evidence(now().nanoseconds()) : FinishEvidence::Invalid;
+      if (!matches_run_identity(identity)) {
+        reply.reason = "Run is no longer active";
+      } else if (complete && revision != state_.revision) {
+        reply.reason = "Authority revision is obsolete";
+      } else if (complete && (!finish_dwell_complete_ || evidence != FinishEvidence::Qualified)) {
+        reply.reason = basic_ ? "Finish requires the current marker and continuous measured standstill" :
+          "Finish requires a current obstacle and continuous measured standstill";
+      } else {
+        revoke(complete ? Outcome::COMPLETED : Outcome::FAULTED, reason);
+        reply.accepted = true;
+        reply.reason = state_.revoked_reason;
+        output(0.0, 0.0, reply.reason);
+      }
+    }
+    finish_reply(reply);
   }
 
   AuthorityStatus state_;
@@ -1000,7 +1063,13 @@ private:
   rclcpp::Subscription<Assessment>::SharedPtr assessment_sub_;
   rclcpp::Publisher<AuthorityStatus>::SharedPtr status_;
   rclcpp::Publisher<Authorized>::SharedPtr authorized_;
-  rclcpp::Service<Control>::SharedPtr control_;
+  rclcpp::Service<ArmAuthority>::SharedPtr arm_authority_;
+  rclcpp::Service<ResetAuthority>::SharedPtr reset_authority_;
+  rclcpp::Service<StopAuthority>::SharedPtr stop_authority_;
+  rclcpp::Service<RegisterRun>::SharedPtr register_run_;
+  rclcpp::Service<CancelRun>::SharedPtr cancel_run_;
+  rclcpp::Service<CompleteRun>::SharedPtr complete_run_;
+  rclcpp::Service<FaultRun>::SharedPtr fault_run_;
   rclcpp::JumpHandler::SharedPtr clock_jump_;
   rclcpp::TimerBase::SharedPtr timer_;
 };

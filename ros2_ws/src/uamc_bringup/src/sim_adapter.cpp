@@ -9,7 +9,7 @@
 #include "geometry_msgs/msg/twist.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
-#include "uamc_interfaces/msg/authorized_drive.hpp"
+#include "uamc_interfaces/msg/authorized_drive_v2.hpp"
 #include "uamc_interfaces/msg/backend_status.hpp"
 #include "uamc_interfaces/msg/motion_feedback.hpp"
 
@@ -17,7 +17,7 @@ namespace uamc
 {
 using namespace std::chrono_literals;
 using SteadyClock = std::chrono::steady_clock;
-using AuthorizedDrive = uamc_interfaces::msg::AuthorizedDrive;
+using AuthorizedDrive = uamc_interfaces::msg::AuthorizedDriveV2;
 using BackendStatus = uamc_interfaces::msg::BackendStatus;
 using MotionFeedback = uamc_interfaces::msg::MotionFeedback;
 
@@ -52,7 +52,7 @@ public:
 private:
   void receive(const AuthorizedDrive & message)
   {
-    if (message.session_id != session_ || message.backend_session_id != backend_ ||
+    if (message.identity.session_id != session_ || message.backend_session_id != backend_ ||
       message.sequence <= sequence_)
     {
       return;
@@ -66,7 +66,7 @@ private:
       !std::isfinite(drive.speed) || !std::isfinite(drive.steering_angle) ||
       drive.speed < 0.0 || drive.speed > max_speed_ + 1e-6 ||
       std::abs(drive.steering_angle) > max_steering_ + 1e-6 ||
-      (drive.speed > 0.0 && (message.arm_id.empty() || message.run_id.empty())))
+      (drive.speed > 0.0 && (message.identity.arm_id.empty() || message.identity.run_id.empty())))
     {
       desired_ = geometry_msgs::msg::Twist{};
       command_received_ = {};

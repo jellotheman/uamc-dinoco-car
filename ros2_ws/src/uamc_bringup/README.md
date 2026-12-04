@@ -65,6 +65,13 @@ For Basic recordings this also recomputes camera markings on
 retain their historical values. The player starts neither a mission nor
 any command sink.
 
+Replay and offline scoring verify each recorded UAMC topic's complete type hash
+and CDR encoding against the installed interface descriptions before decoding or
+playing it. Missing, unknown or mismatched hashes and conflicting topic types
+are rejected. Historical and V2 types can coexist on different topics; the
+original bag is played natively and is not rewritten. The viewer selects the
+recorded type for each affected topic.
+
 ```bash
 ros2 launch uamc_bringup replay.launch.py record:=/path/to/practice/session
 ```

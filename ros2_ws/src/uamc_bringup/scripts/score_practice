@@ -11,6 +11,7 @@ from pathlib import Path
 from rclpy.serialization import deserialize_message
 from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
 from rosidl_runtime_py.utilities import get_message
+from uamc_bringup.archive import decoded_fields, validate_topics
 
 
 def stamp(header):
@@ -102,11 +103,13 @@ def corner_envelope(profile):
     return radius, speed
 
 
-def open_record(directory, *, extra_topics=(), receipt_times=None):
+def open_record(directory, *, extra_topics=(), receipt_times=None, topic_types=None):
     settings = json.loads((directory / 'session.json').read_text())
     reader = SequentialReader()
     reader.open(StorageOptions(uri=str(directory / 'bag')), ConverterOptions('', ''))
-    types = {item.name: item.type for item in reader.get_all_topics_and_types()}
+    types = validate_topics(reader.get_all_topics_and_types())
+    if topic_types is not None:
+        topic_types.update(types)
     wanted = {'/sim/truth', '/mission/result', '/mission/status', '/drive/authorized', '/feedback/motion'}
     wanted.update(extra_topics)
     classes = {name: get_message(types[name]) for name in wanted & types.keys()}
@@ -115,7 +118,7 @@ def open_record(directory, *, extra_topics=(), receipt_times=None):
         name, data, received = reader.read_next()
         counts[name] += 1
         if name in classes:
-            decoded[name].append(deserialize_message(data, classes[name]))
+            decoded[name].append(decoded_fields(deserialize_message(data, classes[name])))
             if receipt_times is not None:
                 receipt_times.setdefault(name, []).append(received)
     return settings, counts, decoded

@@ -1,0 +1,12 @@
+std_msgs/Header header
+RunIdentity identity
+uint64 revision
+string backend_session_id
+bool ready
+bool armed
+bool permitted
+bool faulted
+string reason
+string revoked_run_id
+uint8 revoked_outcome
+string revoked_reason

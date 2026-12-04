@@ -268,7 +268,9 @@ def test_archive_can_be_replayed_in_isolation_with_recorded_lane_settings(inputs
         patch.object(launch, 'Node', wraps=launch.Node) as nodes,
         patch.object(launch, 'ExecuteProcess', wraps=launch.ExecuteProcess) as player,
         patch.object(launch, 'SetEnvironmentVariable', wraps=launch.SetEnvironmentVariable) as environment,
+        patch.object(launch, 'SequentialReader') as reader,
     ):
+        reader.return_value.get_all_topics_and_types.return_value = []
         launch.assemble(context)
 
     environment.assert_any_call('ROS_DOMAIN_ID', '97')
@@ -361,7 +363,9 @@ def test_basic_replay_plays_recorded_diagnostics_and_remaps_recomputation(inputs
         patch.object(launch, 'Node', wraps=launch.Node) as nodes,
         patch.object(launch, 'ExecuteProcess', wraps=launch.ExecuteProcess) as player,
         patch.object(launch, 'SetEnvironmentVariable', wraps=launch.SetEnvironmentVariable) as environment,
+        patch.object(launch, 'SequentialReader') as reader,
     ):
+        reader.return_value.get_all_topics_and_types.return_value = []
         launch.assemble(context)
 
     environment.assert_any_call('ROS_DOMAIN_ID', '97')

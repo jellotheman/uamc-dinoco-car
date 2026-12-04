@@ -199,7 +199,7 @@ void BasicCourse::observe_motion(std::optional<MeasuredMotion> motion, bool cont
 
 void BasicCourse::observe_straight(const Assessment & message)
 {
-  if (message.header.frame_id == "base_link" && message.arm_id.empty() && message.run_id.empty()) {
+  if (message.header.frame_id == "base_link" && message.identity.arm_id.empty() && message.identity.run_id.empty()) {
     straight_.update(message, message.header.stamp);
   }
 }
@@ -209,7 +209,7 @@ void BasicCourse::publish_idle(const rclcpp::Time & time, const Status & status)
   State state;
   state.header.stamp = time;
   state.header.frame_id = "base_link";
-  state.session_id = status.session_id;
+  state.identity.session_id = status.identity.session_id;
   state.hold = true;
   state.reason = status.reason;
   publisher_->publish(state);
@@ -382,15 +382,15 @@ void BasicCourse::publish_state(
   State state;
   state.header.stamp = time;
   state.header.frame_id = "base_link";
-  state.session_id = status.session_id;
-  state.arm_id = status.arm_id;
-  state.run_id = status.run_id;
+  state.identity.session_id = status.identity.session_id;
+  state.identity.arm_id = status.identity.arm_id;
+  state.identity.run_id = status.identity.run_id;
   state.phase = static_cast<std::uint8_t>(decision.phase);
   state.hold = hold;
   state.progress_m = status.progress_m;
   state.reference_since = reference_since_;
-  state.camera_stamp = course_.stamp;
-  state.scan_stamp = scan_.stamp;
+  state.camera_source.stamp = course_.stamp;
+  state.scan_source.stamp = scan_.stamp;
   const bool near_intersection = (decision.phase == BasicPhase::StopIntersection ||
     (decision.phase == BasicPhase::ApproachCrosswalk && last_decision_ &&
     last_decision_->phase == BasicPhase::StopIntersection)) && evidence.intersection_stamp_ns > 0;
@@ -398,8 +398,8 @@ void BasicCourse::publish_state(
     (decision.phase == BasicPhase::ApproachObstruction && last_decision_ &&
     last_decision_->phase == BasicPhase::YieldCrosswalk)) && evidence.crosswalk_stamp_ns > 0;
   if (near_intersection || near_crosswalk) {
-    state.camera_stamp = (*occupancy_.value)->camera_stamp;
-    state.scan_stamp = occupancy_.stamp;
+    state.camera_source.stamp = (*occupancy_.value)->camera_stamp;
+    state.scan_source.stamp = occupancy_.stamp;
   }
 
   if (decision.phase == BasicPhase::WaitBypass ||
@@ -408,7 +408,7 @@ void BasicCourse::publish_state(
   {
     state.bypass_coverage = static_cast<std::uint8_t>(candidate_coverage_);
     if (stamp_ns(candidate_scan_stamp_) > 0) {
-      state.scan_stamp = candidate_scan_stamp_;
+      state.scan_source.stamp = candidate_scan_stamp_;
     }
   }
   state.reason = decision.reason;

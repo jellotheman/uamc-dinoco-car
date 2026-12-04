@@ -25,6 +25,23 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/SessionSetup.msg"
   "msg/StoppingAssessment.msg"
   "srv/ChangeAuthority.srv"
+  "msg/RunIdentity.msg"
+  "msg/SourceRef.msg"
+  "msg/AuthorityReply.msg"
+  "msg/AuthorityStatusV2.msg"
+  "msg/AuthorizedDriveV2.msg"
+  "msg/DriveIntentV2.msg"
+  "msg/DriveRequestV2.msg"
+  "msg/StoppingAssessmentV2.msg"
+  "msg/MissionStatusV2.msg"
+  "msg/BasicStateV2.msg"
+  "srv/ArmAuthority.srv"
+  "srv/ResetAuthority.srv"
+  "srv/StopAuthority.srv"
+  "srv/RegisterRun.srv"
+  "srv/CancelRun.srv"
+  "srv/CompleteRun.srv"
+  "srv/FaultRun.srv"
   DEPENDENCIES ackermann_msgs builtin_interfaces nav_msgs std_msgs
 )
 ament_export_dependencies(rosidl_default_runtime)

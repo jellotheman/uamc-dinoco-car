@@ -15,7 +15,6 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rosgraph_msgs.msg import Clock
 from uamc_interfaces.action import DrivePractice
 from uamc_interfaces.msg import CrossingOccupancy
-from uamc_interfaces.srv import ChangeAuthority
 
 from practice_smoke import PracticeProbe, child_pid, stop_from_other_client
 
@@ -49,7 +48,7 @@ class BasicProbe(PracticeProbe):
 
     def start_async(self, arm_id, session_id=None):
         return self.drive.send_goal_async(DrivePractice.Goal(
-            session_id=session_id or self.authority.session_id, arm_id=arm_id, task='basic_heat',
+            session_id=session_id or self.authority.identity.session_id, arm_id=arm_id, task='basic_heat',
         ))
 
     def sim_time(self):
@@ -61,11 +60,11 @@ class BasicProbe(PracticeProbe):
 
     def held(self, phase, reason, run_id=None):
         return (
-            self.mission is not None and self.mission.phase == phase and self.mission.run_id
-            and (run_id is None or self.mission.run_id == run_id)
+            self.mission is not None and self.mission.phase == phase and self.mission.identity.run_id
+            and (run_id is None or self.mission.identity.run_id == run_id)
             and any(word in self.mission.reason.lower() for word in reason)
             and self.authority.armed
-            and not self.authority.permitted and self.authority.run_id == self.mission.run_id
+            and not self.authority.permitted and self.authority.identity.run_id == self.mission.identity.run_id
             and self.motion is not None and self.motion.valid
             and abs(self.motion.speed_mps) <= self.standstill_speed
         )
@@ -150,9 +149,9 @@ def hold_crossing(probe, dwell, trace):
         )
 
     probe.await_condition(current, 55, f'Crossing hold with {reason}')
-    trace['run_id'] = probe.mission.run_id
+    trace['run_id'] = probe.mission.identity.run_id
     probe.wait_sim(dwell, 'Continuous crossing observation')
-    if not current() or probe.mission.run_id != trace['run_id']:
+    if not current() or probe.mission.identity.run_id != trace['run_id']:
         raise RuntimeError('Crossing hold changed before the intervention')
 
 
@@ -162,16 +161,16 @@ def trial(probe, scenario, launch_log, destination, trace):
     probe.await_condition(lambda: probe.authority.ready, 45, 'Basic practice Ready')
     settings_path, = destination.glob('*/session.json')
     settings = json.loads(settings_path.read_text())
-    if settings['task'] != 'basic_heat' or probe.authority.session_id != settings['session_id']:
+    if settings['task'] != 'basic_heat' or probe.authority.identity.session_id != settings['session_id']:
         raise RuntimeError('Observed graph does not match the Basic session')
     probe.standstill_speed = settings['limits']['standstill_speed_mps']
     probe.sensor_timeout = settings['limits']['sensor_timeout_s']
     dwell = settings['limits']['standstill_dwell_s']
     trace.update({'session_id': settings['session_id'], 'record': str(settings_path.parent)})
-    arm = probe.apply(ChangeAuthority.Request.ARM)
+    arm = probe.apply('arm')
     if not arm.accepted:
         raise RuntimeError(f'Arm rejected: {arm.reason}')
-    probe.await_condition(lambda: probe.authority.armed and probe.authority.arm_id == arm.arm_id,
+    probe.await_condition(lambda: probe.authority.armed and probe.authority.identity.arm_id == arm.arm_id,
                           5, 'Armed Basic session')
     trace.update({
         'arm_id': arm.arm_id, 'start_count': 1, 'start_s': probe.sim_time(),
@@ -186,7 +185,7 @@ def trial(probe, scenario, launch_log, destination, trace):
     if scenario == 'withheld':
         probe.await_condition(lambda: probe.held('stop_intersection', ('right of way',)), 35,
                               'Withheld intersection standstill')
-        trace['run_id'] = probe.mission.run_id
+        trace['run_id'] = probe.mission.identity.run_id
         probe.wait_sim(dwell + 0.35, 'Withheld intersection observation')
         if not probe.held('stop_intersection', ('right of way',), trace['run_id']):
             raise RuntimeError('Withheld intersection did not sustain its hold')
@@ -228,14 +227,14 @@ def trial(probe, scenario, launch_log, destination, trace):
     result = probe.result
     trace.update({'outcome': result.outcome, 'reason': result.reason,
                   'result_s': seconds(result.header.stamp), 'progress_m': result.progress_m})
-    if (result.outcome != expected or result.run_id != trace['run_id']
-            or result.session_id != settings['session_id'] or result.arm_id != arm.arm_id):
+    if (result.outcome != expected or result.identity.run_id != trace['run_id']
+            or result.identity.session_id != settings['session_id'] or result.identity.arm_id != arm.arm_id):
         raise RuntimeError(f'Unexpected result: {result.outcome} {result.reason}')
     action_result = goal.get_result_async()
     probe.await_condition(action_result.done, 10, 'Basic action result')
     observed_action = action_result.result().result
     trace['action_outcome'] = observed_action.outcome
-    if observed_action.outcome != expected or observed_action.run_id != result.run_id:
+    if observed_action.outcome != expected or observed_action.run_id != result.identity.run_id:
         raise RuntimeError('Action outcome diverged from the recorded mission result')
     previous = len(probe.backend_speeds)
     probe.wait_sim(1.25, 'Post-result simulator observation')

@@ -15,8 +15,8 @@
 #include "uamc_assessment/assessment.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
 #include "uamc_interfaces/msg/crossing_occupancy.hpp"
-#include "uamc_interfaces/msg/drive_request.hpp"
-#include "uamc_interfaces/msg/stopping_assessment.hpp"
+#include "uamc_interfaces/msg/drive_request_v2.hpp"
+#include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
 #include "uamc_perception/sample.hpp"
 
 #include "course_observations.hpp"
@@ -26,10 +26,10 @@ namespace uamc
 namespace
 {
 using LaserScan = sensor_msgs::msg::LaserScan;
-using Request = uamc_interfaces::msg::DriveRequest;
+using Request = uamc_interfaces::msg::DriveRequestV2;
 using Features = uamc_interfaces::msg::CourseFeatures;
 using Occupancy = uamc_interfaces::msg::CrossingOccupancy;
-using Assessment = uamc_interfaces::msg::StoppingAssessment;
+using Assessment = uamc_interfaces::msg::StoppingAssessmentV2;
 using uamc_assessment::Coverage;
 
 static_assert(static_cast<int>(Coverage::Unknown) == Assessment::UNKNOWN);
@@ -107,8 +107,8 @@ public:
       "/drive/request", rclcpp::QoS(5), [this](Request::ConstSharedPtr request) {
         const auto & steering = request->command.drive.steering_angle;
         const int64_t now_ns = now().nanoseconds();
-        if (request->source == "lane_tracker" && request->session_id == session_ &&
-          !request->run_id.empty() && std::isfinite(steering) &&
+        if (request->source == "lane_tracker" && request->identity.session_id == session_ &&
+          !request->identity.run_id.empty() && std::isfinite(steering) &&
           std::abs(steering) <= max_steering_ + 1e-6 &&
           current_stamp(request->command.header.stamp, now_ns, command_timeout_) &&
           scan_.current(now_ns, sensor_timeout_))
@@ -189,12 +189,12 @@ private:
     Assessment result;
     result.header = scan.header;
     result.header.frame_id = "base_link";
-    result.session_id = session_;
+    result.identity.session_id = session_;
     if (request) {
-      result.arm_id = request->arm_id;
-      result.run_id = request->run_id;
-      result.request_stamp = request->command.header.stamp;
-      result.lane_stamp = request->lane_stamp;
+      result.identity.arm_id = request->identity.arm_id;
+      result.identity.run_id = request->identity.run_id;
+      result.request_source.stamp = request->command.header.stamp;
+      result.lane_source.stamp = request->lane_source.stamp;
       result.steering_rad = request->command.drive.steering_angle;
     }
     try {
