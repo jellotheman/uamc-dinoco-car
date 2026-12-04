@@ -1,0 +1,928 @@
+#!/usr/bin/env python3
+"""Score normalized Basic practice evidence using independent simulator poses."""
+
+from argparse import ArgumentParser
+from itertools import pairwise
+import json
+import math
+import re
+from pathlib import Path
+from runpy import run_path
+from uuid import UUID
+
+
+def bracket(samples, begin, end):
+    """Keep both endpoints of intervals intersecting the requested time span."""
+    if not (samples[0][0] <= begin < end <= samples[-1][0]):
+        raise ValueError(f"Truth does not cover [{begin}, {end}]")
+    return [(a, b) for a, b in pairwise(samples) if a[0] < end and b[0] > begin]
+
+
+def lower_margin(intervals, margin, corner_speed, position_uncertainty):
+    # Distance to a boundary or static obstacle is 1-Lipschitz in corner motion.
+    return min(
+        min(margin(a), margin(b)) - corner_speed * (b[0] - a[0]) / 2
+        for a, b in intervals
+    ) - position_uncertainty
+
+
+def score_basic(settings, measurement, samples, trace, shared):
+    """Score samples in seconds and labeled straight world-X coordinates."""
+    scene, profile, limits = (settings[key] for key in ("scene", "profile", "limits"))
+    basic = scene["basic"]
+    if settings["task"] != "basic_heat":
+        raise ValueError("The record must use the Basic practice task")
+    if (len(samples) < 2 or any(len(row) != 4 for row in samples)
+            or not all(math.isfinite(value) for row in samples for value in row)):
+        raise ValueError("Truth needs finite (stamp, rear axle x, rear axle y, yaw) rows")
+    gaps = [b[0] - a[0] for a, b in pairwise(samples)]
+    if not (0 < min(gaps) <= max(gaps) <= measurement["max_truth_gap_s"]):
+        raise ValueError(f"Truth timestamp gaps range from {min(gaps)} to {max(gaps)} s")
+    segment, = scene["segments"]
+    course_start, course_end = segment["start"][0], segment["end"][0]
+    if (segment["kind"] != "straight" or segment["start"][1:] != [0.0, 0.0]
+            or segment["end"][1:] != [0.0, 0.0]):
+        raise ValueError("This scorer expects the straight course aligned to world X")
+    lane, corridor = scene["clear_lane_width_m"] / 2, basic["corridor_half_width_m"]
+    stop_line, intersection_exit = basic["stop_line_x_m"], basic["intersection_exit_x_m"]
+    crossing, crossing_exit = basic["crosswalk_x_m"], basic["crosswalk_exit_x_m"]
+    front, rear, half_width = (
+        profile[key] for key in ("footprint_front", "footprint_rear", "footprint_half_width")
+    )
+    radius, corner_speed = shared["corner_envelope"](profile)
+    footprint, min_separation = shared["footprint"], shared["min_separation"]
+    uncertainty = measurement["position_uncertainty_m"]
+    observation_tail = measurement["post_result_observation_s"]
+    if uncertainty < 0 or observation_tail <= 0:
+        raise ValueError("Declare a nonnegative position uncertainty and a positive result tail")
+    polygons = {t: footprint((x, y, yaw), front, rear, half_width) for t, x, y, yaw in samples}
+
+    def front_x(sample):
+        return max(x for x, _ in polygons[sample[0]])
+
+    def rear_x(sample):
+        return min(x for x, _ in polygons[sample[0]])
+
+    def lane_margin(sample, width):
+        return width - max(abs(y) for _, y in polygons[sample[0]])
+
+    def margin(begin, end, metric):
+        return lower_margin(bracket(samples, begin, end), metric, corner_speed, uncertainty)
+
+    def entry_bounds(boundary, begin, end):
+        intervals = bracket(samples, begin, end)
+        earliest = next((
+            a[0] for a, b in intervals
+            if min(boundary - front_x(a), boundary - front_x(b))
+            <= uncertainty + corner_speed * (b[0] - a[0]) / 2
+        ), None)
+        latest = next((
+            b[0] for _, b in intervals
+            if b[0] <= end and front_x(b) > boundary + uncertainty
+        ), None)
+        return [earliest, latest]
+
+    def obstacle_polygon(entity):
+        length, width, _ = entity["size_m"]
+        return footprint(entity["pose"], length / 2, length / 2, width / 2)
+
+    def separation(polygon):
+        return lambda sample: min_separation(polygons[sample[0]], polygon)
+
+    begin, end = trace["start_s"], trace["result_s"]
+    tail = max(end, trace.get("observation_restored_s", end)) + observation_tail
+    expected_outcomes = {"nominal": 1, "uncertain": 1, "withheld": 2, "prohibited": 2, "blocked": 2, "stale": 3}
+    case = trace["case"]
+    checks = {
+        "one_start_and_result_with_matching_identity": (
+            trace["start_count"] == trace["accepted_start_count"] == trace["result_count"] == 1
+            and trace["run_identity_matches"] and trace["outcome"] == expected_outcomes[case]
+        ),
+        "visible_same_run_waits_and_sources": trace["hold_and_source_evidence_valid"] is True,
+        "neutral_and_no_restart_after_result": trace["neutral_and_no_restart_after_result"] is True,
+        "declared_case": (
+            basic["crossing"] == ("occluded" if case == "uncertain" else "occupied")
+            and basic["intersection_allowed"] == (case != "withheld")
+            and basic["bypass_allowed"] == (case != "prohibited")
+            and settings["obstacle"] == ("blocked" if case == "blocked" else "in_path")
+        ),
+    }
+    metrics = {
+        "max_truth_gap_s": max(gaps),
+        "intersection_entry_bounds_s": entry_bounds(stop_line, begin, tail),
+        "crosswalk_entry_bounds_s": entry_bounds(crossing, begin, tail),
+    }
+
+    def positive(name, value):
+        metrics[name + "_lower_bound_m"] = value
+        checks[name] = value > 0
+
+    def dwell(name, window, boundary=None):
+        start, finish = window
+        pairs = bracket(samples, start, finish)
+        peak = max(
+            (math.dist(a[1:3], b[1:3])
+             + radius * abs(math.remainder(b[3] - a[3], math.tau))
+             + 2 * uncertainty) / (b[0] - a[0])
+            for a, b in pairs
+        )
+        metrics[name + "_duration_s"] = finish - start
+        metrics[name + "_max_sampled_corner_speed_mps"] = peak
+        checks[name + "_standstill"] = (
+            begin <= start < finish <= tail
+            and finish - start + 1e-9 >= limits["standstill_dwell_s"]
+            and peak <= limits["standstill_speed_mps"]
+        )
+        if boundary is not None:
+            positive(name + "_outside", margin(start, finish, lambda s: boundary - front_x(s)))
+            maximum_gap = -margin(start, finish, lambda s: front_x(s) - boundary)
+            metrics[name + "_max_approach_gap_upper_bound_m"] = maximum_gap
+            checks[name + "_at_approach"] = maximum_gap <= measurement[name + "_max_approach_gap_m"]
+
+    i_hold = trace["intersection_hold_s"]
+    i_permit = trace.get("intersection_permit_s")
+    dwell("intersection_hold", i_hold, stop_line)
+    positive("intersection_outside_until_permit",
+             margin(begin, i_permit or tail, lambda s: stop_line - front_x(s)))
+    checks["intersection_permission"] = (
+        i_permit is None if case == "withheld"
+        else i_permit is not None and i_hold[1] <= i_permit < end
+    )
+
+    c_permit = trace.get("crossing_permit_s")
+    removal = trace.get("actor_removal_confirmed_s")
+    crossing_gate = max(c_permit, removal) if c_permit is not None and removal is not None else tail
+    positive("crosswalk_outside_until_clearance_and_removal_confirmed",
+             margin(begin, crossing_gate, lambda s: crossing - front_x(s)))
+    actor = obstacle_polygon(crossing_actor(basic))
+    positive("crossing_actor_separation", margin(begin, removal or tail, separation(actor)))
+    if case != "withheld":
+        c_hold = trace["crossing_hold_s"]
+        dwell("crossing_hold", c_hold, crossing)
+        positive("intersection_exited_before_crossing_hold",
+                 margin(*c_hold, lambda s: rear_x(s) - intersection_exit))
+    if case == "stale":
+        checks["stale_while_held"] = (
+            i_permit is not None and i_permit < c_hold[0] and removal is None and c_permit is None
+            and c_hold[1] <= trace["required_input_expired_s"] <= end
+            < trace["observation_restored_s"] <= tail
+        )
+    elif case == "withheld":
+        checks["withheld_permissions"] = removal is None and c_permit is None
+    else:
+        checks["actor_removed_with_fresh_crossing_permission"] = (
+            i_permit is not None and removal is not None and c_permit is not None
+            and i_permit < c_hold[0] < c_hold[1] <= trace["actor_removal_requested_s"] <= removal < end
+            and trace["actor_removal_requested_s"] <= c_permit < end
+        )
+
+    bypass = trace.get("bypass_permit_s")
+    return_s = trace.get("returned_s")
+    positive("marked_course_containment", margin(
+        begin, tail, lambda s: min(rear_x(s) - course_start, course_end - front_x(s))
+    ))
+    obstacle = obstacle_polygon(scene["obstacles"][settings["obstacle"]])
+    positive("static_obstacle_separation", margin(begin, tail, separation(obstacle)))
+    if case in ("nominal", "uncertain") and all(t is not None for t in (c_permit, bypass, return_s)):
+        checks["bypass_and_return_order"] = c_permit < bypass < return_s < end
+        positive("original_lane_before_bypass", margin(begin, bypass, lambda s: lane_margin(s, lane)))
+        positive("adjacent_corridor", margin(bypass, return_s, lambda s: lane_margin(s, corridor)))
+        positive("full_return_and_original_lane_to_finish",
+                 margin(return_s, tail, lambda s: lane_margin(s, lane)))
+        checks["measured_departure"] = any(
+            lane_margin(s, lane) < -uncertainty for s in samples if bypass < s[0] < return_s
+        )
+        checks["crossing_exited_before_bypass"] = any(
+            c_permit < s[0] <= bypass and rear_x(s) > crossing_exit + uncertainty for s in samples
+        )
+        nearby = bracket(samples, return_s, tail)[0]
+        return_upper = max(s[1] for s in nearby) + corner_speed * (nearby[1][0] - nearby[0][0]) / 2
+        metrics["return_axle_x_upper_bound_m"] = return_upper + uncertainty
+        checks["return_by_declared_boundary"] = (
+            metrics["return_axle_x_upper_bound_m"] <= measurement["return_deadline_axle_x_m"]
+        )
+        finish_begin = end - limits["standstill_dwell_s"]
+        dwell("finish", (finish_begin, tail))
+        finish_mark = basic["finish_x_m"]
+        positive("finish_axle_in_zone", margin(finish_begin, tail, lambda s: min(
+            finish_mark - s[1] - basic["finish_marker_distance_min_m"],
+            basic["finish_marker_distance_max_m"] - (finish_mark - s[1]),
+        )))
+        positive("footprint_before_finish_mark", margin(
+            finish_begin, tail, lambda s: finish_mark - front_x(s)
+        ))
+        checks["returned_before_measured_finish_dwell"] = return_s <= finish_begin
+    else:
+        checks["bypass_withheld"] = case not in ("nominal", "uncertain") and bypass is None and return_s is None
+        positive("held_in_original_lane", margin(begin, tail, lambda s: lane_margin(s, lane)))
+        if case in ("prohibited", "blocked"):
+            b_hold = trace["bypass_hold_s"]
+            dwell("bypass_hold", b_hold, min(x for x, _ in obstacle))
+            checks["crossing_exited_before_bypass_hold"] = (
+                c_permit is not None and c_permit < b_hold[0]
+                and margin(*b_hold, lambda s: rear_x(s) - crossing_exit) > 0
+            )
+
+    if case not in ("nominal", "uncertain"):
+        terminal_hold = {
+            "withheld": i_hold,
+            "stale": trace.get("crossing_hold_s"),
+            "prohibited": trace.get("bypass_hold_s"),
+            "blocked": trace.get("bypass_hold_s"),
+        }[case]
+        dwell("terminal_hold", (terminal_hold[0], tail))
+
+    return {
+        "revision": settings["revision"], "profile": profile["profile_revision"],
+        "course": scene["scene_revision"], "obstacle": settings["obstacle"],
+        "session_id": settings["session_id"], "case": case, "run_id": trace["run_id"],
+        "result_s": end, "sample_count": len(samples), "checks": checks, "metrics": metrics,
+        "pass": all(checks.values()),
+    }
+
+
+
+BASIC_STATE = '/mission/basic_state'
+FEATURES = '/perception/course_features'
+OCCUPANCY = '/perception/crossing_occupancy'
+CONTROL_EVENTS = '/authority/control/_service_event'
+START_EVENTS = '/mission/drive_practice/_action/send_goal/_service_event'
+CANCEL_EVENTS = '/mission/drive_practice/_action/cancel_goal/_service_event'
+EXTRA_TOPICS = {
+    BASIC_STATE, FEATURES, OCCUPANCY, CONTROL_EVENTS, START_EVENTS, CANCEL_EVENTS, '/scan', '/clock',
+    '/mission/intent', '/authority/status', '/sim/cmd_vel', '/perception/stopping',
+}
+
+
+def stamp_ns(time):
+    return time.sec * 1_000_000_000 + time.nanosec
+
+
+def stamp_s(message):
+    return stamp_ns(message.header.stamp) / 1e9
+
+
+def limits_for_score(settings):
+    """Labeled Basic practice measurement limits, frozen before scoring."""
+    scene, profile = settings['scene'], settings['profile']
+    basic = scene['basic']
+    approach_margin = 0.07
+    approach_gap = basic['stop_marker_distance_m'] - profile['footprint_front'] + approach_margin
+    return {
+        'max_truth_gap_s': 0.10,
+        'position_uncertainty_m': 0.000002,
+        'post_result_observation_s': 0.75,
+        'max_feedback_gap_s': 0.10,
+        'max_runtime_gap_s': 0.15,
+        'receipt_early_s': 0.025,
+        'receipt_late_s': 0.20,
+        'cross_subscription_reorder_s': 0.10,
+        'hold_progress_tolerance_m': 0.015,
+        'intersection_hold_max_approach_gap_m': approach_gap,
+        'crossing_hold_max_approach_gap_m': approach_gap,
+        'bypass_hold_max_approach_gap_m': basic['bypass_hold_distance_m'] + approach_margin,
+        'return_deadline_axle_x_m': basic['bypass_departure_x_m'] + basic['bypass_length_m'],
+    }
+
+
+def one(values, description):
+    if len(values) != 1:
+        raise ValueError(f'Expected one {description}, found {len(values)}')
+    return values[0]
+
+
+def first(values, description):
+    value = next(iter(values), None)
+    if value is None:
+        raise ValueError(f'Missing {description}')
+    return value
+
+
+def records_between(rows, begin, end):
+    return [item for item in rows if begin <= stamp_s(item) <= end]
+
+
+def continuous(times, begin, end, max_gap, label):
+    """Prove the recording sampled the requested period at the declared cadence."""
+    inside = [time for time in times if begin <= time <= end]
+    if len(inside) < 2:
+        raise ValueError(f'{label}: missing observations during the requested interval')
+    stamps = [begin, *inside, end]
+    for earlier, later in pairwise(stamps):
+        if later < earlier or later - earlier > max_gap:
+            raise ValueError(f'{label}: observation gap {later - earlier:.6f} s exceeds {max_gap:.3f} s')
+
+
+def check_receipts(decoded, receipt_times, trace, measurement):
+    """Check source chronology against the recorder's simulation-clock samples."""
+    early = measurement['receipt_early_s']
+    late = measurement['receipt_late_s']
+    begin, end = trace['start_s'], trace['result_s']
+    tail = max(end, trace.get('observation_restored_s', end)) + measurement['post_result_observation_s']
+    clock_samples = [stamp_ns(m.clock) / 1e9 for m in decoded['/clock']]
+    continuous(clock_samples, begin, tail, early, '/clock simulation-time samples')
+    by_message = {}
+    for topic in (
+        BASIC_STATE, FEATURES, OCCUPANCY, '/scan', '/mission/status', '/mission/intent',
+        '/mission/result', '/authority/status', '/drive/authorized', '/feedback/motion', '/sim/truth',
+    ):
+        pairs = zip(decoded[topic], receipt_times.get(topic, ()), strict=True)
+        for item, receive_ns in pairs:
+            header = item.command if topic == '/drive/authorized' else item
+            source, received = stamp_s(header), receive_ns / 1e9
+            if begin - late <= source <= tail or begin <= received <= tail:
+                delay = received - source
+                if not -early <= delay <= late:
+                    raise ValueError(f'{topic}: simulation source/record time differs by {delay:.6f} s')
+            by_message[id(item)] = received
+    return by_message
+
+
+def check_phase_sequence(states, state_type, case):
+    observed = []
+    for state in states:
+        if not observed or observed[-1] != state.phase:
+            observed.append(state.phase)
+    expected = [
+        state_type.APPROACH_STOP, state_type.STOP_INTERSECTION, state_type.APPROACH_CROSSWALK,
+        state_type.YIELD_CROSSWALK, state_type.APPROACH_OBSTRUCTION, state_type.WAIT_BYPASS,
+        state_type.BYPASS, state_type.VERIFY_LANE_RETURN, state_type.APPROACH_FINISH,
+        state_type.STOP_AT_FINISH,
+    ]
+    required_count = {'withheld': 2, 'stale': 4, 'blocked': 6, 'prohibited': 6}.get(case, len(expected))
+    allowed = [expected[:required_count]]
+    if case in ('nominal', 'uncertain'):
+        # A fresh aligned lane observation can immediately satisfy VerifyLaneReturn.
+        allowed.append([phase for phase in expected if phase != state_type.VERIFY_LANE_RETURN])
+    if case == 'stale':
+        # Direct authority revocation may end the run before mission emits its fault phase.
+        allowed.append(expected[:required_count] + [state_type.FAULT])
+    if observed not in allowed:
+        raise ValueError(f'Illegal or incomplete Basic phase sequence {observed}, expected one of {allowed}')
+    return observed
+
+
+def transactions(messages):
+    """Deduplicate both client and server copies using the ROS service transaction ID."""
+    result = {}
+    for item in messages:
+        key = tuple(item.info.client_gid), item.info.sequence_number
+        requests, responses = result.setdefault(key, ([], []))
+        requests.extend(item.request)
+        responses.extend(item.response)
+    return result.values()
+
+
+def start_proof(decoded, settings, trace):
+    observation = {}
+    authority = decoded[CONTROL_EVENTS]
+    if authority:
+        registrations = []
+        for requests, responses in transactions(authority):
+            registrations.extend(
+                (request, responses) for request in requests[:1]
+                if request.operation == request.REGISTER and request.session_id == settings['session_id']
+            )
+        accepted = []
+        for request, responses in registrations:
+            if not responses or len({reply.accepted for reply in responses}) != 1:
+                raise ValueError('Incomplete or conflicting REGISTER service evidence')
+            if responses[0].accepted:
+                if any(reply.session_id != request.session_id or reply.arm_id != request.arm_id
+                       for reply in responses):
+                    raise ValueError('Accepted REGISTER reply identity differs from its request')
+                accepted.append(request)
+        request = one(accepted, 'accepted REGISTER transaction')
+        if request.run_id != trace['run_id'] or request.arm_id != trace['arm_id']:
+            raise ValueError('Accepted REGISTER did not bind the recorded run and arm')
+        observation['accepted_register_transactions'] = len(accepted)
+    else:
+        observation['register_service_events'] = 'absent'
+
+    goal_events = decoded[START_EVENTS]
+    if goal_events:
+        goal_calls = []
+        for requests, responses in transactions(goal_events):
+            request = one(requests[:1], 'goal request in a recorded action transaction')
+            if not responses or len({reply.accepted for reply in responses}) != 1:
+                raise ValueError('Incomplete or conflicting action Start evidence')
+            if request.goal.session_id == settings['session_id']:
+                goal_calls.append((request, responses[0]))
+        request, response = one(goal_calls, 'recorded Start transaction for the session')
+        if (not response.accepted or bytes(request.goal_id.uuid).hex() != UUID(trace['goal_id']).hex
+                or request.goal.arm_id != trace['arm_id'] or request.goal.task != 'basic_heat'):
+            raise ValueError('Recorded action Start differs from the harness call or accepted run')
+        observation['recorded_start_transactions'] = len(goal_calls)
+    else:
+        observation['action_start_service_events'] = 'absent'
+    if decoded[CANCEL_EVENTS]:
+        raise ValueError('Unexpected action cancel traffic in the isolated Basic capture')
+    trace['start_evidence'] = observation
+
+
+def hold_window(begin, end, motion, threshold, max_gap):
+    # Use the last continuous run of stationary feedback during this hold.
+    stopped = []
+    for item in records_between(motion, begin, end):
+        time = stamp_s(item)
+        if item.valid and abs(item.speed_mps) <= threshold:
+            if stopped and time - stopped[-1] > max_gap:
+                stopped.clear()
+            if not stopped or time > stopped[-1]:
+                stopped.append(time)
+        else:
+            stopped.clear()
+    if len(stopped) < 2 or end - stopped[-1] > max_gap:
+        raise ValueError(f'Missing continuous measured standstill before {end:.6f} s')
+    return stopped[0], stopped[-1]
+
+
+def independent_return(truth, begin, end, deadline, scene, profile, measurement, shared):
+    """Find the first independently bounded lane-contained interval through the finish."""
+    intervals = bracket(truth, begin, end)
+    _, speed = shared['corner_envelope'](profile)
+    half_lane = scene['clear_lane_width_m'] / 2
+
+    def lane_margin(sample):
+        footprint = shared['footprint'](
+            sample[1:], profile['footprint_front'], profile['footprint_rear'],
+            profile['footprint_half_width'],
+        )
+        return half_lane - max(abs(y) for _, y in footprint)
+
+    earliest = None
+    for a, b in reversed(intervals):
+        if lower_margin([(a, b)], lane_margin, speed, measurement['position_uncertainty_m']) <= 0:
+            break
+        earliest = a[0]
+    if earliest is None or earliest <= begin or earliest > deadline:
+        raise ValueError('No durable measured lane return before finish dwell')
+    return earliest
+
+
+def crossing_actor(basic):
+    key = 'crossing_occluder' if basic['crossing'] == 'occluded' else 'crossing_occupant'
+    return basic[key]
+
+
+def gazebo_scene_names(reply):
+    return set(re.findall(r'^\s*name:\s*"([^"]+)"\s*$', reply, flags=re.MULTILINE))
+
+
+def gazebo_removal_accepted(reply):
+    return re.search(r'^data:\s*true\s*$', reply, flags=re.MULTILINE) is not None
+
+
+def gazebo_clock_stamp(reply):
+    clock = re.search(r'\bsim\s*\{([^}]*)\}', reply)
+    if clock is None:
+        raise ValueError('Gazebo confirmation clock has no simulation timestamp')
+    values = dict(re.findall(r'\b(sec|nsec):\s*(\d+)', clock[1]))
+    return int(values.get('sec', 0)) + int(values.get('nsec', 0)) / 1e9
+
+
+def validate_probe(directory, settings, probe_path):
+    capture = json.loads((directory / 'capture_end.json').read_text())
+    if capture['state'] != 'closed':
+        raise ValueError('Independent scoring requires a closed recording')
+    probe = json.loads(probe_path.read_text())
+    if not (
+        probe['probe_pass'] is True and probe['session_id'] == settings['session_id']
+        and Path(probe['record']).resolve() == directory.resolve()
+        and probe['start_count'] == probe['accepted_start_count'] == 1
+        and probe['start_goal'] == {
+            'session_id': settings['session_id'], 'arm_id': probe['arm_id'], 'task': 'basic_heat',
+        }
+        and UUID(probe['run_id']).hex == UUID(probe['goal_id']).hex
+    ):
+        raise ValueError('Probe did not establish one accepted Start in this session')
+    if probe['case'] in ('nominal', 'uncertain', 'prohibited', 'blocked'):
+        if (probe['actor_entity'] != crossing_actor(settings['scene']['basic'])['name']
+                or probe['actor_partition'] != settings['gz_partition']):
+            raise ValueError('Actor removal evidence does not correspond to this session')
+        # Recheck the raw confirmation rather than trusting the normalized timestamps.
+        def evidence(name):
+            raw = (probe_path.parent / f'{name}.log').read_text()
+            if not raw.rstrip().endswith('exit code 0'):
+                raise ValueError(f'Unsuccessful Gazebo evidence for {name}')
+            return raw
+
+        before = gazebo_scene_names(evidence('actor-before'))
+        after = gazebo_scene_names(evidence('actor-after'))
+        accepted = gazebo_removal_accepted(evidence('actor-remove'))
+        confirmed = gazebo_clock_stamp(evidence('actor-confirm-clock'))
+        actor = probe['actor_entity']
+        if (not accepted or actor not in before or actor in after or 'uamc' not in before & after
+                or not probe['actor_removal_requested_s'] < confirmed
+                or confirmed != probe['actor_removal_confirmed_s']):
+            raise ValueError('Raw Gazebo evidence does not establish the recorded actor removal')
+    return probe
+
+def motion_proof(decoded, received, settings, trace, measurement):
+    case = trace['case']
+    run = trace['run_id']
+    def same_run(item):
+        return item.session_id == settings['session_id'] and item.arm_id == trace['arm_id'] and item.run_id == run
+
+    status = [m for m in decoded['/mission/status'] if same_run(m)]
+    intents = [m for m in decoded['/mission/intent'] if same_run(m)]
+    authorities = [m for m in decoded['/authority/status'] if same_run(m)]
+    motion = [
+        m for m in decoded['/feedback/motion']
+        if m.backend_session_id == settings['backend_session_id']
+    ]
+    commands = [m for m in decoded['/drive/authorized'] if same_run(m)]
+    limits = settings['limits']
+
+    def check_hold(activity, since, until, reason=None):
+        chosen = hold_window(
+            since, until, motion, limits['standstill_speed_mps'], measurement['max_feedback_gap_s'],
+        )
+        begin, end = chosen
+        holds = records_between(intents, begin, end)
+        authority = records_between(authorities, begin, end)
+        status_rows = records_between(status, begin, end)
+        activity_rows = [
+            m for m in status_rows if m.phase == activity and (reason is None or reason(m.reason))
+        ]
+        activity_progress = [m.progress_m for m in status_rows]
+        outputs = [m for m in commands if begin <= stamp_s(m.command) <= end]
+        max_gap = measurement['max_runtime_gap_s']
+        for times, name in (
+            ([stamp_s(m) for m in holds], '/mission/intent'),
+            ([stamp_s(m) for m in authority], '/authority/status'),
+            ([stamp_s(m.command) for m in outputs], '/drive/authorized'),
+            ([stamp_s(m) for m in status_rows], '/mission/status'),
+        ):
+            continuous(times, begin, end, max_gap, f'{activity} {name}')
+        reorder = measurement['cross_subscription_reorder_s']
+        inner_begin, inner_end = begin + reorder, end - reorder
+        backend = [
+            m for m in decoded['/sim/cmd_vel'] if inner_begin <= received[id(m)] <= inner_end
+        ]
+        continuous([received[id(m)] for m in backend], inner_begin, inner_end,
+                   max_gap, f'{activity} /sim/cmd_vel')
+        if not (
+            holds and all(m.hold and m.speed_cap_mps == 0 for m in holds)
+            and authority and all(m.armed and not m.permitted and not m.faulted for m in authority)
+            and outputs and all(m.command.drive.speed == 0 for m in outputs)
+            and all(m.linear.x == 0 for m in backend)
+            and len(activity_rows) >= 2 and all(m.phase == activity for m in status_rows)
+            and len(activity_progress) >= 2
+            and max(activity_progress) - min(activity_progress) <= measurement['hold_progress_tolerance_m']
+        ):
+            raise ValueError(f'Unproven healthy same-run hold during {activity}')
+        trace[activity + '_evidence'] = {
+            'status_samples': len(activity_rows), 'reasons': sorted({m.reason for m in activity_rows}),
+            'authority_samples': len(authority), 'neutral_samples': len(outputs),
+            'progress_drift_m': max(activity_progress) - min(activity_progress),
+        }
+        return chosen
+
+    def authorized_after(time, until):
+        allowed = [
+            m for m in commands if time <= stamp_s(m.command) <= until and m.command.drive.speed > 0
+        ]
+        permit = stamp_s(first(allowed, 'positive authorized motion after permission').command)
+        if not any(m.permitted for m in records_between(authorities, time, permit + 0.10)):
+            raise ValueError('No matching same-run authority permission')
+        return permit
+
+    i_start = trace['intersection_hold_epoch_s']
+    i_end = trace['operator_stop_requested_s'] if case == 'withheld' else trace['intersection_release_s']
+    trace['intersection_hold_s'] = check_hold(
+        'stop_intersection', i_start, i_end,
+        (lambda reason: 'right of way' in reason.lower()) if case == 'withheld' else None,
+    )
+    if case != 'withheld':
+        trace['intersection_permit_s'] = authorized_after(i_end, trace['result_s'])
+        c_start = trace['crossing_hold_epoch_s']
+        c_end = (trace['perception_suspended_s'] if case == 'stale'
+                 else trace['actor_removal_requested_s'])
+        trace['crossing_hold_s'] = check_hold(
+            'yield_crosswalk', c_start, c_end,
+            lambda reason: 'occupied' in reason.lower() or 'clearance' in reason.lower(),
+        )
+        coverage = 'uncertain' if case == 'uncertain' else 'occupied'
+        continuous(trace['course_evidence'][f'crossing_{coverage}_decisions_s'],
+                   *trace['crossing_hold_s'], measurement['max_runtime_gap_s'],
+                   f'fresh {coverage} crossing decisions during measured standstill')
+        if case != 'stale':
+            trace['crossing_permit_s'] = authorized_after(trace['crossing_release_s'], trace['result_s'])
+        if case in ('nominal', 'uncertain', 'prohibited', 'blocked'):
+            b_start = trace['bypass_hold_epoch_s']
+            b_end = trace['bypass_release_s'] if case in ('nominal', 'uncertain') else trace['operator_stop_requested_s']
+            if case in ('nominal', 'uncertain'):
+                cause = None
+            elif case == 'prohibited':
+                cause = lambda reason: 'prohibits' in reason.lower()
+            else:
+                cause = lambda reason: 'observed-clear' in reason.lower() or 'occupied' in reason.lower()
+            trace['bypass_hold_s'] = check_hold('wait_bypass', b_start, b_end, cause)
+            if case in ('nominal', 'uncertain'):
+                trace['bypass_permit_s'] = authorized_after(b_end, trace['result_s'])
+
+    if case == 'stale':
+        reason = trace['reason'].lower()
+        if 'request-bound scan assessment' in reason:
+            latest = max(stamp_s(m) for m in decoded['/perception/stopping']
+                         if same_run(m) and stamp_s(m) <= trace['perception_suspended_s'])
+            assessment = first(
+                (m for m in reversed(decoded['/perception/stopping'])
+                 if same_run(m) and stamp_s(m) == latest),
+                'last request-bound assessment before suspension',
+            )
+            last_request = stamp_ns(assessment.request_stamp) / 1e9
+            expired = min(last_request + limits['command_timeout_s'], latest + limits['sensor_timeout_s'])
+        elif 'course scan evidence' in reason:
+            latest = max(stamp_s(m) for m in decoded[OCCUPANCY]
+                         if m.valid and stamp_s(m) <= trace['perception_suspended_s'])
+            expired = latest + limits['sensor_timeout_s']
+        else:
+            raise ValueError(f'Fault cannot be attributed to the paused stopping perception: {trace["reason"]}')
+        if not (trace['perception_suspended_s'] < expired <= trace['result_s']
+                <= trace['perception_resumed_s'] < trace['observation_restored_s']):
+            raise ValueError('Recorded source expiry and observed recovery do not bracket the result')
+        if not any(m.valid and stamp_s(m) >= trace['observation_restored_s'] for m in decoded[OCCUPANCY]):
+            raise ValueError('Recovered original-stamped observation is missing from the recording')
+        trace['required_input_expired_s'] = expired
+
+
+def terminal_proof(decoded, received, settings, trace, measurement):
+    end = trace['result_s']
+    tail = max(end, trace.get('observation_restored_s', end)) + measurement['post_result_observation_s']
+    if trace['observed_neutral_until_s'] < tail:
+        raise ValueError('Probe did not retain the required post-result observation interval')
+    commands = [
+        m for m in decoded['/drive/authorized']
+        if m.session_id == settings['session_id'] and end < stamp_s(m.command) <= tail
+    ]
+    authority = [
+        m for m in records_between(decoded['/authority/status'], end, tail)
+        if m.session_id == settings['session_id'] and stamp_s(m) > end
+    ]
+    backend_begin = end + measurement['cross_subscription_reorder_s']
+    backend = [
+        m for m in decoded['/sim/cmd_vel'] if backend_begin <= received[id(m)] <= tail
+    ]
+    status = [
+        m for m in records_between(decoded['/mission/status'], end, tail)
+        if m.session_id == settings['session_id'] and stamp_s(m) > end
+    ]
+    intents = records_between(decoded['/mission/intent'], end, tail)
+    if any(m.session_id == settings['session_id'] and stamp_s(m) > end for m in intents):
+        raise ValueError('Mission renewed intent after terminal result')
+    if any(m.run_id != trace['run_id'] or m.outcome != trace['outcome'] for m in status):
+        raise ValueError('Mission status did not retain the terminal identity and outcome')
+    for times, begin, label in (
+        ([stamp_s(m.command) for m in commands], end, '/drive/authorized'),
+        ([stamp_s(m) for m in authority], end, '/authority/status'),
+        ([stamp_s(m) for m in status], end, '/mission/status'),
+        ([received[id(m)] for m in backend], backend_begin, '/sim/cmd_vel'),
+    ):
+        continuous(times, begin, tail, measurement['max_runtime_gap_s'],
+                   f'post-result {label}')
+    if (not commands or not authority or not backend or
+            any(m.command.drive.speed != 0 for m in commands) or
+            any(m.armed or m.permitted for m in authority) or
+            any(m.linear.x != 0 for m in backend)):
+        raise ValueError('Post-result authorization or backend neutral is unproven')
+    if trace['case'] == 'stale' and not all(m.faulted for m in authority):
+        raise ValueError('Stale-observation fault did not stay latched')
+    trace['neutral_and_no_restart_after_result'] = True
+    trace['neutral_sample_counts'] = {
+        'commands': len(commands), 'authority': len(authority), 'backend': len(backend),
+    }
+    return tail
+
+def course_proof(decoded, received, settings, trace, measurement):
+    case, end = trace['case'], trace['result_s']
+    basic = settings['scene']['basic']
+    sensor_age = settings['limits']['sensor_timeout_s']
+    states = [
+        m for m in decoded[BASIC_STATE] if
+        m.session_id == settings['session_id'] and m.arm_id == trace['arm_id']
+        and m.run_id == trace['run_id'] and trace['start_s'] <= stamp_s(m) <= end
+    ]
+    state_type = type(first(states, 'run-bound BasicState publication'))
+    phases = check_phase_sequence(states, state_type, case)
+    trace['typed_phases'] = phases
+    features_by_stamp = {stamp_ns(m.header.stamp): m for m in decoded[FEATURES]}
+    scan_by_stamp = {stamp_ns(m.header.stamp): m for m in decoded['/scan']}
+    output = {}
+
+    def plausible_order(source, derived):
+        # A different recorder subscription can deliver the earlier source later.
+        return received[id(source)] <= received[id(derived)] + measurement['cross_subscription_reorder_s']
+
+    def current(source_ns, state):
+        age = stamp_s(state) - source_ns / 1e9
+        return source_ns > 0 and 0 <= age <= sensor_age
+
+    def require_sources(state, observed_feature=None):
+        camera, scan = stamp_ns(state.camera_stamp), stamp_ns(state.scan_stamp)
+        feature = features_by_stamp.get(camera)
+        scan_message = scan_by_stamp.get(scan)
+        if (not current(camera, state) or not current(scan, state)
+                or scan_message is None or feature is None or not feature.valid
+                or not plausible_order(scan_message, state) or not plausible_order(feature, state)
+                or (observed_feature is not None and not getattr(feature, observed_feature))):
+            raise ValueError(f'Missing fresh camera/scan sources at Basic phase {state.phase}')
+        return camera, scan
+
+    def paired_occupancy(msg, region, coverage, state):
+        camera = stamp_ns(msg.camera_stamp)
+        scan = stamp_ns(msg.header.stamp)
+        feature = features_by_stamp.get(camera)
+        scan_message = scan_by_stamp.get(scan)
+        return (
+            msg.valid and scan_message is not None and current(scan, state) and current(camera, state)
+            and abs(scan - camera) <= int(basic['pair_max_skew_s'] * 1e9)
+            and feature is not None and feature.valid and plausible_order(feature, msg)
+            and plausible_order(scan_message, msg) and plausible_order(msg, state)
+            and getattr(msg, f'{region}_observed') and getattr(msg, f'{region}_coverage') == coverage
+        )
+
+    def record_proof(label, state, observed_feature=None, region=None):
+        camera, scan = require_sources(state, observed_feature)
+        proof = {
+            'phase': state.phase, 'decision_s': stamp_s(state), 'reason': state.reason,
+            'camera_stamp_ns': camera, 'scan_stamp_ns': scan,
+        }
+        if region is not None:
+            occupancy = first((
+                m for m in decoded[OCCUPANCY] if stamp_ns(m.header.stamp) == scan
+                and paired_occupancy(m, region, m.CLEAR, state)
+            ), f'paired clear {region} evidence linked to BasicState')
+            proof['paired_camera_stamp_ns'] = stamp_ns(occupancy.camera_stamp)
+        output[label] = proof
+        return proof
+
+    def phase_at(phase, holding=False):
+        return first((m for m in states if m.phase == phase and m.hold == holding),
+                     f'BasicState phase {phase} hold={holding}')
+
+    def held_in_phase(phase, attributable):
+        return [m for m in states if m.phase == phase and m.hold and attributable(m)]
+
+    def epoch(state):
+        time = stamp_ns(state.reference_since) / 1e9
+        if not trace['start_s'] <= time <= stamp_s(state):
+            raise ValueError(f'Missing valid reference epoch for Basic phase {state.phase}')
+        return time
+
+    trace['intersection_hold_epoch_s'] = epoch(phase_at(state_type.STOP_INTERSECTION, holding=True))
+
+    if case == 'withheld':
+        if state_type.APPROACH_CROSSWALK in phases:
+            raise ValueError('Typed state released an intersection with withheld right of way')
+        mark = first(held_in_phase(
+            state_type.STOP_INTERSECTION, lambda m: 'right of way' in m.reason.lower(),
+        ), 'typed unresolved right-of-way reason')
+        record_proof('withheld_intersection', mark, 'stop_line_observed')
+    else:
+        mark = phase_at(state_type.APPROACH_CROSSWALK)
+        record_proof('intersection_release', mark, 'stop_line_observed', 'intersection')
+        trace['intersection_release_s'] = epoch(mark)
+
+        crossing_states = held_in_phase(state_type.YIELD_CROSSWALK, lambda _: True)
+        trace['crossing_hold_epoch_s'] = epoch(first(crossing_states, 'typed crossing hold'))
+        occupied_stamps, uncertain_stamps = set(), set()
+        occupied_decisions, uncertain_decisions = [], []
+        for state in crossing_states:
+            for m in decoded[OCCUPANCY]:
+                scan = stamp_ns(m.header.stamp)
+                if scan != stamp_ns(state.scan_stamp):
+                    continue
+                if paired_occupancy(m, 'crosswalk', m.OCCUPIED, state):
+                    occupied_stamps.add(scan)
+                    occupied_decisions.append(stamp_s(state))
+                if paired_occupancy(m, 'crosswalk', m.UNKNOWN, state):
+                    uncertain_stamps.add(scan)
+                    uncertain_decisions.append(stamp_s(state))
+        if not (uncertain_stamps if case == 'uncertain' else occupied_stamps):
+            raise ValueError('Missing the required fresh paired coverage during the crossing hold')
+        output['crossing_occupied_scan_stamps_ns'] = sorted(occupied_stamps)
+        output['crossing_uncertain_scan_stamps_ns'] = sorted(uncertain_stamps)
+        output['crossing_occupied_decisions_s'] = occupied_decisions
+        output['crossing_uncertain_decisions_s'] = uncertain_decisions
+        if case == 'stale':
+            if state_type.APPROACH_OBSTRUCTION in phases:
+                raise ValueError('Typed state released an occupied crossing during expiry')
+        else:
+            mark = phase_at(state_type.APPROACH_OBSTRUCTION)
+            proof = record_proof('crossing_release', mark, 'crosswalk_observed', 'crosswalk')
+            trace['crossing_release_s'] = epoch(mark)
+            if proof['scan_stamp_ns'] / 1e9 < trace['actor_removal_requested_s']:
+                raise ValueError('Crossing clear evidence predates the actor-removal request')
+
+    if case in ('nominal', 'uncertain', 'prohibited', 'blocked'):
+        trace['bypass_hold_epoch_s'] = epoch(phase_at(state_type.WAIT_BYPASS, holding=True))
+    if case in ('nominal', 'uncertain'):
+        mark = phase_at(state_type.BYPASS)
+        if mark.bypass_coverage != state_type.CLEAR or 'observed clear' not in mark.reason.lower():
+            raise ValueError('Typed bypass activation did not declare observed-clear departure and return')
+        proof = record_proof('bypass_release', mark)
+        trace['bypass_release_s'] = epoch(mark)
+        proof['bypass_coverage'] = mark.bypass_coverage
+        proof['reference_since_ns'] = stamp_ns(mark.reference_since)
+        returned = first(
+            (m for m in states if m.phase == state_type.APPROACH_FINISH
+             and 'verified the return' in m.reason.lower()), 'typed lane return',
+        )
+        trace['lane_return_explained_s'] = record_proof('lane_return', returned)['decision_s']
+        finish = first(
+            (m for m in reversed(states) if m.phase == state_type.STOP_AT_FINISH and m.hold),
+            'typed finish hold',
+        )
+        record_proof('finish_hold', finish, 'finish_observed')
+    elif case in ('prohibited', 'blocked'):
+        if state_type.BYPASS in phases:
+            raise ValueError('Typed state activated a prohibited or unobserved bypass')
+        reasons = ('prohibits',) if case == 'prohibited' else ('observed-clear', 'occupied')
+        waiting = first(held_in_phase(
+            state_type.WAIT_BYPASS, lambda m: any(word in m.reason.lower() for word in reasons),
+        ), 'typed attributed bypass denial')
+        proof = record_proof('bypass_hold', waiting)
+        proof['bypass_coverage'] = waiting.bypass_coverage
+        if case == 'blocked' and waiting.bypass_coverage == state_type.CLEAR:
+            raise ValueError('Blocked variant reported a clear bypass')
+    trace['course_evidence'] = output
+
+
+def score(directory, probe_path, shared):
+    receipt_times = {}
+    settings, counts, decoded = shared['open_record'](
+        directory, extra_topics=EXTRA_TOPICS, receipt_times=receipt_times,
+    )
+    probe = validate_probe(directory, settings, probe_path)
+    trace = dict(probe)
+    measurement = limits_for_score(settings)
+    result = one(decoded['/mission/result'], 'recorded Basic result')
+    trace['result_count'] = 1
+    trace['run_identity_matches'] = (
+        result.session_id == settings['session_id']
+        and result.run_id == trace['run_id'] and result.arm_id == trace['arm_id']
+        and result.task == 'basic_heat' and result.outcome == trace['outcome']
+        and result.outcome == trace['action_outcome'] and stamp_s(result) == trace['result_s']
+    )
+    if not trace['run_identity_matches']:
+        raise ValueError('Recorded result does not match the accepted run and probe result')
+    active_ids = {
+        m.run_id for m in decoded['/mission/status']
+        if m.session_id == settings['session_id'] and m.run_id
+    }
+    if active_ids != {trace['run_id']}:
+        raise ValueError(f'Expected exactly one matching run identity, found {sorted(active_ids)}')
+
+    start_proof(decoded, settings, trace)
+    received = check_receipts(decoded, receipt_times, trace, measurement)
+    received.update({
+        id(m): stamp / 1e9
+        for m, stamp in zip(decoded['/sim/cmd_vel'], receipt_times.get('/sim/cmd_vel', ()), strict=True)
+    })
+    course_proof(decoded, received, settings, trace, measurement)
+    motion_proof(decoded, received, settings, trace, measurement)
+    trace['hold_and_source_evidence_valid'] = True
+    tail = terminal_proof(decoded, received, settings, trace, measurement)
+    truth = [
+        (stamp_s(m), m.pose.position.x, m.pose.position.y, shared['yaw'](m.pose.orientation))
+        for m in decoded['/sim/truth'] if stamp_s(m) > 0
+    ]
+    intervals = bracket(truth, trace['start_s'], tail)
+    truth = [intervals[0][0], *(b for _, b in intervals)]
+    if trace['case'] in ('nominal', 'uncertain'):
+        finish_dwell_start = trace['result_s'] - settings['limits']['standstill_dwell_s']
+        trace['returned_s'] = independent_return(
+            truth, trace['bypass_permit_s'], tail, finish_dwell_start, settings['scene'],
+            settings['profile'], measurement, shared,
+        )
+        if not trace['bypass_permit_s'] < trace['lane_return_explained_s'] < trace['result_s']:
+            raise ValueError('Recorded return did not precede the terminal result')
+    report = score_basic(settings, measurement, truth, trace, shared)
+    report.update({
+        'measurement': measurement,
+        'topic_counts': dict(sorted(counts.items())),
+        'trace': trace,
+        'result_reason': result.reason,
+        'progress_m': result.progress_m,
+    })
+    return report
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('directory', type=Path, help='Closed Basic practice session directory')
+    parser.add_argument('--probe', type=Path, required=True, help='Basic live probe check.json')
+    args = parser.parse_args()
+    shared = run_path(str(Path(__file__).resolve().with_name('score_practice')))
+    try:
+        report = score(args.directory, args.probe, shared)
+    except (ValueError, KeyError, AttributeError, OSError, RuntimeError, IndexError) as error:
+        report = {'pass': False, 'error': str(error)}
+    print(json.dumps(report, indent=2, allow_nan=False))
+    return int(not report['pass'])
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

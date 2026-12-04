@@ -1,0 +1,136 @@
+"""Basic scene/profile fixtures at the settings and world-rendering interfaces."""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+import pytest
+import yaml
+
+from uamc_bringup.effective_session import load
+from uamc_sim.scene import write_world
+
+
+BRINGUP = Path(__file__).resolve().parents[1]
+SIM = BRINGUP.parent / 'uamc_sim'
+
+
+@pytest.fixture
+def inputs():
+    return {
+        'profile': yaml.safe_load((SIM / 'config/profile.yaml').read_text()),
+        'scene': json.loads((SIM / 'config/practice.json').read_text()),
+        'basic_scene': json.loads((SIM / 'config/basic_practice.json').read_text()),
+        'limits': yaml.safe_load((BRINGUP / 'config/practice_limits.yaml').read_text()),
+        'overrides': {'task': 'basic_heat', 'obstacle': 'in_path', 'camera': True, 'lidar': True},
+    }
+
+
+def test_selected_variant_is_rendered_from_the_recordable_scene(inputs, tmp_path):
+    inputs['overrides']['obstacle'] = 'blocked'
+    effective = load(**inputs)
+    assert effective.task == 'basic_heat'
+    assert effective.scene['scene_revision'] == 'basic_practice_1'
+    assert effective.scene['basic']['crossing'] == 'occupied'
+    assert effective.parameters(session_id='basic-1')['observe_basic_course'] is True
+    assert effective.parameters(session_id='basic-1')['course_crosswalk_length_m'] == pytest.approx(0.27)
+
+    path = tmp_path / 'world.sdf'
+    write_world(SIM / 'worlds/practice_base.sdf', path, effective.scene, effective.obstacle)
+    world = ET.parse(path).find('world')
+    markings = world.find("model[@name='lane']/link[@name='markings']")
+    names = ('basic_stop_line', 'basic_crosswalk', 'basic_finish')
+    elements = [markings.find(f"visual[@name='{name}']") for name in names]
+    assert len({mark.findtext('material/diffuse') for mark in elements}) == 3
+    assert [float(mark.findtext('pose').split()[0]) for mark in elements] == [1.18, 2.33, 6.03]
+    assert world.find("model[@name='basic_crossing_occupant']/link/collision") is not None
+    post = world.find("model[@name='basic_obstacle']")
+    assert post.findtext('pose').split()[:2] == ['3.6', '-0.046']
+    assert post.findtext('link/collision/geometry/box/size') == '0.03 0.014 0.31'
+
+
+def test_clear_crossing_preserves_the_source_scene_and_removes_only_the_prop(inputs, tmp_path):
+    source_scene = deepcopy(inputs['basic_scene'])
+    inputs['overrides']['crossing'] = 'clear'
+    effective = load(**inputs)
+    assert inputs['basic_scene'] == source_scene
+    path = tmp_path / 'world.sdf'
+    write_world(SIM / 'worlds/practice_base.sdf', path, effective.scene, effective.obstacle)
+    world = ET.parse(path).find('world')
+    assert world.find("model[@name='basic_crossing_occupant']") is None
+    assert world.find("model[@name='basic_obstacle']").findtext('pose').split()[:2] == ['3.6', '-0.112']
+    assert world.find(".//visual[@name='basic_crosswalk']") is not None
+
+
+@pytest.mark.parametrize(('key', 'value'), [
+    ('crosswalk_exit_x_m', 1.75),
+    ('finish_x_m', 4.98),
+    ('conflict_region_width_m', float('nan')),
+    ('mark_width_m', 0.45),
+])
+def test_invalid_basic_geometry_is_rejected_at_settings_load(inputs, key, value):
+    inputs['basic_scene']['basic'][key] = value
+    with pytest.raises(ValueError, match=key):
+        load(**inputs)
+
+
+def test_task_selection_does_not_change_legacy_parameters(inputs):
+    inputs['overrides'].pop('task')
+    effective = load(**inputs)
+    assert effective.task == 'obstacle_stop'
+    assert effective.scene['scene_revision'] == 'qualification_practice_1'
+    assert 'observe_basic_course' not in effective.parameters(session_id='qualification-1')
+
+
+def test_run_permissions_are_resolved_and_recorded(inputs):
+    inputs['overrides'].update(basic_intersection_allowed=False, basic_bypass_allowed=False)
+    effective = load(**inputs)
+    parameters = effective.parameters(session_id='denied')
+    assert parameters['basic_intersection_allowed'] is False
+    assert parameters['basic_bypass_allowed'] is False
+    assert effective.scene['basic']['intersection_allowed'] is False
+    assert effective.scene['basic']['bypass_allowed'] is False
+    assert inputs['basic_scene']['basic']['bypass_allowed'] is True
+
+    inputs['overrides']['basic_bypass_allowed'] = 'false'
+    with pytest.raises(ValueError, match='bypass_allowed'):
+        load(**inputs)
+
+
+def test_basic_seek_fallbacks_leave_the_vehicle_before_unobserved_boundaries(inputs):
+    effective = load(**inputs)
+    parameters = effective.parameters(session_id='bounded-seek')
+    assert [parameters[f'basic_{event}_search_limit_m'] for event in (
+        'stop', 'crosswalk', 'obstruction', 'finish',
+    )] == [0.70, 1.24, 1.18, 0.25]
+    inputs['basic_scene']['basic']['crosswalk_search_limit_m'] = 1.45
+    with pytest.raises(ValueError, match='crosswalk_search_limit_m'):
+        load(**inputs)
+
+
+def test_occluded_crossing_renders_raised_panel_with_the_removable_name(inputs, tmp_path):
+    inputs['overrides']['crossing'] = 'occluded'
+    effective = load(**inputs)
+    assert effective.scene['basic']['crossing'] == 'occluded'
+    path = tmp_path / 'world.sdf'
+    write_world(SIM / 'worlds/practice_base.sdf', path, effective.scene, effective.obstacle)
+    world = ET.parse(path).find('world')
+    models = world.findall("model[@name='basic_crossing_occupant']")
+    assert len(models) == 1
+    assert [float(part) for part in models[0].findtext('pose').split()[:3]] == [2.135, 0.19, 0.27]
+    assert models[0].findtext('link/collision/geometry/box/size') == '0.05 0.1 0.08'
+    assert world.find(".//visual[@name='basic_crosswalk']") is not None
+
+
+@pytest.mark.parametrize(('key', 'value'), [
+    ('pose', [2.31, 0.19, 0.0]),  # In the declared crossing.
+    ('pose', [2.135, 0.15, 0.0]),  # Inside the straight footprint.
+    ('base_z_m', 0.18),  # Below the camera lens.
+    ('base_z_m', 0.27),  # Above the scan plane.
+])
+def test_occluder_needs_physical_lane_separation_and_lidar_only_height(inputs, key, value):
+    inputs['overrides']['crossing'] = 'occluded'
+    inputs['basic_scene']['basic']['crossing_occluder'][key] = value
+    with pytest.raises(ValueError, match='crossing_occluder'):
+        load(**inputs)

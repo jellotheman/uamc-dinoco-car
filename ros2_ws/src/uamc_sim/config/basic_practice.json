@@ -1,0 +1,67 @@
+{
+  "scene_revision": "basic_practice_1",
+  "world": "practice",
+  "spawn": {"x": 0.0, "y": 0.0, "z": 0.052, "yaw": 0.0},
+  "clear_lane_width_m": 0.35,
+  "paint_width_m": 0.02,
+  "segments": [
+    {
+      "kind": "straight",
+      "start": [-0.5, 0.0, 0.0],
+      "end": [7.15, 0.0, 0.0],
+      "length_m": 7.65
+    }
+  ],
+  "basic": {
+    "stop_line_x_m": 1.15,
+    "intersection_exit_x_m": 1.55,
+    "crosswalk_x_m": 2.30,
+    "crosswalk_exit_x_m": 2.57,
+    "bypass_departure_x_m": 2.80,
+    "bypass_hold_distance_m": 0.50,
+    "stop_search_limit_m": 0.70,
+    "crosswalk_search_limit_m": 1.24,
+    "obstruction_search_limit_m": 1.18,
+    "finish_search_limit_m": 0.25,
+    "bypass_offset_m": 0.10,
+    "bypass_length_m": 2.55,
+    "bypass_shift_out_end_m": 0.83,
+    "bypass_return_start_m": 1.52,
+    "corridor_half_width_m": 0.325,
+    "finish_x_m": 6.00,
+    "stop_marker_distance_m": 0.54,
+    "finish_marker_distance_min_m": 0.44,
+    "finish_marker_distance_max_m": 0.62,
+    "conflict_region_width_m": 0.35,
+    "mark_width_m": 0.28,
+    "mark_length_m": 0.06,
+    "pair_max_skew_s": 0.10,
+    "crossing": "occupied",
+    "intersection_allowed": true,
+    "bypass_allowed": true,
+    "crossing_occupant": {
+      "name": "basic_crossing_occupant",
+      "pose": [2.435, 0.0, 0.0],
+      "size_m": [0.11, 0.14, 0.31]
+    },
+    "crossing_occluder": {
+      "name": "basic_crossing_occupant",
+      "pose": [2.135, 0.19, 0.0],
+      "size_m": [0.05, 0.10, 0.08],
+      "base_z_m": 0.23
+    }
+  },
+  "obstacles": {
+    "in_path": {
+      "name": "basic_obstacle",
+      "pose": [3.60, -0.112, 0.0],
+      "size_m": [0.03, 0.014, 0.31]
+    },
+    "blocked": {
+      "name": "basic_obstacle",
+      "pose": [3.60, -0.046, 0.0],
+      "size_m": [0.03, 0.014, 0.31]
+    },
+    "absent": null
+  }
+}

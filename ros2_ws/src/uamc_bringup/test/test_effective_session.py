@@ -9,7 +9,7 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from launch import LaunchContext
-from launch.actions import IncludeLaunchDescription
+from launch.actions import ExecuteProcess, IncludeLaunchDescription
 import pytest
 import yaml
 
@@ -162,7 +162,8 @@ def test_practice_passes_resolved_values_and_keeps_recorded_fields(practice, inp
     }
 
 
-def test_simulator_uses_the_recorded_profile_and_scene(inputs, tmp_path, monkeypatch):
+@pytest.mark.parametrize('basic', [False, True])
+def test_simulator_uses_the_recorded_profile_and_scene(inputs, tmp_path, monkeypatch, basic):
     launch = load_launch(SIM, 'practice_sim')
     monkeypatch.setattr(launch, 'get_package_share_path', lambda _: SIM)
     monkeypatch.setattr(launch, 'get_package_prefix', lambda _: str(tmp_path))
@@ -170,14 +171,28 @@ def test_simulator_uses_the_recorded_profile_and_scene(inputs, tmp_path, monkeyp
     context = LaunchContext()
     settings = tmp_path / 'session.json'
     inputs['profile'].update(max_speed=0.21, max_steering=0.41)
+    if basic:
+        inputs['scene'] = json.loads((SIM / 'config/basic_practice.json').read_text())
+        context.launch_configurations['obstacle'] = 'blocked'
     inputs['scene']['spawn']['x'] = 0.2
-    settings.write_text(json.dumps({'profile': inputs['profile'], 'scene': inputs['scene']}))
+    settings.write_text(json.dumps({
+        'profile': inputs['profile'], 'scene': inputs['scene'],
+        **({'task': 'basic_heat', 'obstacle': 'blocked'} if basic else {}),
+    }))
     context.launch_configurations['_practice_session_settings'] = str(settings)
 
     description = launch.generate_launch_description()
-    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
-        for action in description.entities:
-            action.execute(context)
+    with (
+        patch.object(launch, 'Node', wraps=launch.Node) as nodes,
+        patch.object(launch, 'ExecuteProcess', wraps=ExecuteProcess) as processes,
+    ):
+        children = [action.execute(context) for action in description.entities]
+
+    assert children[-1]
+    if basic:
+        world = ET.parse(processes.call_args.kwargs['cmd'][-1]).find('world')
+        post = world.find("model[@name='basic_obstacle']")
+        assert post.findtext('pose').split()[:2] == ['3.6', '-0.046']
 
     by_executable = {node.kwargs['executable']: node.kwargs for node in nodes.call_args_list}
     spawn_arguments = by_executable['create']['arguments']
@@ -270,3 +285,109 @@ def test_archive_can_be_replayed_in_isolation_with_recorded_lane_settings(inputs
         '--remap', '/drive/request:=/historical/drive/request',
         '/drive/authorized:=/historical/drive/authorized',
     ]
+
+
+@pytest.mark.parametrize('crossing', ['clear', 'occluded'])
+def test_basic_launch_binds_scene_task_permissions_and_recorder(practice, crossing):
+    launch, context, directory = practice
+    context.launch_configurations.update(
+        task='basic_heat', obstacle='blocked', crossing=crossing,
+        basic_intersection_allowed='false', basic_bypass_allowed='true',
+    )
+    with (
+        patch.object(launch, 'Node', wraps=launch.Node) as nodes,
+        patch.object(launch, 'ExecuteProcess', wraps=launch.ExecuteProcess) as processes,
+    ):
+        actions = launch.assemble(context)
+
+    settings_path, = (directory / 'recordings').glob('*/session.json')
+    settings = json.loads(settings_path.read_text())
+    assert settings['task'] == 'basic_heat'
+    assert settings['scene']['scene_revision'] == 'basic_practice_1'
+    assert settings['scene']['basic']['crossing'] == crossing
+    assert settings['scene']['basic']['intersection_allowed'] is False
+    assert settings['scene']['basic']['bypass_allowed'] is True
+    assert settings['obstacle'] == 'blocked'
+    by_name = {call.kwargs['executable']: call.kwargs['parameters'][0] for call in nodes.call_args_list}
+    for executable in ('motion_authority', 'practice_mission', 'lane_perception', 'stopping_assessment'):
+        assert by_name[executable] == settings['parameters']
+    assert by_name['session_monitor']['task'] == 'basic_heat'
+    assert by_name['session_monitor']['settings_path'] == str(settings_path)
+    basic_topics = [
+        '/perception/course_features', '/perception/crossing_occupancy', '/mission/basic_state',
+    ]
+    recorder = processes.call_args.kwargs['cmd']
+    start, end = recorder.index('--topics') + 1, recorder.index('--services')
+    assert recorder[start:end] == [*launch.RECORD_TOPICS, *basic_topics]
+    assert all(topic in by_name['session_monitor']['required_topics'] for topic in basic_topics)
+    simulation, = (action for action in actions if isinstance(action, IncludeLaunchDescription))
+    assert dict(simulation.launch_arguments)['obstacle'] == 'blocked'
+    assert dict(simulation.launch_arguments)['_practice_session_settings'] == str(settings_path)
+
+
+@pytest.mark.parametrize(('choices', 'reason'), [
+    ({'task': 'obstacle_stop', 'obstacle': 'blocked'}, 'unknown practice obstacle variant'),
+    ({'task': 'obstacle_stop', 'basic_bypass_allowed': 'true'}, 'unknown.*basic_bypass_allowed'),
+    ({'task': 'basic_heat', 'obstacle': 'adjacent'}, 'unknown practice obstacle variant'),
+    ({'task': 'basic_heat', 'basic_bypass_allowed': 'maybe'}, 'basic_bypass_allowed'),
+])
+def test_incompatible_basic_settings_precede_session_creation(practice, choices, reason):
+    launch, context, directory = practice
+    context.launch_configurations.update(choices)
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        with pytest.raises(ValueError, match=reason):
+            launch.assemble(context)
+    nodes.assert_not_called()
+    assert not (directory / 'recordings').exists()
+    assert not (directory / '.cache').exists()
+
+
+def test_basic_replay_plays_recorded_diagnostics_and_remaps_recomputation(inputs, tmp_path):
+    launch = load_launch(BRINGUP, 'replay')
+    context = LaunchContext()
+    context.launch_configurations.update(
+        record=str(tmp_path), recompute_lane='true', start_offset='0.0', headless='false',
+    )
+    (tmp_path / 'bag').mkdir()
+    (tmp_path / 'bag/metadata.yaml').touch()
+    archive = deepcopy(inputs)
+    del archive['overrides']
+    archive.update(
+        task='basic_heat', ros_domain_id='78',
+        parameters={'observe_basic_course': True},
+    )
+    (tmp_path / 'session.json').write_text(json.dumps(archive))
+    with (
+        patch.object(launch, 'Node', wraps=launch.Node) as nodes,
+        patch.object(launch, 'ExecuteProcess', wraps=launch.ExecuteProcess) as player,
+        patch.object(launch, 'SetEnvironmentVariable', wraps=launch.SetEnvironmentVariable) as environment,
+    ):
+        launch.assemble(context)
+
+    environment.assert_any_call('ROS_DOMAIN_ID', '97')
+    by_name = {call.kwargs['executable']: call.kwargs for call in nodes.call_args_list}
+    assert by_name.keys() == {'practice_view', 'lane_perception'}
+    assert by_name['practice_view']['parameters'][0]['replay'] is True
+    recompute = by_name['lane_perception']
+    assert recompute['parameters'][0]['observe_basic_course'] is True
+    assert recompute['remappings'] == [
+        ('/perception/lane', '/recomputed/perception/lane'),
+        ('/perception/course_features', '/recomputed/perception/course_features'),
+    ]
+    playback = player.call_args.kwargs['cmd']
+    topics = playback[playback.index('--topics') + 1:playback.index('--remap')]
+    assert topics == [*launch.HISTORICAL_TOPICS, '/perception/course_features',
+                      '/perception/crossing_occupancy', '/mission/basic_state']
+    assert '/sim/cmd_vel' not in topics
+    assert '--services' not in playback
+
+
+def test_simulator_requires_the_basic_snapshot_to_accept_blocked(tmp_path, monkeypatch):
+    launch = load_launch(SIM, 'practice_sim')
+    monkeypatch.setattr(launch, 'get_package_share_path', lambda _: SIM)
+    monkeypatch.setattr(launch, 'gettempdir', lambda: str(tmp_path))
+    context = LaunchContext()
+    context.launch_configurations['obstacle'] = 'blocked'
+    with pytest.raises(ValueError, match='blocked obstacle requires.*Basic practice session snapshot'):
+        launch._start(context)
+    assert list(tmp_path.iterdir()) == []

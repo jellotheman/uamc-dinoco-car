@@ -94,19 +94,30 @@ def samples_on_rectangle(polygon, spacing):
             yield a[0] + fraction*(b[0] - a[0]), a[1] + fraction*(b[1] - a[1])
 
 
-def open_record(directory):
+def corner_envelope(profile):
+    radius = math.hypot(
+        max(profile['footprint_front'], profile['footprint_rear']), profile['footprint_half_width']
+    )
+    speed = profile['max_speed'] * (1 + radius * math.tan(profile['max_steering']) / profile['wheelbase'])
+    return radius, speed
+
+
+def open_record(directory, *, extra_topics=(), receipt_times=None):
     settings = json.loads((directory / 'session.json').read_text())
     reader = SequentialReader()
     reader.open(StorageOptions(uri=str(directory / 'bag')), ConverterOptions('', ''))
     types = {item.name: item.type for item in reader.get_all_topics_and_types()}
     wanted = {'/sim/truth', '/mission/result', '/mission/status', '/drive/authorized', '/feedback/motion'}
+    wanted.update(extra_topics)
     classes = {name: get_message(types[name]) for name in wanted & types.keys()}
     counts, decoded = Counter(), {name: [] for name in wanted}
     while reader.has_next():
-        name, data, _ = reader.read_next()
+        name, data, received = reader.read_next()
         counts[name] += 1
         if name in classes:
             decoded[name].append(deserialize_message(data, classes[name]))
+            if receipt_times is not None:
+                receipt_times.setdefault(name, []).append(received)
     return settings, counts, decoded
 
 
@@ -152,8 +163,7 @@ def score(directory):
         clearances.append(min_separation(polygon, obstacle))
     gaps = [stamp(b.header) - stamp(a.header) for a, b in pairwise(truth)]
     max_gap = max(gaps)
-    radius = math.hypot(max(profile['footprint_front'], profile['footprint_rear']), profile['footprint_half_width'])
-    max_corner_speed = profile['max_speed'] * (1 + radius * math.tan(profile['max_steering']) / profile['wheelbase'])
+    _, max_corner_speed = corner_envelope(profile)
     # Distance-to-course is 1-Lipschitz. Account for between-edge samples and
     # between-pose samples using half spatial spacing and half the worst time gap.
     timing_margin = max_corner_speed * max_gap / 2

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -222,6 +223,221 @@ TEST(SweptAssessment, UsesScanYawToLocateForwardReturn)
 
   ASSERT_EQ(result.coverage, Coverage::Occupied);
   EXPECT_NEAR(result.nearest_separation_m, 0.555, 0.0001);
+}
+// The labeled rehearsal candidate leaves its lane and returns to the same heading.
+std::vector<PathSample> out_and_back()
+{
+  std::vector<PathSample> path;
+  double progress = 0.0;
+  for (int step = 0; step <= 510; ++step) {
+    const double x = step * 0.005;
+    const bool outbound = x <= 0.83;
+    const double length = outbound ? 0.83 : 1.03;
+    const double t = outbound ? x / length : std::max(0.0, (x - 1.52) / length);
+    const double offset = 0.10 * t * t * t * (10.0 + t * (-15.0 + 6.0 * t));
+    const double slope = 3.0 * t * t * (1.0 - t) * (1.0 - t) / length;
+    const double y = outbound ? offset : 0.10 - offset;
+    const double yaw = std::atan(outbound ? slope : -slope);
+    if (!path.empty()) {
+      progress += std::hypot(x - path.back().x_m, y - path.back().y_m);
+    }
+    path.push_back({progress, x, y, yaw});
+  }
+  return path;
+}
+
+// Ray-cast the simulator's 0.27 x 0.18 m obstacle at the practice scan plane.
+Scan scan_with_box(double center_x, double center_y, double half_length = 0.135,
+  double half_width = 0.09)
+{
+  auto scan = full_scan();
+  const auto transform = practice_transform();
+  for (std::size_t i = 0; i < scan.ranges.size(); ++i) {
+    const double angle = scan.angle_min + i * static_cast<double>(scan.angle_increment);
+    const double c = std::cos(angle);
+    const double s = std::sin(angle);
+    if (std::abs(c) < 1e-6 || std::abs(s) < 1e-6) {
+      continue;
+    }
+    const double tx1 = (center_x - half_length - transform.origin_x) / c;
+    const double tx2 = (center_x + half_length - transform.origin_x) / c;
+    const double ty1 = (center_y - half_width) / s;
+    const double ty2 = (center_y + half_width) / s;
+    const double near = std::max(std::min(tx1, tx2), std::min(ty1, ty2));
+    if (near >= scan.range_min && near <= std::min(std::max(tx1, tx2), std::max(ty1, ty2))) {
+      scan.ranges[i] = static_cast<float>(near);
+    }
+  }
+  return scan;
+}
+
+TEST(SampledPathCoverage, NearClearanceDoesNotProveTheReturnIsObserved)
+{
+  const auto path = out_and_back();
+  const auto transform = practice_transform();
+  const auto visible = scan_with_box(1.10, -0.195);
+  const auto shadowed = scan_with_box(1.10, -0.148);
+
+  EXPECT_EQ(assess(shadowed, transform, PRACTICE_FOOTPRINT, 0.0, 0.50).coverage, Coverage::Clear);
+  const auto clear = assess_path(visible, transform, PRACTICE_FOOTPRINT, path);
+  EXPECT_EQ(clear.coverage, Coverage::Clear) << clear.reason;
+  const auto unknown = assess_path(shadowed, transform, PRACTICE_FOOTPRINT, path);
+  EXPECT_EQ(unknown.coverage, Coverage::Unknown);
+  EXPECT_EQ(unknown.reason, "Observed return occludes requested geometry");
+}
+TEST(ConflictRegionCoverage, OccupiedOrHiddenCrossingRequiresObservedClearance)
+{
+  constexpr ConflictRegion crossing{1.25, 0.0, 0.0, 0.23, 0.18};
+  const auto transform = practice_transform();
+  const auto occupied = assess_conflict_region(scan_with_box(1.21, 0.02), transform, crossing);
+  EXPECT_EQ(occupied.coverage, Coverage::Occupied);
+
+  const auto hidden = assess_conflict_region(scan_with_box(0.70, 0.0), transform, crossing);
+  EXPECT_EQ(hidden.coverage, Coverage::Unknown);
+  EXPECT_EQ(hidden.reason, "Observed return occludes requested geometry");
+
+  auto scan = full_scan();
+  const auto clear = assess_conflict_region(scan, transform, crossing);
+  EXPECT_EQ(clear.coverage, Coverage::Clear) << clear.reason;
+  scan.ranges[beam_at(scan, 2.0F)] = INVALID_RETURN;
+  const auto dropout = assess_conflict_region(scan, transform, crossing);
+  EXPECT_EQ(dropout.coverage, Coverage::Unknown);
+  EXPECT_EQ(dropout.reason, "Invalid beam intersects requested geometry");
+}
+TEST(SampledPathCoverage, AReturnInThePathDeniesCoverage)
+{
+  const auto centered = scan_with_box(1.10, 0.0);
+  const auto result = assess_path(centered, practice_transform(), PRACTICE_FOOTPRINT, out_and_back());
+  EXPECT_EQ(result.coverage, Coverage::Occupied);
+}
+
+TEST(SampledPathCoverage, IncludesContactBetweenSuppliedPoses)
+{
+  const std::vector<PathSample> path{{0.0, 0.0, 0.0, 0.0}, {0.008, 0.008, 0.0, 0.10}};
+  // The front-right corner at half progress clears the end faces of both
+  // endpoint footprints. Aim one beam just inside that intermediate corner.
+  const double target_x = 0.004 + 0.2998 * std::cos(0.05) + 0.1248 * std::sin(0.05);
+  const double target_y = 0.2998 * std::sin(0.05) - 0.1248 * std::cos(0.05);
+  ASSERT_GT(target_x, 0.30);
+  ASSERT_LT(-(target_x - 0.008) * std::sin(0.10) + target_y * std::cos(0.10), -0.125);
+
+  auto scan = full_scan();
+  const std::size_t i = beam_at(scan, 0.0F);
+  auto transform = practice_transform();
+  const double yaw = std::atan2(target_y, target_x - transform.origin_x) -
+    (scan.angle_min + i * static_cast<double>(scan.angle_increment));
+  transform.rotation = {{{std::cos(yaw), -std::sin(yaw), 0.0},
+    {std::sin(yaw), std::cos(yaw), 0.0}, {0.0, 0.0, 1.0}}};
+  scan.ranges[i] = static_cast<float>(std::hypot(target_x - transform.origin_x, target_y));
+
+  const auto result = assess_path(scan, transform, PRACTICE_FOOTPRINT, path);
+  EXPECT_EQ(result.coverage, Coverage::Occupied);
+}
+
+TEST(SampledPathCoverage, RejectsMalformedOrGappedGeometry)
+{
+  const auto scan = full_scan();
+  const auto transform = practice_transform();
+  const auto status = [&](const std::vector<PathSample> & path) {
+      return assess_path(scan, transform, PRACTICE_FOOTPRINT, path).coverage;
+    };
+  EXPECT_EQ(status({}), Coverage::Unknown);
+  EXPECT_EQ(status({{0.0, 0.0, 0.0, 0.0}, {0.02, 0.02, 0.0, 0.0}}), Coverage::Unknown);
+  EXPECT_EQ(status({{0.0, 0.0, 0.0, 0.0}, {0.01, 0.02, 0.0, 0.0}}), Coverage::Unknown);
+  EXPECT_EQ(status({{0.0, 0.0, 0.0, 0.0}, {0.00, 0.01, 0.0, 0.0}}), Coverage::Unknown);
+  EXPECT_EQ(status({{0.0, 0.0, 0.0, 0.0}, {0.01, 0.01, 0.0, 0.12}}), Coverage::Unknown);
+
+  auto path = out_and_back();
+  path.back().yaw_rad = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_EQ(status(path), Coverage::Unknown);
+  path = out_and_back();
+  for (int step = 1; step <= 120; ++step) {
+    const auto last = path.back();
+    path.push_back({last.progress_m + 0.005, last.x_m + 0.005, last.y_m, last.yaw_rad});
+  }
+  EXPECT_EQ(status(path), Coverage::Unknown);
+}
+
+TEST(SampledPathCoverage, CannotClaimBeyondRemainingScanRange)
+{
+  auto scan = full_scan();
+  scan.range_max = 2.0F;
+  const auto result = assess_path(scan, practice_transform(), PRACTICE_FOOTPRINT, out_and_back());
+  EXPECT_EQ(result.coverage, Coverage::Unknown);
+  EXPECT_EQ(result.reason, "Requested geometry extends outside scan ranges");
+}
+
+TEST(SampledPathCoverage, UsesTheAcquisitionTransformInThePathFrame)
+{
+  auto path = out_and_back();
+  constexpr double heading = 3.10;
+  const double c = std::cos(heading);
+  const double s = std::sin(heading);
+  for (auto & sample : path) {
+    const double x = sample.x_m;
+    sample.x_m = 2.0 + c * x - s * sample.y_m;
+    sample.y_m = 0.4 + s * x + c * sample.y_m;
+    sample.yaw_rad = std::remainder(sample.yaw_rad + heading, 6.283185307179586);
+  }
+  ScanTransform transform;
+  transform.origin_x = 2.0 + 0.105 * c;
+  transform.origin_y = 0.4 + 0.105 * s;
+  transform.rotation = {{{c, -s, 0.0}, {s, c, 0.0}, {0.0, 0.0, 1.0}}};
+
+  auto scan = scan_with_box(1.10, -0.195);
+  const auto clear = assess_path(scan, transform, PRACTICE_FOOTPRINT, path);
+  ASSERT_EQ(clear.coverage, Coverage::Clear) << clear.reason;
+  scan.ranges[beam_at(scan, 0.0F)] = INVALID_RETURN;
+  const auto dropout = assess_path(scan, transform, PRACTICE_FOOTPRINT, path);
+  EXPECT_EQ(dropout.coverage, Coverage::Unknown);
+  EXPECT_EQ(dropout.reason, "Invalid beam intersects requested geometry");
+}
+
+TEST(ConflictRegionCoverage, ChecksBetweenRaysAtTheAzimuthSeam)
+{
+  auto scan = full_scan();
+  const auto transform = practice_transform();
+  const double bearing = scan.angle_min + 0.48 * scan.angle_increment;
+  // This thin closed region falls between two rays near the rear of the scan.
+  const ConflictRegion patch{
+    transform.origin_x + std::cos(bearing), std::sin(bearing), bearing, 0.025, 0.0005};
+  ASSERT_EQ(assess_conflict_region(scan, transform, patch).coverage, Coverage::Clear);
+
+  scan.ranges.front() = INVALID_RETURN;
+  const auto result = assess_conflict_region(scan, transform, patch);
+  EXPECT_EQ(result.coverage, Coverage::Unknown);
+  EXPECT_EQ(result.reason, "Invalid beam intersects requested geometry");
+}
+
+TEST(ConflictRegionCoverage, IncludesTheClosedBoundary)
+{
+  auto scan = full_scan();
+  scan.ranges[beam_at(scan, 0.0F)] = 1.0F;
+  const auto transform = practice_transform();
+  const auto beam = beam_at(scan, 0.0F);
+  const double bearing = scan.angle_min + beam * static_cast<double>(scan.angle_increment);
+  const ConflictRegion crossing{
+    transform.origin_x + 1.25 * std::cos(bearing), 1.25 * std::sin(bearing), bearing, 0.25, 0.18};
+  EXPECT_EQ(assess_conflict_region(scan, transform, crossing).coverage, Coverage::Occupied);
+}
+
+TEST(ConflictRegionCoverage, RejectsDataLossAndInvalidGeometry)
+{
+  auto scan = full_scan();
+  auto transform = practice_transform();
+  constexpr ConflictRegion crossing{0.85, -0.45, 0.4, 0.25, 0.18};
+  ASSERT_EQ(assess_conflict_region(scan, transform, crossing).coverage, Coverage::Clear);
+  transform.rotation[0][0] = -1.0;
+  EXPECT_EQ(assess_conflict_region(scan, transform, crossing).coverage, Coverage::Unknown);
+  transform = practice_transform();
+
+  auto malformed = crossing;
+  malformed.half_length_m = 0.0;
+  EXPECT_EQ(assess_conflict_region(scan, transform, malformed).coverage, Coverage::Unknown);
+  EXPECT_EQ(assess_conflict_region(scan, transform, {0.14, 0.0, 0.0, 0.02, 0.01}).coverage,
+    Coverage::Unknown);
+  scan.ranges.clear();
+  EXPECT_EQ(assess_conflict_region(scan, transform, crossing).coverage, Coverage::Unknown);
 }
 }  // namespace
 }  // namespace uamc_assessment

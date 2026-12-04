@@ -1,0 +1,241 @@
+#include <gtest/gtest.h>
+
+#include "uamc_mission/basic_policy.hpp"
+
+namespace uamc
+{
+namespace
+{
+class BasicRun
+{
+public:
+  explicit BasicRun(BasicLimits limits = {}) : policy(limits)
+  {
+    evidence.features_current = true;
+    evidence.scan_current = true;
+    evidence.lane_steering_rad = 0.01;
+  }
+
+  BasicDecision tick(double speed = 0.0, std::int64_t elapsed_ns = 100'000'000)
+  {
+    now += elapsed_ns;
+    evidence.motion = MeasuredMotion{now, speed};
+    evidence.lane_stamp_ns = lane_stamp_override.value_or(now);
+    evidence.intersection_stamp_ns = clearance_stamp_override.value_or(now);
+    evidence.crosswalk_stamp_ns = clearance_stamp_override.value_or(now);
+    evidence.bypass_stamp_ns = clearance_stamp_override.value_or(now);
+    policy.observe_motion(evidence.motion, elapsed_ns <= 350'000'000);
+    return policy.step(now, evidence);
+  }
+
+  BasicDecision dwell()
+  {
+    auto result = tick();
+    for (int i = 0; i < 5; ++i) {
+      result = tick();
+    }
+    return result;
+  }
+
+  void park_at_stop_line()
+  {
+    evidence.stop_line_m = 0.84;
+    ASSERT_EQ(tick(0.16).task.state, TaskState::Travel);
+    evidence.progress_m = 0.61;
+    evidence.stop_line_m = 0.54;
+    EXPECT_EQ(tick(0.05).phase, BasicPhase::StopIntersection);
+  }
+
+  void park_at_crosswalk()
+  {
+    park_at_stop_line();
+    evidence.intersection = CourseCondition::Clear;
+    ASSERT_EQ(dwell().phase, BasicPhase::ApproachCrosswalk);
+    evidence.stop_line_m.reset();
+    evidence.progress_m = 1.52;
+    evidence.crosswalk_m = 0.78;
+    EXPECT_EQ(tick(0.12).task.state, TaskState::Travel);
+    evidence.progress_m = 1.76;
+    evidence.crosswalk_m = 0.54;
+    evidence.crosswalk = CourseCondition::Blocked;
+    EXPECT_EQ(tick(0.05).phase, BasicPhase::YieldCrosswalk);
+  }
+
+  void park_at_obstruction()
+  {
+    park_at_crosswalk();
+    evidence.crosswalk = CourseCondition::Clear;
+    ASSERT_EQ(dwell().phase, BasicPhase::ApproachObstruction);
+    evidence.crosswalk_m.reset();
+    evidence.progress_m = 2.55;
+    evidence.obstacle_contact_m = 0.75;
+    EXPECT_EQ(tick(0.1).task.state, TaskState::Travel);
+    evidence.progress_m = 2.80;
+    evidence.obstacle_contact_m = 0.48;
+    EXPECT_EQ(tick(0.03).phase, BasicPhase::WaitBypass);
+    evidence.bypass_length_m = 2.57;
+    evidence.bypass_steering_rad = 0.15;
+  }
+
+  BasicPolicy policy;
+  BasicEvidence evidence;
+  std::int64_t now{1'000'000'000};
+  std::optional<std::int64_t> lane_stamp_override;
+  std::optional<std::int64_t> clearance_stamp_override;
+};
+
+TEST(BasicPolicy, StopDwellCannotReplaceRightOfWayOrConflictClearance)
+{
+  BasicRun allowed;
+  allowed.park_at_stop_line();
+  EXPECT_EQ(allowed.dwell().task.state, TaskState::Hold);
+  allowed.evidence.intersection = CourseCondition::Blocked;
+  EXPECT_EQ(allowed.tick().task.state, TaskState::Hold);
+  allowed.evidence.intersection = CourseCondition::Clear;
+  allowed.clearance_stamp_override = 1'050'000'000;
+  EXPECT_EQ(allowed.tick().task.state, TaskState::Hold);
+  allowed.clearance_stamp_override.reset();
+  EXPECT_EQ(allowed.tick().phase, BasicPhase::ApproachCrosswalk);
+
+  BasicLimits limits;
+  limits.intersection_allowed = false;
+  BasicRun withheld(limits);
+  withheld.park_at_stop_line();
+  withheld.evidence.intersection = CourseCondition::Clear;
+  auto decision = withheld.dwell();
+  EXPECT_EQ(decision.task.state, TaskState::Hold);
+  EXPECT_EQ(decision.phase, BasicPhase::StopIntersection);
+  EXPECT_STREQ(decision.reason, "Waiting for intersection right of way");
+}
+
+TEST(BasicPolicy, CrossingRequiresFreshClearanceAndContinuousMeasuredStandstill)
+{
+  BasicRun run;
+  run.park_at_crosswalk();
+  EXPECT_EQ(run.dwell().task.state, TaskState::Hold);
+  run.evidence.crosswalk = CourseCondition::Uncertain;
+  EXPECT_EQ(run.tick().task.state, TaskState::Hold);
+  run.evidence.crosswalk = CourseCondition::Clear;
+  EXPECT_EQ(run.tick(0.025).task.state, TaskState::Hold);
+  EXPECT_EQ(run.tick().task.state, TaskState::Hold);
+  EXPECT_EQ(run.tick(0.0, 500'000'000).task.state, TaskState::Hold);
+  EXPECT_EQ(run.dwell().phase, BasicPhase::ApproachObstruction);
+
+  // A newly occupied crossing cannot be entered on the earlier release.
+  run.evidence.crosswalk = CourseCondition::Blocked;
+  EXPECT_EQ(run.tick().task.state, TaskState::Hold);
+}
+
+TEST(BasicPolicy, ExpiredScanDuringHealthyWaitLatchesFaultAcrossRestoredEvidence)
+{
+  BasicRun run;
+  run.park_at_crosswalk();
+  ASSERT_EQ(run.dwell().task.state, TaskState::Hold);
+  run.evidence.scan_current = false;
+  const auto fault = run.tick();
+  EXPECT_EQ(fault.phase, BasicPhase::Fault);
+  EXPECT_EQ(fault.task.fault, TaskFault::RequiredEvidenceLost);
+  run.evidence.scan_current = true;
+  run.evidence.crosswalk = CourseCondition::Clear;
+  const auto restored = run.dwell();
+  EXPECT_EQ(restored.phase, BasicPhase::Fault);
+  EXPECT_EQ(restored.task.state, TaskState::Fault);
+  EXPECT_STREQ(restored.reason, fault.reason);
+}
+
+TEST(BasicPolicy, ExpiredPairedCrossingObservationFaultsWithRawSensorsPresent)
+{
+  BasicRun run;
+  run.park_at_crosswalk();
+  ASSERT_EQ(run.dwell().task.state, TaskState::Hold);
+  run.evidence.regional_scan_current = false;
+  const auto missing = run.tick();
+  EXPECT_EQ(missing.task.state, TaskState::Fault);
+  EXPECT_STREQ(missing.reason, "Required crossing occupancy observation lost");
+  run.evidence.regional_scan_current = true;
+  run.evidence.crosswalk = CourseCondition::Clear;
+  EXPECT_EQ(run.dwell().task.state, TaskState::Fault);
+}
+
+TEST(BasicPolicy, ABypassRequiresBothPermissionAndCoverageOfTheCandidate)
+{
+  BasicRun allowed;
+  allowed.park_at_obstruction();
+  allowed.evidence.bypass = CourseCondition::Blocked;
+  EXPECT_EQ(allowed.dwell().task.state, TaskState::Hold);
+  allowed.evidence.bypass = CourseCondition::Clear;
+  allowed.evidence.bypass_length_m.reset();
+  EXPECT_EQ(allowed.tick().task.state, TaskState::Hold);
+  allowed.evidence.bypass_length_m = 2.57;
+  EXPECT_EQ(allowed.tick().phase, BasicPhase::Bypass);
+
+  BasicLimits limits;
+  limits.bypass_allowed = false;
+  BasicRun prohibited(limits);
+  prohibited.park_at_obstruction();
+  prohibited.evidence.bypass = CourseCondition::Clear;
+  const auto decision = prohibited.dwell();
+  EXPECT_EQ(decision.phase, BasicPhase::WaitBypass);
+  EXPECT_EQ(decision.task.state, TaskState::Hold);
+  EXPECT_STREQ(decision.reason, "Task prohibits bypass");
+}
+
+TEST(BasicPolicy, FinishesAfterTheActualEventsAndAFreshlyObservedLaneReturn)
+{
+  BasicRun run;
+  run.park_at_obstruction();
+  run.evidence.bypass = CourseCondition::Clear;
+  const auto depart = run.dwell();
+  ASSERT_EQ(depart.phase, BasicPhase::Bypass);
+  EXPECT_EQ(depart.bypass_progress_m, 0.0);
+
+  // Seeing the finish early or waiting at the departure pose proves no return.
+  run.evidence.finish_marker_m = 0.54;
+  run.evidence.lane_aligned = true;
+  EXPECT_EQ(run.dwell().phase, BasicPhase::Bypass);
+  run.lane_stamp_override = run.now;
+  run.evidence.progress_m = 5.37;
+  EXPECT_EQ(run.tick(0.08).phase, BasicPhase::VerifyLaneReturn);
+  run.lane_stamp_override.reset();
+  run.evidence.progress_m = 5.38;
+  run.evidence.finish_marker_m = 0.62;
+  EXPECT_EQ(run.tick(0.07).phase, BasicPhase::ApproachFinish);
+
+  run.evidence.progress_m = 5.46;
+  run.evidence.finish_marker_m = 0.54;
+  EXPECT_EQ(run.tick(0.04).phase, BasicPhase::StopAtFinish);
+  EXPECT_EQ(run.tick(0.02).task.state, TaskState::Hold);
+  EXPECT_EQ(run.dwell().task.state, TaskState::Finish);
+
+  // A pending finish cannot survive losing the marker before confirmation.
+  run.evidence.finish_marker_m.reset();
+  EXPECT_EQ(run.tick().task.state, TaskState::Fault);
+}
+
+TEST(BasicPolicy, MissingExpectedFeatureCannotBePassedUsingProgressAlone)
+{
+  BasicRun run;
+  run.evidence.crosswalk_m = 0.54;
+  run.evidence.finish_marker_m = 0.54;
+  EXPECT_EQ(run.tick(0.16).phase, BasicPhase::ApproachStop);
+  run.evidence.progress_m = 0.71;
+  EXPECT_EQ(run.tick(0.16).task.state, TaskState::Fault);
+  run.evidence.stop_line_m = 0.54;
+  EXPECT_EQ(run.dwell().task.state, TaskState::Fault);
+}
+
+TEST(BasicPolicy, StandstillBeyondTheFinishWindowCannotComplete)
+{
+  BasicRun run;
+  run.park_at_obstruction();
+  run.evidence.bypass = CourseCondition::Clear;
+  ASSERT_EQ(run.dwell().phase, BasicPhase::Bypass);
+  run.evidence.progress_m = 5.38;
+  run.evidence.lane_aligned = true;
+  run.evidence.finish_marker_m = 0.42;
+  EXPECT_EQ(run.tick(0.04).phase, BasicPhase::VerifyLaneReturn);
+  EXPECT_EQ(run.tick(0.04).task.state, TaskState::Hold);
+  EXPECT_EQ(run.dwell().task.state, TaskState::Fault);
+}
+}  // namespace
+}  // namespace uamc

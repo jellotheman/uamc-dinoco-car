@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "basic_course.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
@@ -46,7 +47,7 @@ public:
   PracticeMission() : Node("practice_mission")
   {
     state_.session_id = declare_parameter("session_id", std::string{});
-    state_.task = "obstacle_stop";
+    state_.task = declare_parameter("task", std::string("obstacle_stop"));
     state_.phase = "idle";
     state_.reason = "Waiting for Arm and Start";
     tracking_limits_.wheelbase_m = declare_parameter("wheelbase", 0.232);
@@ -78,6 +79,13 @@ public:
       throw std::invalid_argument("Invalid simulated mission profile or session");
     }
 
+    if (state_.task == "basic_heat") {
+      basic_course_ = std::make_unique<BasicCourse>(
+        *this, tracking_limits_, qualification_limits_, timeout_);
+    } else if (state_.task != "obstacle_stop") {
+      throw std::invalid_argument("Unknown practice task");
+    }
+
     intents_ = create_publisher<Intent>("/mission/intent", 5);
     requests_ = create_publisher<Request>("/drive/request", 5);
     statuses_ = create_publisher<Status>("/mission/status", 10);
@@ -88,6 +96,9 @@ public:
     });
     assessment_sub_ = create_subscription<Assessment>("/perception/stopping", 10,
       [this](const Assessment & message) {
+        if (basic_course_ && message.session_id == state_.session_id) {
+          basic_course_->observe_straight(message);
+        }
         if (goal_ && message.session_id == state_.session_id &&
           message.arm_id == state_.arm_id && message.run_id == state_.run_id)
         {
@@ -182,12 +193,16 @@ private:
 
   void request_terminal(uint8_t operation, const std::string & reason)
   {
+    auto request = authority_request(operation, state_.arm_id, state_.run_id, reason);
+    if (operation == Control::Request::COMPLETE) {
+      if (!authority_ || authority_->arm_id != state_.arm_id || authority_->run_id != state_.run_id) {
+        return;
+      }
+      request->revision = authority_->revision;
+    }
     if (control_->service_is_ready() && terminal_driver_->begin_request()) {
-      // Finish and fault requests follow a zero-speed hold. Repeated requests
-      // cannot withdraw a newer run because both run and arm must match.
       terminal_sent_ = SteadyClock::now();
-      terminal_.emplace(control_->async_send_request(
-        authority_request(operation, state_.arm_id, state_.run_id, reason)));
+      terminal_.emplace(control_->async_send_request(request));
     }
   }
 
@@ -212,7 +227,11 @@ private:
     assessment_ = Sample<Assessment>{};
     recent_motion_ = 0;
     last_speed_ = 0.0;
-    qualification_.emplace(qualification_limits_);
+    if (basic_course_) {
+      basic_course_->start();
+    } else {
+      qualification_.emplace(qualification_limits_);
+    }
     previous_publish_ = 0;
     terminal_driver_.emplace(run, goal.arm_id, *registration_revision);
     return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
@@ -233,7 +252,7 @@ private:
     if (!message.valid || !std::isfinite(message.speed_mps) || message.speed_mps < 0.0 ||
       message.header.frame_id != "base_link")
     {
-      qualification_->observe_motion(std::nullopt, false);
+      record_task_motion(std::nullopt, false);
       recent_motion_ = 0;
       return;
     }
@@ -244,7 +263,16 @@ private:
     }
     recent_motion_ = current;
     last_speed_ = message.speed_mps;
-    qualification_->observe_motion(MeasuredMotion{current, message.speed_mps}, continuous);
+    record_task_motion(MeasuredMotion{current, message.speed_mps}, continuous);
+  }
+
+  void record_task_motion(std::optional<MeasuredMotion> motion, bool continuous)
+  {
+    if (basic_course_) {
+      basic_course_->observe_motion(motion, continuous);
+    } else {
+      qualification_->observe_motion(motion, continuous);
+    }
   }
 
   void tick()
@@ -258,6 +286,9 @@ private:
     const auto ros_now = now();
     state_.header.stamp = ros_now;
     statuses_->publish(state_);
+    if (basic_course_ && !goal_) {
+      basic_course_->publish_idle(ros_now, state_);
+    }
     if (goal_ && goal_->is_canceling()) {
       // Stop renewal even if the scoped Stop cannot be delivered.
       request_terminal(Control::Request::STOP, "Action cancellation");
@@ -281,6 +312,19 @@ private:
           [](const auto & point) -> const auto & {return point.pose.position;});
       }
     }
+    if (basic_course_) {
+      const auto command = basic_course_->step(ros_now, state_, lane_, desired, fresh_motion(now_ns));
+      const auto & decision = command.decision;
+      state_.phase = decision.activity;
+      state_.reason = decision.reason;
+      publish_command(ros_now, decision.task, command.steering_rad);
+      if (decision.task.state == TaskState::Finish) {
+        request_terminal(Control::Request::COMPLETE, decision.reason);
+      } else if (decision.task.fault) {
+        request_terminal(Control::Request::FAULT, decision.reason);
+      }
+      return;
+    }
     if (!desired) {
       publish_intent(ros_now, true, 0.0);
       return;
@@ -296,13 +340,7 @@ private:
         assessment->occupied_separation_m = sample.nearest_separation_m;
       }
     }
-    std::optional<MeasuredMotion> fresh_motion;
-    if (motion_.current(now_ns, timeout_) && motion_.value->valid &&
-      std::isfinite(motion_.value->speed_mps))
-    {
-      fresh_motion = MeasuredMotion{stamp_ns(motion_.stamp), motion_.value->speed_mps};
-    }
-    const auto decision = qualification_->step(now_ns, assessment, fresh_motion);
+    const auto decision = qualification_->step(now_ns, assessment, fresh_motion(now_ns));
     if (decision.began_hold) {
       state_.phase = "stopping";
       state_.reason = "Holding for measured standstill in front of obstacle";
@@ -311,8 +349,26 @@ private:
       state_.reason = "Tracking camera lane";
     }
 
+    publish_command(ros_now, decision, decision.hold_steering_rad.value_or(*desired));
+    drive_terminal(decision);
+  }
+
+  std::optional<MeasuredMotion> fresh_motion(std::int64_t now_ns) const
+  {
+    if (!motion_.current(now_ns, timeout_) || !motion_.value->valid ||
+      !std::isfinite(motion_.value->speed_mps) ||
+      (basic_course_ && (motion_.value->header.frame_id != "base_link" ||
+      motion_.value->speed_mps < 0.0)))
+    {
+      return std::nullopt;
+    }
+    return MeasuredMotion{stamp_ns(motion_.stamp), motion_.value->speed_mps};
+  }
+
+  void publish_command(const rclcpp::Time & ros_now, const TaskDecision & decision, double steering)
+  {
     publish_intent(ros_now, decision.state != TaskState::Travel, decision.speed_mps);
-    publish_request(ros_now, decision.speed_mps, decision.hold_steering_rad.value_or(*desired));
+    publish_request(ros_now, decision.speed_mps, steering);
     auto feedback = std::make_shared<Drive::Feedback>();
     feedback->phase = state_.phase;
     feedback->reason = state_.reason;
@@ -320,8 +376,6 @@ private:
     if (goal_->is_active()) {
       goal_->publish_feedback(feedback);
     }
-
-    drive_terminal(decision);
   }
 
   void drive_terminal(const TaskDecision & decision)
@@ -400,6 +454,9 @@ private:
     }
     goal_.reset();
     qualification_.reset();
+    if (basic_course_) {
+      basic_course_->end();
+    }
     terminal_driver_.reset();
   }
 
@@ -419,6 +476,7 @@ private:
   TrackingLimits tracking_limits_{};
   QualificationLimits qualification_limits_{};
   std::optional<QualificationPolicy> qualification_;
+  std::unique_ptr<BasicCourse> basic_course_;
   double timeout_{};
 
   rclcpp::Subscription<Lane>::SharedPtr lane_sub_;

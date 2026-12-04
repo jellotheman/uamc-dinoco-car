@@ -10,6 +10,19 @@ explicit fault reset with restored inputs and measured standstill. Expired
 input or clock advancement is checked with wall time as well as ROS time.
 Simulator evaluator pose stays on the scoring and display paths.
 
+Qualification completion requires a continuous `standstill_dwell_s` of fresh,
+advancing motion feedback from the active backend while authority holds neutral
+and confirms request-bound obstacle evidence in range. Authority discards this
+dwell when the relevant inputs lapse or the hold stops qualifying. COMPLETE
+must carry the authority revision for that dwell. The revision changes when
+authority establishes or invalidates a qualified dwell. If an otherwise
+eligible assessment arrives before its matching request, scan or lane, a
+still-fresh proven pair can sustain the dwell while authority awaits the
+matching sources. COMPLETE waits for the latest pair to be confirmed.
+The current backend or recorder can report a readiness loss while the clock
+stamp holds. Restoring readiness requires a newer fresh stamp from the same
+source. Direct Stop remains available regardless of the dwell or revision.
+
 The [interface control document](../../../docs/rewrite/interface-control.md)
 defines authority and provenance requirements. See the
 [practice mission](../uamc_mission/README.md) for run registration and completion.

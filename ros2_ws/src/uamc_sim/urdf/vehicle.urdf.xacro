@@ -263,7 +263,8 @@
       <odom_topic>/model/uamc/unused_wheel_odometry</odom_topic>
       <frame_id>simulation_wheel_odometry</frame_id>
       <child_frame_id>base_link</child_frame_id>
-      <min_velocity>0</min_velocity>
+      <!-- The plugin shares this bound between linear and angular velocity. -->
+      <min_velocity>${-profile.max_speed}</min_velocity>
       <max_velocity>${profile.max_speed}</max_velocity>
       <min_acceleration>${-profile.max_deceleration}</min_acceleration>
       <max_acceleration>${profile.max_acceleration}</max_acceleration>

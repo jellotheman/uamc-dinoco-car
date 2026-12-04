@@ -114,6 +114,7 @@ public:
     replay_ = node_->declare_parameter("replay", false);
     capture_end_reason_ = node_->declare_parameter("capture_end_reason", "");
     settings_ = read_settings(path);
+    task_ = settings_.value("task").toString("obstacle_stop").toStdString();
     session_ = settings_.value("session_id").toString().toStdString();
     backend_ = settings_.value("backend_session_id").toString().toStdString();
     const auto profile = settings_.value("profile").toObject();
@@ -141,9 +142,12 @@ public:
 private:
   void build_window()
   {
-    setWindowTitle(replay_ ? "UAMC practice recording" : "UAMC qualification practice");
+    const bool basic = task_ == "basic_heat";
+    const QString task_title = basic ? "Basic Heat practice" : "Qualification practice";
+    const QString window_title = basic ? "UAMC Basic Heat practice" : "UAMC qualification practice";
+    setWindowTitle(replay_ ? "UAMC practice recording" : window_title);
     auto * main = new QVBoxLayout(this);
-    auto * title = new QLabel(replay_ ? "Qualification practice recording" : "Qualification practice");
+    auto * title = new QLabel(replay_ ? task_title + " recording" : task_title);
     QFont font = title->font();
     font.setPointSize(font.pointSize() + 6);
     font.setBold(true);
@@ -154,9 +158,10 @@ private:
     const auto scene = scene_object.value("scene_revision").toString();
     const auto spawn = scene_object.value("spawn").toObject();
     auto * setup = new QLabel(
-      QString("%1  |  Autonomous obstacle stop  |  %2  |  %3\n"
-              "Start (%4, %5) m, heading %6 rad  |  Obstacle %7")
-      .arg(replay_ ? "Historical simulation" : "Simulation", profile, scene)
+      QString("%1  |  %2  |  %3  |  %4\n"
+              "Start (%5, %6) m, heading %7 rad  |  Obstacle %8")
+      .arg(replay_ ? "Historical simulation" : "Simulation",
+           basic ? "Autonomous Basic Heat" : "Autonomous obstacle stop", profile, scene)
       .arg(spawn.value("x").toDouble(), 0, 'f', 2)
       .arg(spawn.value("y").toDouble(), 0, 'f', 2)
       .arg(spawn.value("yaw").toDouble(), 0, 'f', 2)
@@ -351,7 +356,7 @@ private:
     Run::Goal goal;
     goal.session_id = session_;
     goal.arm_id = authority_.item->arm_id;
-    goal.task = "obstacle_stop";
+    goal.task = task_;
     retire_service_request();
     attempted_arm_ = goal.arm_id;
     start_unresolved_ = true;
@@ -507,6 +512,7 @@ private:
   std::shared_ptr<rclcpp::Node> node_;
   rclcpp::executors::SingleThreadedExecutor executor_;
   QJsonObject settings_;
+  std::string task_;
   std::string session_;
   std::string backend_;
   std::string capture_end_reason_;

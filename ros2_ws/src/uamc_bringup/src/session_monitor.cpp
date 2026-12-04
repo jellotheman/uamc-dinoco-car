@@ -27,7 +27,7 @@ public:
     setup_.mode = "Autonomous practice";
     setup_.profile = declare_parameter("profile", "");
     setup_.course = declare_parameter("course", "");
-    setup_.task = "obstacle_stop";
+    setup_.task = declare_parameter("task", "obstacle_stop");
     setup_.obstacle = declare_parameter("obstacle", "in_path");
     setup_.revision = declare_parameter("revision", "unknown");
     setup_.settings_path = declare_parameter("settings_path", "");

@@ -17,12 +17,15 @@ target_compile_features(session_monitor PRIVATE cxx_std_17)
 ament_target_dependencies(session_monitor rclcpp uamc_interfaces)
 
 install(TARGETS sim_adapter session_monitor DESTINATION lib/${PROJECT_NAME})
-install(PROGRAMS scripts/score_practice DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/score_practice scripts/score_basic DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 ament_python_install_package(${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(basic_effective_session_test test/test_basic_effective_session.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim)
+  ament_add_pytest_test(basic_score_test test/test_score_basic.py)
   ament_add_pytest_test(effective_session_test test/test_effective_session.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
 endif()

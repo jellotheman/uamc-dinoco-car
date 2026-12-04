@@ -20,6 +20,10 @@ HISTORICAL_TOPICS = (
     '/drive/request', '/drive/authorized',
 )
 
+BASIC_DIAGNOSTICS = (
+    '/perception/course_features', '/perception/crossing_occupancy', '/mission/basic_state',
+)
+
 
 def capture_end_reason(directory):
     try:
@@ -46,7 +50,9 @@ def assemble(context):
         raise ValueError('start_offset must be finite and nonnegative')
     if recompute and start_offset > 0:
         raise ValueError('Lane recomputation must start at the beginning to receive recorded static TF')
-    topics = tuple(dict.fromkeys((*HISTORICAL_TOPICS, *ORIGINAL_INPUTS)))
+    basic = data.get('task') == 'basic_heat'
+    diagnostics = BASIC_DIAGNOSTICS if basic else ()
+    topics = tuple(dict.fromkeys((*HISTORICAL_TOPICS, *ORIGINAL_INPUTS, *diagnostics)))
     player = ExecuteProcess(
         cmd=[
             'ros2', 'bag', 'play', str(bag), '--clock', '100', '--delay', '2',
@@ -70,10 +76,15 @@ def assemble(context):
             }],
         ))
     if recompute:
+        parameters = recorded_lane_parameters(data)
+        remappings = [('/perception/lane', '/recomputed/perception/lane')]
+        if basic and data.get('parameters', {}).get('observe_basic_course') is True:
+            parameters['observe_basic_course'] = True
+            remappings.append(('/perception/course_features', '/recomputed/perception/course_features'))
         result.append(Node(
             package='uamc_perception', executable='lane_perception', name='recompute_lane', output='screen',
-            parameters=[recorded_lane_parameters(data)],
-            remappings=[('/perception/lane', '/recomputed/perception/lane')],
+            parameters=[parameters],
+            remappings=remappings,
         ))
     return result
 

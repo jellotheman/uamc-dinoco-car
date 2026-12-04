@@ -1,4 +1,4 @@
-"""Run the qualification rehearsal in one launch-owned simulation session."""
+"""Run a selected rehearsal in one launch-owned simulation session."""
 
 import fcntl
 import json
@@ -34,6 +34,9 @@ RECORD_TOPICS = (
     '/mission/intent', '/mission/status', '/mission/result', '/drive/request',
     '/drive/authorized', '/authority/status', '/session/setup', '/session/recorder',
 )
+BASIC_DIAGNOSTICS = (
+    '/perception/course_features', '/perception/crossing_occupancy', '/mission/basic_state',
+)
 OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf')
 RECORD_SERVICES = (
     '/authority/control', '/mission/drive_practice/_action/send_goal',
@@ -65,7 +68,7 @@ def read_config(path, parse):
         raise ValueError(f'{path}: {error}') from error
 
 
-def validate_simulation_world(world_name, sim_share):
+def validate_simulation_world(world_name, sim_share, scene_name='practice.json'):
     world_path = sim_share / 'worlds/practice_base.sdf'
     world = read_config(world_path, ET.parse).find('world')
     if world is None or not world.get('name'):
@@ -73,7 +76,7 @@ def validate_simulation_world(world_name, sim_share):
     expected_world = world.get('name')
     if world_name != expected_world:
         raise ValueError(
-            f'practice.json.world {world_name!r}: {world_path} defines {expected_world!r}'
+            f'{scene_name}.world {world_name!r}: {world_path} defines {expected_world!r}'
         )
 
     sensor_path = sim_share / 'config/sensors.yaml'
@@ -89,23 +92,39 @@ def assemble(context):
     if domain == REPLAY_DOMAIN:
         raise RuntimeError(f'ROS domain {REPLAY_DOMAIN} is reserved for isolated rehearsal replay')
 
-    def value(name):
-        return LaunchConfiguration(name).perform(context)
+    def value(name, default=None):
+        return LaunchConfiguration(name, default=default).perform(context)
 
     sim_share = Path(get_package_share_directory('uamc_sim'))
     own_share = Path(get_package_share_directory('uamc_bringup'))
     owner = Path(get_package_prefix('uamc_sim'), 'lib/uamc_sim/owned_process')
     own_child = [str(owner), str(os.getpid())]
     owner_prefix = shlex.join(own_child)
+    task = value('task', 'obstacle_stop')
+    selections = {
+        'task': task, 'obstacle': value('obstacle'),
+        'camera': value('camera') == 'true', 'lidar': value('lidar') == 'true',
+    }
+    if crossing := value('crossing', ''):
+        selections['crossing'] = crossing
+    for name in ('basic_intersection_allowed', 'basic_bypass_allowed'):
+        if selected := value(name, ''):
+            if selected not in ('true', 'false'):
+                raise ValueError(f'{name}: expected true or false')
+            selections[name] = selected == 'true'
+
+    basic = task == 'basic_heat'
+    scene_name = 'basic_practice.json' if basic else 'practice.json'
+    scene = read_config(sim_share / 'config' / scene_name, json.load)
     effective = load(
         read_config(sim_share / 'config/profile.yaml', yaml.safe_load),
-        read_config(sim_share / 'config/practice.json', json.load),
+        None if basic else scene,
         read_config(own_share / 'config/practice_limits.yaml', yaml.safe_load),
-        {'obstacle': value('obstacle'), 'camera': value('camera') == 'true',
-         'lidar': value('lidar') == 'true'},
+        selections,
+        basic_scene=scene if basic else None,
     )
-
-    validate_simulation_world(effective.scene['world'], sim_share)
+    validate_simulation_world(effective.scene['world'], sim_share, scene_name)
+    record_topics = (*RECORD_TOPICS, *BASIC_DIAGNOSTICS) if basic else RECORD_TOPICS
 
     # One practice graph per domain, with a separate Gazebo partition per launch.
     (Path.home() / '.cache').mkdir(exist_ok=True)
@@ -125,13 +144,17 @@ def assemble(context):
     bag = record_dir / 'bag'
     settings_path = record_dir / 'session.json'
     revision = source_revision()
+    standard_parameters = effective.parameters(session_id=session)
     settings = {
-        'environment': 'Simulation', 'mode': 'Autonomous practice', 'task': 'obstacle_stop',
+        'environment': 'Simulation', 'mode': 'Autonomous practice', 'task': effective.task,
         'session_id': session, 'backend_session_id': backend, 'revision': revision,
         'ros_domain_id': domain, 'gz_partition': partition, 'profile': effective.profile,
         'scene': effective.scene, 'obstacle': effective.obstacle, 'limits': effective.limits,
         'camera': effective.camera, 'lidar': effective.lidar,
     }
+    if basic:
+        standard_parameters['task'] = effective.task
+        settings['parameters'] = standard_parameters
     settings_path.write_text(json.dumps(settings, indent=2) + '\n')
     # Written first so a killed launch still leaves an explicitly incomplete capture.
     end_path = record_dir / 'session_end.json'
@@ -176,7 +199,6 @@ def assemble(context):
             '_practice_session_settings': str(settings_path),
         }.items(),
     )
-    standard_parameters = effective.parameters(session_id=session)
 
     adapter = Node(
         package='uamc_bringup', executable='sim_adapter', exec_name='sim_adapter',
@@ -189,11 +211,11 @@ def assemble(context):
         parameters=[{
             'use_sim_time': True, 'bag_path': str(bag), 'settings_path': str(settings_path),
             'profile': effective.profile['profile_revision'], 'course': effective.scene['scene_revision'],
-            'obstacle': effective.obstacle, 'revision': revision,
+            'task': effective.task, 'obstacle': effective.obstacle, 'revision': revision,
             'start_x_m': float(effective.scene['spawn']['x']), 'start_y_m': float(effective.scene['spawn']['y']),
             'start_yaw_rad': float(effective.scene['spawn']['yaw']),
             'required_topics': [
-                topic for topic in RECORD_TOPICS
+                topic for topic in record_topics
                 if topic not in OPTIONAL_RECORD_TOPICS and topic != value('omit_record_topic')
             ] + ([value('omit_record_topic')] if value('omit_record_topic') else []),
         }],
@@ -203,7 +225,7 @@ def assemble(context):
             *own_child, 'ros2', 'bag', 'record', '--node-name', 'uamc_recorder', '--use-sim-time',
             '--disable-keyboard-controls', '--storage-preset-profile', 'zstd_fast',
             '--output', str(bag), '--topics',
-            *[topic for topic in RECORD_TOPICS if topic != value('omit_record_topic')],
+            *[topic for topic in record_topics if topic != value('omit_record_topic')],
             '--services', *RECORD_SERVICES,
         ],
         output='screen',
@@ -251,7 +273,15 @@ def assemble(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('headless', default_value='false', choices=['true', 'false']),
-        DeclareLaunchArgument('obstacle', default_value='in_path', choices=['in_path', 'adjacent', 'absent']),
+        DeclareLaunchArgument('task', default_value='obstacle_stop', choices=['obstacle_stop', 'basic_heat']),
+        DeclareLaunchArgument('obstacle', default_value='in_path',
+                              choices=['in_path', 'adjacent', 'blocked', 'absent']),
+        DeclareLaunchArgument('crossing', default_value='', choices=['', 'occupied', 'occluded', 'clear'],
+                              description='Basic crossing occupancy variant'),
+        DeclareLaunchArgument('basic_intersection_allowed', default_value='', choices=['', 'true', 'false'],
+                              description='Override Basic intersection permission'),
+        DeclareLaunchArgument('basic_bypass_allowed', default_value='', choices=['', 'true', 'false'],
+                              description='Override Basic bypass permission'),
         DeclareLaunchArgument('camera', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('lidar', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('omit_record_topic', default_value='', description='Recorder fault trial'),

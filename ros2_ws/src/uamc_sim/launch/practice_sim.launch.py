@@ -36,6 +36,15 @@ def _shutdown_if_spawn_failed(event, _context):
 
 def _start(context):
     share = get_package_share_path('uamc_sim')
+    settings_path = LaunchConfiguration('_practice_session_settings', default='').perform(context)
+    settings = json.loads(Path(settings_path).read_text()) if settings_path else None
+    obstacle = LaunchConfiguration('obstacle').perform(context)
+    if obstacle == 'blocked' and not (
+        settings and settings.get('task') == 'basic_heat' and
+        settings.get('obstacle') == obstacle and 'basic' in settings['scene']
+    ):
+        raise ValueError('blocked obstacle requires the selected Basic practice session snapshot')
+
     domain = int(context.environment.get('ROS_DOMAIN_ID', '0'))
     lock = Path(gettempdir(), f'uamc-practice-{os.getuid()}-{domain}.lock').open('a')
     try:
@@ -52,17 +61,14 @@ def _start(context):
         # Release the lock only once launch exits, after subprocess teardown.
         return []
 
-    settings_path = LaunchConfiguration('_practice_session_settings', default='').perform(context)
-    if settings_path:
+    if settings is not None:
         # The combined launch records the validated inputs before starting the simulator.
-        settings = json.loads(Path(settings_path).read_text())
         scene = settings['scene']
         profile = work / 'profile.yaml'
         profile.write_text(yaml.safe_dump(settings['profile']))
     else:
         scene = json.loads((share / 'config/practice.json').read_text())
         profile = (share / 'config/profile.yaml').resolve()
-    obstacle = LaunchConfiguration('obstacle').perform(context)
     world = work / 'practice.sdf'
     write_world(share / 'worlds/practice_base.sdf', world, scene, obstacle)
 
@@ -128,7 +134,7 @@ def _start(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('obstacle', default_value='in_path',
-                              choices=['in_path', 'adjacent', 'absent']),
+                              choices=['in_path', 'adjacent', 'blocked', 'absent']),
         DeclareLaunchArgument('camera', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('lidar', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('headless_rendering', default_value='true',

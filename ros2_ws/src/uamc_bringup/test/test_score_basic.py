@@ -1,0 +1,167 @@
+"""Focused normalized evidence checks for Basic full-footprint scoring."""
+
+from collections import defaultdict
+from copy import deepcopy
+import json
+import math
+from pathlib import Path
+from runpy import run_path
+from types import SimpleNamespace
+
+from pytest import fixture, raises
+
+
+@fixture
+def course():
+    package = Path(__file__).resolve().parents[1]
+    shared = run_path(str(package / 'scripts/score_practice'))
+    scorer = run_path(str(package / 'scripts/score_basic'))
+    scene = json.loads((package.parent / 'uamc_sim/config/basic_practice.json').read_text())
+    # Use labeled sample poses. The fixture exercises scoring, not vehicle dynamics.
+    profile = {
+        'profile_revision': 'fixture', 'footprint_front': 0.30, 'footprint_rear': 0.10,
+        'footprint_half_width': 0.125, 'max_speed': 0.24, 'max_steering': 0.50,
+        'wheelbase': 0.232,
+    }
+    settings = {
+        'task': 'basic_heat', 'scene': scene, 'profile': profile, 'obstacle': 'in_path',
+        'session_id': 'fixture', 'revision': 'fixture',
+        'limits': {'standstill_speed_mps': 0.015, 'standstill_dwell_s': 0.45},
+    }
+    m = scorer['limits_for_score'](settings)
+    waypoints = [
+        (1.0, 0.0, 0.0), (4.5, 0.60, 0.0), (5.5, 0.60, 0.0),
+        (12.5, 1.76, 0.0), (13.5, 1.76, 0.0), (19.5, 2.80, 0.0),
+        (20.5, 2.80, 0.0), (24.5, 3.43, 0.10), (30.5, 4.40, 0.10),
+        (34.5, 5.05, 0.0), (37.5, 5.46, 0.0), (39.5, 5.46, 0.0),
+    ]
+    samples = [waypoints[0] + (0.0,)]
+    for a, b in zip(waypoints, waypoints[1:]):
+        count = round((b[0] - a[0]) * 50)
+        samples.extend(
+            tuple(x + (y - x) * step / count for x, y in zip(a, b)) + (0.0,)
+            for step in range(1, count + 1)
+        )
+    trace = {
+        'case': 'nominal', 'start_s': 1.1, 'result_s': 38.5, 'run_id': 'run',
+        'start_count': 1, 'accepted_start_count': 1, 'result_count': 1, 'outcome': 1,
+        'run_identity_matches': True, 'hold_and_source_evidence_valid': True,
+        'neutral_and_no_restart_after_result': True,
+        'intersection_hold_s': (4.6, 5.2), 'intersection_permit_s': 5.4,
+        'crossing_hold_s': (12.6, 13.1), 'actor_removal_requested_s': 13.12,
+        'actor_removal_confirmed_s': 13.25, 'crossing_permit_s': 13.4,
+        'bypass_permit_s': 20.4, 'returned_s': 34.5,
+    }
+
+    def score(samples=samples, trace=trace):
+        return scorer['score_basic'](settings, m, samples, trace, shared)
+
+    return samples, trace, score
+
+
+def test_control_reaches_all_geometry_gates(course):
+    _, _, score = course
+    report = score()
+    assert report['pass'], report
+    assert all(t is not None for t in report['metrics']['crosswalk_entry_bounds_s'])
+
+
+def test_crosswalk_entry_before_gazebo_confirmation_is_rejected(course):
+    _, trace, score = course
+    changed = {**trace, 'actor_removal_confirmed_s': 16.0}
+    report = score(trace=changed)
+    assert not report['checks']['crosswalk_outside_until_clearance_and_removal_confirmed']
+
+
+def test_rotated_front_corner_crosses_stop_line_with_axle_outside(course):
+    samples, trace, score = course
+    changed = [
+        (t, 0.84, y, math.atan2(0.125, 0.30)) if 4.5 <= t <= 5.5 else (t, x, y, yaw)
+        for t, x, y, yaw in samples
+    ]
+    report = score(samples=changed)
+    assert not report['checks']['intersection_hold_outside']
+    assert max(x for t, x, _, _ in changed if trace['intersection_hold_s'][0] <= t <= 5.2) < 1.15
+
+
+def test_corridor_and_duplicate_start_fail_independently(course):
+    samples, trace, score = course
+    changed = [
+        (t, x, 0.25 if 24.5 <= t <= 30.5 else y, yaw) for t, x, y, yaw in samples
+    ]
+    corridor = score(samples=changed)
+    assert not corridor['checks']['adjacent_corridor']
+    duplicate = score(trace={**deepcopy(trace), 'start_count': 2})
+    assert not duplicate['checks']['one_start_and_result_with_matching_identity']
+
+def load_scorer():
+    return run_path(str(Path(__file__).resolve().parents[1] / 'scripts/score_basic'))
+
+
+def test_sparse_neutral_recording_cannot_prove_continuous_hold():
+    scorer = load_scorer()
+    scorer['continuous']([1.0, 1.1, 1.2, 1.3], 1.0, 1.3, 0.15, 'neutral')
+    with raises(ValueError, match='observation gap'):
+        scorer['continuous']([1.0, 1.01, 1.75, 1.80], 1.0, 1.80, 0.15, 'neutral')
+
+
+def test_phase_sequence_rejects_resume_regression_and_missing_crossing_hold():
+    scorer = load_scorer()
+    names = (
+        'APPROACH_STOP', 'STOP_INTERSECTION', 'APPROACH_CROSSWALK', 'YIELD_CROSSWALK',
+        'APPROACH_OBSTRUCTION', 'WAIT_BYPASS', 'BYPASS', 'VERIFY_LANE_RETURN',
+        'APPROACH_FINISH', 'STOP_AT_FINISH', 'FAULT',
+    )
+    binding = SimpleNamespace(**dict(zip(names, range(len(names)), strict=True)))
+
+    def check(phases):
+        return scorer['check_phase_sequence'](
+            [SimpleNamespace(phase=phase) for phase in phases], binding, 'nominal',
+        )
+
+    assert check([0, 1, 2, 3, 4, 5, 6, 8, 9]) == [0, 1, 2, 3, 4, 5, 6, 8, 9]
+    with raises(ValueError, match='Illegal or incomplete'):
+        check([0, 1, 2, 3, 4, 3, 5, 6, 7, 8, 9])
+    with raises(ValueError, match='Illegal or incomplete'):
+        check([0, 1, 2, 4, 5, 6, 7, 8, 9])
+
+
+def test_receipt_evidence_uses_sim_time_and_bounds_delay():
+    scorer = load_scorer()
+    decoded = defaultdict(list)
+    decoded['/clock'] = [
+        SimpleNamespace(clock=SimpleNamespace(sec=1, nanosec=i * 10_000_000))
+        for i in range(101)
+    ]
+    item = SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(sec=1, nanosec=200_000_000)))
+    decoded['/sim/truth'] = [item]
+    trace = {'start_s': 1.0, 'result_s': 1.2}
+    limits = {'receipt_early_s': 0.025, 'receipt_late_s': 0.20, 'post_result_observation_s': 0.75}
+    receipts = {'/sim/truth': [1_185_000_000]}
+    assert scorer['check_receipts'](decoded, receipts, trace, limits)[id(item)] == 1.185
+    receipts['/sim/truth'] = [1_760_000_000_000_000_000]
+    with raises(ValueError, match='source/record time'):
+        scorer['check_receipts'](decoded, receipts, trace, limits)
+
+
+def test_registration_requires_one_transaction_not_one_observed_response():
+    scorer = load_scorer()
+    request = SimpleNamespace(operation=4, REGISTER=4, session_id='s', arm_id='a', run_id='r')
+    reply = SimpleNamespace(accepted=True, session_id='s', arm_id='a')
+
+    def pair(sequence):
+        info = SimpleNamespace(client_gid=[1] * 16, sequence_number=sequence)
+        return [
+            SimpleNamespace(info=info, request=[request], response=[]),
+            SimpleNamespace(info=info, request=[], response=[reply]),
+        ]
+
+    decoded = defaultdict(list)
+    decoded[scorer['CONTROL_EVENTS']] = pair(1) + pair(1)
+    trace = {'run_id': 'r', 'arm_id': 'a'}
+    scorer['start_proof'](decoded, {'session_id': 's'}, trace)
+    assert trace['start_evidence']['accepted_register_transactions'] == 1
+
+    decoded[scorer['CONTROL_EVENTS']] += pair(2)
+    with raises(ValueError, match='accepted REGISTER transaction'):
+        scorer['start_proof'](decoded, {'session_id': 's'}, trace)

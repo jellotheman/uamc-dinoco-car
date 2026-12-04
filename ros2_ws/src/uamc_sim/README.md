@@ -1,5 +1,45 @@
 # Qualification practice simulator
 
+## Basic practice scene
+
+[Basic practice manifest](config/basic_practice.json) defines a provisional
+straight lane with the same vehicle and white paired lane paint. Transverse
+blue, green and magenta paint mark the stop line, pedestrian crossing and
+finish reference. The simulation snapshot carries the variant geometry and
+practice permissions. Distances are world metres along the lane.
+
+| Feature | Position or extent |
+| --- | --- |
+| Intersection | Stop line at x = 1.15 m and conflict region through x = 1.55 m |
+| Crossing | Green edge at x = 2.30 m and conflict region through x = 2.57 m |
+| Obstacle | Upright 30 × 14 × 310 mm post centered at x = 3.60 m and y = −0.112 m for `in_path` or y = −0.046 m for `blocked` |
+| Bypass | Nominal departure axle x = 2.80 m, +0.10 m lateral offset, 2.55 m path and ±0.325 m corridor |
+| Finish | Magenta edge at x = 6.00 m and declared standstill axle zone x = 5.38 to 5.56 m inside the normal lane |
+
+The intersection and crossing regions are 0.35 m wide. Each color mark is
+0.28 m wide and 0.06 m deep. The stop distance target from rear axle to
+leading edge is 0.54 m. At that crossing target the footprint's rear is
+0.11 m beyond the intersection exit.
+
+The occupied crossing variant includes removable model
+`basic_crossing_occupant` centered at x = 2.435 m. The occluded variant uses
+the same model name for a 50 × 100 × 80 mm static panel centered at
+(x, y, z) = (2.135, 0.190, 0.270) m. The panel sits beside the lane,
+upstream of the crossing, through the LiDAR plane and above the camera's
+ground rays. The clear variant renders the same paint and empty region.
+Remove either prop during the corresponding practice hold to test
+recovery using real scan updates.
+
+```bash
+gz service -s /world/practice/remove --reqtype gz.msgs.Entity \
+  --reptype gz.msgs.Boolean --timeout 2000 \
+  --req 'name: "basic_crossing_occupant" type: MODEL'
+```
+
+Use the live session's Gazebo partition. The practice scene dimensions and
+permissions support rehearsal and independent scoring.
+
+
 `practice_sim.launch.py` is the simulator component of the qualification
 practice session. It starts a running Gazebo Harmonic server, a single
 Ackermann vehicle, robot state publication, a sensor bridge and a dedicated

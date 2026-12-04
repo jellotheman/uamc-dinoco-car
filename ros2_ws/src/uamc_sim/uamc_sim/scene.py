@@ -51,6 +51,31 @@ def _points(segment, offset):
             for step in range(steps + 1)]
 
 
+def _static_box(world, box):
+    model = ET.SubElement(world, 'model', name=box['name'])
+    _element(model, 'static', 'true')
+    x, y, yaw = box['pose']
+    size = box['size_m']
+    center_z = box.get('base_z_m', 0.0) + size[2] / 2
+    _element(model, 'pose', _format((x, y, center_z, 0.0, 0.0, yaw)))
+    link = ET.SubElement(model, 'link', name='obstruction')
+    _box(link, 'collision', 'box', size)
+    _box(link, 'visual', 'shell', size, '0.57 0.08 0.055 1')
+
+
+def _basic_marks(markings, basic):
+    length = basic['mark_length_m']
+    width = basic['mark_width_m']
+    # The color saturations identify each event in the camera's BGR input.
+    for name, edge, color in (
+        ('basic_stop_line', basic['stop_line_x_m'], '0.035 0.12 0.82 1'),
+        ('basic_crosswalk', basic['crosswalk_x_m'], '0.05 0.66 0.09 1'),
+        ('basic_finish', basic['finish_x_m'], '0.73 0.037 0.78 1'),
+    ):
+        visual = _box(markings, 'visual', name, (length, width, 0.001), color)
+        _element(visual, 'pose', _format((edge + length / 2, 0.0, 0.001, 0.0, 0.0, 0.0)))
+
+
 def write_world(base, destination, scene, obstacle_name):
     """Render the selected obstacle placement into the shared practice world."""
     root = ET.parse(base)
@@ -68,16 +93,16 @@ def write_world(base, destination, scene, obstacle_name):
             for step, (start, end) in enumerate(zip(points, points[1:])):
                 _line(markings, f'{side}_{index}_{step}', start, end, width)
 
+    if basic := scene.get('basic'):
+        _basic_marks(markings, basic)
+        if basic['crossing'] == 'occupied':
+            _static_box(world, basic['crossing_occupant'])
+        elif basic['crossing'] == 'occluded':
+            _static_box(world, basic['crossing_occluder'])
+
     obstacle = scene['obstacles'][obstacle_name]
     if obstacle is not None:
-        model = ET.SubElement(world, 'model', name=obstacle['name'])
-        _element(model, 'static', 'true')
-        x, y, yaw = obstacle['pose']
-        size = obstacle['size_m']
-        _element(model, 'pose', _format((x, y, size[2] / 2, 0.0, 0.0, yaw)))
-        link = ET.SubElement(model, 'link', name='obstruction')
-        _box(link, 'collision', 'box', size)
-        _box(link, 'visual', 'shell', size, '0.57 0.08 0.055 1')
+        _static_box(world, obstacle)
 
     ET.indent(root, space='  ')
     root.write(destination, encoding='utf-8', xml_declaration=True)

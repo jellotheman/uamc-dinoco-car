@@ -1,0 +1,417 @@
+#include "basic_course.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <stdexcept>
+
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
+
+namespace uamc
+{
+namespace
+{
+using uamc_assessment::Coverage;
+
+constexpr double DEPARTURE_DRIFT_M = 0.004;
+constexpr double RETURN_CLEARANCE_M = 0.008;
+
+bool nearby_stamps(const Time & left, const Time & right, double max_skew)
+{
+  return std::abs(stamp_ns(left) - stamp_ns(right)) * 1e-9 <= max_skew;
+}
+
+std::optional<double> mark_distance(bool observed, double distance, double lateral, double yaw)
+{
+  if (!observed || !std::isfinite(distance) || !std::isfinite(lateral) ||
+    !std::isfinite(yaw) || std::abs(yaw) > 0.35)
+  {
+    return std::nullopt;
+  }
+  return distance * std::cos(yaw) + lateral * std::sin(yaw);
+}
+
+template<typename Poses>
+std::optional<LaneAlignment> fit_straight_lane(const Poses & poses)
+{
+  if (poses.size() < 9 ||
+    poses.back().pose.position.x - poses.front().pose.position.x < 0.23)
+  {
+    return std::nullopt;
+  }
+  double mean_x = 0.0;
+  double mean_y = 0.0;
+  for (const auto & sample : poses) {
+    const auto & point = sample.pose.position;
+    if (!std::isfinite(point.x) || !std::isfinite(point.y)) {
+      return std::nullopt;
+    }
+    mean_x += point.x;
+    mean_y += point.y;
+  }
+  mean_x /= poses.size();
+  mean_y /= poses.size();
+  double variance = 0.0;
+  double covariance = 0.0;
+  for (const auto & sample : poses) {
+    const auto & point = sample.pose.position;
+    variance += (point.x - mean_x) * (point.x - mean_x);
+    covariance += (point.x - mean_x) * (point.y - mean_y);
+  }
+  if (!(variance > 0.0)) {
+    return std::nullopt;
+  }
+  const double slope = covariance / variance;
+  const double intercept = mean_y - slope * mean_x;
+  if (std::any_of(poses.begin(), poses.end(), [&](const auto & sample) {
+      const auto & point = sample.pose.position;
+      return std::abs(point.y - intercept - slope * point.x) > 0.020;
+    }))
+  {
+    return std::nullopt;
+  }
+  return LaneAlignment{intercept, std::atan(slope)};
+}
+
+CourseCondition condition(std::uint8_t coverage)
+{
+  using Occupancy = uamc_interfaces::msg::CrossingOccupancy;
+  if (coverage == Occupancy::CLEAR) {
+    return CourseCondition::Clear;
+  }
+  return coverage == Occupancy::OCCUPIED ? CourseCondition::Blocked : CourseCondition::Uncertain;
+}
+
+CourseCondition condition(Coverage coverage)
+{
+  return condition(static_cast<std::uint8_t>(coverage));
+}
+}  // namespace
+
+BasicCourse::BasicCourse(
+  rclcpp::Node & node, TrackingLimits tracking, QualificationLimits qualification,
+  double sensor_timeout)
+: tracking_(tracking), sensor_timeout_(sensor_timeout),
+  transforms_(node.get_clock()), listener_(transforms_)
+{
+  const auto parameter = [&](const char * name, double value) {
+      return node.declare_parameter(name, value);
+    };
+  limits_.cruise_speed_mps = qualification.cruise_speed_mps;
+  limits_.standstill_speed_mps = qualification.standstill_speed_mps;
+  limits_.standstill_dwell_s = qualification.standstill_dwell_s;
+  limits_.stop_marker_target_m = parameter("basic_stop_marker_distance_m", 0.54);
+  limits_.finish_marker_near_m = parameter("basic_finish_marker_distance_min_m", 0.44);
+  limits_.finish_marker_far_m = parameter("basic_finish_marker_distance_max_m", 0.62);
+  limits_.bypass_hold_distance_m = parameter("basic_bypass_hold_distance_m", 0.50);
+  limits_.stop_search_limit_m = parameter("basic_stop_search_limit_m", 0.70);
+  limits_.crosswalk_search_limit_m = parameter("basic_crosswalk_search_limit_m", 1.24);
+  limits_.obstruction_search_limit_m = parameter("basic_obstruction_search_limit_m", 1.18);
+  limits_.finish_search_limit_m = parameter("basic_finish_search_limit_m", 0.25);
+  limits_.intersection_length_m = parameter("course_intersection_length_m", 0.40);
+  limits_.crosswalk_length_m = parameter("course_crosswalk_length_m", 0.27);
+  limits_.intersection_allowed = node.declare_parameter("basic_intersection_allowed", true);
+  limits_.bypass_allowed = node.declare_parameter("basic_bypass_allowed", true);
+  footprint_ = {
+    parameter("footprint_front", 0.30), parameter("footprint_rear", 0.10),
+    parameter("footprint_half_width", 0.125)
+  };
+  limits_.footprint_front_m = footprint_.front;
+  limits_.footprint_rear_m = footprint_.rear;
+  geometry_ = {
+    parameter("basic_bypass_offset_m", 0.10), parameter("basic_bypass_length_m", 2.55),
+    parameter("basic_bypass_shift_out_end_m", 0.83), parameter("basic_bypass_return_start_m", 1.52)
+  };
+  const double corridor = parameter("basic_corridor_half_width_m", 0.325);
+  // The selected Basic course has two 20 mm paint strips. The center spacing
+  // parameter is also used by lane perception to associate the pair.
+  paint_clear_half_width_m_ = (parameter("paint_center_spacing_m", 0.37) - 0.020) / 2.0;
+  pair_skew_s_ = parameter("course_pair_max_skew_s", 0.10);
+  const double positive[] = {
+    limits_.finish_marker_near_m, limits_.finish_marker_far_m, limits_.bypass_hold_distance_m,
+    limits_.stop_search_limit_m, limits_.crosswalk_search_limit_m, limits_.obstruction_search_limit_m,
+    limits_.finish_search_limit_m, limits_.intersection_length_m, limits_.crosswalk_length_m,
+    footprint_.front, footprint_.rear, footprint_.half_width, paint_clear_half_width_m_, corridor
+  };
+  if (!std::all_of(std::begin(positive), std::end(positive),
+    [](double limit) {return std::isfinite(limit) && limit > 0.0;}) ||
+    !(footprint_.front < limits_.finish_marker_near_m &&
+    limits_.finish_marker_near_m < limits_.stop_marker_target_m &&
+    limits_.stop_marker_target_m < limits_.finish_marker_far_m) ||
+    !(paint_clear_half_width_m_ > footprint_.half_width + RETURN_CLEARANCE_M) ||
+    !(corridor > geometry_.offset_m + footprint_.half_width) ||
+    !(pair_skew_s_ > 0.0 && pair_skew_s_ <= std::min(sensor_timeout_, 0.10)) ||
+    !BasicBypassReference::make(
+      {0.0, 0.0}, std::tan(tracking_.max_steering_rad) / tracking_.wheelbase_m, geometry_))
+  {
+    throw std::invalid_argument("Invalid Basic mission course or vehicle profile");
+  }
+
+  publisher_ = node.create_publisher<State>("/mission/basic_state", 10);
+  course_sub_ = node.create_subscription<Features>("/perception/course_features", 5,
+    [this](Features::ConstSharedPtr message) {
+      course_.update(message, message->header.stamp);
+      if (course_.value == message) {
+        course_history_.push_back(message);
+        if (course_history_.size() > 12) {
+          course_history_.pop_front();
+        }
+      }
+    });
+  occupancy_sub_ = node.create_subscription<Occupancy>("/perception/crossing_occupancy", 5,
+    [this](Occupancy::ConstSharedPtr message) {
+      occupancy_.update(message, message->header.stamp);
+    });
+  scan_sub_ = node.create_subscription<Scan>("/scan", rclcpp::SensorDataQoS(),
+    [this](Scan::ConstSharedPtr message) {scan_.update(message, message->header.stamp);});
+}
+
+void BasicCourse::start()
+{
+  end();
+  policy_.emplace(limits_);
+}
+
+void BasicCourse::end()
+{
+  policy_.reset();
+  last_decision_.reset();
+  still_since_.reset();
+  candidate_.reset();
+  bypass_started_m_.reset();
+  candidate_scan_stamp_ = Time{};
+  candidate_coverage_ = Coverage::Unknown;
+  reference_since_ = Time{};
+}
+
+void BasicCourse::observe_motion(std::optional<MeasuredMotion> motion, bool continuous)
+{
+  if (!policy_) {
+    return;
+  }
+  policy_->observe_motion(motion, continuous);
+  if (!motion || motion->speed_mps > limits_.standstill_speed_mps) {
+    still_since_.reset();
+  } else if (!still_since_ || !continuous) {
+    still_since_ = motion->stamp_ns;
+  }
+}
+
+void BasicCourse::observe_straight(const Assessment & message)
+{
+  if (message.header.frame_id == "base_link" && message.arm_id.empty() && message.run_id.empty()) {
+    straight_.update(message, message.header.stamp);
+  }
+}
+
+void BasicCourse::publish_idle(const rclcpp::Time & time, const Status & status)
+{
+  State state;
+  state.header.stamp = time;
+  state.header.frame_id = "base_link";
+  state.session_id = status.session_id;
+  state.hold = true;
+  state.reason = status.reason;
+  publisher_->publish(state);
+}
+
+bool BasicCourse::collect_occupancy(std::int64_t now_ns, BasicEvidence & evidence) const
+{
+  if (!occupancy_.current(now_ns, sensor_timeout_)) {
+    return false;
+  }
+  const auto & occupied = **occupancy_.value;
+  if (!occupied.valid || occupied.header.frame_id != "base_link" ||
+    !current_stamp(occupied.camera_stamp, now_ns, sensor_timeout_) ||
+    !nearby_stamps(occupied.camera_stamp, occupancy_.stamp, pair_skew_s_) ||
+    !current_stamp(scan_.stamp, now_ns, sensor_timeout_) ||
+    stamp_ns(occupancy_.stamp) > stamp_ns(scan_.stamp))
+  {
+    return false;
+  }
+  const auto paired = std::find_if(course_history_.crbegin(), course_history_.crend(),
+    [&](const auto & feature) {return feature->header.stamp == occupied.camera_stamp;});
+  if (paired == course_history_.crend() || !(*paired)->valid ||
+    (*paired)->header.frame_id != "base_link")
+  {
+    return false;
+  }
+  if (evidence.stop_line_m && (*paired)->stop_line_observed && occupied.intersection_observed) {
+    evidence.intersection = condition(occupied.intersection_coverage);
+    evidence.intersection_stamp_ns = stamp_ns(occupancy_.stamp);
+  }
+  if (evidence.crosswalk_m && (*paired)->crosswalk_observed && occupied.crosswalk_observed) {
+    evidence.crosswalk = condition(occupied.crosswalk_coverage);
+    evidence.crosswalk_stamp_ns = stamp_ns(occupancy_.stamp);
+  }
+  return true;
+}
+
+bool BasicCourse::captured_while_still(const Time & stamp) const
+{
+  return still_since_ && stamp_ns(stamp) >= *still_since_;
+}
+
+void BasicCourse::assess_departure(
+  const Sample<Lane::ConstSharedPtr> & lane, const LaneAlignment & alignment,
+  BasicEvidence & evidence)
+{
+  if (!evidence.motion || evidence.motion->speed_mps > limits_.standstill_speed_mps ||
+    !captured_while_still(lane.stamp) || !captured_while_still(scan_.stamp) ||
+    !nearby_stamps(lane.stamp, scan_.stamp, pair_skew_s_))
+  {
+    return;
+  }
+  if (!candidate_ || evidence.progress_m - candidate_origin_m_ > DEPARTURE_DRIFT_M ||
+    !captured_while_still(candidate_scan_stamp_))
+  {
+    candidate_ = BasicBypassReference::make(
+      alignment, std::tan(tracking_.max_steering_rad) / tracking_.wheelbase_m, geometry_);
+    candidate_scan_stamp_ = Time{};
+    candidate_coverage_ = Coverage::Unknown;
+    candidate_origin_m_ = evidence.progress_m;
+  }
+  if (!candidate_) {
+    return;
+  }
+  if (scan_.stamp != candidate_scan_stamp_) {
+    const auto & scan = **scan_.value;
+    try {
+      const auto transform = transforms_.lookupTransform(
+        "base_link", scan.header.frame_id, rclcpp::Time(scan.header.stamp));
+      tf2::Transform base_from_scan;
+      tf2::fromMsg(transform.transform, base_from_scan);
+      const auto & origin = base_from_scan.getOrigin();
+      const auto & basis = base_from_scan.getBasis();
+      const uamc_assessment::ScanTransform pose{origin.x(), origin.y(), {{
+        {basis[0][0], basis[0][1], basis[0][2]},
+        {basis[1][0], basis[1][1], basis[1][2]},
+        {basis[2][0], basis[2][1], basis[2][2]}
+      }}};
+      candidate_coverage_ = uamc_assessment::assess_path(
+        {scan.angle_min, scan.angle_increment, scan.range_min, scan.range_max, scan.ranges},
+        pose, footprint_, candidate_->path()).coverage;
+      candidate_scan_stamp_ = scan_.stamp;
+    } catch (const tf2::TransformException &) {
+      candidate_coverage_ = Coverage::Unknown;
+      evidence.scan_current = false;
+      return;
+    }
+  }
+  evidence.bypass = condition(candidate_coverage_);
+  evidence.bypass_stamp_ns = stamp_ns(candidate_scan_stamp_);
+  evidence.bypass_length_m = candidate_->path().back().progress_m;
+  const auto points = candidate_->tracking_points(0.0, alignment);
+  evidence.bypass_steering_rad = lane_steering(points, tracking_,
+    [](const auto & point) -> const auto & {return point;});
+}
+
+BasicCourse::Command BasicCourse::step(
+  const rclcpp::Time & time, const Status & status,
+  const Sample<Lane::ConstSharedPtr> & lane, std::optional<double> desired,
+  std::optional<MeasuredMotion> motion)
+{
+  BasicEvidence evidence;
+  const auto now_ns = time.nanoseconds();
+  evidence.motion = motion;
+  evidence.progress_m = status.progress_m;
+  evidence.lane_steering_rad = desired;
+  evidence.lane_stamp_ns = stamp_ns(lane.stamp);
+  evidence.features_current = course_.current(now_ns, sensor_timeout_) &&
+    (*course_.value)->valid && (*course_.value)->header.frame_id == "base_link";
+  evidence.scan_current = scan_.current(now_ns, sensor_timeout_) &&
+    !(*scan_.value)->header.frame_id.empty() && !(*scan_.value)->ranges.empty() &&
+    straight_.current(now_ns, sensor_timeout_);
+  if (evidence.features_current) {
+    const auto & camera = **course_.value;
+    evidence.stop_line_m = mark_distance(camera.stop_line_observed,
+      camera.stop_line_distance_m, camera.stop_line_lateral_m, camera.stop_line_yaw_rad);
+    evidence.crosswalk_m = mark_distance(camera.crosswalk_observed,
+      camera.crosswalk_distance_m, camera.crosswalk_lateral_m, camera.crosswalk_yaw_rad);
+    evidence.finish_marker_m = mark_distance(camera.finish_observed,
+      camera.finish_distance_m, camera.finish_lateral_m, camera.finish_yaw_rad);
+  }
+  if (evidence.scan_current) {
+    evidence.regional_scan_current = collect_occupancy(now_ns, evidence);
+    if (straight_.value->coverage == Assessment::OCCUPIED &&
+      std::isfinite(straight_.value->contact_travel_m))
+    {
+      evidence.obstacle_contact_m = straight_.value->contact_travel_m;
+    }
+  }
+
+  const auto alignment = desired ? fit_straight_lane((**lane.value).path.poses) : std::nullopt;
+  if (alignment) {
+    const double cosine = std::cos(alignment->yaw_rad);
+    const double sine = std::abs(std::sin(alignment->yaw_rad));
+    const double outside = std::abs(alignment->center_y_m) * cosine +
+      footprint_.half_width * cosine + std::max(footprint_.front, footprint_.rear) * sine;
+    evidence.lane_aligned = outside + RETURN_CLEARANCE_M <= paint_clear_half_width_m_;
+    if (evidence.scan_current && last_decision_ && last_decision_->phase == BasicPhase::WaitBypass &&
+      limits_.bypass_allowed)
+    {
+      assess_departure(lane, *alignment, evidence);
+    }
+    if (bypass_started_m_ && candidate_) {
+      const auto points = candidate_->tracking_points(status.progress_m - *bypass_started_m_, *alignment);
+      evidence.bypass_steering_rad = lane_steering(points, tracking_,
+        [](const auto & point) -> const auto & {return point;});
+    }
+  }
+  const auto decision = policy_->step(now_ns, evidence);
+  if (decision.phase == BasicPhase::Bypass && !bypass_started_m_) {
+    bypass_started_m_ = status.progress_m;
+  }
+  publish_state(time, status, decision, evidence);
+  last_decision_ = decision;
+  const double steering = decision.phase == BasicPhase::Bypass ?
+    evidence.bypass_steering_rad.value_or(0.0) : desired.value_or(0.0);
+  return {decision, decision.task.hold_steering_rad.value_or(steering)};
+}
+
+void BasicCourse::publish_state(
+  const rclcpp::Time & time, const Status & status,
+  const BasicDecision & decision, const BasicEvidence & evidence)
+{
+  const bool hold = decision.task.state != TaskState::Travel;
+  if (!last_decision_ || decision.phase != last_decision_->phase ||
+    hold != (last_decision_->task.state != TaskState::Travel))
+  {
+    reference_since_ = time;
+  }
+  State state;
+  state.header.stamp = time;
+  state.header.frame_id = "base_link";
+  state.session_id = status.session_id;
+  state.arm_id = status.arm_id;
+  state.run_id = status.run_id;
+  state.phase = static_cast<std::uint8_t>(decision.phase);
+  state.hold = hold;
+  state.progress_m = status.progress_m;
+  state.reference_since = reference_since_;
+  state.camera_stamp = course_.stamp;
+  state.scan_stamp = scan_.stamp;
+  const bool near_intersection = (decision.phase == BasicPhase::StopIntersection ||
+    (decision.phase == BasicPhase::ApproachCrosswalk && last_decision_ &&
+    last_decision_->phase == BasicPhase::StopIntersection)) && evidence.intersection_stamp_ns > 0;
+  const bool near_crosswalk = (decision.phase == BasicPhase::YieldCrosswalk ||
+    (decision.phase == BasicPhase::ApproachObstruction && last_decision_ &&
+    last_decision_->phase == BasicPhase::YieldCrosswalk)) && evidence.crosswalk_stamp_ns > 0;
+  if (near_intersection || near_crosswalk) {
+    state.camera_stamp = (*occupancy_.value)->camera_stamp;
+    state.scan_stamp = occupancy_.stamp;
+  }
+
+  if (decision.phase == BasicPhase::WaitBypass ||
+    (decision.phase == BasicPhase::Bypass && last_decision_ &&
+    last_decision_->phase == BasicPhase::WaitBypass))
+  {
+    state.bypass_coverage = static_cast<std::uint8_t>(candidate_coverage_);
+    if (stamp_ns(candidate_scan_stamp_) > 0) {
+      state.scan_stamp = candidate_scan_stamp_;
+    }
+  }
+  state.reason = decision.reason;
+  publisher_->publish(state);
+}
+}  // namespace uamc

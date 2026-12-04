@@ -1,0 +1,55 @@
+#ifndef UAMC_MISSION__BASIC_BYPASS_HPP_
+#define UAMC_MISSION__BASIC_BYPASS_HPP_
+
+#include <optional>
+#include <vector>
+
+#include "uamc_assessment/assessment.hpp"
+
+namespace uamc
+{
+// Locally observed straight lane, y-intercept and heading in the rear-axle frame.
+struct LaneAlignment
+{
+  double center_y_m;
+  double yaw_rad;
+};
+
+struct BypassTrackingPoint
+{
+  double x;
+  double y;
+};
+
+struct BasicBypassGeometry
+{
+  double offset_m{0.10};
+  double length_m{2.55};
+  double shift_out_end_m{0.83};
+  double return_start_m{1.52};
+};
+
+class BasicBypassReference
+{
+public:
+  // This practice candidate departs left, passes the obstacle, and returns to
+  // the same straight lane. Supply the vehicle curvature limit in inverse metres.
+  static std::optional<BasicBypassReference> make(
+    LaneAlignment lane, double max_curvature, BasicBypassGeometry geometry = {});
+
+  // Full candidate in the frame at departure. Use the scan at that pose when
+  // assessing the footprint. The reference length is path().back().progress_m.
+  const std::vector<uamc_assessment::PathSample> & path() const;
+
+  // Track the same candidate relative to a fresh lane observation. Use measured
+  // arc progress since this reference was selected. The endpoint tangent supplies
+  // lookahead as the vehicle nears return. Actual travel ends at the candidate end.
+  std::vector<BypassTrackingPoint> tracking_points(double progress_m, LaneAlignment lane) const;
+
+private:
+  std::vector<uamc_assessment::PathSample> lane_path_;
+  std::vector<uamc_assessment::PathSample> departure_path_;
+};
+}  // namespace uamc
+
+#endif  // UAMC_MISSION__BASIC_BYPASS_HPP_

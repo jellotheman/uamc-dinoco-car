@@ -13,22 +13,31 @@
 #include "tf2_ros/buffer.hpp"
 #include "tf2_ros/transform_listener.hpp"
 #include "uamc_assessment/assessment.hpp"
+#include "uamc_interfaces/msg/course_features.hpp"
+#include "uamc_interfaces/msg/crossing_occupancy.hpp"
 #include "uamc_interfaces/msg/drive_request.hpp"
 #include "uamc_interfaces/msg/stopping_assessment.hpp"
 #include "uamc_perception/sample.hpp"
+
+#include "course_observations.hpp"
 
 namespace uamc
 {
 namespace
 {
-using Scan = sensor_msgs::msg::LaserScan;
+using LaserScan = sensor_msgs::msg::LaserScan;
 using Request = uamc_interfaces::msg::DriveRequest;
+using Features = uamc_interfaces::msg::CourseFeatures;
+using Occupancy = uamc_interfaces::msg::CrossingOccupancy;
 using Assessment = uamc_interfaces::msg::StoppingAssessment;
 using uamc_assessment::Coverage;
 
 static_assert(static_cast<int>(Coverage::Unknown) == Assessment::UNKNOWN);
 static_assert(static_cast<int>(Coverage::Clear) == Assessment::CLEAR);
 static_assert(static_cast<int>(Coverage::Occupied) == Assessment::OCCUPIED);
+static_assert(static_cast<int>(Coverage::Unknown) == Occupancy::UNKNOWN);
+static_assert(static_cast<int>(Coverage::Clear) == Occupancy::CLEAR);
+static_assert(static_cast<int>(Coverage::Occupied) == Occupancy::OCCUPIED);
 }  // namespace
 
 class StoppingAssessment : public rclcpp::Node
@@ -59,15 +68,40 @@ public:
       throw std::invalid_argument("Invalid simulated stopping geometry");
     }
 
+    if (declare_parameter("observe_basic_course", false)) {
+      max_speed_ = declare_parameter("max_speed", 0.24);
+      pair_skew_s_ = declare_parameter("course_pair_max_skew_s", 0.10);
+      intersection_length_ = declare_parameter("course_intersection_length_m", 0.40);
+      crossing_length_ = declare_parameter("course_crosswalk_length_m", 0.27);
+      region_width_ = declare_parameter("course_conflict_region_width_m", 0.35);
+      if (!(max_speed_ > 0.0 && max_speed_ <= 0.24 &&
+        pair_skew_s_ > 0.0 && pair_skew_s_ <= 0.10 && pair_skew_s_ <= sensor_timeout_ &&
+        intersection_length_ > 0.0 && intersection_length_ <= 1.0 &&
+        crossing_length_ > 0.0 && crossing_length_ <= 1.0 &&
+        region_width_ > 0.0 && region_width_ <= 1.0))
+      {
+        throw std::invalid_argument("Invalid Basic observation geometry or source skew");
+      }
+      occupancy_ = create_publisher<Occupancy>("/perception/crossing_occupancy", 5);
+      features_ = create_subscription<Features>(
+        "/perception/course_features", rclcpp::QoS(5), [this](Features::ConstSharedPtr features) {
+          feature_sample_.update(features, features->header.stamp);
+          publish_crossing();
+        });
+    }
+
     assessments_ = create_publisher<Assessment>("/perception/stopping", 10);
-    scans_ = create_subscription<Scan>(
-      "/scan", rclcpp::SensorDataQoS(), [this](Scan::ConstSharedPtr scan) {
+    scans_ = create_subscription<LaserScan>(
+      "/scan", rclcpp::SensorDataQoS(), [this](LaserScan::ConstSharedPtr scan) {
         scan_.update(scan, scan->header.stamp);
         if (scan_.value != scan) {
           return;
         }
         // A straight, unbound assessment remains available for readiness and Reset.
         publish(*scan, nullptr);
+        if (occupancy_) {
+          publish_crossing();
+        }
       });
     requests_ = create_subscription<Request>(
       "/drive/request", rclcpp::QoS(5), [this](Request::ConstSharedPtr request) {
@@ -85,7 +119,72 @@ public:
   }
 
 private:
-  void publish(const Scan & scan, const Request * request)
+  ScanTransform scan_transform(const LaserScan & scan)
+  {
+    const auto transform = transforms_.lookupTransform(
+      "base_link", scan.header.frame_id, rclcpp::Time(scan.header.stamp));
+    tf2::Transform base_from_scan;
+    tf2::fromMsg(transform.transform, base_from_scan);
+    const auto & origin = base_from_scan.getOrigin();
+    const auto & basis = base_from_scan.getBasis();
+    return {origin.x(), origin.y(), {{
+      {basis[0][0], basis[0][1], basis[0][2]},
+      {basis[1][0], basis[1][1], basis[1][2]},
+      {basis[2][0], basis[2][1], basis[2][2]}
+    }}};
+  }
+
+  void publish_crossing()
+  {
+    const int64_t now_ns = now().nanoseconds();
+    if (stamp_ns(scan_.stamp) <= published_scan_ns_ ||
+      !scan_.current(now_ns, sensor_timeout_) ||
+      !feature_sample_.current(now_ns, sensor_timeout_) ||
+      !course_pair_matches(feature_sample_.stamp, scan_.stamp, pair_skew_s_))
+    {
+      return;
+    }
+
+    const auto & scan = **scan_.value;
+    const auto & camera = **feature_sample_.value;
+    Occupancy result;
+    result.header = scan.header;
+    result.header.frame_id = "base_link";
+    result.camera_stamp = camera.header.stamp;
+    result.reason = camera.reason;
+    if (camera.valid && camera.header.frame_id == "base_link") {
+      try {
+        const auto transform = scan_transform(scan);
+        const uamc_assessment::Scan scan_values{
+          scan.angle_min, scan.angle_increment, scan.range_min, scan.range_max, scan.ranges};
+        const double skew_s = std::abs(stamp_ns(result.camera_stamp) - stamp_ns(scan_.stamp)) * 1e-9;
+        const double translation = max_speed_ * skew_s;
+        const double rotation = translation * std::tan(max_steering_) / wheelbase_;
+        const CourseMark stop{
+          camera.stop_line_observed, camera.stop_line_distance_m,
+          camera.stop_line_lateral_m, camera.stop_line_yaw_rad};
+        const CourseMark crossing{
+          camera.crosswalk_observed, camera.crosswalk_distance_m,
+          camera.crosswalk_lateral_m, camera.crosswalk_yaw_rad};
+        const auto intersection = observe_course_region(
+          scan_values, transform, stop, intersection_length_, region_width_, translation, rotation);
+        const auto crosswalk = observe_course_region(
+          scan_values, transform, crossing, crossing_length_, region_width_, translation, rotation);
+        result.valid = true;
+        result.intersection_observed = stop.observed;
+        result.intersection_coverage = static_cast<uint8_t>(intersection.coverage);
+        result.crosswalk_observed = crossing.observed;
+        result.crosswalk_coverage = static_cast<uint8_t>(crosswalk.coverage);
+        result.reason = "Intersection: " + intersection.reason + "; crosswalk: " + crosswalk.reason;
+      } catch (const tf2::TransformException &) {
+        result.reason = "Scan transform unavailable at acquisition time";
+      }
+    }
+    occupancy_->publish(result);
+    published_scan_ns_ = stamp_ns(scan_.stamp);
+  }
+
+  void publish(const LaserScan & scan, const Request * request)
   {
     Assessment result;
     result.header = scan.header;
@@ -99,22 +198,11 @@ private:
       result.steering_rad = request->command.drive.steering_angle;
     }
     try {
-      const auto transform = transforms_.lookupTransform(
-        "base_link", scan.header.frame_id, rclcpp::Time(scan.header.stamp));
-      tf2::Transform base_from_scan;
-      tf2::fromMsg(transform.transform, base_from_scan);
-      const auto & origin = base_from_scan.getOrigin();
-      const auto & basis = base_from_scan.getBasis();
-      const uamc_assessment::ScanTransform scan_transform{
-        origin.x(), origin.y(), {{
-          {basis[0][0], basis[0][1], basis[0][2]},
-          {basis[1][0], basis[1][1], basis[1][2]},
-          {basis[2][0], basis[2][1], basis[2][2]}
-        }}};
+      const auto transform = scan_transform(scan);
       const uamc_assessment::Scan scan_values{
         scan.angle_min, scan.angle_increment, scan.range_min, scan.range_max, scan.ranges};
       const auto geometry = uamc_assessment::assess(
-        scan_values, scan_transform, footprint_, std::tan(result.steering_rad) / wheelbase_, horizon_);
+        scan_values, transform, footprint_, std::tan(result.steering_rad) / wheelbase_, horizon_);
       result.coverage = static_cast<uint8_t>(geometry.coverage);
       result.horizon_m = geometry.horizon_m;
       result.contact_travel_m = geometry.contact_travel_m;
@@ -132,11 +220,20 @@ private:
   double max_steering_{};
   double sensor_timeout_{};
   double command_timeout_{};
+  double max_speed_{};
+  double pair_skew_s_{};
+  double intersection_length_{};
+  double crossing_length_{};
+  double region_width_{};
+  int64_t published_scan_ns_{};
   uamc_assessment::Footprint footprint_{};
   tf2_ros::Buffer transforms_;
   tf2_ros::TransformListener listener_;
-  Sample<Scan::ConstSharedPtr> scan_;
-  rclcpp::Subscription<Scan>::SharedPtr scans_;
+  Sample<LaserScan::ConstSharedPtr> scan_;
+  Sample<Features::ConstSharedPtr> feature_sample_;
+  rclcpp::Subscription<Features>::SharedPtr features_;
+  rclcpp::Publisher<Occupancy>::SharedPtr occupancy_;
+  rclcpp::Subscription<LaserScan>::SharedPtr scans_;
   rclcpp::Subscription<Request>::SharedPtr requests_;
   rclcpp::Publisher<Assessment>::SharedPtr assessments_;
 };

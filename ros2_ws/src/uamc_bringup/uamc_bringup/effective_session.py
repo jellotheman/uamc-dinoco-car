@@ -1,5 +1,6 @@
 """Resolve the simulation configuration used by bringup and recorded replay."""
 
+from copy import deepcopy
 from dataclasses import dataclass
 from sys import float_info
 
@@ -66,8 +67,7 @@ def _pose(values, field, *, positive=False):
         _number(value, f'{field}[{index}]', positive=positive)
 
 
-def _validate_scene(scene, obstacle):
-    source = 'practice.json'
+def _validate_scene(scene, obstacle, *, source='practice.json'):
     _keys(scene, {
         'scene_revision', 'world', 'spawn', 'clear_lane_width_m', 'paint_width_m',
         'segments', 'obstacles',
@@ -101,11 +101,155 @@ def _validate_scene(scene, obstacle):
         raise ValueError(f'{source}.obstacles: unknown practice obstacle variant {obstacle!r}')
     placement = scene['obstacles'][obstacle]
     if placement is not None:
-        field = f'{source}.obstacles.{obstacle}'
-        _keys(placement, {'name', 'pose', 'size_m'}, field, allow_extra=True)
-        _text(placement['name'], f'{field}.name')
-        _pose(placement['pose'], f'{field}.pose')
-        _pose(placement['size_m'], f'{field}.size_m', positive=True)
+        _validate_box(placement, f'{source}.obstacles.{obstacle}')
+
+
+def _validate_box(box, field):
+    _keys(box, {'name', 'pose', 'size_m'}, field, allow_extra=True)
+    _text(box['name'], f'{field}.name')
+    _pose(box['pose'], f'{field}.pose')
+    _pose(box['size_m'], f'{field}.size_m', positive=True)
+
+
+_BASIC_MISSION_DOUBLES = {
+    'stop_marker_distance_m', 'finish_marker_distance_min_m', 'finish_marker_distance_max_m',
+    'bypass_hold_distance_m', 'bypass_offset_m', 'bypass_length_m', 'bypass_shift_out_end_m',
+    'bypass_return_start_m', 'corridor_half_width_m', 'stop_search_limit_m',
+    'crosswalk_search_limit_m', 'obstruction_search_limit_m', 'finish_search_limit_m',
+}
+_BASIC_PERMISSIONS = {'intersection_allowed', 'bypass_allowed'}
+
+
+def _select_basic_scene(scene, profile, limits, overrides):
+    source = 'basic_practice.json'
+    _validate_scene(scene, overrides['obstacle'], source=source)
+    result = deepcopy(scene)
+    basic = result.get('basic')
+    coordinates = (
+        'stop_line_x_m', 'intersection_exit_x_m', 'crosswalk_x_m', 'crosswalk_exit_x_m',
+        'bypass_departure_x_m', 'finish_x_m',
+    )
+    dimensions = _BASIC_MISSION_DOUBLES | {
+        'conflict_region_width_m', 'mark_width_m', 'mark_length_m', 'pair_max_skew_s',
+    }
+    _keys(basic, set(coordinates) | dimensions | _BASIC_PERMISSIONS |
+          {'crossing', 'crossing_occupant', 'crossing_occluder'}, f'{source}.basic')
+    for key in coordinates:
+        _number(basic[key], f'{source}.basic.{key}')
+    for key in sorted(dimensions):
+        _number(basic[key], f'{source}.basic.{key}', types=(float,), positive=True)
+    for key in sorted(_BASIC_PERMISSIONS):
+        basic[key] = overrides.get(f'basic_{key}', basic[key])
+        if type(basic[key]) is not bool:
+            raise ValueError(f'{source}.basic.{key}: expected true or false')
+    basic['crossing'] = overrides.get('crossing', basic['crossing'])
+    if basic['crossing'] not in ('occupied', 'occluded', 'clear'):
+        raise ValueError(f'{source}.basic.crossing: expected occupied, occluded or clear')
+    occupant = basic['crossing_occupant']
+    _validate_box(occupant, f'{source}.basic.crossing_occupant')
+    _validate_crossing_occluder(basic, profile, source)
+    obstacles = result['obstacles']
+    _keys(obstacles, {'in_path', 'blocked', 'absent'}, f'{source}.obstacles')
+    if obstacles['absent'] is not None:
+        raise ValueError(f'{source}.obstacles.absent: expected an empty placement')
+    for key in ('in_path', 'blocked'):
+        _validate_box(obstacles[key], f'{source}.obstacles.{key}')
+        if obstacles[key]['name'] == occupant['name'] or obstacles[key]['pose'][2] != 0.0:
+            raise ValueError(f'{source}.obstacles.{key}: expected a separate axis-aligned model')
+
+    segments = result['segments']
+    spawn = result['spawn']
+    if (len(segments) != 1 or segments[0]['kind'] != 'straight' or
+            segments[0]['start'][1:] != [0, 0] or segments[0]['end'][1:] != [0, 0] or
+            spawn['y'] != 0 or spawn['yaw'] != 0 or
+            not segments[0]['start'][0] <= spawn['x'] < basic['stop_line_x_m']):
+        raise ValueError(f'{source}.segments: Basic requires one straight +x lane through spawn')
+    for earlier, later in zip(coordinates, coordinates[1:]):
+        if basic[earlier] >= basic[later]:
+            raise ValueError(f'{source}.basic.{later}: must follow {earlier}')
+    if not (0.24 <= basic['mark_width_m'] <= min(0.32, result['clear_lane_width_m']) and
+            0.04 <= basic['mark_length_m'] <= 0.08):
+        raise ValueError(f'{source}.basic.mark_width_m / mark_length_m: outside camera mark limits')
+    if not result['clear_lane_width_m'] <= basic['conflict_region_width_m'] <= 1.0:
+        raise ValueError(f'{source}.basic.conflict_region_width_m: must cover the traveled lane')
+    for start, end in (('stop_line_x_m', 'intersection_exit_x_m'), ('crosswalk_x_m', 'crosswalk_exit_x_m')):
+        if not basic['mark_length_m'] < basic[end] - basic[start] <= 1.0:
+            raise ValueError(f'{source}.basic.{end}: invalid region depth')
+    if not 0 < basic['pair_max_skew_s'] <= min(0.10, limits['sensor_timeout_s']):
+        raise ValueError(f'{source}.basic.pair_max_skew_s: must fit the Basic sensor timing bounds')
+    if not (0 < basic['bypass_shift_out_end_m'] < basic['bypass_return_start_m'] <
+            basic['bypass_length_m'] <= 3.0):
+        raise ValueError(f'{source}.basic.bypass_length_m: invalid shift/return interval')
+    if basic['bypass_offset_m'] + profile['footprint_half_width'] >= basic['corridor_half_width_m']:
+        raise ValueError(f'{source}.basic.corridor_half_width_m: does not contain offset footprint')
+    if not (profile['footprint_front'] < basic['finish_marker_distance_min_m'] <
+            basic['stop_marker_distance_m'] < basic['finish_marker_distance_max_m'] <= 0.65):
+        raise ValueError(f'{source}.basic.finish_marker_distance_min_m/max_m: invalid standstill band')
+    if not (basic['bypass_departure_x_m'] + basic['bypass_length_m'] <
+            basic['finish_x_m'] - basic['finish_marker_distance_max_m'] and
+            basic['finish_x_m'] + basic['mark_length_m'] < segments[0]['end'][0]):
+        raise ValueError(f'{source}.basic.finish_x_m: must leave room for return and finish on the lane')
+    actor_x, actor_y, actor_yaw = occupant['pose']
+    actor_length, actor_width, _ = occupant['size_m']
+    if (actor_yaw != 0.0 or actor_x - actor_length / 2 < basic['crosswalk_x_m'] or
+            actor_x + actor_length / 2 > basic['crosswalk_exit_x_m'] or
+            abs(actor_y) + actor_width / 2 > basic['conflict_region_width_m'] / 2):
+        raise ValueError(f'{source}.basic.crossing_occupant: expected a box inside the crossing')
+    _validate_basic_seeks(basic, obstacles, spawn, profile, source)
+    return result
+
+
+def _validate_crossing_occluder(basic, profile, source):
+    field = f'{source}.basic.crossing_occluder'
+    box = basic['crossing_occluder']
+    _keys(box, {'name', 'pose', 'size_m', 'base_z_m'}, field)
+    _validate_box(box, field)
+    base = box['base_z_m']
+    _number(base, f'{field}.base_z_m', positive=True)
+    x, y, yaw = box['pose']
+    length, width, height = box['size_m']
+    ground_lens = profile['rear_axle_height'] + profile['camera_z']
+    scan_plane = profile['rear_axle_height'] + profile['laser_z']
+    if box['name'] != basic['crossing_occupant']['name']:
+        raise ValueError(f'{field}.name: must match the removable crossing model')
+    if (yaw != 0.0 or x - length / 2 <= basic['intersection_exit_x_m'] or
+            x + length / 2 >= basic['crosswalk_x_m'] or
+            abs(y) - width / 2 <= profile['footprint_half_width']):
+        raise ValueError(f'{field}: expected an axis-aligned panel beside the lane before the crossing')
+    if not ground_lens < base < scan_plane < base + height:
+        raise ValueError(f'{field}: panel must intersect the scan plane above the camera lens')
+
+
+def _validate_basic_seeks(basic, obstacles, spawn, profile, source):
+    front = profile['footprint_front']
+    target = basic['stop_marker_distance_m']
+    stop_x = basic['stop_line_x_m'] - target
+    crosswalk_hold_x = basic['crosswalk_x_m'] - target
+    return_x = basic['bypass_departure_x_m'] + basic['bypass_length_m']
+    obstacle_front = min(
+        post['pose'][0] - post['size_m'][0] / 2
+        for post in (obstacles['in_path'], obstacles['blocked'])
+    )
+    for key, start, goal, boundary in (
+        ('stop_search_limit_m', spawn['x'], stop_x, basic['stop_line_x_m']),
+        ('crosswalk_search_limit_m', stop_x, crosswalk_hold_x, basic['crosswalk_x_m']),
+        ('obstruction_search_limit_m', crosswalk_hold_x,
+         obstacle_front - front - basic['bypass_hold_distance_m'], obstacle_front),
+        ('finish_search_limit_m', return_x, basic['finish_x_m'] - target, basic['finish_x_m']),
+    ):
+        if not start < goal <= start + basic[key] < boundary - front:
+            raise ValueError(f'{source}.basic.{key}: must reach the target and stop before the boundary')
+
+
+def _basic_parameters(basic):
+    return {
+        'observe_basic_course': True,
+        'course_pair_max_skew_s': basic['pair_max_skew_s'],
+        'course_intersection_length_m': float(basic['intersection_exit_x_m'] - basic['stop_line_x_m']),
+        'course_crosswalk_length_m': float(basic['crosswalk_exit_x_m'] - basic['crosswalk_x_m']),
+        'course_conflict_region_width_m': basic['conflict_region_width_m'],
+        **{f'basic_{key}': basic[key] for key in sorted(_BASIC_MISSION_DOUBLES | _BASIC_PERMISSIONS)},
+    }
 
 
 def _paint_spacing(scene):
@@ -128,19 +272,32 @@ class EffectiveSession:
     obstacle: str
     camera: bool
     lidar: bool
+    task: str = 'obstacle_stop'
 
     def parameters(self, *, session_id):
-        return {**_parameters(self.profile, self.scene, self.limits), 'session_id': session_id}
+        parameters = _parameters(self.profile, self.scene, self.limits)
+        if self.task == 'basic_heat':
+            parameters.update(_basic_parameters(self.scene['basic']))
+        return {**parameters, 'session_id': session_id}
 
 
-def load(profile, scene, limits, overrides):
+def load(profile, scene, limits, overrides, *, basic_scene=None):
     """Validate the live inputs before the launch creates a session or starts children."""
     _keys(profile, (
         {'profile_revision'} | _PROFILE_DOUBLES | _PROFILE_DIMENSIONS |
         _PROFILE_MOUNTS_AND_ANGLES | _PROFILE_INTEGER_MAX.keys()
     ), 'profile.yaml')
     _keys(limits, _LIMIT_DOUBLES, 'practice_limits.yaml')
-    _keys(overrides, {'obstacle', 'camera', 'lidar'}, 'practice launch selections')
+    selections = {'obstacle', 'camera', 'lidar'}
+    _keys(overrides, selections, 'practice launch selections', allow_extra=True)
+    task = overrides.get('task', 'obstacle_stop')
+    if task not in ('obstacle_stop', 'basic_heat'):
+        raise ValueError(f'practice launch task: unknown task {task!r}')
+    allowed = selections | {'task'}
+    if task == 'basic_heat':
+        allowed |= {'crossing'} | {f'basic_{key}' for key in _BASIC_PERMISSIONS}
+    if unknown := overrides.keys() - allowed:
+        raise ValueError(f'practice launch selections: unknown keys {sorted(map(repr, unknown))}')
     _text(profile['profile_revision'], 'profile.yaml.profile_revision')
     _text(overrides['obstacle'], 'practice launch obstacle')
     for name in ('camera', 'lidar'):
@@ -172,8 +329,17 @@ def load(profile, scene, limits, overrides):
         raise ValueError('practice_limits.yaml: require stop_near_m < stop_target_m < stop_far_m')
     if limits['cruise_speed_mps'] > profile['max_speed']:
         raise ValueError('practice_limits.yaml.cruise_speed_mps: must not exceed profile.yaml.max_speed')
-    _validate_scene(scene, overrides['obstacle'])
-    return EffectiveSession(profile, scene, limits, **overrides)
+    if task == 'basic_heat':
+        if profile['max_speed'] > 0.24:
+            raise ValueError('profile.yaml.max_speed: Basic observation bounds require at most 0.24 m/s')
+        scene = _select_basic_scene(basic_scene, profile, limits, overrides)
+    else:
+        _validate_scene(scene, overrides['obstacle'])
+        if 'basic' in scene:
+            raise ValueError('practice.json.basic: select the Basic task for a Basic scene')
+    return EffectiveSession(
+        profile, scene, limits, task=task, **{name: overrides[name] for name in selections}
+    )
 
 
 def recorded_lane_parameters(manifest):

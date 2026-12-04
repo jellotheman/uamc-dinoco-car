@@ -1,5 +1,30 @@
 # Practice perception
 
+## Basic course observations
+
+The labeled Basic practice scene enables two additional observations in the
+existing perception nodes. Lane perception classifies blue stop, green
+crosswalk and magenta finish paint in color images. It uses the same
+calibrated ground projection and acquisition-time transform as lane
+perception. A fit to a transverse edge reports forward and lateral metres
+and road heading in the image-time `base_link`. A valid view can contain no
+course mark. Use its observed flags before using the corresponding geometry.
+
+Stopping assessment associates the observed stop and crosswalk edges with
+the selected practice region depths and width. It checks the entire region
+against actual scan rays. It emits at most one result per original scan and
+requires the original image and scan stamps to differ by at most 0.10 s in
+the labeled scene. The query adds localization padding and bounds planar
+translation and yaw across the actual source skew with the vehicle profile's
+speed, wheelbase and steering limits. Live transport and rendered camera
+behavior need practice verification. The result retains both stamps. An
+unseen mark or an inadequately covered region yields Unknown. Consumers
+check both original source ages and advancement independently.
+
+See [practice interfaces](../uamc_interfaces/README.md) for message bindings and
+[Basic scene geometry](../uamc_sim/README.md#basic-practice-scene) for dimensions.
+
+
 Lane perception projects paired camera paint into a body-relative path.
 The [practice launch](../uamc_bringup/README.md) starts lane perception and
 stopping assessment. Isolated replay can also recompute the lane observation.

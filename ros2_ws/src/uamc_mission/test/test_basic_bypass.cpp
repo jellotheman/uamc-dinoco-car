@@ -1,0 +1,113 @@
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include <gtest/gtest.h>
+
+#include "uamc_mission/basic_bypass.hpp"
+
+namespace uamc
+{
+namespace
+{
+using uamc_assessment::Coverage;
+using uamc_assessment::Footprint;
+using uamc_assessment::Scan;
+using uamc_assessment::ScanTransform;
+
+constexpr double PI = 3.14159265358979323846;
+constexpr double LASER_X_M = 0.105;
+constexpr Footprint CAR{0.300, 0.100, 0.125};
+
+Scan post_scan(double center_y)
+{
+  Scan scan{
+    static_cast<float>(-PI), static_cast<float>(2.0 * PI / 959), 0.05f, 12.0f,
+    std::vector<float>(960, std::numeric_limits<float>::infinity())
+  };
+  for (std::size_t beam = 0; beam < scan.ranges.size(); ++beam) {
+    const double bearing = scan.angle_min + beam * static_cast<double>(scan.angle_increment);
+    const double cos_bearing = std::cos(bearing);
+    const double sin_bearing = std::sin(bearing);
+    if (cos_bearing <= 0.0 || sin_bearing >= 0.0) {
+      continue;
+    }
+    const double near = std::max(
+      (0.785 - LASER_X_M) / cos_bearing, (center_y + 0.007) / sin_bearing);
+    const double far = std::min(
+      (0.815 - LASER_X_M) / cos_bearing, (center_y - 0.007) / sin_bearing);
+    if (near <= far) {
+      scan.ranges[beam] = static_cast<float>(near);
+    }
+  }
+  return scan;
+}
+
+TEST(BasicBypassReference, SamplesTheDeclaredOutboundPlateauAndReturnWithinArcBounds)
+{
+  const auto reference = BasicBypassReference::make({0.0, 0.0}, 1.0);
+  ASSERT_TRUE(reference);
+  const auto & path = reference->path();
+  ASSERT_GT(path.size(), 255U);
+  EXPECT_DOUBLE_EQ(path.front().progress_m, 0.0);
+  EXPECT_DOUBLE_EQ(path.front().x_m, 0.0);
+  EXPECT_DOUBLE_EQ(path.front().y_m, 0.0);
+  EXPECT_DOUBLE_EQ(path.front().yaw_rad, 0.0);
+  EXPECT_NEAR(path.back().progress_m, 2.56633, 0.001);
+  EXPECT_DOUBLE_EQ(path.back().x_m, 2.55);
+  EXPECT_DOUBLE_EQ(path.back().y_m, 0.0);
+  EXPECT_DOUBLE_EQ(path.back().yaw_rad, 0.0);
+
+  for (std::size_t i = 1; i < path.size(); ++i) {
+    const auto & previous = path[i - 1];
+    const auto & current = path[i];
+    const double arc = current.progress_m - previous.progress_m;
+    EXPECT_LE(arc, 0.01);
+    EXPECT_GE(arc + 1e-9, std::hypot(current.x_m - previous.x_m, current.y_m - previous.y_m));
+    EXPECT_LE(std::abs(current.yaw_rad - previous.yaw_rad) / arc, 1.0);
+    if (current.x_m >= 0.83 && current.x_m <= 1.52) {
+      EXPECT_NEAR(current.y_m, 0.10, 1e-12);
+      EXPECT_NEAR(current.yaw_rad, 0.0, 1e-12);
+    }
+  }
+}
+
+TEST(BasicBypassReference, DepartureScanDistinguishesNominalFromOccludedReturn)
+{
+  const auto reference = BasicBypassReference::make({0.0, 0.0}, 2.35);
+  ASSERT_TRUE(reference);
+  const ScanTransform transform{LASER_X_M, 0.0};
+  const auto nominal = post_scan(-0.112);
+  EXPECT_EQ(uamc_assessment::assess(nominal, transform, CAR, 0.0, 0.85).coverage, Coverage::Occupied);
+  const auto clear = uamc_assessment::assess_path(nominal, transform, CAR, reference->path());
+  EXPECT_EQ(clear.coverage, Coverage::Clear) << clear.reason;
+  const auto blocked = uamc_assessment::assess_path(
+    post_scan(-0.046), transform, CAR, reference->path());
+  EXPECT_NE(blocked.coverage, Coverage::Clear) << blocked.reason;
+}
+
+TEST(BasicBypassReference, TracksRelativeToTheNewLaneFrameAndDeniesInfeasibleDeparture)
+{
+  EXPECT_FALSE(BasicBypassReference::make({0.0, 0.0}, 0.5));
+  EXPECT_FALSE(BasicBypassReference::make({0.15, 0.0}, 2.35));
+  EXPECT_FALSE(BasicBypassReference::make(
+    {0.0, 0.0}, 2.35, BasicBypassGeometry{0.10, 2.55, 0.83, 0.80}));
+
+  const auto reference = BasicBypassReference::make({-0.02, 0.04}, 2.35);
+  ASSERT_TRUE(reference);
+  EXPECT_DOUBLE_EQ(reference->path().front().x_m, 0.0);
+  EXPECT_DOUBLE_EQ(reference->path().front().y_m, 0.0);
+  EXPECT_DOUBLE_EQ(reference->path().front().yaw_rad, 0.0);
+  const auto & end = reference->path().back();
+  EXPECT_NEAR(end.y_m, -0.02 + end.x_m * std::tan(0.04), 1e-12);
+  EXPECT_NEAR(end.yaw_rad, 0.04, 1e-12);
+
+  const auto points = reference->tracking_points(end.progress_m, {-0.02, 0.0});
+  ASSERT_GE(points.size(), 2U);
+  EXPECT_NEAR(points.front().x, 0.0, 1e-12);
+  EXPECT_NEAR(points.front().y, -0.02, 1e-12);
+  EXPECT_NEAR(points.back().y, -0.02, 1e-12);
+  EXPECT_GT(points.back().x, 0.6);
+}
+}  // namespace
+}  // namespace uamc

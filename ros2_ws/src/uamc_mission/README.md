@@ -12,7 +12,9 @@ reservation expires at twice the command watchdog and disarms without
 producing an active run. The action server allows up to 180 ms for its
 registration reply on a separate executor thread to preserve this ordering.
 Direct Stop remains available during that wait. Cancel and completion use
-asynchronous authority requests.
+asynchronous authority requests. Completion uses the latest observed authority
+revision for the matching run and arm. Mission keeps renewing the hold and can
+retry on a later revision while its own finish criteria remain met.
 
 The [interface control document](../../../docs/rewrite/interface-control.md#if-run)
 defines run identity and outcomes. The

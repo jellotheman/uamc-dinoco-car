@@ -23,21 +23,28 @@ target_include_directories(sample INTERFACE
 target_link_libraries(sample INTERFACE
   builtin_interfaces::builtin_interfaces__rosidl_generator_cpp)
 
+add_library(course_observations STATIC src/course_observations.cpp)
+target_include_directories(course_observations PUBLIC src)
+ament_target_dependencies(course_observations tf2)
+target_link_libraries(course_observations sample uamc_assessment::uamc_assessment ${OpenCV_LIBS})
+
 add_executable(lane_perception src/lane_perception.cpp)
 target_compile_features(lane_perception PRIVATE cxx_std_17)
 ament_target_dependencies(lane_perception
   cv_bridge geometry_msgs nav_msgs rclcpp sensor_msgs tf2 tf2_geometry_msgs tf2_ros uamc_interfaces)
-target_link_libraries(lane_perception ${OpenCV_LIBS})
+target_link_libraries(lane_perception course_observations)
 
 add_executable(stopping_assessment src/stopping_assessment.cpp)
 ament_target_dependencies(stopping_assessment
   geometry_msgs rclcpp sensor_msgs tf2 tf2_geometry_msgs tf2_ros uamc_interfaces)
-target_link_libraries(stopping_assessment sample uamc_assessment::uamc_assessment)
+target_link_libraries(stopping_assessment course_observations)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(sample_freshness_test test/test_sample_freshness.cpp)
   target_link_libraries(sample_freshness_test sample)
+  ament_add_gtest(course_observations_test test/test_course_observations.cpp)
+  target_link_libraries(course_observations_test course_observations)
 endif()
 
 install(DIRECTORY include/ DESTINATION include)

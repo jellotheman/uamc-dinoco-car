@@ -18,12 +18,16 @@
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
+#include "uamc_interfaces/msg/course_features.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
+
+#include "course_observations.hpp"
 
 namespace uamc
 {
 using CameraInfo = sensor_msgs::msg::CameraInfo;
 using Image = sensor_msgs::msg::Image;
+using CourseFeatures = uamc_interfaces::msg::CourseFeatures;
 using LaneObservation = uamc_interfaces::msg::LaneObservation;
 
 constexpr double GROUND_ROW_STEP = 0.025;
@@ -43,6 +47,9 @@ public:
     rear_axle_height_ = declare_parameter("rear_axle_height", 0.045);
     lane_width_ = declare_parameter("paint_center_spacing_m", 0.37);
     minimum_brightness_ = declare_parameter("lane_min_brightness", 145);
+    if (declare_parameter("observe_basic_course", false)) {
+      features_ = create_publisher<CourseFeatures>("/perception/course_features", 5);
+    }
     lane_ = create_publisher<LaneObservation>("/perception/lane", 5);
     camera_info_ = create_subscription<CameraInfo>("/camera/camera_info", rclcpp::SensorDataQoS(),
         [this](CameraInfo::ConstSharedPtr info) {calibration_ = std::move(info);});
@@ -56,6 +63,8 @@ private:
     LaneObservation result;
     result.path.header = image->header;
     result.path.header.frame_id = "base_link";
+    CourseFeatures features;
+    features.header = result.path.header;
     const auto image_time = rclcpp::Time(image->header.stamp).nanoseconds();
     const auto info_time = calibration_ ? rclcpp::Time(calibration_->header.stamp).nanoseconds() : 0;
     const auto skew = (image_time - info_time) * 1e-9;
@@ -77,9 +86,15 @@ private:
         tf2::Transform camera_from_body;
         tf2::fromMsg(transform.transform, camera_from_body);
         const auto gray = cv_bridge::toCvShare(image, sensor_msgs::image_encodings::MONO8);
-        const auto centers = paired_centers(gray->image, *calibration_, camera_from_body);
+        const auto & p = calibration_->p;
+        const GroundProjection projection{
+          camera_from_body, p[0], p[5], p[2], p[6], rear_axle_height_};
+        const auto centers = paired_centers(gray->image, projection);
         result.valid = fit_reference(centers, result.path);
         result.reason = result.valid ? "Paired white lane markings" : "Insufficient paired lane markings";
+        if (features_) {
+          observe_features(image, projection, features);
+        }
       } catch (const tf2::TransformException &) {
         result.reason = "Camera optical transform unavailable at acquisition time";
       } catch (const cv_bridge::Exception &) {
@@ -87,24 +102,52 @@ private:
       }
     }
     lane_->publish(result);
+    if (features_) {
+      if (features.reason.empty()) {
+        features.reason = result.reason;
+      }
+      features_->publish(features);
+    }
+  }
+
+  void observe_features(
+    const Image::ConstSharedPtr & image, const GroundProjection & projection,
+    CourseFeatures & message) const
+  {
+    if (!sensor_msgs::image_encodings::isColor(image->encoding)) {
+      message.reason = "Basic marking view requires a color image";
+      return;
+    }
+    try {
+      const auto color = cv_bridge::toCvShare(image, sensor_msgs::image_encodings::BGR8);
+      const auto marks = observe_course_markings(color->image, projection);
+      message.valid = marks.valid;
+      message.stop_line_observed = marks.stop_line.observed;
+      message.stop_line_distance_m = marks.stop_line.distance_m;
+      message.stop_line_lateral_m = marks.stop_line.lateral_m;
+      message.stop_line_yaw_rad = marks.stop_line.yaw_rad;
+      message.crosswalk_observed = marks.crosswalk.observed;
+      message.crosswalk_distance_m = marks.crosswalk.distance_m;
+      message.crosswalk_lateral_m = marks.crosswalk.lateral_m;
+      message.crosswalk_yaw_rad = marks.crosswalk.yaw_rad;
+      message.finish_observed = marks.finish.observed;
+      message.finish_distance_m = marks.finish.distance_m;
+      message.finish_lateral_m = marks.finish.lateral_m;
+      message.finish_yaw_rad = marks.finish.yaw_rad;
+      message.reason = marks.valid ? "Basic marking view available" : "Basic marking view unavailable";
+    } catch (const cv_bridge::Exception &) {
+      message.reason = "Basic marking color conversion failed";
+    }
   }
 
   std::vector<double> stripe_centers(
-    const cv::Mat & gray, const CameraInfo & calibration, const tf2::Transform & camera_from_body,
-    double forward) const
+    const cv::Mat & gray, const GroundProjection & projection, double forward) const
   {
     std::vector<double> bright_centers;
     std::optional<double> start;
-    const auto & p = calibration.p;
     for (double left = -LATERAL_LIMIT; left <= LATERAL_LIMIT; left += LATERAL_STEP) {
-      const auto camera = camera_from_body * tf2::Vector3(forward, left, -rear_axle_height_);
-      bool bright = false;
-      if (camera.z() > 0.01) {
-        const int col = static_cast<int>(std::lround(p[0] * camera.x() / camera.z() + p[2]));
-        const int row = static_cast<int>(std::lround(p[5] * camera.y() / camera.z() + p[6]));
-        bright = col >= 0 && col < gray.cols && row >= 0 && row < gray.rows &&
-          gray.at<uint8_t>(row, col) >= minimum_brightness_;
-      }
+      const auto pixel = projection.pixel(gray, forward, left);
+      const bool bright = pixel && gray.at<uint8_t>(*pixel) >= minimum_brightness_;
       if (bright && !start) {
         start = left;
       } else if (!bright && start) {
@@ -119,13 +162,13 @@ private:
   }
 
   std::vector<cv::Point2d> paired_centers(
-    const cv::Mat & gray, const CameraInfo & calibration,
-    const tf2::Transform & camera_from_body) const
+    const cv::Mat & gray, const GroundProjection & projection) const
   {
     std::vector<cv::Point2d> centers;
     double expected_center = 0.0;
-    for (double forward = NEAR_ROW; forward <= FAR_ROW; forward += GROUND_ROW_STEP) {
-      const auto stripes = stripe_centers(gray, calibration, camera_from_body, forward);
+    for (int row = 0; NEAR_ROW + row * GROUND_ROW_STEP <= FAR_ROW; ++row) {
+      const double forward = NEAR_ROW + row * GROUND_ROW_STEP;
+      const auto stripes = stripe_centers(gray, projection, forward);
       double best_cost = 0.16;
       std::optional<double> best_center;
       for (auto right = stripes.begin(); right != stripes.end(); ++right) {
@@ -200,6 +243,7 @@ private:
   rclcpp::Subscription<CameraInfo>::SharedPtr camera_info_;
   rclcpp::Subscription<Image>::SharedPtr camera_image_;
   rclcpp::Publisher<LaneObservation>::SharedPtr lane_;
+  rclcpp::Publisher<CourseFeatures>::SharedPtr features_;
 };
 }  // namespace uamc
 
