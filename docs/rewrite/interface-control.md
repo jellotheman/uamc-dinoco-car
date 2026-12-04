@@ -329,6 +329,45 @@ loop, restart or seek. A bag containing a recorded command, service event
 or arm/start state must remain observational. Validate isolation while a
 separate live graph is present. [Replay verification](verification-validation.md)
 
+## S7 authority and provenance binding
+
+This binding revises the first practice binding for the S7 migration. The
+first practice table below describes the historic binding and remains the
+reference for archived recordings. The declarations are available before
+runtime migration; their presence alone does not change the live graph.
+
+`RunIdentity` carries session, arm and run IDs. The action goal still carries
+session and arm, and its UUID supplies the run ID. Empty arm or run retains
+its disarmed or reservation meaning. The seven versioned messages
+`AuthorityStatusV2`, `AuthorizedDriveV2`, `DriveIntentV2`,
+`DriveRequestV2`, `StoppingAssessmentV2`, `MissionStatusV2` and
+`BasicStateV2` use that identity. Their remaining fields retain the historic
+roles, including command and header stamps, authority revision, separate
+backend session and sequence, and `reference_since`. Stamp-only `SourceRef`
+preserves acquisition or production time: the named lane, request, camera
+and scan fields identify the known source. These times remain distinct and
+their existing freshness and coverage semantics apply.
+
+| Endpoint | Request | Owner and decision |
+| --- | --- | --- |
+| `/authority/arm` | session ID, expected revision | Operator requests a fresh arm against current readiness and standstill. |
+| `/authority/reset` | session ID, expected revision | Operator requests fault reset when fault, readiness and standstill conditions permit; reset ends disarmed. |
+| `/authority/stop` | session ID | Operator withdraws permission directly for the current session, including pending starts and an unused arm. |
+| `/authority/register_run` | run identity | Mission reserves the current unused arm for the proposed run; fresh matching intent activates it. |
+| `/authority/cancel_run` | run identity | Mission cancels the matching reservation or active run without affecting a later run. |
+| `/authority/complete_run` | run identity, expected revision, reason | Mission requests completion for the matching active run; authority independently requires current continuous finish proof. Qualification or invalidation advances the revision so delayed proof is rejected. |
+| `/authority/fault_run` | run identity, reason | Mission requests fault revocation for the matching active run. |
+
+Each response contains `AuthorityReply`: accepted, reason, session ID,
+revision and arm ID. Authority serializes decisions and retains direct neutral
+on withdrawal; mission owns the terminal result. The typed endpoints replace
+the live `/authority/control` binding as consumers migrate. That endpoint is
+deprecated, while `ChangeAuthority` and all historic message and action
+schemas remain unchanged for archive decoding. Live topic paths, session JSON
+and the action binding remain unchanged; versioned message type names require
+consumer migration. Historical and new replay each need independent
+verification, including isolation and service-event evidence.
+
 ## First practice bindings
 
 The first scene exercises source-stamped local lane following, tracking,
