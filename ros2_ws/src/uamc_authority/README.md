@@ -31,8 +31,15 @@ defines authority and provenance requirements. See the
 
 - [Process entry](src/main.cpp) creates and spins the node through the private
   [factory](src/motion_authority.hpp).
-- [Motion authority](src/motion_authority.cpp) owns ROS wiring, input and
-  provenance checks, bounded output, revocation and terminal proof. Its
-  callbacks share authority state and timing.
+- [ROS wiring and run control](src/motion_authority.cpp) sets up parameters,
+  endpoints and the timer, handles Arm, Reset, Stop, Register and Cancel, and
+  publishes authorized commands and status.
+- The [private node declaration](src/motion_authority_node.hpp) holds the state
+  and clocks shared by those callbacks.
+- [Input and permission checks](src/motion_authority_checks.cpp) qualify and
+  join sources, expire permission and bound motion on each timer tick.
+- [Finish proof](src/motion_authority_finish.cpp) tracks the measured dwell,
+  checks Qualification obstacle or Basic marker evidence, and handles Complete
+  and Fault requests.
 - [Terminal continuity tests](test/test_terminal_continuity.cpp) exercise
   completion proof, source ordering, clock and Stop behavior.

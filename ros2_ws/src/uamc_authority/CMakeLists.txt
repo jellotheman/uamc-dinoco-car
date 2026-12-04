@@ -7,7 +7,11 @@ find_package(sensor_msgs REQUIRED)
 find_package(uamc_interfaces REQUIRED)
 find_package(uamc_perception REQUIRED)
 
-add_library(authority_runtime STATIC src/motion_authority.cpp)
+add_library(authority_runtime STATIC
+  src/motion_authority.cpp
+  src/motion_authority_checks.cpp
+  src/motion_authority_finish.cpp
+)
 target_include_directories(authority_runtime PUBLIC src)
 ament_target_dependencies(authority_runtime rclcpp sensor_msgs uamc_interfaces)
 target_link_libraries(authority_runtime uamc_perception::sample)
