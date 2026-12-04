@@ -5,6 +5,9 @@ for current work, document ownership and the latest verification evidence.
 
 ## Rewrite decisions
 
+- [2026-12-04 Basic Heat rehearsal](2026-12-04-basic-heat-rehearsal.md)
+  records the Increment 2 checkpoint evidence and remaining dependencies.
+
 - [2026-12-02 design baseline](2026-12-02-design-baseline.md) records how the
   five documents were scoped and the evidence used to define the first run.
 - [2026-12-02 operator workflow review](2026-12-02-operator-workflow-review.md)

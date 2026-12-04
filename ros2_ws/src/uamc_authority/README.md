@@ -26,3 +26,13 @@ source. Direct Stop remains available regardless of the dwell or revision.
 The [interface control document](../../../docs/rewrite/interface-control.md)
 defines authority and provenance requirements. See the
 [practice mission](../uamc_mission/README.md) for run registration and completion.
+
+## Source navigation
+
+- [Process entry](src/main.cpp) creates and spins the node through the private
+  [factory](src/motion_authority.hpp).
+- [Motion authority](src/motion_authority.cpp) owns ROS wiring, input and
+  provenance checks, bounded output, revocation and terminal proof. Its
+  callbacks share authority state and timing.
+- [Terminal continuity tests](test/test_terminal_continuity.cpp) exercise
+  completion proof, source ordering, clock and Stop behavior.

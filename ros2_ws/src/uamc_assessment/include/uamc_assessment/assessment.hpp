@@ -34,6 +34,8 @@ struct Footprint
 
 enum class Coverage {Unknown, Clear, Occupied};
 
+// Clear reports infinite distances; Unknown reports zero distances and a reason.
+// Occupied reports conservative contact travel and nearest separation in metres.
 struct Result
 {
   Coverage coverage{Coverage::Unknown};
@@ -45,6 +47,8 @@ struct Result
 
 // The footprint extents and horizon are positive metres. Curvature is in inverse metres.
 // Supply finite candidate geometry. An unrepresentable sweep step count yields unknown.
+// The caller owns scan freshness and acquisition-time transform selection.
+// See the package README for scan and transform constraints.
 Result assess(
   const Scan & scan, const ScanTransform & base_from_scan, const Footprint & footprint,
   double curvature, double horizon);
@@ -67,7 +71,9 @@ struct PathSample
 // The path is interpolated linearly in XY and by the shortest yaw change
 // (up to 0.10 rad per segment). Total progress is at most 3 m. The first pose
 // represents the current footprint and must contain the scanner blind range.
-// Supply the original scan and frame transform at acquisition.
+// Supply the original scan and frame transform at acquisition. The caller owns freshness.
+// This reports coverage of the candidate, not stopping distance. See the package README
+// for scan, transform and sampling constraints.
 CoverageResult assess_path(
   const Scan & scan, const ScanTransform & frame_from_scan, const Footprint & footprint,
   const std::vector<PathSample> & path);
@@ -82,7 +88,8 @@ struct ConflictRegion
 };
 
 // The entire closed rectangle is queried in the assessment frame. Supply
-// the original scan and frame transform at acquisition.
+// the original scan and frame transform at acquisition. The caller owns freshness.
+// See the package README for scan and transform constraints.
 CoverageResult assess_conflict_region(
   const Scan & scan, const ScanTransform & frame_from_scan, const ConflictRegion & region);
 }  // namespace uamc_assessment
