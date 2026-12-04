@@ -16,3 +16,6 @@ replay commands. Increment implementation records live in
 the [operator Q&A decisions](docs/development/increment-2-qa.md) and the
 [provisional target-architecture overview](docs/development/target-architecture-overview.md)
 are the design inputs for the next delivery.
+
+See the [development handoffs](docs/development/handoffs/README.md) for the
+delivery history and the prompt for the next maintenance task.

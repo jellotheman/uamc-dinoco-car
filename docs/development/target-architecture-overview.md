@@ -67,7 +67,7 @@ uamc-v2/
 │   │   └── wiki/ (rehearsal, baseline, planning records)
 │   ├── development/                      # increment implementation records (this folder)
 │   │   ├── increment-2-qa.md · increment-2-architecture-plan.md
-│   │   ├── uamc-handoff-20261202-211331.md
+│   │   ├── handoffs/                    # dated continuation notes
 │   │   └── target-architecture-overview.md (this file)
 │   └── reference/techfest-racetrack.md   # + organizer course / GraphML references when supplied
 └── ros2_ws/src/
