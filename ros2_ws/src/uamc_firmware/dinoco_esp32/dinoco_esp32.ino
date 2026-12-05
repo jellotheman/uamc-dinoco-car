@@ -37,7 +37,6 @@ int64_t imu_step_us = 0;
 
 #if UAMC_ENABLE_LEGACY_PWM
 LegacyPwm pwm;
-bool pwm_available = false;
 bool announced_ready = false;
 #endif
 
@@ -210,7 +209,7 @@ void serviceSerial() {
 #endif
   }
 #if UAMC_ENABLE_LEGACY_PWM
-  if (pwm_available && !announced_ready && pwm.ready()) {
+  if (!announced_ready && pwm.ready()) {
     constexpr char banner[] = "READY,UAMC,1,LEGACY_PWM\n";
     announced_ready = sendFrame(banner, sizeof(banner) - 1, sizeof(banner));
   }
@@ -223,8 +222,7 @@ void setup() {
   Serial.setTxBufferSize(256);
   Serial.begin(kBaud);
 #if UAMC_ENABLE_LEGACY_PWM
-  pwm_available = pwm.begin();
-  if (!pwm_available) {
+  if (!pwm.begin()) {
     Serial.println("FAULT,UAMC,1,PWM_ATTACH");
   }
 #else

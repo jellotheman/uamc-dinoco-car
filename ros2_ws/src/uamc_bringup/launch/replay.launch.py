@@ -14,11 +14,15 @@ from uamc_bringup.effective_session import recorded_lane_parameters
 from uamc_bringup.archive import PAIRS, validate_topics
 
 
-ORIGINAL_INPUTS = ('/tf_static', '/camera/image_raw', '/camera/camera_info')
 HISTORICAL_TOPICS = (
     '/tf_static', '/tf', '/camera/image_raw', '/camera/camera_info', '/scan', '/sim/truth',
     '/feedback/motion', '/perception/lane', '/perception/stopping', '/mission/status',
     '/mission/result', '/authority/status', '/session/setup', '/session/recorder',
+    '/drive/request', '/drive/authorized',
+)
+
+VERSIONED_VIEW_TOPICS = (
+    '/perception/stopping', '/mission/status', '/mission/result', '/authority/status',
     '/drive/request', '/drive/authorized',
 )
 
@@ -54,15 +58,15 @@ def assemble(context):
         raise ValueError('Lane recomputation must start at the beginning to receive recorded static TF')
     basic = data.get('task') == 'basic_heat'
     diagnostics = BASIC_DIAGNOSTICS if basic else ()
-    topics = tuple(dict.fromkeys((*HISTORICAL_TOPICS, *ORIGINAL_INPUTS, *diagnostics)))
+    topics = HISTORICAL_TOPICS + diagnostics
     reader = SequentialReader()
     reader.open(StorageOptions(uri=str(bag)), ConverterOptions('', ''))
     recorded = validate_topics(reader.get_all_topics_and_types())
-    legacy = [('/historical' + name if name.startswith('/drive/') else name)
-              for name in topics if name in PAIRS and
-              recorded.get(name) == 'uamc_interfaces/msg/' + PAIRS[name] and
-              name in ('/authority/status', '/mission/status', '/mission/result',
-                       '/perception/stopping', '/drive/request', '/drive/authorized')]
+    legacy = [
+        '/historical' + name if name.startswith('/drive/') else name
+        for name in VERSIONED_VIEW_TOPICS
+        if recorded.get(name) == f'uamc_interfaces/msg/{PAIRS[name]}'
+    ]
     player = ExecuteProcess(
         cmd=[
             'ros2', 'bag', 'play', str(bag), '--clock', '100', '--delay', '2',

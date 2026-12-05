@@ -1,4 +1,5 @@
 """Generate the Gazebo rehearsal from the same scene used for scoring."""
+from itertools import pairwise
 import math
 import xml.etree.ElementTree as ET
 
@@ -90,7 +91,7 @@ def write_world(base, destination, scene, obstacle_name):
     for side, offset in (('left', center_offset), ('right', -center_offset)):
         for index, segment in enumerate(scene['segments']):
             points = _points(segment, offset)
-            for step, (start, end) in enumerate(zip(points, points[1:])):
+            for step, (start, end) in enumerate(pairwise(points)):
                 _line(markings, f'{side}_{index}_{step}', start, end, width)
 
     if basic := scene.get('basic'):

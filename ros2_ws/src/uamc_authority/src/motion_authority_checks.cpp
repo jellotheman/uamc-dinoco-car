@@ -15,20 +15,6 @@ bool MotionAuthority::source_gap(const Time & previous, const Time & next, doubl
   return (stamp_ns(next) - stamp_ns(previous)) * 1e-9 > max_gap;
 }
 
-template<typename Message>
-bool MotionAuthority::matches_run(const Message & message) const
-{
-  return !state_.identity.run_id.empty() && message.identity.session_id == state_.identity.session_id &&
-    message.identity.arm_id == state_.identity.arm_id && message.identity.run_id == state_.identity.run_id;
-}
-
-template<typename Message>
-bool MotionAuthority::matches_reservation(const Message & message) const
-{
-  return !pending_run_id_.empty() && message.identity.session_id == state_.identity.session_id &&
-    message.identity.arm_id == state_.identity.arm_id && message.identity.run_id == pending_run_id_;
-}
-
 void MotionAuthority::receive_backend(const Backend & message)
 {
   const auto ros_now = now().nanoseconds();
@@ -78,18 +64,18 @@ void MotionAuthority::receive_intent(const Intent & message)
   if (!std::isfinite(message.speed_cap_mps) || message.speed_cap_mps < 0.0 ||
     !current_stamp(message.header.stamp, now().nanoseconds(), command_timeout_))
   {
-    if (matches_run(message)) {
+    if (matches_run_identity(message.identity)) {
       invalidate_finish_dwell();
     }
     return;
   }
   const auto wall = SteadyClock::now();
-  if (matches_reservation(message) && wall < reservation_deadline_) {
+  if (matches_reservation_identity(message.identity) && wall < reservation_deadline_) {
     state_.identity.run_id.swap(pending_run_id_);
     activated_at_ = wall;
     ++state_.revision;
   }
-  if (matches_run(message)) {
+  if (matches_run_identity(message.identity)) {
     update_finish_input(intent_, message, message.header.stamp, command_timeout_);
   }
 }
@@ -99,8 +85,8 @@ void MotionAuthority::receive_basic_state(const BasicState & message)
   const auto stamp = stamp_ns(message.header.stamp);
   const auto reference = stamp_ns(message.reference_since);
   const auto previous = stamp_ns(basic_state_.stamp);
-  if ((!matches_run(message) && !matches_reservation(message)) || stamp <= previous ||
-    !current_stamp(message.header.stamp, now().nanoseconds(), command_timeout_) ||
+  if ((!matches_run_identity(message.identity) && !matches_reservation_identity(message.identity)) ||
+    stamp <= previous || !current_stamp(message.header.stamp, now().nanoseconds(), command_timeout_) ||
     message.header.frame_id != "base_link" || message.phase > BasicState::FAULT ||
     !std::isfinite(message.progress_m) || message.progress_m < 0.0 ||
     !(reference > 0 && reference <= stamp))
@@ -126,7 +112,7 @@ void MotionAuthority::receive_basic_state(const BasicState & message)
 
 bool MotionAuthority::basic_state_current(int64_t ros_now) const
 {
-  return basic_state_.current(ros_now, command_timeout_) && matches_run(*basic_state_.value) &&
+  return basic_state_.current(ros_now, command_timeout_) && matches_run_identity(basic_state_.value->identity) &&
     current_stamp(basic_state_.value->camera_source.stamp, ros_now, sensor_timeout_) &&
     current_stamp(basic_state_.value->scan_source.stamp, ros_now, sensor_timeout_);
 }
@@ -164,7 +150,7 @@ bool MotionAuthority::request_in_basic_epoch(const Request & request) const
 void MotionAuthority::receive_request(Request::ConstSharedPtr message)
 {
   const auto & command = message->command;
-  if (!matches_run(*message) || message->source != "lane_tracker" ||
+  if (!matches_run_identity(message->identity) || message->source != "lane_tracker" ||
     command.header.frame_id != "base_link" || !std::isfinite(command.drive.speed) ||
     !std::isfinite(command.drive.steering_angle) || command.drive.speed < 0 ||
     std::abs(command.drive.steering_angle) > max_steering_ + 1e-6 ||
@@ -172,18 +158,20 @@ void MotionAuthority::receive_request(Request::ConstSharedPtr message)
   {
     return;
   }
-  if (requests_.empty() ||
-    stamp_ns(command.header.stamp) > stamp_ns(requests_.back().value->command.header.stamp))
+  if (!requests_.empty() &&
+    stamp_ns(command.header.stamp) <= stamp_ns(requests_.back().value->command.header.stamp))
   {
-    const auto ros_now = now().nanoseconds();
-    recheck_finish_dwell(ros_now);
-    requests_.push_back({std::move(message), SteadyClock::now()});
-    if (requests_.size() > 16) {
-      requests_.pop_front();
-    }
-    recheck_finish_dwell(ros_now);
-    observe_candidate_sources();
+    return;
   }
+
+  const auto ros_now = now().nanoseconds();
+  recheck_finish_dwell(ros_now);
+  requests_.push_back({std::move(message), SteadyClock::now()});
+  if (requests_.size() > 16) {
+    requests_.pop_front();
+  }
+  recheck_finish_dwell(ros_now);
+  observe_candidate_sources();
 }
 
 void MotionAuthority::receive_assessment(const Assessment & message)
@@ -191,7 +179,7 @@ void MotionAuthority::receive_assessment(const Assessment & message)
   if (message.identity.session_id != state_.identity.session_id) {
     return;
   }
-  if (matches_run(message)) {
+  if (matches_run_identity(message.identity)) {
     if (message.header.frame_id != "base_link") {
       invalidate_finish_dwell();
       return;

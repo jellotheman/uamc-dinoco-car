@@ -88,10 +88,6 @@ private:
   // Input freshness, provenance and permission.
   static bool contains(const std::deque<int64_t> & history, const Time & stamp);
   static bool source_gap(const Time & previous, const Time & next, double max_gap);
-  template<typename Message>
-  bool matches_run(const Message & message) const;
-  template<typename Message>
-  bool matches_reservation(const Message & message) const;
   void receive_backend(const Backend & message);
   void receive_recorder(const Recorder & message);
   template<typename Message>

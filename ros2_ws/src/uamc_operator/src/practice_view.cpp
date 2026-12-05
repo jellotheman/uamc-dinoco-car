@@ -159,13 +159,13 @@ private:
     const QString task_title = basic ? "Basic Heat practice" : "Qualification practice";
     const QString window_title = basic ? "UAMC Basic Heat practice" : "UAMC qualification practice";
     setWindowTitle(replay_ ? "UAMC practice recording" : window_title);
-    auto * main = new QVBoxLayout(this);
+    auto * window_layout = new QVBoxLayout(this);
     auto * title = new QLabel(replay_ ? task_title + " recording" : task_title);
     QFont font = title->font();
     font.setPointSize(font.pointSize() + 6);
     font.setBold(true);
     title->setFont(font);
-    main->addWidget(title);
+    window_layout->addWidget(title);
     const auto profile = settings_.value("profile").toObject().value("profile_revision").toString();
     const auto scene_object = settings_.value("scene").toObject();
     const auto scene = scene_object.value("scene_revision").toString();
@@ -180,7 +180,7 @@ private:
       .arg(spawn.value("yaw").toDouble(), 0, 'f', 2)
       .arg(settings_.value("obstacle").toString()));
     setup->setWordWrap(true);
-    main->addWidget(setup);
+    window_layout->addWidget(setup);
 
     auto * body = new QHBoxLayout;
     auto * course_panel = new QVBoxLayout;
@@ -208,7 +208,7 @@ private:
     assessment_view_ = add_label(details);
     details->addStretch();
     body->addLayout(details, 2);
-    main->addLayout(body, 1);
+    window_layout->addLayout(body, 1);
 
     auto * status = new QHBoxLayout;
     auto * run_group = new QGroupBox(replay_ ? "Recorded run" : "Live run");
@@ -242,7 +242,7 @@ private:
     operation_view_->setText(replay_ ? "Read-only playback" : "Waiting for session status");
     recorder_view_ = add_label(control_layout);
     status->addWidget(control_group, 2);
-    main->addLayout(status);
+    window_layout->addLayout(status);
     resize(1040, 700);
   }
 

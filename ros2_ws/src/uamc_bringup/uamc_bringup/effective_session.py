@@ -252,13 +252,10 @@ def _basic_parameters(basic):
     }
 
 
-def _paint_spacing(scene):
-    return float(scene['clear_lane_width_m'] + scene['paint_width_m'])
-
-
 def _parameters(profile, scene, limits):
     return {
-        'use_sim_time': True, 'paint_center_spacing_m': _paint_spacing(scene),
+        'use_sim_time': True,
+        'paint_center_spacing_m': float(scene['clear_lane_width_m'] + scene['paint_width_m']),
         **{key: value for key, value in profile.items() if key != 'profile_revision'},
         **limits,
     }

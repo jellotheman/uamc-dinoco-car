@@ -5,6 +5,11 @@ from Chief of Staff sessions. Add new records here and link them from this
 index. For the current design, use the [design overview](../design/README.md).
 For a continuation note prepared on request, use the [handoffs](../development/handoffs/README.md).
 
+## Code reviews
+
+- [2026-12-05 v2 Deslop review](2026-12-05-deslop-review.md) records the
+  shared cleanup criteria, two scoped changes and verification.
+
 ## Vehicle inspection and rehearsals
 
 - [2026-12-04 Dinoco stationary inspection](2026-12-04-dinoco-inspection.md)

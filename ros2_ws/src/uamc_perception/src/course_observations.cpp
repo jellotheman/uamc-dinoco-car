@@ -27,7 +27,8 @@ Paint classify(const cv::Vec3b & bgr)
   if (green >= 60 && green - std::max(blue, red) >= 35) {
     return Paint::Green;
   }
-  if (std::min(blue, red) >= 60 && std::min(blue, red) - green >= 35) {
+  const int magenta = std::min(blue, red);
+  if (magenta >= 60 && magenta - green >= 35) {
     return Paint::Magenta;
   }
   return Paint::Other;
