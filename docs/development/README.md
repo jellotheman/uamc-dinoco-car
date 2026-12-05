@@ -5,6 +5,9 @@
 - [Dinoco ESP32 sensor-stream plan](plans/dinoco-esp32-sensor-streams.md)
   records firmware implementation, offline verification and the remaining
   vehicle checks.
+- [Thermo-nuclear review fix plan](plans/2026-12-05-thermo-nuclear-review-fixes.md)
+  orders all nine 2026-12-05 review findings into eight Chief of Staff
+  delegation rounds and links the review table's tick boxes.
 - [Handoffs](handoffs/README.md) lists the dated continuation notes prepared
   on request.
 
