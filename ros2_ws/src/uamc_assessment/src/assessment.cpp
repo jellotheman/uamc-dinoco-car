@@ -375,6 +375,14 @@ Result assess(
     result.reason = "Scan plane is not horizontal";
     return result;
   }
+  if (!valid_transform(base_from_scan)) {
+    result.reason = "Invalid horizontal scan transform";
+    return result;
+  }
+  if (!valid_footprint(footprint) || !std::isfinite(curvature) || !std::isfinite(horizon)) {
+    result.reason = "Practice requires a valid footprint and finite curvature and horizon";
+    return result;
+  }
 
   const double scanner_x = base_from_scan.origin_x;
   const double scanner_y = base_from_scan.origin_y;

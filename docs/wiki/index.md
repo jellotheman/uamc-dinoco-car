@@ -11,6 +11,9 @@ For a continuation note prepared on request, use the [handoffs](../development/h
   records the whole-codebase review and links the ranked findings and verification.
 - [2026-12-05 v2 Deslop review](2026-12-05-deslop-review.md) records the
   shared cleanup criteria, two scoped changes and verification.
+- [2026-12-05 review fix round 1](2026-12-05-review-fix-round-1-geometry.md)
+  records the geometry A fix that hardens the stopping assessment's
+  transform, footprint and curvature checks.
 
 ## Vehicle inspection and rehearsals
 

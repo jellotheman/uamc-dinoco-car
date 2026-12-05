@@ -46,7 +46,10 @@ struct Result
 };
 
 // The footprint extents and horizon are positive metres. Curvature is in inverse metres.
-// Supply finite candidate geometry. An unrepresentable sweep step count yields unknown.
+// Valid footprint extents and finite curvature and horizon are required;
+// a finite, nearly horizontal, right-handed transform is required like the
+// other queries. Invalid geometry yields unknown. An unrepresentable sweep
+// step count yields unknown.
 // The caller owns scan freshness and acquisition-time transform selection.
 // See the package README for scan and transform constraints.
 Result assess(

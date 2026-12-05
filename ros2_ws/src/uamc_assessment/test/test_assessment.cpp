@@ -212,6 +212,83 @@ TEST(SweptAssessment, ScannerOriginMustLieInsideTheFootprint)
   EXPECT_EQ(result.reason, "Scan origin must lie inside the practice footprint");
 }
 
+TEST(SweptAssessment, NonOrthonormalRotationCannotEstablishCoverage)
+{
+  auto transform = practice_transform();
+  transform.rotation[0][0] = 2.0;
+
+  const auto result = assess(full_scan(), transform, PRACTICE_FOOTPRINT,
+    0.0, PRACTICE_HORIZON);
+
+  EXPECT_EQ(result.coverage, Coverage::Unknown);
+  EXPECT_EQ(result.reason, "Invalid horizontal scan transform");
+}
+
+TEST(SweptAssessment, LeftHandedRotationCannotEstablishCoverage)
+{
+  auto transform = practice_transform();
+  transform.rotation = {{{1.0, 0.0, 0.0}, {0.0, -1.0, 0.0}, {0.0, 0.0, 1.0}}};
+
+  const auto result = assess(full_scan(), transform, PRACTICE_FOOTPRINT,
+    0.0, PRACTICE_HORIZON);
+
+  EXPECT_EQ(result.coverage, Coverage::Unknown);
+  EXPECT_EQ(result.reason, "Invalid horizontal scan transform");
+}
+
+TEST(SweptAssessment, NonFiniteCurvatureCannotEstablishCoverage)
+{
+  const auto reason =
+    "Practice requires a valid footprint and finite curvature and horizon";
+  const auto nan_curvature = assess(full_scan(), practice_transform(), PRACTICE_FOOTPRINT,
+    std::numeric_limits<double>::quiet_NaN(), PRACTICE_HORIZON);
+  EXPECT_EQ(nan_curvature.coverage, Coverage::Unknown);
+  EXPECT_EQ(nan_curvature.reason, reason);
+
+  const auto infinite_curvature = assess(full_scan(), practice_transform(), PRACTICE_FOOTPRINT,
+    std::numeric_limits<double>::infinity(), PRACTICE_HORIZON);
+  EXPECT_EQ(infinite_curvature.coverage, Coverage::Unknown);
+  EXPECT_EQ(infinite_curvature.reason, reason);
+}
+
+TEST(SweptAssessment, InvalidFootprintCannotEstablishCoverage)
+{
+  const auto reason =
+    "Practice requires a valid footprint and finite curvature and horizon";
+  const Footprint non_positive{0.0, 0.10, 0.125};
+  const auto zero_extent = assess(full_scan(), practice_transform(), non_positive,
+    0.0, PRACTICE_HORIZON);
+  EXPECT_EQ(zero_extent.coverage, Coverage::Unknown);
+  EXPECT_EQ(zero_extent.reason, reason);
+
+  const Footprint non_finite{std::numeric_limits<double>::quiet_NaN(), 0.10, 0.125};
+  const auto nan_extent = assess(full_scan(), practice_transform(), non_finite,
+    0.0, PRACTICE_HORIZON);
+  EXPECT_EQ(nan_extent.coverage, Coverage::Unknown);
+  EXPECT_EQ(nan_extent.reason, reason);
+
+  const Footprint infinite_extent{std::numeric_limits<double>::infinity(), 0.10, 0.125};
+  const auto inf_extent = assess(full_scan(), practice_transform(), infinite_extent,
+    0.0, PRACTICE_HORIZON);
+  EXPECT_EQ(inf_extent.coverage, Coverage::Unknown);
+  EXPECT_EQ(inf_extent.reason, reason);
+}
+
+TEST(SweptAssessment, YawRotationAndCurvatureStillCoverTheHorizon)
+{
+  constexpr double yaw = 0.35;
+  const auto scan = full_scan();
+  auto transform = practice_transform();
+  transform.rotation = {{{std::cos(yaw), -std::sin(yaw), 0.0},
+    {std::sin(yaw), std::cos(yaw), 0.0}, {0.0, 0.0, 1.0}}};
+
+  const auto result = assess(scan, transform, PRACTICE_FOOTPRINT,
+    practice_left_curvature(), PRACTICE_HORIZON);
+
+  EXPECT_EQ(result.coverage, Coverage::Clear);
+  EXPECT_DOUBLE_EQ(result.horizon_m, PRACTICE_HORIZON);
+}
+
 TEST(SweptAssessment, UsesScanYawToLocateForwardReturn)
 {
   auto scan = full_scan();
