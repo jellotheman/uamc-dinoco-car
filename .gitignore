@@ -1,14 +1,30 @@
-.env
+# Colcon output from the repository root or the ROS workspace
+/build/
+/install/
+/log/
+/ros2_ws/build/
+/ros2_ws/install/
+/ros2_ws/log/
+
+# Gazebo runtime files
+/simulation/log/
+/simulation/.gz/
+
+# Python environments and caches
 .venv/
 __pycache__/
-*.pyc
+*.py[co]
+.pytest_cache/
 
-ros2_ws/build/
-ros2_ws/install/
-ros2_ws/log/
-
-simulation/log/
-simulation/.gz/
-
+# Local environment settings and editor tooling
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
 .vscode/
 /.agents/
+
+# Local Pi session transcripts
+/docs/development/pi-sessions/
+/docs/development/pi_session.jsonl

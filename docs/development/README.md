@@ -11,3 +11,9 @@
 Use the [system design](../design/README.md) for project-wide requirements
 and interfaces, the [wiki](../wiki/index.md) for dated task results, and the
 [archive](../archive/README.md) for completed plans and follow-up prompts.
+
+## Local Pi sessions
+
+Save raw Pi session exports under `docs/development/pi-sessions/` as
+`YYYY-MM-DD-topic.jsonl`, for example `2026-12-05-physical-navigation.jsonl`.
+Create the folder if needed. Git ignores the whole folder.
