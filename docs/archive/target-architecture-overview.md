@@ -1,10 +1,12 @@
 # Target architecture overview — provisional
 
+> Archived 2026-12-02 snapshot. The tree records the layout discussed at that time. See the [system architecture](../design/system-architecture.md) and [documentation index](../README.md) for the current references.
+
 Provisional synthesis, dated 2026-12-02, of the final-state UAMC v2
 architecture as the rewrite docs + review evidence currently express it.
 **This is not a rewrite-docs amendment and not a decided layout.** The
-authority set is [docs/rewrite](../rewrite/README.md): the owner table in
-[system architecture](../rewrite/system-architecture.md) decides what exists
+authority set is [system design](../design/README.md): the owner table in
+[system architecture](../design/system-architecture.md) decides what exists
 and why; this overview only sketches how that resolves into packages and
 files as capabilities arrive. Increment-specific decisions live in
 [increment-2-qa.md](increment-2-qa.md) (source of truth for operator
@@ -125,7 +127,7 @@ bag ──▶ replay (isolated domain 97, no adapter, read-only view)
 
 Kept deliberately out of this sketch: provenance/identity fields on every
 crossing message (see
-[interface control](../rewrite/interface-control.md)), the freshness rule
+[interface control](../design/interface-control.md)), the freshness rule
 (dual-clock source age and advancement), and the recorder/replay
 infrastructure details — those are owned by the authority docs and the
 existing sources, not by this overview.

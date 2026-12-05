@@ -9,7 +9,7 @@ Review the source organization and verification strategy before implementing Inc
 - The active worktree is `~/projects/uamc-v2` in WSL `Ubuntu-24.04`, on branch `v2` at `15dbd0d8fd00bb94cae70a91b184240324ed6492`. The Windows project directory is a pointer. The reference v1 checkout is `~/projects/uamc`. Verify both paths and preserve existing work.
 - At handoff, the Increment 1 implementation is uncommitted, including the new `ros2_ws/` tree and changes to rewrite docs. Use the actual working diff plus untracked files. A branch-to-branch diff alone will miss the implementation.
 - Read the worktree's `AGENTS.md`, root README, relevant rewrite documents and module READMEs. The live increment record is `~/.local/state/uamc/rewrite-delivery/increment-01.md`. Its evidence folder contains `final-source-sha256.txt` and the detailed build, simulation, UI, fault and replay evidence.
-- Read `docs/rewrite/wiki/2026-12-02-qualification-rehearsal.md` for the scored runs and evidence pointers. The full scenario batch ran before review fixes. Focused regressions and a final scored Qt rerun followed. Physical commissioning and official qualification are open, and physical actuation stays disabled.
+- Read `docs/wiki/2026-12-02-qualification-rehearsal.md` for the scored runs and evidence pointers. The full scenario batch ran before review fixes. Focused regressions and a final scored Qt rerun followed. Physical commissioning and official qualification are open, and physical actuation stays disabled.
 - The visual audit is `%TEMP%\architecture-review-20261202-210844.html`. It is a read-only report on the current layout. Use the delivery record and the source tree as the source of truth.
 
 ## Decisions to resolve

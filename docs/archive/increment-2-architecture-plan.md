@@ -1,9 +1,11 @@
 # UAMC v2 — Increment 2 architecture decision plan
 
+> Archived plan for Increment 2. See the [Basic Heat rehearsal](../wiki/2026-12-04-basic-heat-rehearsal.md) for the delivered checkpoint.
+
 Provenance: produced 2026-12-02 by a read-only architecture review (codebase-design
 + improve-codebase-architecture process) run as four fresh subagent evidence lanes
 (v2-walk, AD lessons, v1/Dinoco physical lessons, ROS 2 structure research) plus a
-synthesis pass, against `HEAD f2c80bc` and the `docs/rewrite/` authority set. Evidence
+synthesis pass, against `HEAD f2c80bc` and the [system design](../design/README.md) authority set. Evidence
 inputs live in session state outside the repo; citations are to the tree and docs.
 Companion operator Q&A that resolved interpretation questions on 2026-12-02:
 [increment-2-qa.md](increment-2-qa.md). This plan is design input for the Increment 2
@@ -17,7 +19,7 @@ qualification-practice stack. Read-only review of `HEAD f2c80bc` (clean tree).
 **Evidence labels.** `Measured` = read directly in this session from the cited file.
 `Inferred` = design reasoning, not observed execution. Inputs `v2-walk.md`,
 `ad-lessons.md`, `physical-lessons.md`, `ros2-research.md` carry their own measured /
-inference labels and were read in full. Authority is the `docs/rewrite/` set, esp.
+inference labels and were read in full. Authority is the [system design](../design/README.md) set, esp.
 `system-architecture.md` owner table (system-architecture.md:51-62) and
 `interface-control.md` bindings (interface-control.md:332-362).
 
@@ -442,4 +444,4 @@ The `ros2-research` piece explicitly states its docs.ros.org / nav2 / Autoware l
 paraphrase, not live quotes (`ros2-research.md` "Scope note", "Missing evidence"). This
 plan treats its *reasoning* as usable but does not cite any external doc line as
 authoritative; every load-bearing claim above is grounded in local `f2c80bc` source or
-the `docs/rewrite/` authority set, which is the requirement for citation here.
+the [system design](../design/README.md) authority set, which is the requirement for citation here.

@@ -2,7 +2,7 @@
 
 Prepared 2026-12-04. Continue with the behavior-preserving organization of
 `uamc_authority`. The ready-to-paste brief is
-`docs/development/motion-authority-source-refactor-prompt.md`. Paths below
+`docs/archive/motion-authority-source-refactor-prompt.md`. Paths below
 are relative to the v2 checkout unless written with `~`.
 
 ## Establish the checkout
@@ -35,7 +35,7 @@ describe their handoff dates.
   paths carry versioned run identity and source stamps. Session JSON and the
   action binding were preserved. Old types remain available for native archive
   replay and scoring. See
-  `docs/rewrite/interface-control.md#s7-authority-and-provenance-binding`.
+  `docs/design/interface-control.md#s7-authority-and-provenance-binding`.
 - Verified a clean nine-package S7 build with 172 colcon entries, six
   independently scored Basic cases, Qualification nominal and nine affected
   Qualification regressions, and four native replays across both wire
@@ -55,18 +55,18 @@ describe their handoff dates.
 
 ## Authoritative references and evidence
 
-- `docs/rewrite/README.md` leads to the five governing documents. For this
+- `docs/design/README.md` leads to the five governing documents. For this
   follow-up, use the authority and run responsibilities in
-  `docs/rewrite/system-architecture.md`, IF-AUTH and the S7 binding in
-  `docs/rewrite/interface-control.md`, the shared RUN/SAFE requirements in
-  `docs/rewrite/system-requirements.md`, and the affected replay and scenario
-  gates in `docs/rewrite/verification-validation.md`.
-- `docs/development/increment-2-qa.md` and
-  `docs/development/increment-2-architecture-plan.md` explain the layout and
+  `docs/design/system-architecture.md`, IF-AUTH and the S7 binding in
+  `docs/design/interface-control.md`, the shared RUN/SAFE requirements in
+  `docs/design/system-requirements.md`, and the affected replay and scenario
+  gates in `docs/design/verification-validation.md`.
+- `docs/archive/increment-2-qa.md` and
+  `docs/archive/increment-2-architecture-plan.md` explain the layout and
   earlier decisions. Settled S7 choices are recorded in the current interface
   binding and checkpoint history. The optional S6 ICD amendment remains a
   separate proposal.
-- `docs/rewrite/wiki/2026-12-04-basic-heat-rehearsal.md` records committed
+- `docs/wiki/2026-12-04-basic-heat-rehearsal.md` records committed
   baselines, measured results, the stale-score correction and open gates.
   `ros2_ws/src/uamc_authority/README.md` and
   `ros2_ws/src/uamc_assessment/README.md` map the node and library seams.

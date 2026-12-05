@@ -12,8 +12,8 @@ follow its subject. This followed the
 On 2026-12-02, the review used three fresh agents covering operating scenarios
 and requirements, architecture and interfaces, and verification evidence.
 The rewrite index moved the
-[whole-project delivery map](../README.md#event-mapping) ahead of the
-[first implementation plan](../README.md#first-working-simulation).
+[whole-project delivery map](../design/README.md#event-mapping) ahead of the
+[first implementation plan](../guides/practice-simulation.md#first-working-simulation).
 The initial practice build retained its one launch, controls and recording.
 The first demonstration and full practice acceptance stayed distinct.
 
@@ -21,7 +21,7 @@ On 2026-12-02, the operating review confirmed from the organizer's brief
 that Intermediate adds to Basic and the Finale adds moving traffic and
 an announced rule to the full circuit. The brief scores speed zones without
 assigning them to one round. The planning set added an explicit
-[Intermediate integration requirement](../system-requirements.md#intermediate-heat)
+[Intermediate integration requirement](../design/system-requirements.md#intermediate-heat)
 and carried earlier maneuvers forward. A healthy wait or an intermediate
 maneuver can preserve the run. Each task declares what constitutes completion.
 
@@ -31,11 +31,11 @@ maneuver references. They feed the shared mission, tracking and independent
 motion authorization. The first practice interfaces retained their binding
 detail. Later wire and component choices stayed contingent on course data,
 available vehicle state and actual maneuver needs.
-[Architecture decisions](../system-architecture.md#competition-capabilities-and-decisions) ·
-[Interface contracts](../interface-control.md)
+[Architecture decisions](../design/system-architecture.md#competition-capabilities-and-decisions) ·
+[Interface contracts](../design/interface-control.md)
 
 On 2026-12-02, the evidence review expanded
-[scenario gates](../verification-validation.md#scenario-validation-and-increment-gates)
+[scenario gates](../design/verification-validation.md#scenario-validation-and-increment-gates)
 through the full competition and carried earlier scenarios and fault checks
 forward as regressions. The v1 obstacle stop and provisional full-course
 start-curve abort informed the practice cases. The review tracked evidence

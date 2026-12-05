@@ -12,7 +12,7 @@ Resume Increment 2 Basic Navigation Heat at **S6, 70%**. The integrated worktree
 ## Read these sources
 
 - The sole live plan, requirement checklist, evidence and decisions are in /home/sreer/.local/state/uamc/rewrite-delivery/increment-02.md. Read its current task and acceptance sections and the S6 entries first.
-- Read repo AGENTS.md and README.md, the affected ROS package READMEs, docs/development/increment-2-qa.md, the S6 plan in docs/development/increment-2-architecture-plan.md, and the Basic acceptance rows in docs/rewrite/system-requirements.md and docs/rewrite/verification-validation.md. The rewrite docs govern. Keep the labeled practice values separate from official event criteria.
+- Read repo AGENTS.md and README.md, the affected ROS package READMEs, docs/archive/increment-2-qa.md, the S6 plan in docs/archive/increment-2-architecture-plan.md, and the Basic acceptance rows in docs/design/system-requirements.md and docs/design/verification-validation.md. The rewrite docs govern. Keep the labeled practice values separate from official event criteria.
 - Current full deterministic evidence is in /home/sreer/.local/state/uamc/rewrite-delivery/increment-02-evidence/s6/final-build. Nine packages built and all 146 named XML tests passed, with 159 colcon entries including wrappers. Source fingerprints before and after match. The build/probes use all current APIs and the old archive score checked byte-for-byte. Both independent review axes completed. Standards found one nonblocking heuristic about score_basic loading shared helpers from its sibling scorer. Spec found zero concrete source defects. Runtime coverage remains open.
 
 ## First action in the new session

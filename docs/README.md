@@ -1,0 +1,29 @@
+# UAMC documentation
+
+## Run the system
+
+- [Build and source the ROS 2 workspace](../ros2_ws/src/README.md).
+- [Run the qualification practice simulation](guides/practice-simulation.md).
+- [Run Basic Heat](../ros2_ws/src/uamc_bringup/README.md#basic-heat-practice)
+  or [replay a recording](../ros2_ws/src/uamc_bringup/README.md#isolated-replay).
+- [Build the Dinoco ESP32 firmware and capture sensor data](../ros2_ws/src/uamc_firmware/README.md).
+
+## Understand the system
+
+- [System design and competition milestones](design/README.md) links the
+  operating scenarios, requirements, architecture, interface contracts and
+  verification gates.
+- [TechFest racetrack reference](reference/techfest-racetrack.md) covers the
+  published layout, markings and route graph.
+- [ROS package documentation](../ros2_ws/src/README.md) links the module
+  READMEs next to their code.
+
+## Continue project work
+
+- [Development](development/README.md) links implementation plans and handoffs.
+  Start with the [physical navigation handoff](development/handoffs/2026-12-04-pre-increment-03-physical-navigation.md)
+  for the work ahead of Intermediate Heat.
+- [Wiki](wiki/index.md) holds dated decisions, inspection findings and results
+  from Chief of Staff sessions.
+- [Archive](archive/README.md) holds completed plans, old prompts and
+  superseded design notes.

@@ -52,27 +52,25 @@ new commit or push.
 
 ## Read before deciding
 
-- [Rewrite index](/home/sreer/projects/uamc-v2/docs/rewrite/README.md), the
-  entry point and current event mapping. The event table follows the
-  first-run guide. Past assistants treated the index as the orchestration
-  guide to avoid another overlapping file.
+- [Design overview](../../design/README.md), the
+  entry point for event mapping and the design documents. The
+  [first-run guide](../../guides/practice-simulation.md) covers operation.
 - The five supporting files beside it: concept-of-operations.md,
   system-requirements.md, system-architecture.md, interface-control.md and
   verification-validation.md. Jump from the index, then read across
   documents, including later behavior and scenario validation. The last
   pass verified 50 requirement rows against 50 verification rows and
   separated simulation, replay, bench, vehicle and event evidence.
-- [Dated rewrite wiki](/home/sreer/projects/uamc-v2/docs/rewrite/wiki/index.md).
+- [Dated wiki](../../wiki/index.md).
   The user agreed to this location. It contains the baseline and operator
   workflow review records. Use it with Chief of Staff as historical memory.
-  The earlier ConOps methodology note is archived under
-  docs/rewrite/archive/conops-guidance.md.
-- The v1 [planning/control comparison](/home/sreer/projects/uamc/docs/development/planning-control-comparison.md)
-  and [code quality review](/home/sreer/projects/uamc/docs/development/code-quality-review.md).
+  The [earlier ConOps methodology note](../../archive/conops-guidance.md) is archived.
+- The v1 [planning/control comparison](https://github.com/jellotheman/uamc-dinoco-car/blob/cdfd243aa8ab7cd321dbcd38f0f2fba7c188bc9e/docs/development/planning-control-comparison.md)
+  and [code quality review](https://github.com/jellotheman/uamc-dinoco-car/blob/cdfd243aa8ab7cd321dbcd38f0f2fba7c188bc9e/docs/development/code-quality-review.md).
   The user repeatedly called out these as valuable sources, especially the
   review's conclusions outside the numbered findings. The v1 operation
   guide, dashboard package and validation archive give concrete evidence.
-- The rewrite index pins the competition brief by checksum and links the
+- The design overview pins the competition brief by checksum and links the
   Dinoco Pi/ESP32 repository, Simon Li's AD and Bosch BFMC references.
   The supplied PDF was in Windows Downloads as
   UAMC_Problem_Statement_compressed.pdf. Treat outside examples as evidence

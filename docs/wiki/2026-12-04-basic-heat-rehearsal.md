@@ -4,9 +4,9 @@ Increment 2 S6 was committed as b4933a4. The S7 interface binding is
 5940c4c794711f84a91cbc2fc0ec4a3f4cca2352 and runtime is
 32b8b3ccdaf34d000569cb5473a3ffbcd3c29c0b. The S7 checkpoint audit
 verified the committed runtime tree against the tested tree. The
-[interface binding](../interface-control.md) and
-[verification gates](../verification-validation.md) describe the contracts
-and acceptance scope. The [practice guide](../../../ros2_ws/src/uamc_bringup/README.md)
+[interface binding](../design/interface-control.md) and
+[verification gates](../design/verification-validation.md) describe the contracts
+and acceptance scope. The [practice guide](../../ros2_ws/src/uamc_bringup/README.md)
 provides operating and replay commands.
 
 The clean S7 build passed nine packages and 172 colcon entries. Six Basic
@@ -60,8 +60,8 @@ own scene and evidence.
   genuine feedback, calibration, neutral and expiry, cutoff and safety
   protections before enabling actuation. Twelve offline fake-serial cases
   passed and do not establish installed readiness. See
-  [vehicle interfaces](../interface-control.md) and
-  [evidence by environment](../verification-validation.md#evidence-by-environment).
+  [vehicle interfaces](../design/interface-control.md) and
+  [evidence by environment](../design/verification-validation.md#evidence-by-environment).
 - Official acceptance needs organizer layout, route, assignment and procedures,
   including maneuver and scoring criteria. Actual track evidence, applicable
   submission and inspections remain open. Team practice uses labeled assumptions.
@@ -69,7 +69,7 @@ own scene and evidence.
   steering limits for signals, roundabout and parking. Semifinal depends on
   preceding capabilities and applicable rules across a continuous repeatable
   circuit. Grand Finale needs qualified moving-object and gap evidence and the
-  announced rule. See [scenario gates](../verification-validation.md#scenario-validation-and-increment-gates).
+  announced rule. See [scenario gates](../design/verification-validation.md#scenario-validation-and-increment-gates).
 - The live legacy authority endpoint is retired. Old schema remains for archive
   decoding. Deletion needs a separate decision and verified old-bag decoding.
   The proposed S6 interface note also needs a separate binding decision. A
@@ -77,8 +77,8 @@ own scene and evidence.
   becomes necessary.
 - S5 timing failures remain available for attribution if they recur or the
   profile changes. Narrow Basic margins limit generalization. The
-  [authority source map](../../../ros2_ws/src/uamc_authority/README.md#source-navigation)
-  and [assessment contract](../../../ros2_ws/src/uamc_assessment/README.md)
+  [authority source map](../../ros2_ws/src/uamc_authority/README.md#source-navigation)
+  and [assessment contract](../../ros2_ws/src/uamc_assessment/README.md)
   document the present seams. A reusable authority policy extraction would need
   its own design and ordering verification.
 

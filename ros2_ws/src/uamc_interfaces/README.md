@@ -8,7 +8,7 @@ The Basic observation bindings use two separate recorded streams.
 | `/perception/crossing_occupancy` | `CrossingOccupancy` | Header identifies the original scan and `camera_stamp` identifies its paired input. A valid pair may report an unobserved region or Unknown coverage. Only observed Clear coverage resolves the region; consumers also check both original sources for freshness. |
 
 
-See the [interface control document](../../../docs/rewrite/interface-control.md)
+See the [interface control document](../../../docs/design/interface-control.md)
 for authority and provenance. The practice action UUID becomes the run ID.
 The current authority revision is an Arm and Reset precondition. Stop targets
 the current authority session and can revoke any arm within that session.
@@ -27,7 +27,7 @@ its input by use site. The existing message, service and action definitions
 remain available unchanged for historical recordings.
 
 The typed authority services and endpoint bindings are specified in the
-[S7 ICD binding](../../../docs/rewrite/interface-control.md#s7-authority-and-provenance-binding).
+[S7 ICD binding](../../../docs/design/interface-control.md#s7-authority-and-provenance-binding).
 These declarations alone do not migrate the runtime or establish replay
 compatibility. The existing `ChangeAuthority` endpoint is deprecated for the
 migration; its schema remains available for archived service events.

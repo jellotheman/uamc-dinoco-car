@@ -1,11 +1,10 @@
 # 2026-12-02 design baseline
 
-On 2026-12-02, the team chose `docs/rewrite/wiki/` as the home for dated
-rewrite decisions. The [wiki index](index.md) links this record. The
-[rewrite index](../README.md) owns the current plan and checkpoint.
+On 2026-12-02, the team chose the [project wiki](index.md) as the home for dated rewrite
+decisions. The [design overview](../design/README.md) owns the delivery map.
 
 On 2026-12-02, the team commissioned the four remaining design documents
-alongside the [ConOps](../concept-of-operations.md). The scope was one vehicle
+alongside the [ConOps](../design/concept-of-operations.md). The scope was one vehicle
 built through cumulative capabilities. The first capability was a repeatable
 lane and obstruction run. Later event rules and runs were to guide early design
 without requiring every later behavior in the first build.
@@ -17,17 +16,17 @@ and [code quality review](https://github.com/jellotheman/uamc-dinoco-car/blob/cd
 The referenced `v1` results and team-reported Dinoco run were separate from
 evidence for the rewrite.
 
-On 2026-12-02, the [requirements](../system-requirements.md) separated the
+On 2026-12-02, the [requirements](../design/system-requirements.md) separated the
 qualification obstacle finish from a healthy traffic wait and from a fault.
-The [architecture](../system-architecture.md) assigned task behavior and
-final movement permission to separate owners. The [ICD](../interface-control.md)
+The [architecture](../design/system-architecture.md) assigned task behavior and
+final movement permission to separate owners. The [ICD](../design/interface-control.md)
 carried that split into commands, source age, session identity and status.
-The [verification matrix](../verification-validation.md) associated checks
+The [verification matrix](../design/verification-validation.md) associated checks
 with requirement IDs and kept simulation, replay and vehicle evidence distinct.
 
 On 2026-12-02, the architecture pass kept maintained launch and recording
 tools as defaults and made Nav2 tracking a trial with a measured fit decision.
-The [first-increment design](../system-architecture.md#first-increment)
+The [first-increment design](../design/system-architecture.md#first-increment)
 recorded the trial and the local tracking fallback.
 
 On 2026-12-02, the authoring retrospective identified one coordination cost:

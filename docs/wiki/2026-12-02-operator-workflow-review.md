@@ -16,15 +16,15 @@ lessons where they serve a simpler operator experience.
 On 2026-12-02, three fresh reviewers used the perspectives of a systems lead,
 a robotics integrator and an operator/test lead. They traced a first run,
 challenged assumptions against the prototype, revised the owning documents
-and reconciled shared behavior. Use the [rewrite index](../README.md) for the
+and reconciled shared behavior. Use the [rewrite index](../design/README.md) for the
 current workflow and the [wiki index](index.md) for dated decisions.
 
 On 2026-12-02, the review separated the planned first working simulation from
-full [increment acceptance](../verification-validation.md#first-increment-acceptance).
+full [increment acceptance](../design/verification-validation.md#first-increment-acceptance).
 The first demonstration called for a default launch, operator controls,
 automatic recording and a nominal obstacle stop. Full acceptance added fault
 checks, headless repeatability and isolated replay. The
-[architecture](../system-architecture.md#first-increment) tied operator Stop
+[architecture](../design/system-architecture.md#first-increment) tied operator Stop
 to independent motion authorization and kept the useful dashboard assets as
 reuse candidates for that workflow.
 

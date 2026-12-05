@@ -1,0 +1,28 @@
+# UAMC wiki
+
+The wiki holds dated decisions, evidence and task results, including findings
+from Chief of Staff sessions. Add new records here and link them from this
+index. For the current design, use the [design overview](../design/README.md).
+For a continuation note prepared on request, use the [handoffs](../development/handoffs/README.md).
+
+## Vehicle inspection and rehearsals
+
+- [2026-12-04 Dinoco stationary inspection](2026-12-04-dinoco-inspection.md)
+  records the Pi, camera, LiDAR and controller discovery, with the Dec 5
+  follow-up on the Jazzy trial and ESP32 sensor plan.
+- [2026-12-04 Basic Heat rehearsal](2026-12-04-basic-heat-rehearsal.md)
+  records the Increment 2 checkpoint evidence and remaining dependencies.
+- [2026-12-02 qualification rehearsal](2026-12-02-qualification-rehearsal.md)
+  records simulation scores, controlled faults, replay evidence and open gates.
+
+## Design decisions
+
+- [2026-12-02 design baseline](2026-12-02-design-baseline.md) records the scope
+  of the five design documents and the evidence used to define the first run.
+- [2026-12-02 operator workflow review](2026-12-02-operator-workflow-review.md)
+  records the direction on simplifying the run and reusing useful views.
+- [2026-12-02 whole-project planning review](2026-12-02-whole-project-planning-review.md)
+  records the shift to cumulative competition coverage and the decisions it exposed.
+- [2026-12-02 Increment 2 architecture review](../archive/increment-2-architecture-plan.md)
+  and its [operator Q&A](../archive/increment-2-qa.md) record the package layout,
+  migration sequence and decisions for Basic Heat.

@@ -1,5 +1,7 @@
 # UAMC v2 — Motion authority source organization follow-up
 
+> Archived brief for the completed refactor. See the [authority package source map](../../ros2_ws/src/uamc_authority/README.md#source-navigation) for the resulting layout.
+
 Refactor the private motion-authority implementation after Increment 2.
 Make it easier to find the ROS wiring, input and permission checks, and
 terminal proof without changing the verified behavior. This is a
@@ -22,8 +24,8 @@ structural question. Commit or push only with my explicit authorization.
 1. `AGENTS.md`, root `README.md`, and
    `docs/development/handoffs/2026-12-04-increment-02-delivery-part-02.md`.
    Use the handoff directory index for the preceding delivery history.
-2. `docs/rewrite/wiki/2026-12-04-basic-heat-rehearsal.md` and the relevant
-   sections of `docs/rewrite/system-architecture.md`,
+2. `docs/wiki/2026-12-04-basic-heat-rehearsal.md` and the relevant
+   sections of `docs/design/system-architecture.md`,
    `system-requirements.md`, `interface-control.md` and
    `verification-validation.md` in that same directory. Read IF-AUTH, the
    S7 binding, shared RUN and SAFE requirements, and the affected gates.

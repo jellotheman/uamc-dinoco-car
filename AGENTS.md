@@ -11,9 +11,12 @@ preserve unrelated changes. Work on the branch requested for the task.
 
 ## Read first
 
-Read the [root README](README.md) before changing project files. For rewrite
-decisions, follow the [rewrite index](docs/rewrite/README.md). For ROS package
-work, read the workspace and affected package READMEs once they exist. Check
+Read the [root README](README.md) before changing project files. Use the
+[documentation index](docs/README.md) to find current guides and references.
+For design decisions, read the [design overview](docs/design/README.md).
+For earlier task results, start with the [wiki](docs/wiki/index.md). For a
+requested continuation note, use the [handoffs](docs/development/handoffs/README.md).
+For ROS package work, read the workspace and affected package READMEs. Check
 documented run commands against the package launch files.
 
 ## Project conventions

@@ -16,7 +16,7 @@ asynchronous authority requests. Completion uses the latest observed authority
 revision for the matching run and arm. Mission keeps renewing the hold and can
 retry on a later revision while its own finish criteria remain met.
 
-The [interface control document](../../../docs/rewrite/interface-control.md#if-run)
+The [interface control document](../../../docs/design/interface-control.md#if-run)
 defines run identity and outcomes. The
-[verification gate](../../../docs/rewrite/verification-validation.md#first-increment-acceptance)
+[verification gate](../../../docs/design/verification-validation.md#first-increment-acceptance)
 defines scoring. This package implements a simulation profile only.

@@ -94,7 +94,7 @@ marked straight and curve, start pose, simulated vehicle profile and fixed
 obstruction. Relaunch to restore the default setup. One terminal launches
 the view, which provides all routine controls. Scene overrides, headless
 use and detailed diagnostics are developer options.
-[Practice delivery and verification](README.md#first-working-simulation)
+[Practice delivery and verification](../guides/practice-simulation.md#first-working-simulation)
 
 ### Follow a lane and stop at an obstruction
 

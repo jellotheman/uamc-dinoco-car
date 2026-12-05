@@ -15,12 +15,13 @@ permissions, and next actions refer to its own date.
 
 The rewrite-planning note was recovered from the original write in the
 **Rewrite planning** chat after its Temp file was unavailable. The Increment 1
-and Part 1 notes retain their original contents.
+and Part 1 notes retain their checkpoint details. Links use the current
+documentation layout.
 
-Use the [rewrite index](../../rewrite/README.md) for design authority, the
-[dated Basic Heat rehearsal](../../rewrite/wiki/2026-12-04-basic-heat-rehearsal.md)
+Use the [design overview](../../design/README.md) for design authority, the
+[dated Basic Heat rehearsal](../../wiki/2026-12-04-basic-heat-rehearsal.md)
 for recorded evidence and open gates, and the
-[motion authority follow-up prompt](../motion-authority-source-refactor-prompt.md)
+[motion authority follow-up prompt](../../archive/motion-authority-source-refactor-prompt.md)
 for the scope of the completed authority follow-up. Local paths point to
 evidence from the original host. On another host, start with the checked-in
 docs and verify which local artifacts are available.

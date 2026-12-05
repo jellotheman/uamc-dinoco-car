@@ -23,7 +23,7 @@ range represents an observed clear ray. Invalid or occluded rays and
 insufficient sensor range yield unknown when they prevent evaluating the
 sweep. The [ROS adapter](../uamc_perception/README.md) handles source freshness,
 TF lookup at acquisition time, and request provenance under
-[IF-OBSTACLE](../../../docs/rewrite/interface-control.md#if-obstacle).
+[IF-OBSTACLE](../../../docs/design/interface-control.md#if-obstacle).
 
 Run the deterministic geometry fixtures from the built
 [workspace](../README.md) with `colcon test --packages-select uamc_assessment`.

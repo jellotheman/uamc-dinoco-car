@@ -27,7 +27,7 @@ and starts writing after its first clock sample.
 
 For headless use, pass `headless:=true`. Camera, LiDAR and recorder fault
 overrides and adjacent/absent obstacle scenes are for verification. See the
-[verification plan](../../../docs/rewrite/verification-validation.md#first-increment-acceptance).
+[verification plan](../../../docs/design/verification-validation.md#first-increment-acceptance).
 
 ## Basic Heat practice
 

@@ -16,7 +16,7 @@ simulation and includes repeatability, fault and replay checks. Later
 course tasks retain the applicable practice and maneuver requirements.
 **Timed task** applies whenever a deadline is enforced. **Physical** rows
 apply to the installed vehicle and the specified event use. The
-[rewrite index](README.md) tracks delivery and the current checkpoint.
+[design overview](README.md) tracks delivery and the current checkpoint.
 
 ## Run setup and outcome
 

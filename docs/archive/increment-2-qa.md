@@ -1,5 +1,7 @@
 # Increment 2 architecture Q&A — operator decisions and clarifications
 
+> Archived operator decisions from Increment 2 planning. See the [physical navigation handoff](../development/handoffs/2026-12-04-pre-increment-03-physical-navigation.md) for later decisions and evidence.
+
 Dated 2026-12-02, immediately after the architecture review that produced
 [increment-2-architecture-plan.md](increment-2-architecture-plan.md). The
 operator's questions resolved interpretation gaps the plan's evidence lanes
@@ -16,7 +18,7 @@ decision, listed in the plan §f.
 ## 1. Was the module split always planned? — **[binding]**
 
 Yes, at the responsibility level. The owner table in
-[system architecture](../rewrite/system-architecture.md) (written before
+[system architecture](../design/system-architecture.md) (written before
 Increment 1 code existed) already separates Acquisition and perception, State
 estimation, Course and route selection, Mission, Maneuver reference
 generation, Tracking, Motion authorization, Vehicle adapter, and
@@ -64,7 +66,7 @@ is for global planning. `FollowPath` with RPP requires `odom`, TF and a
 rolling local costmap to run at all, and Nav2 is **absent from the installed
 Jazzy prefix** — that is why the docs selected the small sensor-relative
 geometric tracker for the no-encoder profile, with the Nav2 trial protocol
-recorded in [system architecture](../rewrite/system-architecture.md) for
+recorded in [system architecture](../design/system-architecture.md) for
 when richer state exists. The tracker sits behind a reference seam
 specifically so switching to RPP later is an adapter swap, not a rewrite.
 RPP is *not* gated by the costmap alone; it is gated by the wheel odometer
@@ -106,10 +108,10 @@ The next increment's delivery skill should start from:
    tentative tree, runtime graph). Provisional by design: it changes with
    each increment's evidence and decisions, and the authority docs stay clean
    — never cite it as a reason to build something;
-4. the [rewrite plan](../rewrite/README.md) event mapping and
-   [verification gates](../rewrite/verification-validation.md) for the Basic
+4. the [rewrite plan](../design/README.md) event mapping and
+   [verification gates](../design/verification-validation.md) for the Basic
    Heat requirements (REQ-BASIC-01…05);
-5. the [qualification rehearsal wiki entry](../rewrite/wiki/2026-12-02-qualification-rehearsal.md)
+5. the [qualification rehearsal wiki entry](../wiki/2026-12-02-qualification-rehearsal.md)
    for the Increment 1 regression baseline that S0 freezes.
 
 ## 8. Confidence in the rewrite docs — **[decided]**

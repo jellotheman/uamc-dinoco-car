@@ -23,7 +23,7 @@ The current backend or recorder can report a readiness loss while the clock
 stamp holds. Restoring readiness requires a newer fresh stamp from the same
 source. Direct Stop remains available regardless of the dwell or revision.
 
-The [interface control document](../../../docs/rewrite/interface-control.md)
+The [interface control document](../../../docs/design/interface-control.md)
 defines authority and provenance requirements. See the
 [practice mission](../uamc_mission/README.md) for run registration and completion.
 

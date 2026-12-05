@@ -1,6 +1,6 @@
 # ConOps research for UAMC v2
 
-Archived on 2026-12-02. The [rewrite index](../README.md) governs the current
+Archived on 2026-12-02. The [rewrite index](../design/README.md) governs the current
 documentation workflow.
 
 A ConOps tells stakeholders how the envisioned system will be used to achieve mission objectives. Describe observable behavior and the roles of the operator and vehicle in time sequence. Significant normal, degraded and fault scenarios reveal who makes decisions, how control changes hands and how the run ends. These scenarios inform requirements and provide a basis for validating the system in its intended setting. [NASA Systems Engineering Handbook, §4.1.1.2.4](https://www.nasa.gov/reference/4-0-system-design-processes/), [FHWA Systems Engineering for ITS, §3.3.5](https://ops.fhwa.dot.gov/seits/sections/section3/3_3_5.html).
@@ -30,7 +30,7 @@ FHWA distinguishes phased deployment of a system with stable, specified
 requirements from iterative development, in which the team revisits the
 ConOps, requirements and design as it learns from an initial capability.
 UAMC has a clear overall direction and unresolved course and hardware inputs.
-The [rewrite index](../README.md#how-the-five-documents-evolve) applies the
+The [rewrite index](../design/README.md#how-the-five-documents-evolve) applies the
 iterative approach at project scale.
 [FHWA Systems Engineering for ITS, §2.7](https://ops.fhwa.dot.gov/seits/sections/section2/2_7.html)
 

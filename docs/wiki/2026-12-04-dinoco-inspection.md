@@ -27,7 +27,7 @@ The team reconfirmed the stock dimensions in the v1 vehicle description
 165 wheel-centre track, and 90 x 38 tires. The v2 simulation profile uses the
 same wheelbase and track. Use the rear-axle centre as the reference for
 direct sensor-mount measurements and measure the modified envelope.
-[v2 simulation profile](../../../ros2_ws/src/uamc_sim/config/profile.yaml)
+[v2 simulation profile](../../ros2_ws/src/uamc_sim/config/profile.yaml)
 
 ### First physical mount measurements
 
@@ -51,7 +51,7 @@ the car, supporting nominal zero roll and pitch for a first bench model.
 The team estimated the camera was tilted 15 to 30 degrees down by eye
 and deferred a direct angle measurement. The archived final-lap and
 outdoor configs store pixel rows and an estimated focal length, with no
-mount pitch. The [v2 simulation profile](../../../ros2_ws/src/uamc_sim/config/profile.yaml)
+mount pitch. The [v2 simulation profile](../../ros2_ws/src/uamc_sim/config/profile.yaml)
 uses an assumed 0.30 rad (about 17 degrees), which lies within the visual
 range. The physical pitch estimate applies to the inspected mount and
 should be revisited when the mount changes or metric ground projection
@@ -72,7 +72,7 @@ tape on asphalt and an indoor floor, sharp taped corners, and an upright
 printed STOP sign. The Basic simulator's blue stop marking, green crosswalk
 and magenta finish were labeled rehearsal inputs. The physical course needs
 its actual marking and sign observations verified before using that profile's
-behavior. [Practice perception](../../../ros2_ws/src/uamc_perception/README.md)
+behavior. [Practice perception](../../ros2_ws/src/uamc_perception/README.md)
 
 ### Stationary sensor captures
 
@@ -105,8 +105,8 @@ The 35 original CSVs, three curated copies, profile files and eight
 annotated examples were preserved in WSL for later comparison. Detailed
 command output and archive checksums are in the local
 `~/.local/state/uamc/rewrite-delivery/increment-02-evidence/physical-dinoco-inspection-2026-12-04/`
-directory. The [physical vehicle dependencies](../README.md#external-dependencies),
-[feedback contract](../interface-control.md#if-feedback) and
+directory. The [physical vehicle dependencies](../design/README.md#external-dependencies),
+[feedback contract](../design/interface-control.md#if-feedback) and
 [Basic Heat rehearsal](2026-12-04-basic-heat-rehearsal.md) give the context
 for the follow-up evidence.
 
@@ -122,5 +122,5 @@ chip response and flashed source identity remained to be verified.
 The team also reported that an AS5600 was available for wheel sensing.
 The plan shifted from an IMU-only experiment to both sensors on the ESP32,
 with IMU commissioning first while the encoder awaits installation. See the
-[sensor-stream plan](../../development/plans/dinoco-esp32-sensor-streams.md)
-and [updated handoff](../../development/handoffs/2026-12-04-pre-increment-03-physical-navigation.md).
+[sensor-stream plan](../development/plans/dinoco-esp32-sensor-streams.md)
+and [updated handoff](../development/handoffs/2026-12-04-pre-increment-03-physical-navigation.md).

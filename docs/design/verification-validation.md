@@ -3,7 +3,7 @@
 Qualification practice passed its simulation and replay software gate on
 the `qualification_sim_2` rehearsal profile. Commissioning, physical
 qualification and event acceptance remain open. See the
-[2026-12-02 qualification record](wiki/2026-12-02-qualification-rehearsal.md).
+[2026-12-02 qualification record](../wiki/2026-12-02-qualification-rehearsal.md).
 Each increment adds an operating scenario to the same system and preserves
 earlier task behavior. Use the
 [delivery plan](README.md#event-mapping) to see when the capabilities are
@@ -161,7 +161,7 @@ under supervision, and **Physical** course runs follow commissioning.
 
 ## First working simulation
 
-Demonstrate the [default operator workflow](README.md#the-practice-operators-path)
+Demonstrate the [default operator workflow](../guides/practice-simulation.md#the-practice-operators-path)
 on one scene with the marked straight, curve and stationary obstacle.
 Before running, record the effective geometry, the start and obstacle
 placement, and provisional settings for speed, lane clearance,
