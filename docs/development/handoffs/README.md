@@ -1,9 +1,9 @@
 # UAMC v2 development handoffs
 
-These dated snapshots trace the rewrite through Increment 2. Start with the
-latest handoff for follow-up work. Read the older notes in order when you
-need the history behind a decision. Each note's branch state, permissions,
-and next actions refer to its own date.
+These dated snapshots trace the rewrite through Increment 2 and the work
+ahead of Intermediate Heat. Start with the latest handoff for follow-up work.
+Read the older notes in order for decision history. Each note's branch state,
+permissions, and next actions refer to its own date.
 
 | Date | Handoff | Checkpoint |
 | --- | --- | --- |
@@ -11,6 +11,7 @@ and next actions refer to its own date.
 | 2026-12-02 | [Increment 1 delivery](2026-12-02-increment-01-delivery.md) | Qualification rehearsal and the architecture review leading to Increment 2 |
 | 2026-12-03 | [Increment 2 delivery, part 1](2026-12-03-increment-02-delivery-part-01.md) | S0–S5 and saved S6 integration before live verification |
 | 2026-12-04 | [Increment 2 delivery, part 2](2026-12-04-increment-02-delivery-part-02.md) | Verified S6 and S7, S8 closeout, and the authority source follow-up |
+| 2026-12-04 | [Before Increment 3](2026-12-04-pre-increment-03-physical-navigation.md) | Physical adapter, localization, tracking, costmaps and evidence from the Pi runs |
 
 The rewrite-planning note was recovered from the original write in the
 **Rewrite planning** chat after its Temp file was unavailable. The Increment 1
@@ -20,6 +21,6 @@ Use the [rewrite index](../../rewrite/README.md) for design authority, the
 [dated Basic Heat rehearsal](../../rewrite/wiki/2026-12-04-basic-heat-rehearsal.md)
 for recorded evidence and open gates, and the
 [motion authority follow-up prompt](../motion-authority-source-refactor-prompt.md)
-to start the next maintenance task. Local paths in the handoffs point to
+for the scope of the completed authority follow-up. Local paths point to
 evidence from the original host. On another host, start with the checked-in
 docs and verify which local artifacts are available.

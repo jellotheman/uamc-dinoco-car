@@ -1,0 +1,113 @@
+#pragma once
+
+#include <Arduino.h>
+
+#if UAMC_ENABLE_LEGACY_PWM
+#include <ESP32Servo.h>
+#include <cmath>
+#include <cstdlib>
+
+// These are the legacy Dinoco settings. Qualify them with drive power isolated.
+class LegacyPwm {
+ public:
+  bool begin() {
+    steering_.setPeriodHertz(50);
+    esc_.setPeriodHertz(50);
+    steering_.attach(18, 500, 2500);
+    esc_.attach(19, 500, 2500);
+    if (!(steering_.attached() && esc_.attached())) {
+      if (steering_.attached()) {
+        steering_.detach();
+      }
+      if (esc_.attached()) {
+        esc_.detach();
+      }
+      return false;
+    }
+    neutral();
+    started_ms_ = millis();
+    available_ = true;
+    return true;
+  }
+
+  void checkWatchdog() {
+    if (active_ && millis() - command_ms_ >= kWatchdogMs) {
+      neutral();
+      active_ = false;
+    }
+  }
+
+  bool ready() const {
+    return available_ && millis() - started_ms_ >= kStartupNeutralMs;
+  }
+
+  void receive(char byte) {
+    if (byte != '\n') {
+      if (length_ < sizeof(line_) - 1 && byte >= ' ' && byte <= '~') {
+        line_[length_++] = byte;
+      } else if (byte == '\r' && !discard_ && !carriage_return_) {
+        carriage_return_ = true;
+        return;
+      } else {
+        discard_ = true;
+      }
+      discard_ = discard_ || carriage_return_ || !ready();
+      return;
+    }
+
+    line_[length_] = '\0';
+    float steering;
+    float throttle;
+    if (!discard_ && ready() && parse(line_, steering, throttle)) {
+      checkWatchdog();
+      steering_.writeMicroseconds(kNeutralUs + static_cast<int>(steering * 400));
+      esc_.writeMicroseconds(kNeutralUs + static_cast<int>(throttle * 300));
+      command_ms_ = millis();
+      active_ = true;
+    }
+    length_ = 0;
+    discard_ = false;
+    carriage_return_ = false;
+  }
+
+ private:
+  static constexpr unsigned long kWatchdogMs = 300;
+  static constexpr unsigned long kStartupNeutralMs = 3000;
+  static constexpr int kNeutralUs = 1500;
+
+  static bool normalized(float value) {
+    return std::isfinite(value) && value >= -1.0f && value <= 1.0f;
+  }
+
+  static bool parse(const char* line, float& steering, float& throttle) {
+    if (line[0] != 'S' || line[1] != ',') {
+      return false;
+    }
+    const char* field = line + 2;
+    char* end;
+    steering = std::strtof(field, &end);
+    if (end == field || *end != ',' || !normalized(steering)) {
+      return false;
+    }
+    field = end + 1;
+    throttle = std::strtof(field, &end);
+    return end != field && *end == '\0' && normalized(throttle);
+  }
+
+  void neutral() {
+    esc_.writeMicroseconds(kNeutralUs);
+    steering_.writeMicroseconds(kNeutralUs);
+  }
+
+  Servo steering_;
+  Servo esc_;
+  char line_[64]{};
+  size_t length_ = 0;
+  unsigned long started_ms_ = 0;
+  unsigned long command_ms_ = 0;
+  bool available_ = false;
+  bool active_ = false;
+  bool discard_ = false;
+  bool carriage_return_ = false;
+};
+#endif

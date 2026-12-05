@@ -23,3 +23,6 @@ typed [ROS interfaces](uamc_interfaces/README.md).
 The [assessment library](uamc_assessment/README.md) computes swept stopping coverage.
 The [operator view](uamc_operator/README.md) shows the course and run. Find
 the operating scenarios and acceptance criteria in the [rewrite index](../../docs/rewrite/README.md).
+
+Build the [Dinoco ESP32 sensor firmware](uamc_firmware/README.md) separately
+with Arduino IDE for physical commissioning.

@@ -5,6 +5,10 @@ for current work, document ownership and the latest verification evidence.
 
 ## Rewrite decisions
 
+- [2026-12-04 Dinoco stationary inspection](2026-12-04-dinoco-inspection.md)
+  records the Pi, camera, LiDAR and controller discovery, with the Dec 5
+  follow-up on the Jazzy trial and ESP32 sensor plan.
+
 - [2026-12-04 Basic Heat rehearsal](2026-12-04-basic-heat-rehearsal.md)
   records the Increment 2 checkpoint evidence and remaining dependencies.
 
