@@ -106,11 +106,25 @@ def inputs():
 
 def test_practice_rejects_reserved_replay_domain_before_creating_a_session(practice, monkeypatch):
     launch, context, directory = practice
-    monkeypatch.setenv('ROS_DOMAIN_ID', '97')
+    context.environment['ROS_DOMAIN_ID'] = '97'
     with pytest.raises(RuntimeError, match='97.*reserved'):
         launch.assemble(context)
     assert not (directory / 'recordings').exists()
     assert not (directory / '.cache').exists()
+
+
+@pytest.mark.parametrize('domain', ['097', '+97', ' 97', '-1', '233', 'invalid'])
+def test_live_launches_reject_reserved_or_invalid_domains(practice, simulator, domain):
+    bringup, context, directory = practice
+    context.environment['ROS_DOMAIN_ID'] = domain
+    with pytest.raises((ValueError, RuntimeError)):
+        bringup.assemble(context)
+    assert not (directory / 'recordings').exists()
+    sim, sim_context = simulator
+    sim_context.launch_configurations.update(obstacle='in_path', camera='true', lidar='true')
+    sim_context.environment['ROS_DOMAIN_ID'] = domain
+    with pytest.raises((ValueError, RuntimeError)):
+        sim._start(sim_context)
 
 
 @pytest.mark.parametrize(('source', 'edit', 'diagnostic'), [
@@ -212,7 +226,9 @@ def test_practice_passes_resolved_values_and_keeps_recorded_fields(practice, inp
     assert dict(simulation.launch_arguments)['_practice_session_settings'] == str(settings_path)
 
 
-@pytest.mark.parametrize(('task', 'variant'), [('obstacle_stop', 'adjacent'), ('basic_heat', 'blocked')])
+@pytest.mark.parametrize(('task', 'variant'), [
+    ('obstacle_stop', 'in_path'), ('obstacle_stop', 'adjacent'), ('basic_heat', 'blocked'),
+])
 def test_combined_simulator_artifacts_agree_with_the_recorded_session(practice, simulator, task, variant):
     bringup, context, directory = practice
     config = directory / 'uamc_sim/config'
@@ -231,7 +247,10 @@ def test_combined_simulator_artifacts_agree_with_the_recorded_session(practice, 
 
     launch, sim_context = simulator
     sim_context.launch_configurations.update(dict(simulation.launch_arguments))
+    sim_context.launch_configurations.update(obstacle='absent', camera='true', lidar='false')
+    original_settings = settings_path.read_text()
     world, nodes, sensors = simulator_artifacts(launch, sim_context)
+    assert settings_path.read_text() == original_settings
 
     assert settings['obstacle'] == variant
     obstacle = settings['scene']['obstacles'][variant]
@@ -364,6 +383,7 @@ def test_headless_seek_assembles_only_the_read_only_player(replay):
     assert topics.isdisjoint({'/clock', '/sim/cmd_vel', '/mission/intent'})
     assert not any(topic.endswith('/_service_event') for topic in topics)
     assert '--services' not in command
+    assert '--publish-service-requests' not in command
 
 
 def test_replay_assembles_read_only_actions_with_recorded_lane_settings(inputs, replay):
@@ -391,7 +411,8 @@ def test_replay_assembles_read_only_actions_with_recorded_lane_settings(inputs, 
     environment.assert_any_call('ROS_DOMAIN_ID', '97')
     environment.assert_any_call('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST')
     nodes.assert_called_once_with(
-        package='uamc_perception', executable='lane_perception', name='recompute_lane', output='screen',
+        package='uamc_perception', executable='lane_perception', name='recompute_lane',
+        prefix=player.call_args.kwargs['prefix'], output='screen',
         parameters=[{
             'use_sim_time': True, 'sensor_timeout_s': 0.32,
             'rear_axle_height': 0.06, 'paint_center_spacing_m': 0.32,

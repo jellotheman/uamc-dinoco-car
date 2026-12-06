@@ -11,7 +11,7 @@ import yaml
 from ament_index_python.packages import get_package_prefix, get_package_share_path
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, EmitEvent, ExecuteProcess
-from launch.actions import OpaqueFunction, RegisterEventHandler
+from launch.actions import OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable
 from launch.event_handlers import OnProcessExit, OnShutdown
 from launch.events import Shutdown
 from launch.substitutions import LaunchConfiguration
@@ -19,6 +19,7 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 from uamc_sim.scene import write_world
+from uamc_sim.domain import live_domain
 
 
 def _shutdown_if_exited(action, name):
@@ -38,14 +39,16 @@ def _start(context):
     share = get_package_share_path('uamc_sim')
     settings_path = LaunchConfiguration('_practice_session_settings', default='').perform(context)
     settings = json.loads(Path(settings_path).read_text()) if settings_path else None
-    obstacle = LaunchConfiguration('obstacle').perform(context)
+    obstacle = settings['obstacle'] if settings is not None else LaunchConfiguration('obstacle').perform(context)
     if obstacle == 'blocked' and not (
         settings and settings.get('task') == 'basic_heat' and
         settings.get('obstacle') == obstacle and 'basic' in settings['scene']
     ):
         raise ValueError('blocked obstacle requires the selected Basic practice session snapshot')
+    camera = settings['camera'] if settings is not None else LaunchConfiguration('camera').perform(context) == 'true'
+    lidar = settings['lidar'] if settings is not None else LaunchConfiguration('lidar').perform(context) == 'true'
 
-    domain = int(context.environment.get('ROS_DOMAIN_ID', '0'))
+    domain = live_domain(context.environment, '0')
     lock = Path(gettempdir(), f'uamc-practice-{os.getuid()}-{domain}.lock').open('a')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -99,9 +102,9 @@ def _start(context):
                               'use_sim_time': True}], output='screen')
 
     hidden_topics = set()
-    if LaunchConfiguration('camera').perform(context) == 'false':
+    if not camera:
         hidden_topics.update(('/camera/image_raw', '/camera/camera_info'))
-    if LaunchConfiguration('lidar').perform(context) == 'false':
+    if not lidar:
         hidden_topics.add('/scan')
     binding = yaml.safe_load((share / 'config/sensors.yaml').read_text())
     sensor_config = work / 'sensors.yaml'
@@ -122,6 +125,7 @@ def _start(context):
         return [OpaqueFunction(function=cleanup)]
 
     return [
+        SetEnvironmentVariable('ROS_DOMAIN_ID', domain),
         _shutdown_if_exited(gazebo, 'Gazebo'),
         _shutdown_if_exited(command, 'Gazebo command bridge'),
         RegisterEventHandler(OnProcessExit(target_action=spawn,

@@ -96,9 +96,11 @@ Use `obstacle:=adjacent` or `obstacle:=absent` for the alternative
 placements. The defaults `camera:=true` and `lidar:=true` can be changed to
 withhold the corresponding ROS bridge. `headless_rendering:=false` uses the
 display server for offscreen sensor rendering when EGL headless rendering is
-unavailable. Use an unused ROS domain other than replay's 97; the standalone
-launch does not yet reject 97. A second UAMC simulator for the same user
-and ROS domain is rejected by the simulator lock.
+unavailable. Use an unused ROS domain other than replay's 97. Both live
+launches require canonical decimal domain IDs from 0 through 232 and reject
+97 before starting children. The standalone default is 0; full bringup
+defaults to 78. A second UAMC simulator for the same user and ROS domain is
+rejected by the simulator lock.
 
 For direct Gazebo diagnostics, use the same `GZ_PARTITION` as the launch.
 If none was set when launching, use `uamc_practice_<domain>`, where `<domain>`
@@ -122,24 +124,15 @@ The [bringup Ament checks](../uamc_bringup/README.md#launch-checks-and-simulatio
 inspect generated SDF, robot description, spawn arguments and bridge YAML
 without starting the simulator or ROS nodes. They exercise the standalone
 obstacle and sensor options and the combined launch for both Qualification
-and Basic with matching inputs.
+and Basic with conflicting include arguments and saved selections.
 They do not prove that Gazebo loads the generated files, publishes the
 sensors, or tears down its bridges and releases ownership at runtime.
 
 ### Combined session precedence
 
-Finding 8 remains open. The combined launch currently passes obstacle and
-sensor options as both launch arguments and session settings. Profile and
-scene come from the session file, but fixture and sensor selections can
-still come from the arguments. A passing matching-input test is not evidence
-that the saved session wins when the two sources disagree.
-
-For Round 4, extend the bag-free test at the simulator include boundary:
-record a valid session with an in-path obstacle, camera off and LiDAR on;
-assemble with conflicting `obstacle:=absent`, `camera:=true` and
-`lidar:=false` arguments. Use temporary lock and artifact directories and do
-not execute the assembled children. Verify the obstacle in the generated
-SDF matches the selected pose from `session.json`, and verify that bridge
-YAML keeps `/scan` and `/clock` but omits both camera topics. Check that the
-saved settings have not changed and keep a standalone case proving the
-public arguments still take effect without a session snapshot.
+Combined bringup passes its validated session snapshot to the simulator;
+the snapshot selects the scene, profile, obstacle and sensor bridges even if
+include arguments disagree. Standalone simulation uses its launch arguments.
+The bag-free checks exercise conflicting selections for Qualification and
+Basic, compare the generated world and bridge topics with the unchanged saved
+settings, and separately check standalone arguments.

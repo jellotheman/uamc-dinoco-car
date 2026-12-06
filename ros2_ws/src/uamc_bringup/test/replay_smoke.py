@@ -10,26 +10,30 @@ import signal
 import subprocess
 import time
 
+from geometry_msgs.msg import Twist
 import rclpy
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
+from rosgraph_msgs.msg import Clock
 from uamc_bringup.archive import decoded_fields, validate_topics
 from uamc_interfaces.msg import (AuthorizedDrive, AuthorizedDriveV2, AuthorityStatusV2,
                                  LaneObservation, MissionStatus, MissionStatusV2)
+from uamc_sim.domain import REPLAY_DOMAIN, live_domain
 
 
 @contextmanager
 def launch(arguments, log):
     with log.open('w') as output:
-        process = subprocess.Popen(['ros2', 'launch', 'uamc_bringup', *arguments],
+        process = subprocess.Popen(['ros2', 'launch', '--noninteractive', 'uamc_bringup', *arguments],
                                    stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             yield process
         finally:
             if process.poll() is None:
-                os.killpg(process.pid, signal.SIGINT)
+                # Let launch signal the children once, rather than interrupting them twice.
+                process.send_signal(signal.SIGINT)
                 try:
                     process.wait(timeout=25)
                 except subprocess.TimeoutExpired:
@@ -48,13 +52,18 @@ def main():
     args = parser.parse_args()
 
     settings = json.loads((args.record / 'session.json').read_text())
+    if args.live:
+        os.environ['ROS_DOMAIN_ID'] = live_domain(os.environ, '78')
     args.evidence.mkdir(parents=True, exist_ok=False)
-    os.environ['ROS_DOMAIN_ID'] = '78'
     os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE'] = 'LOCALHOST'
+    os.environ.pop('ROS_STATIC_PEERS', None)
 
     reader = SequentialReader()
     reader.open(StorageOptions(uri=str(args.record / 'bag')), ConverterOptions('', ''))
     recorded = validate_topics(reader.get_all_topics_and_types())
+    service_events = {entry.topic_metadata.name: entry.message_count
+                      for entry in reader.get_metadata().topics_with_message_count
+                      if entry.topic_metadata.name.endswith('/_service_event')}
     command_type = {'uamc_interfaces/msg/AuthorizedDrive': AuthorizedDrive,
                     'uamc_interfaces/msg/AuthorizedDriveV2': AuthorizedDriveV2}[recorded['/drive/authorized']]
     result_type = {'uamc_interfaces/msg/MissionStatus': MissionStatus,
@@ -62,9 +71,10 @@ def main():
     historical_commands = []
     recomputed = []
     results = []
+    clocks = []
     durable = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     replay_context = rclpy.Context()
-    replay_context.init(domain_id=97)
+    replay_context.init(domain_id=int(REPLAY_DOMAIN))
     replay = Node('practice_historical_probe', context=replay_context)
     replay_executor = SingleThreadedExecutor(context=replay_context)
     replay_executor.add_node(replay)
@@ -72,43 +82,55 @@ def main():
                                historical_commands.append, 10)
     replay.create_subscription(LaneObservation, '/recomputed/perception/lane', recomputed.append, 10)
     replay.create_subscription(result_type, '/mission/result', results.append, durable)
+    replay.create_subscription(Clock, '/clock', clocks.append, qos_profile_sensor_data)
     try:
         if args.live:
             with launch(['practice.launch.py', 'headless:=true',
                          f'record_root:={args.evidence / "live"}'], args.evidence / 'live.log'):
                 live_context = rclpy.Context()
-                live_context.init(domain_id=78)
+                live_context.init(domain_id=int(os.environ['ROS_DOMAIN_ID']))
                 live = Node('practice_live_isolation_probe', context=live_context)
                 live_executor = SingleThreadedExecutor(context=live_context)
                 live_executor.add_node(live)
                 status = []
                 commands = []
+                velocity = []
                 live.create_subscription(AuthorityStatusV2, '/authority/status', status.append, 5)
                 live.create_subscription(AuthorizedDriveV2, '/drive/authorized', commands.append, 5)
+                live.create_subscription(Twist, '/sim/cmd_vel', velocity.append, 5)
                 try:
                     end = time.monotonic() + 35
                     while time.monotonic() < end and not (status and status[-1].ready):
                         live_executor.spin_once(timeout_sec=0.15)
                     assert status and status[-1].ready, 'Live comparison graph did not become ready'
+                    status.clear()
+                    commands.clear()
+                    velocity.clear()
                     evidence = verify(args, settings, replay, replay_executor,
-                                      historical_commands, recomputed, results, live_executor)
+                                      historical_commands, recomputed, results, clocks, service_events,
+                                      live, live_executor)
                     assert commands and all(cmd.command.drive.speed == 0 for cmd in commands)
-                    assert all(status_item.identity.session_id != settings['session_id'] and not status_item.armed
-                               for status_item in status)
+                    assert status and all(status_item.identity.session_id != settings['session_id']
+                                          and not status_item.armed for status_item in status)
                     assert all(cmd.identity.session_id != settings['session_id'] for cmd in commands)
-                    evidence['disarmed_live_commands'] = len(commands)
+                    assert velocity and all(command == Twist() for command in velocity)
+                    evidence.update(live_domain=int(os.environ['ROS_DOMAIN_ID']),
+                                    disarmed_live_commands=len(commands),
+                                    disarmed_live_status_samples=len(status),
+                                    neutral_sim_commands=len(velocity))
                 finally:
                     live_executor.shutdown()
                     live.destroy_node()
                     live_context.shutdown()
         else:
             evidence = verify(args, settings, replay, replay_executor,
-                              historical_commands, recomputed, results)
+                              historical_commands, recomputed, results, clocks, service_events)
     finally:
         replay_executor.shutdown()
         replay.destroy_node()
         replay_context.shutdown()
 
+    evidence['recorded_service_event_counts'] = service_events
     if args.expect == 0:
         session_end = json.loads((args.record / 'session_end.json').read_text())
         capture_end = json.loads((args.record / 'capture_end.json').read_text())
@@ -119,26 +141,46 @@ def main():
     print(json.dumps(evidence))
 
 
-def verify(args, settings, replay, executor, commands, recomputed, results, live=None):
+def verify(args, settings, replay, executor, commands, recomputed, results, clocks,
+           service_events, live=None, live_executor=None):
     log = args.evidence / 'replay.log'
+    replay_clock_gids = set()
+    replay_event_gids = {name: set() for name in service_events}
     with launch(['replay.launch.py', f'record:={args.record.resolve()}', 'headless:=true',
                  'recompute_lane:=true'], log) as process:
         end = time.monotonic() + 75
         while time.monotonic() < end and process.poll() is None:
             executor.spin_once(timeout_sec=0.05)
-            if live:
+            # Count unique publisher GIDs as well as concurrent endpoints: a
+            # second clock must not silently take over from the first one.
+            replay_clock_gids.update(tuple(info.endpoint_gid)
+                                     for info in replay.get_publishers_info_by_topic('/clock'))
+            assert len(replay_clock_gids) <= 1, 'Replay exposed more than one clock publisher'
+            for name, gids in replay_event_gids.items():
+                gids.update(tuple(info.endpoint_gid) for info in replay.get_publishers_info_by_topic(name))
+            if live_executor:
                 for _ in range(4):
-                    live.spin_once(timeout_sec=0.0)
+                    live_executor.spin_once(timeout_sec=0.0)
+                assert not any(name.startswith('/historical/') for name, _ in live.get_topic_names_and_types())
+                assert replay_clock_gids.isdisjoint(
+                    tuple(info.endpoint_gid) for info in live.get_publishers_info_by_topic('/clock'))
+                # Jazzy publishes service-event observations by default. The live
+                # graph may have its own publisher on the same service-event path.
+                for name, gids in replay_event_gids.items():
+                    live_gids = {tuple(info.endpoint_gid) for info in live.get_publishers_info_by_topic(name)}
+                    assert gids.isdisjoint(live_gids), f'Replay service-event publisher visible live: {name}'
             topics = {name for name, _ in replay.get_topic_names_and_types()}
             assert topics.isdisjoint({'/sim/cmd_vel', '/drive/authorized', '/drive/request'})
             services = {name for name, _ in replay.get_service_names_and_types()}
             assert services.isdisjoint({'/authority/control', '/authority/arm', '/authority/reset',
                                         '/authority/stop', '/authority/register_run', '/authority/cancel_run',
                                         '/authority/complete_run', '/authority/fault_run'})
-            if any(item.valid for item in recomputed) and commands and results and args.expect:
+            if clocks and any(item.valid for item in recomputed) and commands and results and args.expect:
                 break
-            if args.expect == 0 and 'process has finished cleanly' in log.read_text():
+            if args.expect == 0 and '[replay_player-1]: process has finished cleanly' in log.read_text():
                 break
+        assert process.poll() in (None, 0), f'Replay exited with {process.returncode}. See {log}'
+    assert clocks and len(replay_clock_gids) == 1
     assert commands and all(decoded_fields(item).session_id == settings['session_id'] for item in commands)
     assert any(item.command.drive.speed > 0 for item in commands), 'Replay did not carry a moving command'
     valid = [item for item in recomputed if item.valid]
@@ -148,6 +190,10 @@ def verify(args, settings, replay, executor, commands, recomputed, results, live
     assert all(decoded_fields(item).session_id == settings['session_id'] for item in results)
     return {
         'recorded_session': settings['session_id'],
+        'replay_domain': int(REPLAY_DOMAIN),
+        'replay_clock_publishers': len(replay_clock_gids),
+        'replay_clock_samples': len(clocks),
+        'replay_service_event_publishers': {name: len(gids) for name, gids in replay_event_gids.items()},
         'historical_commands': len(commands),
         'valid_recomputed_lanes': len(valid),
         'history': [{'run_id': decoded_fields(item).run_id, 'outcome': item.outcome, 'reason': item.reason}

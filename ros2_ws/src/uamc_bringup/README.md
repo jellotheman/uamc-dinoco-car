@@ -13,7 +13,8 @@ ros2 launch uamc_bringup practice.launch.py
 ```
 
 The default domain is 78 unless `ROS_DOMAIN_ID` was already set. The launch
-prints the ROS domain and evidence directory. It reserves domain 97 for
+prints the ROS domain and evidence directory. Both live launch entry points
+require a canonical decimal domain from 0 through 232 and reserve domain 97 for
 replay. Each live launch uses a new Gazebo partition and backend session.
 The adapter converts Ackermann motion to Twist. It exposes only the
 steering system's odometry twist to the operational graph. The separate
@@ -64,7 +65,8 @@ Its output appears on `/recomputed/perception/lane`. Use `start_offset:=0.0`
 nonzero offsets are rejected with recomputation enabled. When a Basic recording's
 saved parameters enable course observation, this also recomputes camera markings
 on `/recomputed/perception/course_features`. Recorded diagnostics are not replaced.
-The launch starts neither a mission nor any command sink.
+The launch starts neither a mission nor any command sink. Jazzy can publish
+recorded service events as observations; replay does not issue those requests.
 
 Replay and offline scoring verify each recorded UAMC topic's complete type hash
 and CDR encoding against the installed interface descriptions before decoding or
@@ -77,20 +79,39 @@ recorded type for each affected topic.
 ros2 launch uamc_bringup replay.launch.py record:=/path/to/practice/session
 ```
 
-Replay uses local discovery in domain 97. Run at most one replay at a time:
-there is no lock that prevents a second replay from sharing that domain.
+Replay sets domain 97 and `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`, and
+clears inherited `ROS_STATIC_PEERS`. One `replay.launch.py` per user in the
+same Linux host or WSL instance can own that domain. A second launch fails
+before it starts a player or diagnostic node. The launch holds ownership until
+its children stop. At normal playback end the viewer and any recomputation node
+stay open for inspection; stop the launch before starting another replay. A
+nonzero player exit ends the launch and stops its diagnostic nodes.
+
+The lock uses `/tmp/uamc-replay-<uid>-97.lock`. The empty file can remain:
+Linux releases the advisory lock when its descriptor closes. Do not remove the
+file to restart replay. `UAMC_REPLAY_LOCK_DIR` is for isolated tests; launches
+must share the same lock directory to exclude one another. This is not a DDS
+security boundary and does not exclude other users, manual players, or custom
+middleware discovery configurations. The direct replay children use Linux
+parent-death signaling to stop if launch is killed. After `SIGKILL` or a launch
+crash the lock can be released before those children have fully stopped; verify
+that the old replay processes have exited before restarting.
 
 ## Launch checks and simulation smoke tests
 
-The registered Ament checks are bag-free. In `uamc_bringup`,
+The registered Ament checks require no archived recordings. In `uamc_bringup`,
 `effective_session_test` checks configuration rejection, agreement between
-saved settings and simulator artifacts for matching inputs, and read-only
+saved settings and simulator artifacts for conflicting include inputs, and read-only
 replay action assembly and rejection paths using synthetic metadata.
 `basic_effective_session_test` checks Basic variant rendering and validation;
 `archive_test` checks type/hash validation and in-memory CDR decoding.
 `basic_score_test` exercises offline scorer checks, and
 `scorer_regression_test` checks the regression runner with synthetic inputs.
-Run the [archived scorer regression](../../../docs/guides/scorer-regression.md)
+`replay_launch_test` runs independent launch subprocesses with a test-local lock,
+a synthetic empty bag, and a stub player and viewer (no DDS or Gazebo). It checks
+contention before child startup, ownership after normal playback and during
+teardown, and release after normal shutdown, player failure, and invalid setup. Run the
+[archived scorer regression](../../../docs/guides/scorer-regression.md)
 separately to compare the real 13-recording matrix. The simulator launch
 assembly checks run through `effective_session_test`; `uamc_sim` has no
 separate CMake test registration. None of the smoke scripts is registered.
@@ -110,7 +131,7 @@ colcon --log-base "$out/log-test" test --build-base "$out/build" \
 colcon test-result --test-result-base "$out/build" --verbose
 ```
 
-The launch tests inspect actions and generated world and bridge files without
+The assembly tests inspect actions and generated world and bridge files without
 starting ROS nodes, rosbag2 playback or Gazebo. They check that the player
 requests a generated clock rather than replaying the bag's `/clock`, but do
 not prove a single clock at runtime, discovery isolation, playback of a real
@@ -149,40 +170,21 @@ python3 src/uamc_bringup/test/replay_smoke.py "$record" "$replay_evidence/replay
 python3 src/uamc_bringup/test/replay_smoke.py "$record" "$replay_evidence/with-live" --expect 1 --live
 ```
 
-Run the two commands sequentially, only when domain 97 is unused; `--live`
-also requires unused domain 78. The script fixes those domains rather than
-honoring a shell override. The destination must not exist. It writes
-`replay.log` and, on success, `check.json` with historical-command and
-valid-recomputation counts and the observed mission history. `--live` adds
-`live.log`, a live recording and the neutral-command count. Use `--expect 1`
-for a completed bag, `2` for cancellation, `3` for fault, or `0` for an
-interrupted but closed bag (also requires
-`session_end.json` and `capture_end.json`). Run against compatible historical
-and V2 bags separately for both wire versions. The probe samples replay
-command topics and authority services, checks historical command/session and
-outcome evidence, and optionally checks live neutral/disarmed observations.
-It does not try a second replay, count `/clock` publishers, test every service
-or action event, or exercise the GUI, seek or restart.
+Run the two commands sequentially, only when domain 97 is unused. For
+`--live`, set `ROS_DOMAIN_ID` to an unused live domain (default 78). The
+destination must not exist. The probe writes `replay.log` and, on success,
+`check.json` with the replay clock publisher and sample counts, historical
+command and valid recomputation counts, recorded service-event and publisher
+counts, and observed mission history. `--live` adds `live.log`, a live recording and
+counts of disarmed authority, neutral authorized commands, and neutral
+Gazebo-facing commands. Use `--expect 1` for a completed bag, `2` for
+cancellation, `3` for fault, or `0` for an interrupted but closed bag (also
+requires `session_end.json` and `capture_end.json`). Run against compatible
+historical and V2 bags separately for both wire versions.
 
-### Open Round 4 acceptance gates
-
-- **Replay ownership:** A second replay must be rejected before starting
-  playback, and another replay must succeed after the owner exits, both on
-  normal shutdown and after a child failure. Neither the registered checks
-  nor replay smoke verifies this yet. For a regression test, use separate
-  launch processes with a stub player (hold it open, then stop it or force a
-  failure), a test-local lock directory and no DDS/Gazebo participants. Check
-  the contender's rejection and that it never starts its player; then check
-  a new invocation starts after the owner is fully stopped. Also force a
-  setup failure and verify it leaves no stale ownership. Separately, in
-  unused replay/live domains, verify one replay clock and no recorded
-  command or service-event influence on the disarmed live graph.
-- **Live domain validation:** The registered test checks that full bringup
-  rejects the canonical reserved domain ID `97`. It does not establish
-  equivalent validation in the standalone simulator or handling of other
-  spellings or invalid domain values. Exercise both launch entry points
-  without starting their children when adding the common domain checks.
-- **Combined session precedence:** Current assembly checks cover matching
-  inputs only. The simulator can still use conflicting obstacle or sensor
-  arguments instead of the saved settings. The conflicting-input case is
-  specified in the [simulator checks](../uamc_sim/README.md#combined-session-precedence).
+The probe samples the graph for a single replay clock and absence of live drive
+topics and authority services in replay. With `--live`, it checks that historical
+topics and the replay clock and service-event publishers are not visible in the
+live graph, and observes neutral/disarmed live state while playback runs. It does
+not try a second replay, exercise all service or action behavior, or check
+the GUI, seek or restart.

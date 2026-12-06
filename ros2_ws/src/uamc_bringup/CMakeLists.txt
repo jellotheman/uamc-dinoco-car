@@ -31,6 +31,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(scorer_regression_test test/test_scorer_regression.py)
   ament_add_pytest_test(effective_session_test test/test_effective_session.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
+  ament_add_pytest_test(replay_launch_test test/test_replay_launch.py)
 endif()
 
 ament_package()

@@ -1,17 +1,25 @@
 """Inspect a practice recording in an isolated ROS domain with no drive sinks."""
 
+import fcntl
 import json
 import math
+import os
 from pathlib import Path
+import shlex
+import stat
 
+from ament_index_python.packages import get_package_prefix
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, SetEnvironmentVariable
+from launch.actions import (DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, RegisterEventHandler,
+                            SetEnvironmentVariable, UnsetEnvironmentVariable)
+from launch.event_handlers import OnProcessExit, OnProcessStart, OnShutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
 
-from uamc_bringup.effective_session import recorded_lane_parameters
 from uamc_bringup.archive import PAIRS, validate_topics
+from uamc_bringup.effective_session import recorded_lane_parameters
+from uamc_sim.domain import REPLAY_DOMAIN
 
 
 HISTORICAL_TOPICS = (
@@ -41,6 +49,39 @@ def capture_end_reason(directory):
     return 'Launch end reason unavailable'
 
 
+def _start(context):
+    # Use a stable host path even when the operator has set TMPDIR.
+    lock_dir = Path(context.environment.get('UAMC_REPLAY_LOCK_DIR', '/tmp'))
+    path = lock_dir / f'uamc-replay-{os.getuid()}-{REPLAY_DOMAIN}.lock'
+    lock = os.fdopen(os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), 'r+')
+    try:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            raise RuntimeError(f'Invalid replay lock file: {path}')
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError(f'A UAMC replay is active in ROS domain {REPLAY_DOMAIN}') from None
+        result = assemble(context)
+    except BaseException:
+        lock.close()
+        raise
+
+    # The launch context retains the file through shutdown and child teardown.
+    # Do not close it in the shutdown handler or unlink the shared inode.
+    def retain_ownership(_event, _context):
+        lock.fileno()
+
+    context.register_event_handler(OnShutdown(on_shutdown=retain_ownership))
+    return result
+
+
+def _player_exited(event, context):
+    if event.returncode != 0 and not context.is_shutdown:
+        # The launch service returns an error after shutting down its remaining children.
+        raise RuntimeError(f'Replay player exited with code {event.returncode}')
+
+
 def assemble(context):
     directory = Path(LaunchConfiguration('record').perform(context)).expanduser().resolve()
     settings = directory / 'session.json'
@@ -48,7 +89,7 @@ def assemble(context):
     if not settings.is_file() or not (bag / 'metadata.yaml').is_file():
         raise ValueError('record must name a practice evidence directory with session.json and a closed bag')
     data = json.loads(settings.read_text())
-    if data.get('ros_domain_id') == '97':
+    if data.get('ros_domain_id') == REPLAY_DOMAIN:
         raise ValueError('Recording belongs to the reserved replay domain')
     recompute = LaunchConfiguration('recompute_lane').perform(context) == 'true'
     start_offset = float(LaunchConfiguration('start_offset').perform(context))
@@ -67,6 +108,8 @@ def assemble(context):
         for name in VERSIONED_VIEW_TOPICS
         if recorded.get(name) == f'uamc_interfaces/msg/{PAIRS[name]}'
     ]
+    owner = Path(get_package_prefix('uamc_sim'), 'lib/uamc_sim/owned_process')
+    prefix = shlex.join([str(owner), str(os.getpid())])
     player = ExecuteProcess(
         cmd=[
             'ros2', 'bag', 'play', str(bag), '--clock', '100', '--delay', '2',
@@ -74,13 +117,9 @@ def assemble(context):
             '--topics', *topics,
             '--remap', '/drive/request:=/historical/drive/request',
             '/drive/authorized:=/historical/drive/authorized',
-        ], output='screen',
+        ], name='replay_player', prefix=prefix, output='screen',
     )
-    result = [
-        SetEnvironmentVariable('ROS_DOMAIN_ID', '97'),
-        SetEnvironmentVariable('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST'),
-        player,
-    ]
+    consumers = []
     if LaunchConfiguration('headless').perform(context) != 'true':
         viewer_parameters = {
             'replay': True, 'settings_path': str(settings), 'use_sim_time': True,
@@ -88,8 +127,8 @@ def assemble(context):
         }
         if legacy:
             viewer_parameters['legacy_replay_topics'] = legacy
-        result.append(Node(
-            package='uamc_operator', executable='practice_view', output='screen',
+        consumers.append(Node(
+            package='uamc_operator', executable='practice_view', prefix=prefix, output='screen',
             parameters=[viewer_parameters],
         ))
     if recompute:
@@ -98,12 +137,21 @@ def assemble(context):
         if basic and data.get('parameters', {}).get('observe_basic_course') is True:
             parameters['observe_basic_course'] = True
             remappings.append(('/perception/course_features', '/recomputed/perception/course_features'))
-        result.append(Node(
-            package='uamc_perception', executable='lane_perception', name='recompute_lane', output='screen',
+        consumers.append(Node(
+            package='uamc_perception', executable='lane_perception', name='recompute_lane',
+            prefix=prefix, output='screen',
             parameters=[parameters],
             remappings=remappings,
         ))
-    return result
+    return [
+        SetEnvironmentVariable('ROS_DOMAIN_ID', REPLAY_DOMAIN),
+        SetEnvironmentVariable('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST'),
+        UnsetEnvironmentVariable('ROS_STATIC_PEERS'),
+        RegisterEventHandler(OnProcessExit(target_action=player, on_exit=_player_exited)),
+        *([RegisterEventHandler(OnProcessStart(target_action=player, on_start=consumers))]
+          if consumers else []),
+        player,
+    ]
 
 
 def generate_launch_description():
@@ -112,5 +160,5 @@ def generate_launch_description():
         DeclareLaunchArgument('headless', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('recompute_lane', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('start_offset', default_value='0.0'),
-        OpaqueFunction(function=assemble),
+        OpaqueFunction(function=_start),
     ])

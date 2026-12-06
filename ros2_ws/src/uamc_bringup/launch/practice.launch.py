@@ -24,9 +24,9 @@ from launch_ros.actions import Node
 import yaml
 
 from uamc_bringup.effective_session import load
+from uamc_sim.domain import live_domain
 
 
-REPLAY_DOMAIN = '97'
 RECORD_TOPICS = (
     '/clock', '/tf_static', '/tf', '/camera/image_raw', '/camera/camera_info', '/scan',
     '/imu/data', '/sim/truth', '/sim/odometry', '/sim/cmd_vel', '/sim/backend',
@@ -90,9 +90,7 @@ def validate_simulation_world(world_name, sim_share, scene_name='practice.json')
 
 
 def assemble(context):
-    domain = os.environ.get('ROS_DOMAIN_ID', '78')
-    if domain == REPLAY_DOMAIN:
-        raise RuntimeError(f'ROS domain {REPLAY_DOMAIN} is reserved for isolated rehearsal replay')
+    domain = live_domain(context.environment, '78')
 
     def value(name, default=None):
         return LaunchConfiguration(name, default=default).perform(context)
@@ -195,9 +193,6 @@ def assemble(context):
     simulation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(sim_share / 'launch' / 'practice_sim.launch.py')),
         launch_arguments={
-            'obstacle': effective.obstacle,
-            'camera': 'true' if effective.camera else 'false',
-            'lidar': 'true' if effective.lidar else 'false',
             '_practice_session_settings': str(settings_path),
         }.items(),
     )
