@@ -1,0 +1,431 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: ./scripts/test-sim.sh [quick|basic|qual|all] [--install-base DIR] [--domain ID] [--evidence-dir DIR] [--help]
+
+Run live Gazebo simulation smoke scenarios sequentially and immediately score
+each fresh recording against ground truth.
+
+Modes (default: quick):
+  quick    Qualification nominal + Basic nominal
+  basic    All 6 Basic cases (nominal, uncertain, withheld, prohibited, blocked, stale)
+  qual     Qualification nominal, operator_stop, adjacent, input_loss
+  all      All qual + basic cases
+
+Options:
+  --install-base DIR   Prebuilt colcon install directory (default: clean temp build)
+  --domain ID          Unused localhost ROS_DOMAIN_ID, never 97 (default: auto >= 108)
+  --evidence-dir DIR   Directory to retain recordings, logs, and scores
+  -h, --help           Show this help text and exit
+EOF
+}
+
+mode=''
+install_base=''
+domain=''
+evidence_dir=''
+
+while (( $# > 0 )); do
+  case "$1" in
+    quick|basic|qual|all)
+      if [[ -n "$mode" ]]; then
+        echo "Multiple modes specified: '$mode' and '$1'." >&2
+        exit 2
+      fi
+      mode=$1
+      shift
+      ;;
+    --install-base)
+      [[ $# -ge 2 ]] || { echo '--install-base requires a directory.' >&2; exit 2; }
+      install_base=$2
+      shift 2
+      ;;
+    --domain)
+      [[ $# -ge 2 ]] || { echo '--domain requires a domain ID.' >&2; exit 2; }
+      domain=$2
+      shift 2
+      ;;
+    --evidence-dir)
+      [[ $# -ge 2 ]] || { echo '--evidence-dir requires a directory.' >&2; exit 2; }
+      evidence_dir=$2
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+mode=${mode:-quick}
+repo_root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+
+validate_domain() {
+  local value=$1
+  if [[ ! "$value" =~ ^(0|[1-9][0-9]*)$ ]] || (( value > 232 )); then
+    echo "ROS_DOMAIN_ID must be a canonical decimal integer between 0 and 232 (got '$value')." >&2
+    return 1
+  fi
+  if (( value == 97 )); then
+    echo 'ROS_DOMAIN_ID 97 is reserved for isolated replay and cannot be used for live simulation.' >&2
+    return 1
+  fi
+}
+
+pick_unused_domain() {
+  python3 - <<'PY'
+import fcntl
+import os
+from pathlib import Path
+import sys
+
+uid = os.getuid()
+cache_dir = Path.home() / '.cache'
+for candidate in list(range(108, 233)) + list(range(1, 97)) + list(range(98, 108)):
+    if candidate == 97:
+        continue
+    locks = [
+        cache_dir / f'uamc-practice-{candidate}.lock',
+        Path(f'/tmp/uamc-practice-{uid}-{candidate}.lock'),
+    ]
+    busy = False
+    for path in locks:
+        if not path.exists():
+            continue
+        with path.open('a+') as handle:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                busy = True
+                break
+            finally:
+                try:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+    if not busy:
+        print(candidate)
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
+if [[ -n "$domain" ]]; then
+  validate_domain "$domain"
+else
+  domain=$(pick_unused_domain) || {
+    echo 'Could not find an unused live ROS_DOMAIN_ID.' >&2
+    exit 1
+  }
+fi
+
+if [[ ! -r /opt/ros/jazzy/setup.bash ]]; then
+  echo 'ROS 2 Jazzy is required at /opt/ros/jazzy.' >&2
+  exit 1
+fi
+
+unset AMENT_PREFIX_PATH CMAKE_PREFIX_PATH COLCON_PREFIX_PATH PYTHONPATH ROS_STATIC_PEERS GZ_PARTITION
+
+temp_ws=''
+cleanup_ws() {
+  if [[ -n "$temp_ws" && -d "$temp_ws" ]]; then
+    rm -rf "$temp_ws"
+  fi
+}
+
+set +u
+source /opt/ros/jazzy/setup.bash
+set -u
+
+if [[ -n "$install_base" ]]; then
+  install_base=$(CDPATH='' cd -- "$install_base" && pwd)
+  if [[ -r "$install_base/local_setup.bash" ]]; then
+    set +u
+    source "$install_base/local_setup.bash"
+    set -u
+  elif [[ -r "$install_base/setup.bash" ]]; then
+    set +u
+    source "$install_base/setup.bash"
+    set -u
+  else
+    echo "Invalid --install-base '$install_base': missing setup.bash/local_setup.bash." >&2
+    exit 1
+  fi
+else
+  temp_ws=$(mktemp -d "${TMPDIR:-/tmp}/uamc-sim-ws.XXXXXXXX")
+  echo "==> Building clean ROS 2 workspace in $temp_ws"
+  if ! MAKEFLAGS=${MAKEFLAGS:--j2} colcon --log-base "$temp_ws/log" build \
+      --base-paths "$repo_root/ros2_ws/src" \
+      --build-base "$temp_ws/build" \
+      --install-base "$temp_ws/install" \
+      --executor sequential \
+      --event-handlers console_direct+ \
+      --cmake-args -DBUILD_TESTING=OFF; then
+    echo "Clean workspace build failed; build logs kept at $temp_ws" >&2
+    exit 1
+  fi
+  trap cleanup_ws EXIT
+  set +u
+  source "$temp_ws/install/local_setup.bash"
+  set -u
+fi
+
+if [[ -n "$evidence_dir" ]]; then
+  mkdir -p "$evidence_dir"
+  evidence_dir=$(CDPATH='' cd -- "$evidence_dir" && pwd)
+else
+  evidence_dir=$(mktemp -d "${TMPDIR:-/tmp}/uamc-sim.XXXXXXXX")
+fi
+
+export ROS_DOMAIN_ID="$domain"
+export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+
+bringup_prefix=$(ros2 pkg prefix uamc_bringup)
+score_practice="$bringup_prefix/lib/uamc_bringup/score_practice"
+score_basic="$bringup_prefix/lib/uamc_bringup/score_basic"
+practice_smoke="$repo_root/ros2_ws/src/uamc_bringup/test/practice_smoke.py"
+basic_smoke="$repo_root/ros2_ws/src/uamc_bringup/test/basic_smoke.py"
+
+declare -a cases=()
+case "$mode" in
+  quick)
+    cases=('qual:nominal' 'basic:nominal')
+    ;;
+  basic)
+    cases=('basic:nominal' 'basic:uncertain' 'basic:withheld' 'basic:prohibited' 'basic:blocked' 'basic:stale')
+    ;;
+  qual)
+    cases=('qual:nominal' 'qual:operator_stop' 'qual:adjacent' 'qual:input_loss')
+    ;;
+  all)
+    cases=(
+      'qual:nominal' 'qual:operator_stop' 'qual:adjacent' 'qual:input_loss'
+      'basic:nominal' 'basic:uncertain' 'basic:withheld' 'basic:prohibited' 'basic:blocked' 'basic:stale'
+    )
+    ;;
+esac
+
+find_record_dir() {
+  local case_dir=$1
+  local found
+  found=$(find "$case_dir" -mindepth 2 -maxdepth 2 -name session.json -print)
+  local count
+  count=$(printf '%s\n' "$found" | sed '/^$/d' | wc -l)
+  if (( count != 1 )); then
+    return 1
+  fi
+  dirname -- "$found"
+}
+
+declare -a summary_suite=()
+declare -a summary_case=()
+declare -a summary_status=()
+declare -a summary_detail=()
+failures=0
+
+echo "==> Running mode '$mode' on ROS_DOMAIN_ID=$domain (localhost)"
+echo "==> Evidence directory: $evidence_dir"
+
+for spec in "${cases[@]}"; do
+  suite=${spec%%:*}
+  scenario=${spec#*:}
+  case_parent="$evidence_dir/$suite"
+  case_dir="$case_parent/$scenario"
+  mkdir -p "$case_parent"
+
+  echo
+  echo "==> [$suite] $scenario"
+
+  if [[ -e "$case_dir" ]]; then
+    summary_suite+=("$suite")
+    summary_case+=("$scenario")
+    summary_status+=('FAIL')
+    summary_detail+=("evidence path already exists: $case_dir")
+    failures=$((failures + 1))
+    continue
+  fi
+
+  if [[ "$suite" == 'qual' ]]; then
+    smoke_rc=0
+    python3 "$practice_smoke" "$scenario" "$case_parent" || smoke_rc=$?
+    if (( smoke_rc != 0 )); then
+      summary_suite+=("$suite")
+      summary_case+=("$scenario")
+      summary_status+=('FAIL')
+      summary_detail+=("practice_smoke exited $smoke_rc (see $case_dir/launch.log)")
+      failures=$((failures + 1))
+      continue
+    fi
+
+    if ! record_dir=$(find_record_dir "$case_dir"); then
+      summary_suite+=("$suite")
+      summary_case+=("$scenario")
+      summary_status+=('FAIL')
+      summary_detail+=("missing unique session.json in $case_dir")
+      failures=$((failures + 1))
+      continue
+    fi
+
+    score_file="$case_dir/score.json"
+    case "$scenario" in
+      nominal)
+        expect_flag='completed'
+        ;;
+      operator_stop|adjacent)
+        expect_flag='cancelled'
+        ;;
+      input_loss)
+        expect_flag='faulted'
+        ;;
+      *)
+        echo "Unsupported qualification scenario: $scenario" >&2
+        exit 2
+        ;;
+    esac
+
+    score_rc=0
+    "$score_practice" "$record_dir" --expect "$expect_flag" > "$score_file" || score_rc=$?
+    if (( score_rc != 0 )); then
+      summary_suite+=("$suite")
+      summary_case+=("$scenario")
+      summary_status+=('FAIL')
+      summary_detail+=("score_practice --expect $expect_flag exited $score_rc (see $score_file)")
+      failures=$((failures + 1))
+      continue
+    fi
+
+    if ! verify_msg=$(python3 - "$scenario" "$case_dir/check.json" "$score_file" <<'PY'
+import json
+import sys
+
+scenario, check_path, score_path = sys.argv[1:]
+score = json.loads(open(score_path, encoding='utf-8').read())
+check = json.loads(open(check_path, encoding='utf-8').read())
+
+if scenario == 'nominal':
+    if score.get('geometry_pass') is not True:
+        raise SystemExit(f"geometry_pass is {score.get('geometry_pass')!r}")
+    print(f"completed geometry_pass=true clearance={score.get('finish_clearance_m', 0):.3f}m")
+elif scenario == 'operator_stop':
+    outcomes = [r.get('outcome') for r in score.get('results', [])]
+    if outcomes != [2]:
+        raise SystemExit(f'expected outcome [2], got {outcomes!r}')
+    print('cancelled outcome=2')
+elif scenario == 'input_loss':
+    outcomes = [r.get('outcome') for r in score.get('results', [])]
+    if outcomes != [3]:
+        raise SystemExit(f'expected outcome [3], got {outcomes!r}')
+    print('faulted outcome=3')
+elif scenario == 'adjacent':
+    if check.get('outcome') != 2 or float(check.get('progress_m', 0.0)) < 3.9:
+        raise SystemExit(f"unexpected check.json: outcome={check.get('outcome')!r} progress={check.get('progress_m')!r}")
+    outcomes = [r.get('outcome') for r in score.get('results', [])]
+    if score.get('obstacle') != 'adjacent' or outcomes != [2] or score.get('geometry_pass') is True:
+        raise SystemExit(f"adjacent produced invalid completion: obstacle={score.get('obstacle')!r} outcomes={outcomes!r}")
+    print(f"adjacent cleared progress={check.get('progress_m', 0):.2f}m no obstacle completion")
+PY
+    ); then
+      summary_suite+=("$suite")
+      summary_case+=("$scenario")
+      summary_status+=('FAIL')
+      summary_detail+=("score validation failed: $verify_msg")
+      failures=$((failures + 1))
+      continue
+    fi
+
+    summary_suite+=("$suite")
+    summary_case+=("$scenario")
+    summary_status+=('PASS')
+    summary_detail+=("$verify_msg")
+
+  else
+    smoke_rc=0
+    python3 "$basic_smoke" "$scenario" "$case_parent" || smoke_rc=$?
+    if (( smoke_rc != 0 )); then
+      summary_suite+=("$suite")
+      summary_case+=("$scenario")
+      summary_status+=('FAIL')
+      summary_detail+=("basic_smoke exited $smoke_rc (see $case_dir/launch.log)")
+      failures=$((failures + 1))
+      continue
+    fi
+
+    if [[ ! -f "$case_dir/check.json" ]]; then
+      summary_suite+=("$suite")
+      summary_case+=("$scenario")
+      summary_status+=('FAIL')
+      summary_detail+=("missing $case_dir/check.json")
+      failures=$((failures + 1))
+      continue
+    fi
+
+    if ! record_dir=$(find_record_dir "$case_dir"); then
+      summary_suite+=("$suite")
+      summary_case+=("$scenario")
+      summary_status+=('FAIL')
+      summary_detail+=("missing unique session.json in $case_dir")
+      failures=$((failures + 1))
+      continue
+    fi
+
+    score_file="$case_dir/score.json"
+    score_rc=0
+    "$score_basic" "$record_dir" --probe "$case_dir/check.json" > "$score_file" || score_rc=$?
+    if (( score_rc != 0 )); then
+      summary_suite+=("$suite")
+      summary_case+=("$scenario")
+      summary_status+=('FAIL')
+      summary_detail+=("score_basic exited $score_rc (see $score_file)")
+      failures=$((failures + 1))
+      continue
+    fi
+
+    if ! verify_msg=$(python3 - "$score_file" <<'PY'
+import json
+import sys
+
+score = json.loads(open(sys.argv[1], encoding='utf-8').read())
+if score.get('pass') is not True:
+    raise SystemExit(f"pass={score.get('pass')!r} error={score.get('error')!r}")
+print(f"pass=true progress={score.get('progress_m', 0):.2f}m")
+PY
+    ); then
+      summary_suite+=("$suite")
+      summary_case+=("$scenario")
+      summary_status+=('FAIL')
+      summary_detail+=("score validation failed: $verify_msg")
+      failures=$((failures + 1))
+      continue
+    fi
+
+    summary_suite+=("$suite")
+    summary_case+=("$scenario")
+    summary_status+=('PASS')
+    summary_detail+=("$verify_msg")
+  fi
+done
+
+echo
+echo '=== Simulation + Scoring Summary ==='
+printf '%-8s %-16s %-6s %s\n' 'Suite' 'Case' 'Result' 'Details'
+printf '%-8s %-16s %-6s %s\n' '-----' '----' '------' '-------'
+for idx in "${!summary_case[@]}"; do
+  printf '%-8s %-16s %-6s %s\n' \
+    "${summary_suite[$idx]}" "${summary_case[$idx]}" "${summary_status[$idx]}" "${summary_detail[$idx]}"
+done
+echo
+echo "Evidence directory: $evidence_dir"
+echo "ROS_DOMAIN_ID used: $domain"
+
+if (( failures > 0 )); then
+  echo "FAILED: $failures of ${#summary_case[@]} case(s) failed." >&2
+  exit 1
+fi
+echo "PASSED: all ${#summary_case[@]} case(s) passed."

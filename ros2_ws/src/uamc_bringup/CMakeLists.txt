@@ -32,6 +32,9 @@ if(BUILD_TESTING)
   ament_add_pytest_test(effective_session_test test/test_effective_session.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   ament_add_pytest_test(replay_launch_test test/test_replay_launch.py)
+  ament_add_pytest_test(mission_authority_contract_test test/test_mission_authority_contract.py
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=83
+    TIMEOUT 60)
 endif()
 
 ament_package()

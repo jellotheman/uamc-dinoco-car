@@ -2,13 +2,13 @@
 
 ## Run the system
 
+- [Run situation-based tests and checks](guides/testing.md) (`test-ros.sh`,
+  `test-sim.sh`, `test-replay.sh`, `test-firmware.sh`).
 - [Build and source the ROS 2 workspace](../ros2_ws/src/README.md), or run the
   [clean Jazzy check](../ros2_ws/src/README.md#clean-build-and-test).
 - [Run the qualification practice simulation](guides/practice-simulation.md).
 - [Run Basic Heat](../ros2_ws/src/uamc_bringup/README.md#basic-heat-practice)
   or [replay a recording](../ros2_ws/src/uamc_bringup/README.md#isolated-replay).
-- [Compare archived scorer results](guides/scorer-regression.md) across the
-  retained Basic and Qualification recordings.
 - [Build the Dinoco ESP32 firmware and capture sensor data](../ros2_ws/src/uamc_firmware/README.md).
 
 ## Understand the system

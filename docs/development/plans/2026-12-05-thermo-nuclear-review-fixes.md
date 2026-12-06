@@ -23,10 +23,16 @@ its row is ticked in the review table, and its wiki entry exists.
 - **Briefs.** Each brief points at the review finding, its *Possible fix*
   list, and its *Start here* pointers. A subagent implements that list and
   its tests; it does not redesign outside the finding.
-- **Verification baseline.** Clean `colcon build` of all nine packages and
-  the full test suite (the review recorded 173 entries, zero failures).
-  The archived S6/S7 bags are the scorer regression set. Both ESP32
-  variants compile with `arduino-cli` against core 3.3.7.
+- **Verification baseline.** Follow the
+  [testing guide](../../guides/testing.md): `./scripts/test-ros.sh` for every
+  ROS change; `./scripts/test-sim.sh quick` (and `basic`/`qual`/`all` where
+  noted) for live runtime rounds (Rounds 1–4, 6, 8); `./scripts/test-replay.sh`
+  for Round 4 replay isolation; `./scripts/test-firmware.sh` (host C++17 +
+  Python suite and both ESP32 `arduino-cli` variants against core 3.3.7) for
+  Round 5; and `./scripts/test-scorer-compat.sh` **only** for Round 7 (Scoring)
+  when modifying `score_basic`/`score_practice` or archived `.msg` schemas.
+  Archived scorer comparison checks frozen S6/S7 bags only; it does not test
+  live driving code.
 - **Bookkeeping after each group.** Tick the matching row(s) in the review
   table's new **Done** column, add a dated wiki page for the result, and
   link it from the wiki index. Pause and check in with the user before
@@ -37,9 +43,11 @@ its row is ticked in the review table, and its wiki entry exists.
 The review's sequencing note puts the geometry fixes and the terminal
 result fix first, allows the replay lock after those, and leaves the three
 large refactors (bypass reference, authority phase ownership, scoring) as
-the bigger changes. The Operator round comes last because its final tests
-must include the result and Stop behavior that the Run control rounds
-establish.
+the bigger changes. The Operator round (Round 8) comes after Rounds 3 and 6
+because its final tests must include the result and Stop behavior that the
+Run control rounds establish. **Round 7 (Scoring) is deferred until last**
+(after Rounds 6 and 8), so all live runtime fixes land and are verified with
+`./scripts/test-sim.sh` before refactoring the offline scorers.
 
 | Round | Group | Findings | Size | Runs |
 | --- | --- | --- | --- | --- |
@@ -49,8 +57,8 @@ establish.
 | 4 | Launch | 4 + 8 | Medium pair | together |
 | 5 | Firmware | 5 | Small + Medium | together |
 | 6 | Run control B | 7 | Large | alone |
-| 7 | Scoring | 6 | Large | alone |
 | 8 | Operator | 9 | Medium | alone, after rounds 3 and 6 |
+| 7 | Scoring | 6 | Large | alone, deferred until last (after rounds 6 and 8) |
 
 ### Round 1 · Geometry A — finding 1 (Small)
 
@@ -151,7 +159,11 @@ Brief pointers: [motion_authority_node.hpp](../../../ros2_ws/src/uamc_authority/
 [motion_authority_checks.cpp](../../../ros2_ws/src/uamc_authority/src/motion_authority_checks.cpp),
 and the authority continuity test.
 
-### Round 7 · Scoring — finding 6 (Large, alone)
+### Round 7 · Scoring — finding 6 (Large, alone, deferred until last after Rounds 6 & 8)
+
+Run this round **last**, after Rounds 6 and 8 are verified on live simulation,
+since this refactor touches only offline scoring (`score_basic`,
+`score_practice`) and shared archive helpers.
 
 Basic scoring shares data through implicit dictionary steps and joins
 receipt times to messages by list position. Move the bag reader and scoring
@@ -161,9 +173,10 @@ message fields; read probe inputs separately from bag evidence; define each
 scenario's expected results in one place; return explicit results from the
 course, hold, terminal, and geometry checks; and write the same report
 format at the end. Split the 959-line `score_basic` before the next
-scenario is added. Compare the report and verdict for historical and
-current bags, and test stale evidence, missing fields, and changed receipt
-order. Scoring stays independent of live motion decisions.
+scenario is added. Verify with `./scripts/test-ros.sh`,
+`./scripts/test-sim.sh basic` (or `all`), and `./scripts/test-scorer-compat.sh`
+against the retained S6/S7 baseline; test stale evidence, missing fields, and
+changed receipt order. Scoring stays independent of live motion decisions.
 
 Brief pointers: [score_basic](../../../ros2_ws/src/uamc_bringup/scripts/score_basic),
 [score_practice](../../../ros2_ws/src/uamc_bringup/scripts/score_practice),
@@ -188,7 +201,9 @@ the operator package tests, and the run-control results from Rounds 3 and 6.
 
 ## Finishing
 
-After Round 8, run the full verification sweep once more (all nine packages,
-the full test suite, both scorers over the archived bags, both firmware
-variants), tick every review row, close the review's sequencing note with a
-dated wiki entry, and ask the user about committing the whole run.
+After Round 7 (the final round), run the full verification sweep once more
+(`./scripts/test-ros.sh`, `./scripts/test-sim.sh all`,
+`./scripts/test-replay.sh`, `./scripts/test-firmware.sh`, and
+`./scripts/test-scorer-compat.sh`), tick every review row, close the review's
+sequencing note with a dated wiki entry, and ask the user about committing the
+whole run.

@@ -1,0 +1,242 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: ./scripts/test-replay.sh [--record PATH] [--install-base DIR] [--domain ID] [--evidence-dir DIR] [--help]
+
+Run isolated read-only replay verification (domain 97) alongside a separate
+disarmed live Gazebo graph (--live). If --record is omitted, first generates a
+fresh closed Qualification nominal recording using practice_smoke.py.
+
+Options:
+  --record PATH        Closed recording directory containing session.json and bag/
+  --install-base DIR   Prebuilt colcon install directory (default: clean temp build)
+  --domain ID          Unused localhost ROS_DOMAIN_ID for --live graph, never 97
+  --evidence-dir DIR   Directory to retain replay logs and check.json
+  -h, --help           Show this help text and exit
+EOF
+}
+
+record_dir=''
+install_base=''
+domain=''
+evidence_dir=''
+
+while (( $# > 0 )); do
+  case "$1" in
+    --record)
+      [[ $# -ge 2 ]] || { echo '--record requires a directory.' >&2; exit 2; }
+      record_dir=$2
+      shift 2
+      ;;
+    --install-base)
+      [[ $# -ge 2 ]] || { echo '--install-base requires a directory.' >&2; exit 2; }
+      install_base=$2
+      shift 2
+      ;;
+    --domain)
+      [[ $# -ge 2 ]] || { echo '--domain requires a domain ID.' >&2; exit 2; }
+      domain=$2
+      shift 2
+      ;;
+    --evidence-dir)
+      [[ $# -ge 2 ]] || { echo '--evidence-dir requires a directory.' >&2; exit 2; }
+      evidence_dir=$2
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+repo_root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+
+validate_domain() {
+  local value=$1
+  if [[ ! "$value" =~ ^(0|[1-9][0-9]*)$ ]] || (( value > 232 )); then
+    echo "ROS_DOMAIN_ID must be a canonical decimal integer between 0 and 232 (got '$value')." >&2
+    return 1
+  fi
+  if (( value == 97 )); then
+    echo 'ROS_DOMAIN_ID 97 is reserved for isolated replay and cannot be used as the --live domain.' >&2
+    return 1
+  fi
+}
+
+pick_unused_domain() {
+  python3 - <<'PY'
+import fcntl
+import os
+from pathlib import Path
+import sys
+
+uid = os.getuid()
+cache_dir = Path.home() / '.cache'
+for candidate in list(range(108, 233)) + list(range(1, 97)) + list(range(98, 108)):
+    if candidate == 97:
+        continue
+    locks = [
+        cache_dir / f'uamc-practice-{candidate}.lock',
+        Path(f'/tmp/uamc-practice-{uid}-{candidate}.lock'),
+    ]
+    busy = False
+    for path in locks:
+        if not path.exists():
+            continue
+        with path.open('a+') as handle:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                busy = True
+                break
+            finally:
+                try:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+    if not busy:
+        print(candidate)
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
+check_replay_domain_free() {
+  python3 - <<'PY'
+import fcntl
+import os
+from pathlib import Path
+import sys
+
+lock_path = Path(f'/tmp/uamc-replay-{os.getuid()}-97.lock')
+if not lock_path.exists():
+    sys.exit(0)
+with lock_path.open('a+') as handle:
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.stderr.write(f'Replay domain 97 is currently held by another process ({lock_path}).\n')
+        sys.exit(1)
+    finally:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+PY
+}
+
+if [[ -n "$domain" ]]; then
+  validate_domain "$domain"
+else
+  domain=$(pick_unused_domain) || {
+    echo 'Could not find an unused live ROS_DOMAIN_ID.' >&2
+    exit 1
+  }
+fi
+
+check_replay_domain_free
+
+if [[ ! -r /opt/ros/jazzy/setup.bash ]]; then
+  echo 'ROS 2 Jazzy is required at /opt/ros/jazzy.' >&2
+  exit 1
+fi
+
+unset AMENT_PREFIX_PATH CMAKE_PREFIX_PATH COLCON_PREFIX_PATH PYTHONPATH ROS_STATIC_PEERS GZ_PARTITION
+
+temp_ws=''
+cleanup_ws() {
+  if [[ -n "$temp_ws" && -d "$temp_ws" ]]; then
+    rm -rf "$temp_ws"
+  fi
+}
+
+set +u
+source /opt/ros/jazzy/setup.bash
+set -u
+
+if [[ -n "$install_base" ]]; then
+  install_base=$(CDPATH='' cd -- "$install_base" && pwd)
+  if [[ -r "$install_base/local_setup.bash" ]]; then
+    set +u
+    source "$install_base/local_setup.bash"
+    set -u
+  elif [[ -r "$install_base/setup.bash" ]]; then
+    set +u
+    source "$install_base/setup.bash"
+    set -u
+  else
+    echo "Invalid --install-base '$install_base': missing setup.bash/local_setup.bash." >&2
+    exit 1
+  fi
+else
+  temp_ws=$(mktemp -d "${TMPDIR:-/tmp}/uamc-replay-ws.XXXXXXXX")
+  echo "==> Building clean ROS 2 workspace in $temp_ws"
+  if ! MAKEFLAGS=${MAKEFLAGS:--j2} colcon --log-base "$temp_ws/log" build \
+      --base-paths "$repo_root/ros2_ws/src" \
+      --build-base "$temp_ws/build" \
+      --install-base "$temp_ws/install" \
+      --executor sequential \
+      --event-handlers console_direct+ \
+      --cmake-args -DBUILD_TESTING=OFF; then
+    echo "Clean workspace build failed; build logs kept at $temp_ws" >&2
+    exit 1
+  fi
+  trap cleanup_ws EXIT
+  set +u
+  source "$temp_ws/install/local_setup.bash"
+  set -u
+fi
+
+if [[ -n "$evidence_dir" ]]; then
+  mkdir -p "$evidence_dir"
+  evidence_dir=$(CDPATH='' cd -- "$evidence_dir" && pwd)
+else
+  evidence_dir=$(mktemp -d "${TMPDIR:-/tmp}/uamc-replay.XXXXXXXX")
+fi
+
+export ROS_DOMAIN_ID="$domain"
+export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+
+practice_smoke="$repo_root/ros2_ws/src/uamc_bringup/test/practice_smoke.py"
+replay_smoke="$repo_root/ros2_ws/src/uamc_bringup/test/replay_smoke.py"
+
+echo "==> Evidence directory: $evidence_dir"
+echo "==> Replay domain: 97 | Live comparison domain: $domain"
+
+if [[ -z "$record_dir" ]]; then
+  echo '==> Generating fresh Qualification nominal recording for replay'
+  mkdir -p "$evidence_dir/source"
+  python3 "$practice_smoke" nominal "$evidence_dir/source"
+  found=$(find "$evidence_dir/source/nominal" -mindepth 2 -maxdepth 2 -name session.json -print)
+  count=$(printf '%s\n' "$found" | sed '/^$/d' | wc -l)
+  if (( count != 1 )); then
+    echo "Expected one generated session.json under $evidence_dir/source/nominal" >&2
+    exit 1
+  fi
+  record_dir=$(dirname -- "$found")
+else
+  record_dir=$(CDPATH='' cd -- "$record_dir" && pwd)
+  if [[ ! -f "$record_dir/session.json" || ! -f "$record_dir/bag/metadata.yaml" ]]; then
+    echo "Invalid recording '$record_dir': expected session.json and bag/metadata.yaml." >&2
+    exit 1
+  fi
+fi
+
+echo "==> Running isolated replay verification on $record_dir"
+python3 "$replay_smoke" "$record_dir" "$evidence_dir/replay" --expect 1 --live
+
+echo
+echo 'PASSED: Isolated replay verification succeeded.'
+echo "Recording:          $record_dir"
+echo "Evidence directory: $evidence_dir"
+echo "Replay check JSON:  $evidence_dir/replay/check.json"
+echo "Replay log:         $evidence_dir/replay/replay.log"
+echo "Live isolation log: $evidence_dir/replay/live.log"

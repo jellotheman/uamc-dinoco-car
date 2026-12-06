@@ -1,5 +1,10 @@
 # Archived scorer regression
 
+> **Note:** [The testing guide](../guides/testing.md) is now the canonical
+> testing guide for UAMC. Archived scorer comparison is **only** for offline
+> scorer (`score_basic`, `score_practice`) or archived `.msg` schema changes
+> (see `./scripts/test-scorer-compat.sh`); it does not test live driving code.
+
 Use the offline runner to check whether a scorer change affects the retained
 [Basic Heat rehearsal](../wiki/2026-12-04-basic-heat-rehearsal.md) evidence.
 The [matrix](../../ros2_ws/src/uamc_bringup/scripts/scorer_regression_matrix.json)
@@ -47,7 +52,13 @@ it only after all 13 scores pass and refuses to replace an existing baseline.
 
 In a fresh shell with the candidate workspace built and sourced, go to the
 repository root and set `archive_root` and `baseline` to the same paths as
-above. Run the copy of the runner beside the candidate scorers:
+above. Run `./scripts/test-scorer-compat.sh` (or invoke the runner directly):
+
+```bash
+./scripts/test-scorer-compat.sh --archive-root "$archive_root" --baseline "$baseline"
+```
+
+Or directly:
 
 ```bash
 python3 ros2_ws/src/uamc_bringup/scripts/scorer_regression compare \

@@ -24,20 +24,32 @@ before task-specific work. Then read all that apply:
 
 ## Verify changes
 
-Read the applicable plans before editing. Run checks appropriate to the
-change; report results and explain any checks that could not run.
+Read the applicable plans before editing and follow the
+[testing guide](docs/guides/testing.md). Run the checks that match what
+changed; report results and explain any checks that could not run.
 
-- **ROS code, runtime configuration, build, or test changes:** Run
-  `./scripts/verify-jazzy.sh` from the repository root. See
+- **ROS C++/Python code, nodes, messages, build, or launch assembly:** Run
+  `./scripts/test-ros.sh` (aliased as `./scripts/verify-jazzy.sh`) from the
+  repository root. See
   [Clean build and test](ros2_ws/src/README.md#clean-build-and-test).
-- **Launch, simulation, or replay behavior changes:** Follow the applicable
-  [bringup acceptance checks](ros2_ws/src/uamc_bringup/README.md#launch-checks-and-simulation-smoke-tests)
-  and [simulator launch checks](ros2_ws/src/uamc_sim/README.md#bag-free-launch-coverage).
-- **Scorer, regression runner, or archive compatibility changes:** Follow
-  the [archived scorer regression guide](docs/guides/scorer-regression.md).
-  Capture the checkpoint baseline before editing and compare the candidate.
+- **Driving, mission, authority, perception, tracking, simulation, or live
+  launch changes:** Run `./scripts/test-ros.sh` and `./scripts/test-sim.sh quick`
+  (or `basic`, `qual`, or `all` for broader runtime changes). Also check the
+  [simulator launch checks](ros2_ws/src/uamc_sim/README.md#bag-free-launch-coverage)
+  when modifying simulator assets or launch files.
+- **Replay, recording, archive decoding, or operator playback changes:** Run
+  `./scripts/test-ros.sh` and `./scripts/test-replay.sh`.
+- **Firmware (`ros2_ws/src/uamc_firmware/`) changes:** Run
+  `./scripts/test-firmware.sh`.
+- **Offline scorers (`score_basic`, `score_practice`) or archived `.msg`
+  schema changes ONLY:** Run `./scripts/test-ros.sh` and
+  `./scripts/test-scorer-compat.sh` (see the
+  [archived scorer regression guide](docs/archive/scorer-regression.md)).
+  Archived scorer comparison checks frozen S6/S7 bags only; it does **not**
+  test live driving code.
 
-Passing the Jazzy check or CI does not establish physical readiness.
+Passing the Jazzy check, CI, simulation, replay, or firmware checks does not
+establish physical readiness.
 
 ## Save documentation
 

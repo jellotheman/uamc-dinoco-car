@@ -110,11 +110,18 @@ replay action assembly and rejection paths using synthetic metadata.
 `replay_launch_test` runs independent launch subprocesses with a test-local lock,
 a synthetic empty bag, and a stub player and viewer (no DDS or Gazebo). It checks
 contention before child startup, ownership after normal playback and during
-teardown, and release after normal shutdown, player failure, and invalid setup. Run the
-[archived scorer regression](../../../docs/guides/scorer-regression.md)
-separately to compare the real 13-recording matrix. The simulator launch
-assembly checks run through `effective_session_test`; `uamc_sim` has no
-separate CMake test registration. None of the smoke scripts is registered.
+teardown, and release after normal shutdown, player failure, and invalid setup.
+`mission_authority_contract_test` wires the real `practice_mission` and
+`motion_authority` nodes together on localhost without Gazebo to verify
+sustained Basic bypass past the freshness window, safe faulting on frozen live
+sensors, and direct `/authority/stop` action/result agreement. Use the [testing guide](../../../docs/guides/testing.md) (`./scripts/test-sim.sh`
+for live Gazebo simulation + scoring, `./scripts/test-replay.sh` for isolated
+replay) for end-to-end runtime verification, and run the
+[archived scorer regression](../../../docs/archive/scorer-regression.md)
+(`./scripts/test-scorer-compat.sh`) only when changing offline scorers or
+archived `.msg` schemas. The simulator launch assembly checks run through
+`effective_session_test`; `uamc_sim` has no separate CMake test registration.
+None of the smoke scripts is registered.
 
 Run the registered checks from `ros2_ws` in a fresh Jazzy shell:
 

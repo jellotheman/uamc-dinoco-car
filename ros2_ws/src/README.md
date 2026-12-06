@@ -18,11 +18,12 @@ rosdep install --from-paths ros2_ws/src --ignore-src --rosdistro jazzy -y
 
 ## Clean build and test
 
-Run the same check as [GitHub Actions](../../.github/workflows/verify-jazzy.yml)
-from the repository root:
+Run the clean ROS 2 Jazzy build and test check (the same check as
+[GitHub Actions](../../.github/workflows/verify-jazzy.yml) via
+`./scripts/verify-jazzy.sh`) from the repository root:
 
 ```bash
-./scripts/verify-jazzy.sh
+./scripts/test-ros.sh
 ```
 
 The script uses only the Jazzy underlay, not any sourced workspace or local
@@ -35,9 +36,11 @@ fails the check. CI attaches the colcon logs and test XML even on failure when
 those files are available.
 
 This check builds the ROS packages and runs their registered tests. It does
-not score [archived recordings][archived-checks], run a
-[live Gazebo rehearsal][simulation-guide], or verify physical hardware.
-Use those manual checks separately; passing CI does not commission the car.
+not run live Gazebo simulation (`./scripts/test-sim.sh`), isolated replay
+(`./scripts/test-replay.sh`), ESP32 firmware (`./scripts/test-firmware.sh`),
+[archived scorer compatibility][archived-checks], or physical hardware checks.
+See the [testing guide][testing-guide] for which check to run after a change;
+passing CI does not commission the car.
 
 ## Build an overlay to run the system
 
@@ -70,5 +73,5 @@ with Arduino IDE for physical commissioning. Follow the
 before enabling actuation.
 
 [jazzy-debs]: https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html
-[archived-checks]: ../../docs/guides/scorer-regression.md
-[simulation-guide]: ../../docs/guides/practice-simulation.md
+[testing-guide]: ../../docs/guides/testing.md
+[archived-checks]: ../../docs/archive/scorer-regression.md
