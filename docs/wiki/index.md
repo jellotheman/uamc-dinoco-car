@@ -27,6 +27,9 @@ For a continuation note prepared on request, use the [handoffs](../development/h
 - [2026-12-06 review fix round 5](2026-12-06-review-fix-round-5-firmware.md)
   records firmware bus-retry recovery, Pi decoder baseline safety, and the
   repeatable C++/Python host test harness.
+- [2026-12-06 review fix round 6](2026-12-06-review-fix-round-6-authority.md)
+  records motion authority's explicit `std::variant` run-phase ownership,
+  phase-disposal tests, and live simulation verification.
 - [2026-12-06 testing framework](2026-12-06-testing-framework.md) records the
   situation-based `scripts/test-*.sh` commands, `docs/guides/testing.md`, and
   the fast cross-node `practice_mission` ↔ `motion_authority` contract test.

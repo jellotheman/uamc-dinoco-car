@@ -5,12 +5,15 @@
 #include <string>
 #include <thread>
 
+#include <vector>
+
 #include "gtest/gtest.h"
 #include "motion_authority.hpp"
 #include "rosgraph_msgs/msg/clock.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
 #include "uamc_interfaces/msg/authority_status_v2.hpp"
+#include "uamc_interfaces/msg/authorized_drive_v2.hpp"
 #include "uamc_interfaces/msg/backend_status.hpp"
 #include "uamc_interfaces/msg/basic_state_v2.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
@@ -22,9 +25,11 @@
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
 #include "uamc_interfaces/srv/change_authority.hpp"
 #include "uamc_interfaces/srv/arm_authority.hpp"
+#include "uamc_interfaces/srv/reset_authority.hpp"
 #include "uamc_interfaces/srv/register_run.hpp"
 #include "uamc_interfaces/srv/complete_run.hpp"
 #include "uamc_interfaces/srv/cancel_run.hpp"
+#include "uamc_interfaces/srv/fault_run.hpp"
 #include "uamc_interfaces/srv/stop_authority.hpp"
 
 namespace
@@ -33,6 +38,7 @@ using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 using Control = uamc_interfaces::srv::ChangeAuthority;
 using Status = uamc_interfaces::msg::AuthorityStatusV2;
+using Authorized = uamc_interfaces::msg::AuthorizedDriveV2;
 using Backend = uamc_interfaces::msg::BackendStatus;
 using BasicState = uamc_interfaces::msg::BasicStateV2;
 using CourseFeatures = uamc_interfaces::msg::CourseFeatures;
@@ -56,9 +62,12 @@ protected:
   };
 
   virtual double standstill_dwell() const {return 0.20;}
+  virtual double command_timeout() const {return 0.20;}
+  virtual double sensor_timeout() const {return 0.15;}
   virtual bool use_sim_clock() const {return false;}
   virtual bool basic_task() const {return false;}
   virtual bool activate_run() const {return true;}
+  virtual bool auto_setup_phase() const {return true;}
 
   void SetUp() override
   {
@@ -70,7 +79,8 @@ protected:
     node_ = std::make_shared<rclcpp::Node>("terminal_continuity_fixture", options);
     options.parameter_overrides({
       {"session_id", "test_session"}, {"standstill_dwell_s", standstill_dwell()},
-      {"sensor_timeout_s", 0.15}, {"use_sim_time", use_sim_clock()},
+      {"command_timeout_s", command_timeout()},
+      {"sensor_timeout_s", sensor_timeout()}, {"use_sim_time", use_sim_clock()},
       {"task", basic_task() ? "basic_heat" : "obstacle_stop"}
     });
     options.use_clock_thread(false);
@@ -96,9 +106,19 @@ protected:
       course_ = node_->create_publisher<CourseFeatures>("/perception/course_features", 5);
       basic_ = node_->create_publisher<BasicState>("/mission/basic_state", 10);
     }
-    status_sub_ = node_->create_subscription<Status>("/authority/status", 10,
-      [this](const Status & message) {status_ = message;});
+    status_sub_ = node_->create_subscription<Status>("/authority/status", 20,
+      [this](const Status & message) {
+        status_ = message;
+        status_log_.push_back(message);
+      });
+    authorized_sub_ = node_->create_subscription<Authorized>("/drive/authorized", 20,
+      [this](const Authorized & message) {
+        authorized_log_.push_back(message);
+      });
 
+    if (!auto_setup_phase()) {
+      return;
+    }
 
     const auto deadline = Clock::now() + 2s;
     while (!status_.ready && Clock::now() < deadline) {
@@ -350,7 +370,10 @@ protected:
   rclcpp::Publisher<BasicState>::SharedPtr basic_;
   rclcpp::Publisher<CourseFeatures>::SharedPtr course_;
   rclcpp::Subscription<Status>::SharedPtr status_sub_;
+  rclcpp::Subscription<Authorized>::SharedPtr authorized_sub_;
   Status status_;
+  std::vector<Status> status_log_;
+  std::vector<Authorized> authorized_log_;
   builtin_interfaces::msg::Time last_readiness_stamp_;
   builtin_interfaces::msg::Time basic_epoch_;
   builtin_interfaces::msg::Time basic_camera_stamp_;
@@ -753,3 +776,727 @@ TEST(TypedAuthorityService, StopIsAvailableForCurrentDisarmedSession)
   EXPECT_TRUE(future.get()->reply.accepted);
   context->shutdown("finished");
 }
+
+namespace
+{
+class RunPhaseStateMachine : public TerminalContinuity
+{
+protected:
+  bool auto_setup_phase() const override {return false;}
+  double standstill_dwell() const override {return 0.12;}
+  double command_timeout() const override {return 0.15;}
+  double sensor_timeout() const override {return 0.12;}
+
+  void publish_readiness(
+    bool publish_lane = true, bool publish_scan = true,
+    bool backend_ready = true, bool recorder_ready = true,
+    bool publish_starting = true, double speed = 0.0,
+    bool publish_backend = true, bool publish_recorder = true)
+  {
+    const auto now = node_->now();
+    last_readiness_stamp_ = now;
+    if (course_) {
+      CourseFeatures camera;
+      camera.header.stamp = now;
+      camera.header.frame_id = "base_link";
+      camera.valid = true;
+      camera.finish_observed = finish_observed_;
+      camera.finish_distance_m = 0.54;
+      course_->publish(camera);
+    }
+    if (publish_lane) {
+      Lane lane;
+      lane.path.header.stamp = now;
+      lane.path.header.frame_id = "base_link";
+      lane.valid = true;
+      lane_->publish(lane);
+    }
+    if (publish_scan) {
+      Scan scan;
+      scan.header.stamp = now;
+      scan.ranges = {1.0};
+      scan_->publish(scan);
+    }
+    if (publish_backend) {
+      backend_status(backend_ready);
+    }
+    if (publish_recorder) {
+      recorder_status(recorder_ready);
+    }
+    executor_->spin_some();
+
+    if (publish_starting) {
+      Assessment assessment;
+      assessment.header.stamp = now;
+      assessment.header.frame_id = "base_link";
+      assessment.identity.session_id = "test_session";
+      assessment.coverage = Assessment::CLEAR;
+      assessment.horizon_m = 0.8;
+      assessment_->publish(assessment);
+    }
+    feedback(speed);
+  }
+
+  void wait_until_ready()
+  {
+    const auto deadline = Clock::now() + 2s;
+    while (!status_.ready && Clock::now() < deadline) {
+      publish_readiness();
+      pump_for(10ms);
+    }
+    ASSERT_TRUE(status_.ready) << status_.reason;
+  }
+
+  void publish_run_step(
+    const std::string & arm_id, const std::string & run_id,
+    bool hold, double speed_cap, double steering,
+    uint8_t coverage, double contact_travel_m = 0.20,
+    double nearest_separation_m = 0.20, bool publish_request_and_assessment = true)
+  {
+    const auto now = node_->now();
+    Intent intent;
+    intent.header.stamp = now;
+    intent.identity.session_id = "test_session";
+    intent.identity.arm_id = arm_id;
+    intent.identity.run_id = run_id;
+    intent.hold = hold;
+    intent.speed_cap_mps = speed_cap;
+    if (basic_) {
+      BasicState state;
+      state.header = intent.header;
+      state.header.frame_id = "base_link";
+      state.identity = intent.identity;
+      state.phase = basic_phase_;
+      state.hold = hold;
+      state.progress_m = basic_progress_;
+      if (last_basic_phase_ != basic_phase_ || last_basic_hold_ != hold) {
+        basic_epoch_ = intent.header.stamp;
+        last_basic_phase_ = basic_phase_;
+        last_basic_hold_ = hold;
+      }
+      state.reference_since = basic_epoch_;
+      state.camera_source.stamp = last_readiness_stamp_;
+      state.scan_source.stamp = last_readiness_stamp_;
+      basic_->publish(state);
+    }
+    intent_->publish(intent);
+    if (!publish_request_and_assessment) {
+      executor_->spin_some();
+      return;
+    }
+
+    Request request;
+    request.command.header.stamp = now;
+    request.command.header.frame_id = "base_link";
+    request.command.drive.speed = speed_cap;
+    request.command.drive.steering_angle = steering;
+    request.identity = intent.identity;
+    request.lane_source.stamp = last_readiness_stamp_;
+    request.source = "lane_tracker";
+    request_->publish(request);
+    executor_->spin_some();
+
+    Assessment assessment;
+    assessment.header.stamp = last_readiness_stamp_;
+    assessment.header.frame_id = "base_link";
+    assessment.identity = intent.identity;
+    assessment.request_source.stamp = now;
+    assessment.lane_source.stamp = last_readiness_stamp_;
+    assessment.steering_rad = request.command.drive.steering_angle;
+    assessment.coverage = coverage;
+    assessment.contact_travel_m = contact_travel_m;
+    assessment.nearest_separation_m = nearest_separation_m;
+    assessment.horizon_m = 0.8;
+    assessment_->publish(assessment);
+    executor_->spin_some();
+  }
+
+  Control::Response arm_cmd(uint64_t expected_revision)
+  {
+    auto r = std::make_shared<uamc_interfaces::srv::ArmAuthority::Request>();
+    r->session_id = "test_session";
+    r->expected_revision = expected_revision;
+    return invoke<uamc_interfaces::srv::ArmAuthority>("/authority/arm", r);
+  }
+
+  Control::Response reset_cmd(uint64_t expected_revision)
+  {
+    auto r = std::make_shared<uamc_interfaces::srv::ResetAuthority::Request>();
+    r->session_id = "test_session";
+    r->expected_revision = expected_revision;
+    return invoke<uamc_interfaces::srv::ResetAuthority>("/authority/reset", r);
+  }
+
+  Control::Response stop_cmd()
+  {
+    auto r = std::make_shared<uamc_interfaces::srv::StopAuthority::Request>();
+    r->session_id = "test_session";
+    return invoke<uamc_interfaces::srv::StopAuthority>("/authority/stop", r);
+  }
+
+  Control::Response register_cmd(const std::string & arm_id, const std::string & run_id)
+  {
+    auto r = std::make_shared<uamc_interfaces::srv::RegisterRun::Request>();
+    r->identity.session_id = "test_session";
+    r->identity.arm_id = arm_id;
+    r->identity.run_id = run_id;
+    return invoke<uamc_interfaces::srv::RegisterRun>("/authority/register_run", r);
+  }
+
+  Control::Response cancel_cmd(const std::string & arm_id, const std::string & run_id)
+  {
+    auto r = std::make_shared<uamc_interfaces::srv::CancelRun::Request>();
+    r->identity.session_id = "test_session";
+    r->identity.arm_id = arm_id;
+    r->identity.run_id = run_id;
+    return invoke<uamc_interfaces::srv::CancelRun>("/authority/cancel_run", r);
+  }
+
+  Control::Response complete_cmd(
+    const std::string & arm_id, const std::string & run_id, uint64_t expected_revision)
+  {
+    auto r = std::make_shared<uamc_interfaces::srv::CompleteRun::Request>();
+    r->identity.session_id = "test_session";
+    r->identity.arm_id = arm_id;
+    r->identity.run_id = run_id;
+    r->expected_revision = expected_revision;
+    r->reason = "Fixture terminal completion";
+    return invoke<uamc_interfaces::srv::CompleteRun>("/authority/complete_run", r);
+  }
+
+  Control::Response fault_cmd(
+    const std::string & arm_id, const std::string & run_id, const std::string & reason)
+  {
+    auto r = std::make_shared<uamc_interfaces::srv::FaultRun::Request>();
+    r->identity.session_id = "test_session";
+    r->identity.arm_id = arm_id;
+    r->identity.run_id = run_id;
+    r->reason = reason;
+    return invoke<uamc_interfaces::srv::FaultRun>("/authority/fault_run", r);
+  }
+
+  double basic_progress_{0.0};
+};
+
+class BasicRunPhaseStateMachine : public RunPhaseStateMachine
+{
+protected:
+  bool basic_task() const override {return true;}
+};
+
+TEST_F(RunPhaseStateMachine, StopDuringRegistrationRevokesAndRejectsSubsequentIntent)
+{
+  wait_until_ready();
+  const auto arm = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm.accepted) << arm.reason;
+  const auto reg = register_cmd(arm.arm_id, "run_reserved_stop");
+  ASSERT_TRUE(reg.accepted) << reg.reason;
+  const uint64_t reserved_revision = reg.revision;
+  wait_for_next_status();
+  EXPECT_TRUE(status_.armed);
+  EXPECT_EQ(status_.identity.arm_id, arm.arm_id);
+  EXPECT_TRUE(status_.identity.run_id.empty());
+
+  const size_t auth_before = authorized_log_.size();
+  const auto stop = stop_cmd();
+  executor_->spin_some();
+  ASSERT_TRUE(stop.accepted) << stop.reason;
+  EXPECT_EQ(stop.revision, reserved_revision + 1);
+  EXPECT_TRUE(stop.arm_id.empty());
+
+  ASSERT_GT(authorized_log_.size(), auth_before);
+  const auto & neutral = authorized_log_.back();
+  EXPECT_DOUBLE_EQ(neutral.command.drive.speed, 0.0);
+  EXPECT_DOUBLE_EQ(neutral.command.drive.steering_angle, 0.0);
+  EXPECT_TRUE(neutral.identity.arm_id.empty());
+  EXPECT_TRUE(neutral.identity.run_id.empty());
+
+  EXPECT_FALSE(status_.armed);
+  EXPECT_FALSE(status_.faulted);
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_EQ(status_.revoked_run_id, "run_reserved_stop");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::CANCELLED);
+  EXPECT_EQ(status_.revoked_reason, "Operator Stop");
+
+  publish_readiness();
+  publish_run_step(arm.arm_id, "run_reserved_stop", false, 0.2, 0.1, Assessment::CLEAR);
+  wait_for_next_status();
+  EXPECT_FALSE(status_.armed);
+  EXPECT_TRUE(status_.identity.run_id.empty());
+  EXPECT_FALSE(status_.permitted);
+}
+
+TEST_F(RunPhaseStateMachine, ReservationExpiryRevokesOncePublishesNeutralAndIgnoresLateIntent)
+{
+  wait_until_ready();
+  const auto arm = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm.accepted) << arm.reason;
+  const auto reg = register_cmd(arm.arm_id, "run_reserved_expire");
+  ASSERT_TRUE(reg.accepted) << reg.reason;
+  const uint64_t reserved_revision = reg.revision;
+
+  const auto deadline = Clock::now() + 450ms;
+  while (status_.armed && Clock::now() < deadline) {
+    publish_readiness();
+    pump_for(12ms);
+  }
+
+  ASSERT_FALSE(status_.armed);
+  EXPECT_FALSE(status_.faulted);
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_EQ(status_.revision, reserved_revision + 1);
+  EXPECT_EQ(status_.revoked_run_id, "run_reserved_expire");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::CANCELLED);
+  EXPECT_EQ(status_.revoked_reason, "Start reservation expired without mission intent");
+
+  ASSERT_FALSE(authorized_log_.empty());
+  EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.speed, 0.0);
+  EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.steering_angle, 0.0);
+
+  // Late intent for the expired reservation must be ignored.
+  publish_readiness();
+  publish_run_step(arm.arm_id, "run_reserved_expire", false, 0.2, 0.1, Assessment::CLEAR);
+  wait_for_next_status();
+  EXPECT_FALSE(status_.armed);
+  EXPECT_TRUE(status_.identity.run_id.empty());
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_EQ(status_.revision, reserved_revision + 1);
+}
+
+TEST_F(RunPhaseStateMachine, ReadinessBlocksControlAndFaultsArmedReservedAndActivePhases)
+{
+  // Disarmed without inputs -> ready == false, Arm rejected.
+  wait_for_next_status();
+  EXPECT_FALSE(status_.ready);
+  EXPECT_FALSE(arm_cmd(status_.revision).accepted);
+
+  // Restoring inputs allows Arm.
+  wait_until_ready();
+  const auto arm_check = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm_check.accepted) << arm_check.reason;
+  // Readiness loss blocks Register before the next tick also faults Armed.
+  backend_status(false);
+  executor_->spin_some();
+  EXPECT_FALSE(register_cmd(arm_check.arm_id, "run_blocked_reg").accepted);
+  wait_for_next_status();
+  EXPECT_FALSE(status_.ready);
+  EXPECT_TRUE(status_.faulted);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_TRUE(status_.revoked_run_id.empty());
+
+  // Cannot Reset while inputs are still missing.
+  EXPECT_FALSE(reset_cmd(status_.revision).accepted);
+  wait_until_ready();
+  EXPECT_TRUE(status_.ready);
+  EXPECT_TRUE(status_.faulted);
+  ASSERT_TRUE(reset_cmd(status_.revision).accepted);
+
+  // Backend readiness loss faults Armed phase without recording a revoked run.
+  const auto arm1 = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm1.accepted) << arm1.reason;
+  publish_readiness(true, true, false, true);
+  wait_for_next_status();
+  EXPECT_FALSE(status_.ready);
+  EXPECT_TRUE(status_.faulted);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_TRUE(status_.revoked_run_id.empty());
+
+  wait_until_ready();
+  ASSERT_TRUE(reset_cmd(status_.revision).accepted);
+
+  // Sensor staleness faults Reserved phase and records revoked run.
+  const auto arm2 = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm2.accepted) << arm2.reason;
+  const auto reg2 = register_cmd(arm2.arm_id, "run_ready_reserved");
+  ASSERT_TRUE(reg2.accepted) << reg2.reason;
+  const auto wait_stale_reserved = Clock::now() + 450ms;
+  while (status_.armed && Clock::now() < wait_stale_reserved) {
+    publish_readiness(false, true, true, true);
+    pump_for(15ms);
+  }
+  EXPECT_FALSE(status_.ready);
+  EXPECT_TRUE(status_.faulted);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_EQ(status_.revoked_run_id, "run_ready_reserved");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+
+  wait_until_ready();
+  EXPECT_TRUE(status_.ready);
+  ASSERT_TRUE(reset_cmd(status_.revision).accepted);
+
+  // Recorder readiness loss faults Active phase; restoring inputs restores ready == true.
+  const auto arm3 = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm3.accepted) << arm3.reason;
+  const auto reg3 = register_cmd(arm3.arm_id, "run_ready_active");
+  ASSERT_TRUE(reg3.accepted) << reg3.reason;
+  for (int i = 0; i < 6 && !status_.permitted; ++i) {
+    publish_readiness();
+    publish_run_step(arm3.arm_id, "run_ready_active", false, 0.2, 0.0, Assessment::CLEAR);
+    wait_for_next_status();
+  }
+  ASSERT_EQ(status_.identity.run_id, "run_ready_active");
+  ASSERT_TRUE(status_.permitted) << status_.reason;
+
+  publish_readiness(true, true, true, false);
+  wait_for_next_status();
+  EXPECT_FALSE(status_.ready);
+  EXPECT_TRUE(status_.faulted);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_EQ(status_.revoked_run_id, "run_ready_active");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+
+  wait_until_ready();
+  EXPECT_TRUE(status_.ready);
+  EXPECT_TRUE(status_.faulted);
+}
+
+TEST_F(RunPhaseStateMachine, ResetPreconditionsAndStopWhileFaulted)
+{
+  wait_until_ready();
+  // Reset rejected in Disarmed.
+  EXPECT_FALSE(reset_cmd(status_.revision).accepted);
+
+  // Enter Active, then fault.
+  const auto arm1 = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm1.accepted);
+  ASSERT_TRUE(register_cmd(arm1.arm_id, "run_to_reset").accepted);
+  publish_readiness();
+  publish_run_step(arm1.arm_id, "run_to_reset", true, 0.0, 0.0, Assessment::OCCUPIED);
+  wait_for_next_status();
+  ASSERT_TRUE(fault_cmd(arm1.arm_id, "run_to_reset", "Injected fault").accepted);
+  wait_for_next_status();
+  ASSERT_TRUE(status_.faulted);
+  EXPECT_EQ(status_.reason, "Injected fault");
+
+  // Stop while Faulted keeps faulted == true and fault_reason while incrementing revision and publishing neutral.
+  const uint64_t fault_rev = status_.revision;
+  const size_t auth_before_stop = authorized_log_.size();
+  const auto stop_in_fault = stop_cmd();
+  executor_->spin_some();
+  ASSERT_TRUE(stop_in_fault.accepted);
+  EXPECT_EQ(stop_in_fault.revision, fault_rev + 1);
+  EXPECT_TRUE(status_.faulted);
+  EXPECT_EQ(status_.reason, "Injected fault");
+  ASSERT_GT(authorized_log_.size(), auth_before_stop);
+  EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.speed, 0.0);
+  EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.steering_angle, 0.0);
+
+  // Wrong revision rejected.
+  EXPECT_FALSE(reset_cmd(fault_rev).accepted);
+  // Non-zero motion rejected.
+  publish_readiness(true, true, true, true, true, 0.10);
+  wait_for_next_status();
+  EXPECT_FALSE(reset_cmd(status_.revision).accepted);
+  // Missing readiness rejected.
+  publish_readiness(true, true, false, true, true, 0.0);
+  wait_for_next_status();
+  EXPECT_FALSE(reset_cmd(status_.revision).accepted);
+
+  // Ready + standstill + current revision succeeds, preserves retained result, and allows fresh run.
+  wait_until_ready();
+  const uint64_t pre_reset_rev = status_.revision;
+  const auto reset = reset_cmd(pre_reset_rev);
+  ASSERT_TRUE(reset.accepted) << reset.reason;
+  EXPECT_EQ(reset.revision, pre_reset_rev + 1);
+  wait_for_next_status();
+  EXPECT_FALSE(status_.faulted);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_EQ(status_.revoked_run_id, "run_to_reset");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_EQ(status_.revoked_reason, "Injected fault");
+
+  const auto arm2 = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm2.accepted) << arm2.reason;
+  ASSERT_NE(arm2.arm_id, arm1.arm_id);
+  ASSERT_TRUE(register_cmd(arm2.arm_id, "run_after_reset").accepted);
+  for (int i = 0; i < 6 && !status_.permitted; ++i) {
+    publish_readiness();
+    publish_run_step(arm2.arm_id, "run_after_reset", false, 0.2, 0.05, Assessment::CLEAR);
+    wait_for_next_status();
+  }
+  EXPECT_TRUE(status_.armed);
+  EXPECT_TRUE(status_.permitted) << status_.reason;
+  EXPECT_EQ(status_.identity.run_id, "run_after_reset");
+}
+
+TEST_F(RunPhaseStateMachine, RetainedResultSurvivesResetArmAndStopWithoutRun)
+{
+  wait_until_ready();
+  // Stop from Disarmed or Armed leaves retained result empty.
+  ASSERT_TRUE(stop_cmd().accepted);
+  const auto arm1 = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm1.accepted);
+  ASSERT_TRUE(stop_cmd().accepted);
+  wait_for_next_status();
+  EXPECT_TRUE(status_.revoked_run_id.empty());
+  EXPECT_EQ(status_.revoked_outcome, 0);
+  EXPECT_TRUE(status_.revoked_reason.empty());
+
+  // Run 1 terminates with FAULTED -> retained.
+  const auto arm2 = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm2.accepted);
+  ASSERT_TRUE(register_cmd(arm2.arm_id, "retained_run_1").accepted);
+  publish_readiness();
+  publish_run_step(arm2.arm_id, "retained_run_1", true, 0.0, 0.0, Assessment::OCCUPIED);
+  wait_for_next_status();
+  ASSERT_TRUE(fault_cmd(arm2.arm_id, "retained_run_1", "Run 1 fault").accepted);
+  wait_for_next_status();
+  EXPECT_EQ(status_.revoked_run_id, "retained_run_1");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_EQ(status_.revoked_reason, "Run 1 fault");
+
+  // Reset -> Arm -> Stop (without a run) preserves retained_run_1!
+  wait_until_ready();
+  ASSERT_TRUE(reset_cmd(status_.revision).accepted);
+  const auto arm3 = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm3.accepted);
+  ASSERT_TRUE(stop_cmd().accepted);
+  wait_for_next_status();
+  EXPECT_EQ(status_.revoked_run_id, "retained_run_1");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_EQ(status_.revoked_reason, "Run 1 fault");
+
+  // Run 2 terminates with CANCELLED -> updates retained result.
+  const auto arm4 = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm4.accepted);
+  ASSERT_TRUE(register_cmd(arm4.arm_id, "retained_run_2").accepted);
+  ASSERT_TRUE(cancel_cmd(arm4.arm_id, "retained_run_2").accepted);
+  wait_for_next_status();
+  EXPECT_EQ(status_.revoked_run_id, "retained_run_2");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::CANCELLED);
+  EXPECT_EQ(status_.revoked_reason, "Action cancellation");
+}
+
+TEST_F(RunPhaseStateMachine, NeutralDriveIsPublishedImmediatelyOnTerminationAndDriveTransitions)
+{
+  wait_until_ready();
+
+  auto drive_and_verify_moving = [&](const std::string & run_id) -> std::string {
+    const auto arm = arm_cmd(status_.revision);
+    EXPECT_TRUE(arm.accepted) << arm.reason;
+    EXPECT_TRUE(register_cmd(arm.arm_id, run_id).accepted);
+    for (int i = 0; i < 6 && (!status_.permitted || authorized_log_.back().command.drive.speed <= 0.0); ++i) {
+      publish_readiness();
+      publish_run_step(arm.arm_id, run_id, false, 0.20, 0.25, Assessment::CLEAR);
+      wait_for_next_status();
+    }
+    EXPECT_TRUE(status_.permitted) << status_.reason;
+    EXPECT_GT(authorized_log_.back().command.drive.speed, 0.0);
+    EXPECT_NE(authorized_log_.back().command.drive.steering_angle, 0.0);
+    return arm.arm_id;
+  };
+
+  // 1. Immediate neutral on Stop while driving.
+  drive_and_verify_moving("neutral_stop");
+  {
+    const size_t before = authorized_log_.size();
+    const auto reply = stop_cmd();
+    executor_->spin_some();
+    ASSERT_TRUE(reply.accepted);
+    ASSERT_GT(authorized_log_.size(), before);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.speed, 0.0);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.steering_angle, 0.0);
+    EXPECT_FALSE(status_.permitted);
+  }
+
+  // 2. Immediate neutral on Cancel while driving.
+  {
+    const auto arm_id = drive_and_verify_moving("neutral_cancel");
+    const size_t before = authorized_log_.size();
+    const auto reply = cancel_cmd(arm_id, "neutral_cancel");
+    executor_->spin_some();
+    ASSERT_TRUE(reply.accepted);
+    ASSERT_GT(authorized_log_.size(), before);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.speed, 0.0);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.steering_angle, 0.0);
+    EXPECT_FALSE(status_.permitted);
+  }
+
+  // 3. Immediate neutral on Fault while driving.
+  {
+    const auto arm_id = drive_and_verify_moving("neutral_fault");
+    const size_t before = authorized_log_.size();
+    const auto reply = fault_cmd(arm_id, "neutral_fault", "Immediate fault");
+    executor_->spin_some();
+    ASSERT_TRUE(reply.accepted);
+    ASSERT_GT(authorized_log_.size(), before);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.speed, 0.0);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.steering_angle, 0.0);
+    EXPECT_FALSE(status_.permitted);
+    wait_until_ready();
+    ASSERT_TRUE(reset_cmd(status_.revision).accepted);
+  }
+
+  // 4. Driving -> Hold -> Driving -> Obstacle Veto -> Driving -> Fault transition (single-tick neutral),
+  //    then Complete with immediate neutral.
+  {
+    const auto arm_id = drive_and_verify_moving("neutral_transitions");
+
+    // Transition driving -> hold: very next tick must publish speed == 0, steering == 0.
+    const size_t before_hold = authorized_log_.size();
+    publish_readiness();
+    publish_run_step(arm_id, "neutral_transitions", true, 0.0, 0.25, Assessment::CLEAR);
+    wait_for_next_status();
+    ASSERT_GT(authorized_log_.size(), before_hold);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.speed, 0.0);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.steering_angle, 0.0);
+    EXPECT_FALSE(status_.permitted);
+    EXPECT_EQ(status_.reason, "Mission hold");
+
+    // Resume driving, then trigger obstacle veto.
+    for (int i = 0; i < 4 && !status_.permitted; ++i) {
+      publish_readiness();
+      publish_run_step(arm_id, "neutral_transitions", false, 0.20, 0.25, Assessment::CLEAR);
+      wait_for_next_status();
+    }
+    ASSERT_TRUE(status_.permitted);
+    const size_t before_veto = authorized_log_.size();
+    publish_readiness();
+    publish_run_step(arm_id, "neutral_transitions", false, 0.20, 0.25, Assessment::OCCUPIED, 0.05);
+    wait_for_next_status();
+    ASSERT_GT(authorized_log_.size(), before_veto);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.speed, 0.0);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.steering_angle, 0.0);
+    EXPECT_FALSE(status_.permitted);
+    EXPECT_EQ(status_.reason, "Obstacle veto in stopping envelope");
+
+    // Resume driving, then trigger assessment fault (UNKNOWN coverage).
+    for (int i = 0; i < 4 && !status_.permitted; ++i) {
+      publish_readiness();
+      publish_run_step(arm_id, "neutral_transitions", false, 0.20, 0.25, Assessment::CLEAR);
+      wait_for_next_status();
+    }
+    ASSERT_TRUE(status_.permitted);
+    const size_t before_unknown = authorized_log_.size();
+    publish_readiness();
+    publish_run_step(arm_id, "neutral_transitions", false, 0.20, 0.25, Assessment::UNKNOWN);
+    wait_for_next_status();
+    ASSERT_GT(authorized_log_.size(), before_unknown);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.speed, 0.0);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.steering_angle, 0.0);
+    EXPECT_FALSE(status_.permitted);
+    EXPECT_TRUE(status_.faulted);
+    wait_until_ready();
+    ASSERT_TRUE(reset_cmd(status_.revision).accepted);
+  }
+
+  // 5. Immediate neutral on Complete.
+  {
+    const auto arm = arm_cmd(status_.revision);
+    ASSERT_TRUE(arm.accepted);
+    ASSERT_TRUE(register_cmd(arm.arm_id, "neutral_complete").accepted);
+    const auto dwell_end = Clock::now() + 220ms;
+    while (Clock::now() < dwell_end) {
+      publish_readiness();
+      publish_run_step(arm.arm_id, "neutral_complete", true, 0.0, 0.0, Assessment::OCCUPIED, 0.20, 0.20);
+      pump_for(10ms);
+    }
+    const size_t before_complete = authorized_log_.size();
+    const auto reply = complete_cmd(arm.arm_id, "neutral_complete", status_.revision);
+    executor_->spin_some();
+    ASSERT_TRUE(reply.accepted) << reply.reason;
+    ASSERT_GT(authorized_log_.size(), before_complete);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.speed, 0.0);
+    EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.steering_angle, 0.0);
+    EXPECT_FALSE(status_.permitted);
+    EXPECT_EQ(status_.revoked_outcome, Outcome::COMPLETED);
+  }
+}
+
+TEST_F(RunPhaseStateMachine, EndedRunDiscardsDwellRequestsAssessmentAndIntentBeforeNextRun)
+{
+  wait_until_ready();
+
+  // Run 1 builds a complete finish dwell, requests, candidate, proven_finish, and intent.
+  const auto arm1 = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm1.accepted);
+  ASSERT_TRUE(register_cmd(arm1.arm_id, "dispose_run_1").accepted);
+  const auto dwell_end = Clock::now() + 200ms;
+  while (Clock::now() < dwell_end) {
+    publish_readiness();
+    publish_run_step(arm1.arm_id, "dispose_run_1", true, 0.0, 0.0, Assessment::OCCUPIED, 0.20, 0.20);
+    pump_for(10ms);
+  }
+  const uint64_t qualified_rev = status_.revision;
+  ASSERT_TRUE(stop_cmd().accepted);
+  wait_for_next_status();
+  ASSERT_FALSE(status_.armed);
+
+  // Run 2 starts fresh: old dwell, requests, assessment, and intent must not leak.
+  const auto arm2 = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm2.accepted);
+  ASSERT_TRUE(register_cmd(arm2.arm_id, "dispose_run_2").accepted);
+  // Activate Run 2 with Intent ONLY (no Request/Assessment yet).
+  publish_readiness();
+  publish_run_step(arm2.arm_id, "dispose_run_2", true, 0.0, 0.0, Assessment::OCCUPIED, 0.20, 0.20, false);
+  wait_for_next_status();
+  EXPECT_EQ(status_.identity.run_id, "dispose_run_2");
+  EXPECT_FALSE(status_.permitted);
+  // Old qualified dwell cannot complete Run 2.
+  EXPECT_FALSE(complete_cmd(arm2.arm_id, "dispose_run_2", qualified_rev).accepted);
+  EXPECT_FALSE(complete_cmd(arm2.arm_id, "dispose_run_2", status_.revision).accepted);
+  // Without Run 2's own Request+Assessment, Run 2 reports missing assessment (not Run 1's candidate).
+  EXPECT_EQ(status_.reason, "Request-bound scan assessment missing or expired");
+
+  // Run 2 builds its own fresh evidence and dwell, and completes cleanly.
+  const auto dwell2_end = Clock::now() + 200ms;
+  while (Clock::now() < dwell2_end) {
+    publish_readiness();
+    publish_run_step(arm2.arm_id, "dispose_run_2", true, 0.0, 0.0, Assessment::OCCUPIED, 0.20, 0.20);
+    pump_for(10ms);
+  }
+  const auto completion = complete_cmd(arm2.arm_id, "dispose_run_2", status_.revision);
+  EXPECT_TRUE(completion.accepted) << completion.reason;
+  EXPECT_EQ(status_.revoked_run_id, "dispose_run_2");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::COMPLETED);
+}
+
+TEST_F(BasicRunPhaseStateMachine, ReservedAndActiveBasicStateIsDiscardedAcrossEndedRuns)
+{
+  wait_until_ready();
+
+  // Reserve Run 1, deliver BasicState with high phase (BYPASS) and high progress (5.0 m), then Stop.
+  const auto arm1 = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm1.accepted);
+  ASSERT_TRUE(register_cmd(arm1.arm_id, "basic_dispose_1").accepted);
+  basic_phase_ = BasicState::BYPASS;
+  basic_progress_ = 5.0;
+  publish_readiness();
+  {
+    const auto now = node_->now();
+    BasicState state;
+    state.header.stamp = now;
+    state.header.frame_id = "base_link";
+    state.identity.session_id = "test_session";
+    state.identity.arm_id = arm1.arm_id;
+    state.identity.run_id = "basic_dispose_1";
+    state.phase = basic_phase_;
+    state.hold = false;
+    state.progress_m = basic_progress_;
+    state.reference_since = now;
+    state.camera_source.stamp = last_readiness_stamp_;
+    state.scan_source.stamp = last_readiness_stamp_;
+    basic_->publish(state);
+    executor_->spin_some();
+  }
+  ASSERT_TRUE(stop_cmd().accepted);
+  wait_for_next_status();
+
+  // Start Run 2 at lower phase (APPROACH_CROSSWALK) and lower progress (0.0 m).
+  // If Reserved::basic_state had leaked, BasicState regression checks would reject Run 2.
+  const auto arm2 = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm2.accepted);
+  ASSERT_TRUE(register_cmd(arm2.arm_id, "basic_dispose_2").accepted);
+  basic_phase_ = BasicState::APPROACH_CROSSWALK;
+  basic_progress_ = 0.0;
+  last_basic_phase_ = BasicState::FAULT;
+  for (int i = 0; i < 6 && !status_.permitted; ++i) {
+    publish_readiness();
+    publish_run_step(arm2.arm_id, "basic_dispose_2", false, 0.12, 0.0, Assessment::CLEAR);
+    wait_for_next_status();
+  }
+  EXPECT_EQ(status_.identity.run_id, "basic_dispose_2");
+  EXPECT_TRUE(status_.permitted) << status_.reason;
+}
+}  // namespace

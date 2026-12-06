@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <type_traits>
 
 namespace uamc::authority
 {
@@ -18,11 +19,11 @@ bool MotionAuthority::source_gap(const Time & previous, const Time & next, doubl
 void MotionAuthority::receive_backend(const Backend & message)
 {
   const auto ros_now = now().nanoseconds();
-  if (state_.armed && message.backend_session_id != state_.backend_session_id) {
+  if (is_armed() && message.backend_session_id != current_backend_session_id()) {
     if (stamp_ns(message.header.stamp) > stamp_ns(backend_.stamp) &&
       current_stamp(message.header.stamp, ros_now, sensor_timeout_))
     {
-      backend_session_changed_ = true;
+      mark_backend_session_changed();
       invalidate_finish_dwell();
     }
     return;
@@ -35,7 +36,7 @@ void MotionAuthority::receive_backend(const Backend & message)
 void MotionAuthority::receive_recorder(const Recorder & message)
 {
   const bool same_source = recorder_.value && recorder_.value->path == message.path;
-  if (!state_.armed || same_source) {
+  if (!is_armed() || same_source) {
     update_readiness(recorder_, message, same_source, 1.0);
   }
 }
@@ -70,31 +71,49 @@ void MotionAuthority::receive_intent(const Intent & message)
     return;
   }
   const auto wall = SteadyClock::now();
-  if (matches_reservation_identity(message.identity) && wall < reservation_deadline_) {
-    state_.identity.run_id.swap(pending_run_id_);
-    activated_at_ = wall;
-    ++state_.revision;
+  if (auto * reserved = std::get_if<Reserved>(&phase_);
+    reserved && matches_reservation_identity(message.identity) && wall < reserved->deadline)
+  {
+    Active active;
+    active.arm_id = std::move(reserved->arm_id);
+    active.run_id = std::move(reserved->run_id);
+    active.backend_session_id = std::move(reserved->backend_session_id);
+    active.backend_session_changed = reserved->backend_session_changed;
+    active.activated_at = wall;
+    active.basic_state = std::move(reserved->basic_state);
+    phase_ = std::move(active);
+    ++revision_;
   }
-  if (matches_run_identity(message.identity)) {
-    update_finish_input(intent_, message, message.header.stamp, command_timeout_);
+  if (auto * active = std::get_if<Active>(&phase_); active && matches_run_identity(message.identity)) {
+    update_finish_input(active->intent, message, message.header.stamp, command_timeout_);
   }
 }
 
 void MotionAuthority::receive_basic_state(const BasicState & message)
 {
+  Sample<BasicState> * basic_state = nullptr;
+  if (auto * active = std::get_if<Active>(&phase_); active && matches_run_identity(message.identity)) {
+    basic_state = &active->basic_state;
+  } else if (auto * reserved = std::get_if<Reserved>(&phase_);
+    reserved && matches_reservation_identity(message.identity))
+  {
+    basic_state = &reserved->basic_state;
+  }
+  if (!basic_state) {
+    return;
+  }
   const auto stamp = stamp_ns(message.header.stamp);
   const auto reference = stamp_ns(message.reference_since);
-  const auto previous = stamp_ns(basic_state_.stamp);
-  if ((!matches_run_identity(message.identity) && !matches_reservation_identity(message.identity)) ||
-    stamp <= previous || !current_stamp(message.header.stamp, now().nanoseconds(), command_timeout_) ||
+  const auto previous = stamp_ns(basic_state->stamp);
+  if (stamp <= previous || !current_stamp(message.header.stamp, now().nanoseconds(), command_timeout_) ||
     message.header.frame_id != "base_link" || message.phase > BasicState::FAULT ||
     !std::isfinite(message.progress_m) || message.progress_m < 0.0 ||
     !(reference > 0 && reference <= stamp))
   {
     return;
   }
-  if (basic_state_.value) {
-    const auto & old = *basic_state_.value;
+  if (basic_state->value) {
+    const auto & old = *basic_state->value;
     const bool changed = old.phase != message.phase || old.hold != message.hold;
     const bool new_epoch = old.reference_since != message.reference_since;
     if ((changed && !new_epoch) || (new_epoch && reference <= previous) ||
@@ -103,54 +122,59 @@ void MotionAuthority::receive_basic_state(const BasicState & message)
       return;
     }
     if (new_epoch) {
-      finish_hold_since_.reset();
+      if (auto * active = std::get_if<Active>(&phase_)) {
+        active->finish_hold_since.reset();
+      }
       invalidate_finish_dwell();
     }
   }
-  update_finish_input(basic_state_, message, message.header.stamp, command_timeout_);
+  update_finish_input(*basic_state, message, message.header.stamp, command_timeout_);
 }
 
-bool MotionAuthority::basic_state_current(int64_t ros_now) const
+bool MotionAuthority::basic_state_current(const Active & active, int64_t ros_now) const
 {
-  return basic_state_.current(ros_now, command_timeout_) && matches_run_identity(basic_state_.value->identity) &&
-    current_stamp(basic_state_.value->camera_source.stamp, ros_now, sensor_timeout_) &&
-    current_stamp(basic_state_.value->scan_source.stamp, ros_now, sensor_timeout_);
+  return active.basic_state.current(ros_now, command_timeout_) &&
+    matches_run_identity(active.basic_state.value->identity) &&
+    current_stamp(active.basic_state.value->camera_source.stamp, ros_now, sensor_timeout_) &&
+    current_stamp(active.basic_state.value->scan_source.stamp, ros_now, sensor_timeout_);
 }
 
-bool MotionAuthority::basic_intent_joined(int64_t ros_now) const
+bool MotionAuthority::basic_intent_joined(const Active & active, int64_t ros_now) const
 {
-  if (!basic_state_current(ros_now) || !intent_.current(ros_now, command_timeout_)) {
+  if (!basic_state_current(active, ros_now) || !active.intent.current(ros_now, command_timeout_)) {
     return false;
   }
-  const auto & state = *basic_state_.value;
-  return basic_state_.stamp == intent_.stamp && state.hold == intent_.value->hold &&
+  const auto & state = *active.basic_state.value;
+  return active.basic_state.stamp == active.intent.stamp && state.hold == active.intent.value->hold &&
     contains(course_history_, state.camera_source.stamp) && contains(scan_history_, state.scan_source.stamp);
 }
 
 void MotionAuthority::await_basic_join(
-  SteadyClock::time_point wall, int64_t ros_now, const std::string & reason)
+  Active & active, SteadyClock::time_point wall, int64_t ros_now, const std::string & reason)
 {
-  if (!basic_unmatched_since_) {
-    basic_unmatched_since_ = wall;
+  if (!active.basic_unmatched_since) {
+    active.basic_unmatched_since = wall;
   }
-  if (wall - *basic_unmatched_since_ > std::chrono::duration<double>(command_timeout_)) {
+  if (wall - *active.basic_unmatched_since > std::chrono::duration<double>(command_timeout_)) {
     revoke(Outcome::FAULTED, reason);
     output(0.0, 0.0, reason);
     return;
   }
-  output(0.0, 0.0, reason, basic_finish_hold(ros_now));
+  output(0.0, 0.0, reason, basic_finish_hold(active, ros_now));
 }
 
-bool MotionAuthority::request_in_basic_epoch(const Request & request) const
+bool MotionAuthority::request_in_basic_epoch(const Active & active, const Request & request) const
 {
   const auto stamp = stamp_ns(request.command.header.stamp);
-  return stamp >= stamp_ns(basic_state_.value->reference_since) && stamp <= stamp_ns(basic_state_.stamp);
+  return stamp >= stamp_ns(active.basic_state.value->reference_since) &&
+    stamp <= stamp_ns(active.basic_state.stamp);
 }
 
 void MotionAuthority::receive_request(Request::ConstSharedPtr message)
 {
+  auto * active = std::get_if<Active>(&phase_);
   const auto & command = message->command;
-  if (!matches_run_identity(message->identity) || message->source != "lane_tracker" ||
+  if (!active || !matches_run_identity(message->identity) || message->source != "lane_tracker" ||
     command.header.frame_id != "base_link" || !std::isfinite(command.drive.speed) ||
     !std::isfinite(command.drive.steering_angle) || command.drive.speed < 0 ||
     std::abs(command.drive.steering_angle) > max_steering_ + 1e-6 ||
@@ -158,17 +182,17 @@ void MotionAuthority::receive_request(Request::ConstSharedPtr message)
   {
     return;
   }
-  if (!requests_.empty() &&
-    stamp_ns(command.header.stamp) <= stamp_ns(requests_.back().value->command.header.stamp))
+  if (!active->requests.empty() &&
+    stamp_ns(command.header.stamp) <= stamp_ns(active->requests.back().value->command.header.stamp))
   {
     return;
   }
 
   const auto ros_now = now().nanoseconds();
   recheck_finish_dwell(ros_now);
-  requests_.push_back({std::move(message), SteadyClock::now()});
-  if (requests_.size() > 16) {
-    requests_.pop_front();
+  active->requests.push_back({std::move(message), SteadyClock::now()});
+  if (active->requests.size() > 16) {
+    active->requests.pop_front();
   }
   recheck_finish_dwell(ros_now);
   observe_candidate_sources();
@@ -176,21 +200,21 @@ void MotionAuthority::receive_request(Request::ConstSharedPtr message)
 
 void MotionAuthority::receive_assessment(const Assessment & message)
 {
-  if (message.identity.session_id != state_.identity.session_id) {
+  if (message.identity.session_id != session_id_) {
     return;
   }
-  if (matches_run_identity(message.identity)) {
+  if (auto * active = std::get_if<Active>(&phase_); active && matches_run_identity(message.identity)) {
     if (message.header.frame_id != "base_link") {
       invalidate_finish_dwell();
       return;
     }
-    if (candidate_.value &&
-      stamp_ns(message.request_source.stamp) > stamp_ns(candidate_.stamp) &&
-      source_gap(candidate_.value->header.stamp, message.header.stamp, sensor_timeout_))
+    if (active->candidate.value &&
+      stamp_ns(message.request_source.stamp) > stamp_ns(active->candidate.stamp) &&
+      source_gap(active->candidate.value->header.stamp, message.header.stamp, sensor_timeout_))
     {
       invalidate_finish_dwell();
     }
-    update_finish_input(candidate_, message, message.request_source.stamp, command_timeout_);
+    update_finish_input(active->candidate, message, message.request_source.stamp, command_timeout_);
     observe_candidate_sources();
   } else if (message.identity.run_id.empty() && message.identity.arm_id.empty() &&
     message.header.frame_id == "base_link")
@@ -240,7 +264,14 @@ std::string MotionAuthority::blocker(int64_t ros_now, bool check_starting) const
   {
     return "Scan assessment missing or unknown";
   }
-  if (backend_session_changed_) {
+  const bool backend_session_changed = std::visit([](const auto & phase) {
+    using T = std::decay_t<decltype(phase)>;
+    if constexpr (std::is_same_v<T, Armed> || std::is_same_v<T, Reserved> || std::is_same_v<T, Active>) {
+      return phase.backend_session_changed;
+    }
+    return false;
+  }, phase_);
+  if (backend_session_changed) {
     return "Simulator backend session changed";
   }
   if (!backend_.current(ros_now, sensor_timeout_) || !backend_.value->ready ||
@@ -270,41 +301,46 @@ void MotionAuthority::tick()
     clock_advanced_ = wall;
   }
   clock_ros_ = ros_now;
-  const std::string blocked = blocker(ros_now, state_.identity.run_id.empty());
-  state_.ready = blocked.empty();
-  if (state_.armed && (!blocked.empty() ||
-    state_.backend_session_id != backend_.value->backend_session_id))
+  const std::string blocked = blocker(ros_now, !is_active());
+  ready_ = blocked.empty();
+  if (is_armed() && (!blocked.empty() ||
+    current_backend_session_id() != backend_.value->backend_session_id))
   {
     revoke(Outcome::FAULTED, blocked.empty() ? "Simulator backend session changed" : blocked);
   }
-  if (!pending_run_id_.empty() && wall >= reservation_deadline_) {
+  if (const auto * reserved = std::get_if<Reserved>(&phase_);
+    reserved && wall >= reserved->deadline)
+  {
     const std::string reason = "Start reservation expired without mission intent";
     revoke(Outcome::CANCELLED, reason);
     output(0.0, 0.0, reason);
     return;
   }
-  if (!state_.armed && backend_.value) {
-    state_.backend_session_id = backend_.value->backend_session_id;
+  if (!is_armed() && backend_.value) {
+    backend_session_id_ = backend_.value->backend_session_id;
   }
-  if (!pending_run_id_.empty()) {
+  if (is_reserved()) {
     output(0.0, 0.0, "Start reserved, waiting for mission intent");
     return;
   }
-  if (state_.identity.run_id.empty()) {
-    const std::string reason = state_.faulted ? fault_reason_ :
-      blocked.empty() ? (state_.armed ? "Armed and waiting for Start" : "Ready, disarmed") : blocked;
+  if (!is_active()) {
+    const auto * faulted = std::get_if<Faulted>(&phase_);
+    const std::string reason = faulted ? faulted->reason :
+      blocked.empty() ? (is_armed() ? "Armed and waiting for Start" : "Ready, disarmed") : blocked;
     output(0.0, 0.0, reason);
     return;
   }
   authorize_run(ros_now, wall, dt);
 }
 
-const MotionAuthority::PendingRequest * MotionAuthority::find_request(const Time & stamp) const
+const MotionAuthority::PendingRequest * MotionAuthority::find_request(
+  const Active & active, const Time & stamp) const
 {
-  const auto item = std::find_if(requests_.crbegin(), requests_.crend(), [&](const auto & pending) {
-    return pending.value->command.header.stamp == stamp;
-  });
-  return item == requests_.crend() ? nullptr : &*item;
+  const auto item = std::find_if(active.requests.crbegin(), active.requests.crend(),
+    [&](const auto & pending) {
+      return pending.value->command.header.stamp == stamp;
+    });
+  return item == active.requests.crend() ? nullptr : &*item;
 }
 
 bool MotionAuthority::request_current(
@@ -315,9 +351,10 @@ bool MotionAuthority::request_current(
 }
 
 const Request * MotionAuthority::request_for(
-  const Assessment & assessment, int64_t ros_now, SteadyClock::time_point wall) const
+  const Active & active, const Assessment & assessment,
+  int64_t ros_now, SteadyClock::time_point wall) const
 {
-  const auto * item = find_request(assessment.request_source.stamp);
+  const auto * item = find_request(active, assessment.request_source.stamp);
   if (!item || !request_current(*item, ros_now, wall) ||
     !contains(lane_history_, item->value->lane_source.stamp) ||
     !contains(scan_history_, assessment.header.stamp))
@@ -329,15 +366,16 @@ const Request * MotionAuthority::request_for(
 
 void MotionAuthority::observe_candidate_sources()
 {
-  if (!unmatched_since_) {
+  auto * active = std::get_if<Active>(&phase_);
+  if (!active || !active->unmatched_since) {
     return;
   }
   const auto ros_now = now().nanoseconds();
-  if (candidate_.current(ros_now, command_timeout_) &&
-    current_stamp(candidate_.value->header.stamp, ros_now, sensor_timeout_) &&
-    request_for(*candidate_.value, ros_now, SteadyClock::now()))
+  if (active->candidate.current(ros_now, command_timeout_) &&
+    current_stamp(active->candidate.value->header.stamp, ros_now, sensor_timeout_) &&
+    request_for(*active, *active->candidate.value, ros_now, SteadyClock::now()))
   {
-    unmatched_since_.reset();
+    active->unmatched_since.reset();
   }
 }
 
@@ -357,59 +395,66 @@ bool MotionAuthority::covers_stopping_distance(const Assessment & assessment, do
 
 void MotionAuthority::authorize_run(int64_t ros_now, SteadyClock::time_point wall, double dt)
 {
-  if (!intent_.current(ros_now, command_timeout_)) {
-    missing_after_activation("Mission intent missing or expired");
+  auto * active = std::get_if<Active>(&phase_);
+  if (!active) {
     return;
   }
-  if (basic_ && basic_state_.current(ros_now, command_timeout_) &&
-    basic_state_.value->phase == BasicState::FAULT)
+  if (!active->intent.current(ros_now, command_timeout_)) {
+    missing_after_activation(*active, "Mission intent missing or expired");
+    return;
+  }
+  if (basic_ && active->basic_state.current(ros_now, command_timeout_) &&
+    active->basic_state.value->phase == BasicState::FAULT)
   {
-    const auto reason = basic_state_.value->reason;
+    const auto reason = active->basic_state.value->reason;
     revoke(Outcome::FAULTED, reason);
     output(0.0, 0.0, reason);
     return;
   }
-  if (basic_ && !basic_intent_joined(ros_now)) {
-    await_basic_join(wall, ros_now, "Waiting for matching current Basic state, intent and observations");
+  if (basic_ && !basic_intent_joined(*active, ros_now)) {
+    await_basic_join(*active, wall, ros_now,
+      "Waiting for matching current Basic state, intent and observations");
     return;
   }
-  if (!candidate_.current(ros_now, command_timeout_) ||
-    !current_stamp(candidate_.value->header.stamp, ros_now, sensor_timeout_))
+  if (!active->candidate.current(ros_now, command_timeout_) ||
+    !current_stamp(active->candidate.value->header.stamp, ros_now, sensor_timeout_))
   {
-    missing_after_activation("Request-bound scan assessment missing or expired");
+    missing_after_activation(*active, "Request-bound scan assessment missing or expired");
     return;
   }
-  const auto & assessment = *candidate_.value;
-  const auto * matched_request = request_for(assessment, ros_now, wall);
+  const auto & assessment = *active->candidate.value;
+  const auto * matched_request = request_for(*active, assessment, ros_now, wall);
   if (!matched_request) {
     // Cross-topic delivery may expose a matched assessment before its source.
-    if (!unmatched_since_) {
-      unmatched_since_ = wall;
+    if (!active->unmatched_since) {
+      active->unmatched_since = wall;
     }
     const std::string waiting = "Assessment cannot be associated with current request, scan and lane";
-    if (wall - *unmatched_since_ > std::chrono::duration<double>(command_timeout_)) {
+    if (wall - *active->unmatched_since > std::chrono::duration<double>(command_timeout_)) {
       revoke(Outcome::FAULTED, waiting);
       output(0.0, 0.0, waiting);
       return;
     }
     // The neutral output continues a present hold while its new sources join.
     output(0.0, 0.0, waiting,
-      basic_ ? basic_finish_hold(ros_now) : finish_hold_since_ && intent_.value->hold);
+      basic_ ? basic_finish_hold(*active, ros_now) :
+      active->finish_hold_since && active->intent.value->hold);
     return;
   }
-  unmatched_since_.reset();
+  active->unmatched_since.reset();
   const auto & request = *matched_request;
-  if (basic_ && (!request_in_basic_epoch(request) ||
-    (intent_.value->hold && request.command.drive.speed != 0.0)))
+  if (basic_ && (!request_in_basic_epoch(*active, request) ||
+    (active->intent.value->hold && request.command.drive.speed != 0.0)))
   {
-    await_basic_join(wall, ros_now, "Waiting for a request within the active Basic reference");
+    await_basic_join(*active, wall, ros_now,
+      "Waiting for a request within the active Basic reference");
     return;
   }
-  basic_unmatched_since_.reset();
-  if (basic_ && intent_.value->hold && matches_assessment(request, assessment)) {
+  active->basic_unmatched_since.reset();
+  if (basic_ && active->intent.value->hold && matches_assessment(request, assessment)) {
     // Live regional uncertainty is compatible with neutral. Propulsion and
     // completion still require qualified exact-request stopping coverage.
-    output(0.0, 0.0, "Mission hold", basic_finish_hold(ros_now));
+    output(0.0, 0.0, "Mission hold", basic_finish_hold(*active, ros_now));
     return;
   }
   const bool occupied = assessment.coverage == Assessment::OCCUPIED;
@@ -417,17 +462,18 @@ void MotionAuthority::authorize_run(int64_t ros_now, SteadyClock::time_point wal
   const double needed = stopping_distance(motion_.value->speed_mps);
   if (!matches_assessment(request, assessment) || !covers_stopping_distance(assessment, needed)) {
     revoke(Outcome::FAULTED, "Scan corridor unknown: " + assessment.reason);
-    output(0.0, 0.0, state_.revoked_reason);
+    output(0.0, 0.0, revoked_reason_);
     return;
   }
-  if (intent_.value->hold || (occupied && assessment.contact_travel_m <= needed)) {
-    output(0.0, 0.0, intent_.value->hold ? "Mission hold" : "Obstacle veto in stopping envelope",
-      intent_.value->hold);
+  if (active->intent.value->hold || (occupied && assessment.contact_travel_m <= needed)) {
+    output(0.0, 0.0,
+      active->intent.value->hold ? "Mission hold" : "Obstacle veto in stopping envelope",
+      active->intent.value->hold);
     return;
   }
 
   const double permitted_cap = std::min({
-    max_speed_, intent_.value->speed_cap_mps, double{request.command.drive.speed},
+    max_speed_, active->intent.value->speed_cap_mps, double{request.command.drive.speed},
     braking_speed(occupied ? assessment.contact_travel_m : assessment.horizon_m)
   });
   const double speed = std::min(permitted_cap, speed_ + acceleration_ * dt);
@@ -441,9 +487,9 @@ double MotionAuthority::braking_speed(double distance) const
     2.0 * deceleration_ * std::max(0.0, distance - margin_)) - delay);
 }
 
-void MotionAuthority::missing_after_activation(const std::string & reason)
+void MotionAuthority::missing_after_activation(const Active & active, const std::string & reason)
 {
-  if (SteadyClock::now() - activated_at_ > std::chrono::duration<double>(command_timeout_)) {
+  if (SteadyClock::now() - active.activated_at > std::chrono::duration<double>(command_timeout_)) {
     revoke(Outcome::FAULTED, reason);
   }
   output(0.0, 0.0, reason);

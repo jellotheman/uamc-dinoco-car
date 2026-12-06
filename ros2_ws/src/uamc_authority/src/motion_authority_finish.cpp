@@ -4,16 +4,18 @@
 
 namespace uamc::authority
 {
-bool MotionAuthority::basic_finish_hold(int64_t ros_now) const
+bool MotionAuthority::basic_finish_hold(const Active & active, int64_t ros_now) const
 {
-  return basic_state_current(ros_now) && basic_state_.value->phase == BasicState::STOP_AT_FINISH &&
-    basic_state_.value->hold && intent_.current(ros_now, command_timeout_) && intent_.value->hold;
+  return basic_state_current(active, ros_now) &&
+    active.basic_state.value->phase == BasicState::STOP_AT_FINISH &&
+    active.basic_state.value->hold &&
+    active.intent.current(ros_now, command_timeout_) && active.intent.value->hold;
 }
 
-bool MotionAuthority::basic_finish_marker(int64_t ros_now) const
+bool MotionAuthority::basic_finish_marker(const Active & active, int64_t ros_now) const
 {
-  if (!basic_finish_hold(ros_now) || !course_.current(ros_now, sensor_timeout_) ||
-    stamp_ns(course_.stamp) < stamp_ns(basic_state_.value->reference_since))
+  if (!basic_finish_hold(active, ros_now) || !course_.current(ros_now, sensor_timeout_) ||
+    stamp_ns(course_.stamp) < stamp_ns(active.basic_state.value->reference_since))
   {
     return false;
   }
@@ -38,40 +40,48 @@ void MotionAuthority::receive_motion(const Motion & message)
   }
   recheck_finish_dwell(ros_now);
   motion_.update(message, message.header.stamp);
-  if (stamp <= previous || !finish_hold_since_ || stamp <= *finish_hold_since_ ||
-    check_finish_evidence(ros_now) == FinishEvidence::Invalid)
+  auto * active = std::get_if<Active>(&phase_);
+  if (!active || stamp <= previous || !active->finish_hold_since ||
+    stamp <= *active->finish_hold_since || check_finish_evidence(ros_now) == FinishEvidence::Invalid)
   {
     return;
   }
 
-  if (!finish_dwell_since_) {
-    finish_dwell_since_ = stamp;
+  if (!active->finish_dwell_since) {
+    active->finish_dwell_since = stamp;
   }
-  if (!finish_dwell_complete_ && (stamp - *finish_dwell_since_) * 1e-9 >= standstill_dwell_) {
-    finish_dwell_complete_ = true;
+  if (!active->finish_dwell_complete &&
+    (stamp - *active->finish_dwell_since) * 1e-9 >= standstill_dwell_)
+  {
+    active->finish_dwell_complete = true;
     // Bind COMPLETE to this qualified interval. Routine renewals keep its revision.
-    ++state_.revision;
+    ++revision_;
   }
 }
 
 void MotionAuthority::invalidate_finish_dwell()
 {
-  finish_dwell_since_.reset();
-  proven_finish_ = Sample<Assessment>{};
-  if (finish_dwell_complete_) {
-    finish_dwell_complete_ = false;
-    ++state_.revision;
+  auto * active = std::get_if<Active>(&phase_);
+  if (!active) {
+    return;
+  }
+  active->finish_dwell_since.reset();
+  active->proven_finish = Sample<Assessment>{};
+  if (active->finish_dwell_complete) {
+    active->finish_dwell_complete = false;
+    ++revision_;
   }
 }
 
 void MotionAuthority::recheck_finish_dwell(int64_t ros_now)
 {
-  if (finish_dwell_since_) {
+  if (const auto * active = std::get_if<Active>(&phase_); active && active->finish_dwell_since) {
     check_finish_evidence(ros_now);
   }
 }
 
-MotionAuthority::FinishEvidence MotionAuthority::finish_assessment(const Sample<Assessment> & sample, int64_t ros_now) const
+MotionAuthority::FinishEvidence MotionAuthority::finish_assessment(
+  const Active & active, const Sample<Assessment> & sample, int64_t ros_now) const
 {
   if (!sample.current(ros_now, command_timeout_)) {
     return FinishEvidence::Invalid;
@@ -97,11 +107,11 @@ MotionAuthority::FinishEvidence MotionAuthority::finish_assessment(const Sample<
     return FinishEvidence::Invalid;
   }
 
-  const auto * item = find_request(assessment.request_source.stamp);
-  if (basic_ && stamp_ns(assessment.request_source.stamp) < stamp_ns(basic_state_.value->reference_since)) {
+  const auto * item = find_request(active, assessment.request_source.stamp);
+  if (basic_ && stamp_ns(assessment.request_source.stamp) < stamp_ns(active.basic_state.value->reference_since)) {
     return FinishEvidence::Invalid;
   }
-  if (basic_ && stamp_ns(assessment.request_source.stamp) > stamp_ns(basic_state_.stamp)) {
+  if (basic_ && stamp_ns(assessment.request_source.stamp) > stamp_ns(active.basic_state.stamp)) {
     return FinishEvidence::AwaitingSources;
   }
   if (item && (!request_current(*item, ros_now, SteadyClock::now()) ||
@@ -119,24 +129,26 @@ MotionAuthority::FinishEvidence MotionAuthority::finish_assessment(const Sample<
 
 MotionAuthority::FinishEvidence MotionAuthority::check_finish_evidence(int64_t ros_now)
 {
-  if (finish_hold_since_ && ros_now >= clock_ros_ && blocker(ros_now, false).empty() &&
-    state_.backend_session_id == backend_.value->backend_session_id &&
-    motion_.value->speed_mps <= standstill_speed_ && intent_.current(ros_now, command_timeout_) &&
-    intent_.value->hold && intent_.value->speed_cap_mps == 0.0 && speed_ == 0.0 &&
-    !requests_.empty() && requests_.back().value->command.drive.speed == 0.0 &&
-    (!basic_ || basic_finish_marker(ros_now)))
+  auto * active = std::get_if<Active>(&phase_);
+  if (active && active->finish_hold_since && ros_now >= clock_ros_ && blocker(ros_now, false).empty() &&
+    active->backend_session_id == backend_.value->backend_session_id &&
+    motion_.value->speed_mps <= standstill_speed_ && active->intent.current(ros_now, command_timeout_) &&
+    active->intent.value->hold && active->intent.value->speed_cap_mps == 0.0 && speed_ == 0.0 &&
+    !active->requests.empty() && active->requests.back().value->command.drive.speed == 0.0 &&
+    (!basic_ || basic_finish_marker(*active, ros_now)))
   {
-    const auto latest = finish_assessment(candidate_, ros_now);
+    const auto latest = finish_assessment(*active, active->candidate, ros_now);
     if (latest == FinishEvidence::Qualified) {
-      if (proven_finish_.stamp != candidate_.stamp) {
-        proven_finish_ = candidate_;
+      if (active->proven_finish.stamp != active->candidate.stamp) {
+        active->proven_finish = active->candidate;
       }
-      return !basic_ || basic_intent_joined(ros_now) ? latest : FinishEvidence::AwaitingSources;
+      return !basic_ || basic_intent_joined(*active, ros_now) ?
+        latest : FinishEvidence::AwaitingSources;
     }
     // A healthy renewal can arrive ahead of its request, lane or scan. While
     // they join, only an unexpired proven pair can sustain an existing dwell.
-    if (latest == FinishEvidence::AwaitingSources && finish_dwell_since_ &&
-      finish_assessment(proven_finish_, ros_now) == FinishEvidence::Qualified)
+    if (latest == FinishEvidence::AwaitingSources && active->finish_dwell_since &&
+      finish_assessment(*active, active->proven_finish, ros_now) == FinishEvidence::Qualified)
     {
       return latest;
     }
@@ -151,17 +163,18 @@ void MotionAuthority::terminal_service(const uamc_interfaces::msg::RunIdentity &
 {
   if (current_session(identity.session_id, reply)) {
     const auto evidence = complete ? check_finish_evidence(now().nanoseconds()) : FinishEvidence::Invalid;
-    if (!matches_run_identity(identity)) {
+    const auto * active = std::get_if<Active>(&phase_);
+    if (!active || !matches_run_identity(identity)) {
       reply.reason = "Run is no longer active";
-    } else if (complete && revision != state_.revision) {
+    } else if (complete && revision != revision_) {
       reply.reason = "Authority revision is obsolete";
-    } else if (complete && (!finish_dwell_complete_ || evidence != FinishEvidence::Qualified)) {
+    } else if (complete && (!active->finish_dwell_complete || evidence != FinishEvidence::Qualified)) {
       reply.reason = basic_ ? "Finish requires the current marker and continuous measured standstill" :
         "Finish requires a current obstacle and continuous measured standstill";
     } else {
       revoke(complete ? Outcome::COMPLETED : Outcome::FAULTED, reason);
       reply.accepted = true;
-      reply.reason = state_.revoked_reason;
+      reply.reason = revoked_reason_;
       output(0.0, 0.0, reply.reason);
     }
   }

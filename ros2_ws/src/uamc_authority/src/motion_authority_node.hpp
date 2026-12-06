@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
@@ -73,6 +74,71 @@ private:
     SteadyClock::time_point received;
   };
 
+  struct Disarmed
+  {
+  };
+
+  struct Faulted
+  {
+    std::string reason;
+  };
+
+  struct Armed
+  {
+    std::string arm_id;
+    std::string backend_session_id;
+    bool backend_session_changed{false};
+  };
+
+  struct Reserved
+  {
+    std::string arm_id;
+    std::string run_id;
+    std::string backend_session_id;
+    bool backend_session_changed{false};
+    SteadyClock::time_point deadline{};
+    Sample<BasicState> basic_state;
+  };
+
+  struct Active
+  {
+    std::string arm_id;
+    std::string run_id;
+    std::string backend_session_id;
+    bool backend_session_changed{false};
+    SteadyClock::time_point activated_at{};
+    std::optional<SteadyClock::time_point> unmatched_since;
+    std::optional<SteadyClock::time_point> basic_unmatched_since;
+    std::optional<int64_t> finish_hold_since;
+    std::optional<int64_t> finish_dwell_since;
+    bool finish_dwell_complete{false};
+    Sample<Intent> intent;
+    Sample<BasicState> basic_state;
+    Sample<Assessment> candidate;
+    Sample<Assessment> proven_finish;
+    std::deque<PendingRequest> requests;
+  };
+
+  using Phase = std::variant<Disarmed, Faulted, Armed, Reserved, Active>;
+
+  // Phase inspection and ROS status derivation.
+  bool is_disarmed() const {return std::holds_alternative<Disarmed>(phase_);}
+  bool is_faulted() const {return std::holds_alternative<Faulted>(phase_);}
+  bool is_armed() const
+  {
+    return std::holds_alternative<Armed>(phase_) ||
+      std::holds_alternative<Reserved>(phase_) ||
+      std::holds_alternative<Active>(phase_);
+  }
+  bool is_reserved() const {return std::holds_alternative<Reserved>(phase_);}
+  bool is_active() const {return std::holds_alternative<Active>(phase_);}
+  std::string current_arm_id() const;
+  std::string current_run_id() const;
+  const std::string & current_backend_session_id() const;
+  void mark_backend_session_changed();
+  AuthorityStatus build_status(
+    const rclcpp::Time & stamp, bool permitted, const std::string & reason) const;
+
   // Run control and publication.
   void revoke(uint8_t outcome, const std::string & reason);
   void output(double speed, double steering, const std::string & reason, bool mission_hold = false);
@@ -95,11 +161,11 @@ private:
     Sample<Message> & sample, const Message & message, bool same_source, double timeout);
   void receive_intent(const Intent & message);
   void receive_basic_state(const BasicState & message);
-  bool basic_state_current(int64_t ros_now) const;
-  bool basic_intent_joined(int64_t ros_now) const;
+  bool basic_state_current(const Active & active, int64_t ros_now) const;
+  bool basic_intent_joined(const Active & active, int64_t ros_now) const;
   void await_basic_join(
-    SteadyClock::time_point wall, int64_t ros_now, const std::string & reason);
-  bool request_in_basic_epoch(const Request & request) const;
+    Active & active, SteadyClock::time_point wall, int64_t ros_now, const std::string & reason);
+  bool request_in_basic_epoch(const Active & active, const Request & request) const;
   void receive_request(Request::ConstSharedPtr message);
   void receive_assessment(const Assessment & message);
   double stopping_distance(double speed) const;
@@ -107,17 +173,18 @@ private:
   bool valid_motion(const Motion & motion) const;
   std::string blocker(int64_t ros_now, bool check_starting) const;
   void tick();
-  const PendingRequest * find_request(const Time & stamp) const;
+  const PendingRequest * find_request(const Active & active, const Time & stamp) const;
   bool request_current(
     const PendingRequest & request, int64_t ros_now, SteadyClock::time_point wall) const;
   const Request * request_for(
-    const Assessment & assessment, int64_t ros_now, SteadyClock::time_point wall) const;
+    const Active & active, const Assessment & assessment,
+    int64_t ros_now, SteadyClock::time_point wall) const;
   void observe_candidate_sources();
   static bool matches_assessment(const Request & request, const Assessment & assessment);
   static bool covers_stopping_distance(const Assessment & assessment, double needed);
   void authorize_run(int64_t ros_now, SteadyClock::time_point wall, double dt);
   double braking_speed(double distance) const;
-  void missing_after_activation(const std::string & reason);
+  void missing_after_activation(const Active & active, const std::string & reason);
 
   template<typename Message>
   void update_finish_input(
@@ -135,28 +202,30 @@ private:
   }
 
   // Continuous measured proof for completion.
-  bool basic_finish_hold(int64_t ros_now) const;
-  bool basic_finish_marker(int64_t ros_now) const;
+  bool basic_finish_hold(const Active & active, int64_t ros_now) const;
+  bool basic_finish_marker(const Active & active, int64_t ros_now) const;
   void receive_motion(const Motion & message);
   void invalidate_finish_dwell();
   void recheck_finish_dwell(int64_t ros_now);
-  FinishEvidence finish_assessment(const Sample<Assessment> & sample, int64_t ros_now) const;
+  FinishEvidence finish_assessment(
+    const Active & active, const Sample<Assessment> & sample, int64_t ros_now) const;
   FinishEvidence check_finish_evidence(int64_t ros_now);
   void terminal_service(const uamc_interfaces::msg::RunIdentity & identity, uint64_t revision,
     const std::string & reason, bool complete, Reply & reply);
 
-  AuthorityStatus state_;
+  std::string session_id_;
+  Phase phase_{Disarmed{}};
+  uint64_t revision_{1};
+  std::string backend_session_id_;
+  bool ready_{false};
+  std::string revoked_run_id_;
+  uint8_t revoked_outcome_{};
+  std::string revoked_reason_;
   uint64_t sequence_{};
   int64_t clock_ros_{};
   std::atomic<bool> clock_reset_{false};
-  bool backend_session_changed_{false};
   bool basic_{false};
   SteadyClock::time_point clock_advanced_{};
-  std::string pending_run_id_;
-  SteadyClock::time_point reservation_deadline_{};
-  SteadyClock::time_point activated_at_{};
-  std::optional<SteadyClock::time_point> unmatched_since_;
-  std::optional<SteadyClock::time_point> basic_unmatched_since_;
   double speed_{};
   double max_speed_{};
   double max_steering_{};
@@ -168,14 +237,10 @@ private:
   double margin_{};
   double standstill_speed_{};
   double standstill_dwell_{};
-  std::optional<int64_t> finish_hold_since_;
-  std::optional<int64_t> finish_dwell_since_;
-  bool finish_dwell_complete_{false};
   double stop_near_{};
   double stop_far_{};
   double finish_near_{};
   double finish_far_{};
-  std::string fault_reason_;
   Sample<bool> lane_;
   Sample<bool> scan_;
   std::deque<int64_t> lane_history_;
@@ -184,13 +249,8 @@ private:
   Sample<Backend> backend_;
   Sample<Motion> motion_;
   Sample<Recorder> recorder_;
-  Sample<Intent> intent_;
-  Sample<BasicState> basic_state_;
   Sample<CourseFeatures> course_;
   Sample<Assessment> starting_;
-  Sample<Assessment> candidate_;
-  Sample<Assessment> proven_finish_;
-  std::deque<PendingRequest> requests_;
 
   rclcpp::Subscription<Lane>::SharedPtr lane_sub_;
   rclcpp::Subscription<Scan>::SharedPtr scan_sub_;

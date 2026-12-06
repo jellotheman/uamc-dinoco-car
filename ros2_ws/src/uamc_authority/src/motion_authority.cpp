@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iterator>
 #include <stdexcept>
+#include <type_traits>
 
 namespace uamc::authority
 {
@@ -26,8 +27,7 @@ void remember(std::deque<int64_t> & history, int64_t stamp)
 MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
 : Node("motion_authority", options)
 {
-  state_.identity.session_id = declare_parameter("session_id", std::string{});
-  state_.revision = 1;
+  session_id_ = declare_parameter("session_id", std::string{});
   max_speed_ = declare_parameter("max_speed", 0.24);
   max_steering_ = declare_parameter("max_steering", 0.5);
   acceleration_ = declare_parameter("max_acceleration", 0.55);
@@ -45,7 +45,7 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
     command_timeout_, clock_timeout_, margin_, standstill_speed_, standstill_dwell_,
     stop_near_, stop_far_
   };
-  if (state_.identity.session_id.empty() ||
+  if (session_id_.empty() ||
     !std::all_of(std::begin(positive_limits), std::end(positive_limits),
       [](double limit) {return std::isfinite(limit) && limit > 0.0;}) ||
     max_steering_ >= 1.4 || stop_far_ <= stop_near_)
@@ -152,73 +152,129 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
   timer_ = create_wall_timer(20ms, [this]() {tick();});
 }
 
+std::string MotionAuthority::current_arm_id() const
+{
+  return std::visit([](const auto & phase) -> std::string {
+    using T = std::decay_t<decltype(phase)>;
+    if constexpr (std::is_same_v<T, Armed> || std::is_same_v<T, Reserved> || std::is_same_v<T, Active>) {
+      return phase.arm_id;
+    }
+    return {};
+  }, phase_);
+}
+
+std::string MotionAuthority::current_run_id() const
+{
+  if (const auto * active = std::get_if<Active>(&phase_)) {
+    return active->run_id;
+  }
+  return {};
+}
+
+const std::string & MotionAuthority::current_backend_session_id() const
+{
+  return std::visit([this](const auto & phase) -> const std::string & {
+    using T = std::decay_t<decltype(phase)>;
+    if constexpr (std::is_same_v<T, Armed> || std::is_same_v<T, Reserved> || std::is_same_v<T, Active>) {
+      return phase.backend_session_id;
+    } else {
+      return backend_session_id_;
+    }
+  }, phase_);
+}
+
+void MotionAuthority::mark_backend_session_changed()
+{
+  std::visit([](auto & phase) {
+    using T = std::decay_t<decltype(phase)>;
+    if constexpr (std::is_same_v<T, Armed> || std::is_same_v<T, Reserved> || std::is_same_v<T, Active>) {
+      phase.backend_session_changed = true;
+    }
+  }, phase_);
+}
+
+AuthorityStatus MotionAuthority::build_status(
+  const rclcpp::Time & stamp, bool permitted, const std::string & reason) const
+{
+  AuthorityStatus status;
+  status.header.stamp = stamp;
+  status.identity.session_id = session_id_;
+  status.identity.arm_id = current_arm_id();
+  status.identity.run_id = current_run_id();
+  status.revision = revision_;
+  status.backend_session_id = current_backend_session_id();
+  status.ready = ready_;
+  status.armed = is_armed();
+  status.permitted = permitted;
+  status.faulted = is_faulted();
+  status.reason = reason;
+  status.revoked_run_id = revoked_run_id_;
+  status.revoked_outcome = revoked_outcome_;
+  status.revoked_reason = revoked_reason_;
+  return status;
+}
+
 void MotionAuthority::revoke(uint8_t outcome, const std::string & reason)
 {
-  if (!state_.identity.run_id.empty() || !pending_run_id_.empty()) {
-    state_.revoked_run_id = state_.identity.run_id.empty() ? pending_run_id_ : state_.identity.run_id;
-    state_.revoked_outcome = outcome;
-    state_.revoked_reason = reason;
+  if (const auto * reserved = std::get_if<Reserved>(&phase_)) {
+    revoked_run_id_ = reserved->run_id;
+    revoked_outcome_ = outcome;
+    revoked_reason_ = reason;
+    backend_session_id_ = reserved->backend_session_id;
+  } else if (const auto * active = std::get_if<Active>(&phase_)) {
+    revoked_run_id_ = active->run_id;
+    revoked_outcome_ = outcome;
+    revoked_reason_ = reason;
+    backend_session_id_ = active->backend_session_id;
+  } else if (const auto * armed = std::get_if<Armed>(&phase_)) {
+    backend_session_id_ = armed->backend_session_id;
   }
+
   if (outcome == Outcome::FAULTED) {
-    state_.faulted = true;
-    fault_reason_ = reason;
+    phase_ = Faulted{reason};
+  } else if (!is_faulted()) {
+    phase_ = Disarmed{};
   }
-  state_.armed = false;
-  state_.identity.run_id.clear();
-  pending_run_id_.clear();
-  state_.identity.arm_id.clear();
-  ++state_.revision;
-  finish_dwell_complete_ = false;
-  invalidate_finish_dwell();
-  finish_hold_since_.reset();
-  backend_session_changed_ = false;
-  intent_ = Sample<Intent>{};
-  basic_state_ = Sample<BasicState>{};
-  basic_unmatched_since_.reset();
-  candidate_ = Sample<Assessment>{};
-  requests_.clear();
-  unmatched_since_.reset();
+  ++revision_;
 }
 
 void MotionAuthority::output(double speed, double steering, const std::string & reason, bool mission_hold)
 {
   const auto time = now();
-  if (!mission_hold) {
-    finish_hold_since_.reset();
-    invalidate_finish_dwell();
-  } else if (!finish_hold_since_) {
-    finish_hold_since_ = time.nanoseconds();
+  if (auto * active = std::get_if<Active>(&phase_)) {
+    if (!mission_hold) {
+      active->finish_hold_since.reset();
+      invalidate_finish_dwell();
+    } else if (!active->finish_hold_since) {
+      active->finish_hold_since = time.nanoseconds();
+    }
   }
   speed_ = speed;
-  state_.permitted = speed > 0.0;
-  state_.reason = reason;
-  state_.header.stamp = time;
+  const auto status = build_status(time, speed > 0.0, reason);
   Authorized message;
-  message.command.header.stamp = state_.header.stamp;
+  message.command.header.stamp = status.header.stamp;
   message.command.header.frame_id = "base_link";
   message.command.drive.speed = speed;
   message.command.drive.steering_angle = speed > 0.0 ? steering : 0.0;
-  message.backend_session_id = state_.backend_session_id;
-  message.identity.session_id = state_.identity.session_id;
-  message.identity.arm_id = state_.identity.arm_id;
-  message.identity.run_id = state_.identity.run_id;
+  message.backend_session_id = status.backend_session_id;
+  message.identity = status.identity;
   message.sequence = ++sequence_;
   authorized_->publish(message);
-  status_->publish(state_);
+  status_->publish(status);
 }
 
 bool MotionAuthority::current_session(const std::string & session, Reply & reply)
 {
-  if (session == state_.identity.session_id) {return true;}
+  if (session == session_id_) {return true;}
   reply.reason = "Authority session no longer current";
   return false;
 }
 
 void MotionAuthority::finish_reply(Reply & reply)
 {
-  reply.session_id = state_.identity.session_id;
-  reply.revision = state_.revision;
-  reply.arm_id = state_.identity.arm_id;
+  reply.session_id = session_id_;
+  reply.revision = revision_;
+  reply.arm_id = current_arm_id();
 }
 
 void MotionAuthority::arm_service(const std::string & session, uint64_t revision, bool arm, Reply & reply)
@@ -226,23 +282,23 @@ void MotionAuthority::arm_service(const std::string & session, uint64_t revision
   if (!current_session(session, reply)) {finish_reply(reply); return;}
   const auto ros_now = now().nanoseconds();
   const std::string blocked = blocker(ros_now, true);
-  if (revision != state_.revision) {
+  const bool valid_phase = arm ? is_disarmed() : is_faulted();
+  if (revision != revision_) {
     reply.reason = "Authority revision is obsolete";
-  } else if (state_.armed || (arm && state_.faulted) || (!arm && !state_.faulted)) {
+  } else if (!valid_phase) {
     reply.reason = "Operation not available in current authority state";
   } else if (!blocked.empty()) {
     reply.reason = blocked;
   } else if (motion_.value->speed_mps > standstill_speed_) {
     reply.reason = "Measured standstill required";
   } else {
-    ++state_.revision;
-    state_.faulted = false;
-    fault_reason_.clear();
-    state_.ready = true;
-    state_.armed = arm;
-    state_.backend_session_id = backend_.value->backend_session_id;
+    ++revision_;
+    ready_ = true;
+    backend_session_id_ = backend_.value->backend_session_id;
     if (arm) {
-      state_.identity.arm_id = state_.identity.session_id + "-" + std::to_string(state_.revision);
+      phase_ = Armed{session_id_ + "-" + std::to_string(revision_), backend_session_id_, false};
+    } else {
+      phase_ = Disarmed{};
     }
     reply.accepted = true;
     reply.reason = arm ? "Armed and waiting for Start" : "Reset, disarmed";
@@ -257,7 +313,8 @@ void MotionAuthority::stop_service(const std::string & session, Reply & reply)
     revoke(Outcome::CANCELLED, "Operator Stop");
     reply.accepted = true;
     reply.reason = "Stop accepted";
-    output(0.0, 0.0, state_.faulted ? fault_reason_ : reply.reason);
+    const auto * faulted = std::get_if<Faulted>(&phase_);
+    output(0.0, 0.0, faulted ? faulted->reason : reply.reason);
   }
   finish_reply(reply);
 }
@@ -271,7 +328,8 @@ void MotionAuthority::cancel_service(const uamc_interfaces::msg::RunIdentity & i
       revoke(Outcome::CANCELLED, "Action cancellation");
       reply.accepted = true;
       reply.reason = "Stop accepted";
-      output(0.0, 0.0, state_.faulted ? fault_reason_ : reply.reason);
+      const auto * faulted = std::get_if<Faulted>(&phase_);
+      output(0.0, 0.0, faulted ? faulted->reason : reply.reason);
     }
   }
   finish_reply(reply);
@@ -279,13 +337,20 @@ void MotionAuthority::cancel_service(const uamc_interfaces::msg::RunIdentity & i
 
 bool MotionAuthority::matches_run_identity(const uamc_interfaces::msg::RunIdentity & identity) const
 {
-  return !state_.identity.run_id.empty() && identity == state_.identity;
+  const auto * active = std::get_if<Active>(&phase_);
+  return active && !active->run_id.empty() &&
+    identity.session_id == session_id_ &&
+    identity.arm_id == active->arm_id &&
+    identity.run_id == active->run_id;
 }
 
 bool MotionAuthority::matches_reservation_identity(const uamc_interfaces::msg::RunIdentity & identity) const
 {
-  return !pending_run_id_.empty() && identity.session_id == state_.identity.session_id &&
-    identity.arm_id == state_.identity.arm_id && identity.run_id == pending_run_id_;
+  const auto * reserved = std::get_if<Reserved>(&phase_);
+  return reserved && !reserved->run_id.empty() &&
+    identity.session_id == session_id_ &&
+    identity.arm_id == reserved->arm_id &&
+    identity.run_id == reserved->run_id;
 }
 
 void MotionAuthority::register_service(const uamc_interfaces::msg::RunIdentity & identity, Reply & reply)
@@ -293,16 +358,21 @@ void MotionAuthority::register_service(const uamc_interfaces::msg::RunIdentity &
   if (current_session(identity.session_id, reply)) {
     const auto ros_now = now().nanoseconds();
     const std::string blocked = blocker(ros_now, true);
-    if (!state_.armed || state_.faulted || !state_.identity.run_id.empty() || !pending_run_id_.empty() ||
-      identity.arm_id != state_.identity.arm_id || identity.run_id.empty()) {
+    auto * armed = std::get_if<Armed>(&phase_);
+    if (!armed || identity.arm_id != armed->arm_id || identity.run_id.empty()) {
       reply.reason = "Start requires a current unused arm";
     } else if (!blocked.empty() || motion_.value->speed_mps > standstill_speed_) {
       reply.reason = blocked.empty() ? "Measured standstill required to Start" : blocked;
     } else {
-      pending_run_id_ = identity.run_id;
-      reservation_deadline_ = SteadyClock::now() + std::chrono::duration_cast<SteadyClock::duration>(
+      Reserved reserved;
+      reserved.arm_id = std::move(armed->arm_id);
+      reserved.run_id = identity.run_id;
+      reserved.backend_session_id = std::move(armed->backend_session_id);
+      reserved.backend_session_changed = armed->backend_session_changed;
+      reserved.deadline = SteadyClock::now() + std::chrono::duration_cast<SteadyClock::duration>(
         std::chrono::duration<double>(2.0 * command_timeout_));
-      ++state_.revision;
+      phase_ = std::move(reserved);
+      ++revision_;
       reply.accepted = true;
       reply.reason = "Start reserved, waiting for mission intent";
       output(0.0, 0.0, reply.reason);
