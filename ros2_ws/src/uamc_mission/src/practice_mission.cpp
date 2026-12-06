@@ -1,7 +1,10 @@
+#include "uamc_mission/practice_mission.hpp"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <memory>
@@ -39,7 +42,6 @@ using Register = uamc_interfaces::srv::RegisterRun;
 using Cancel = uamc_interfaces::srv::CancelRun;
 using Complete = uamc_interfaces::srv::CompleteRun;
 using Fault = uamc_interfaces::srv::FaultRun;
-enum class Terminal {Cancel, Complete, Fault};
 using Lane = uamc_interfaces::msg::LaneObservation;
 using Intent = uamc_interfaces::msg::DriveIntentV2;
 using Motion = uamc_interfaces::msg::MotionFeedback;
@@ -47,11 +49,10 @@ using Request = uamc_interfaces::msg::DriveRequestV2;
 using Status = uamc_interfaces::msg::MissionStatusV2;
 using GoalHandle = rclcpp_action::ServerGoalHandle<Drive>;
 
-
 class PracticeMission : public rclcpp::Node
 {
 public:
-  PracticeMission() : Node("practice_mission")
+  explicit PracticeMission(const rclcpp::NodeOptions & options) : Node("practice_mission", options)
   {
     state_.identity.session_id = declare_parameter("session_id", std::string{});
     state_.task = declare_parameter("task", std::string("obstacle_stop"));
@@ -170,27 +171,57 @@ private:
     return reply.revision;
   }
 
-  template<typename Service>
-  void poll_one(std::optional<typename rclcpp::Client<Service>::FutureAndRequestId> & future,
-    const typename rclcpp::Client<Service>::SharedPtr & client)
+  enum class Terminal {Cancel, Complete, Fault};
+
+  struct PendingTerminalRequest
   {
-    if (!future) {return;}
-    if (future->wait_for(0ms) == std::future_status::ready) {
-      const auto reply = future->get()->reply;
-      terminal_driver_->observe_reply(reply.accepted && reply.session_id == state_.identity.session_id);
-    } else {
-      if (SteadyClock::now() - terminal_sent_ <= 180ms) {return;}
-      client->remove_pending_request(*future);
-      terminal_driver_->observe_reply(false);
-    }
-    future.reset();
+    Terminal operation;
+    std::int64_t request_id;
+    SteadyClock::time_point deadline;
+    // Erase the service-specific future; replies only govern retries.
+    std::function<bool()> ready;
+    std::function<bool(const std::string &)> accepted;
+  };
+
+  template<typename Service>
+  void send_terminal(Terminal operation, rclcpp::Client<Service> & client,
+    const std::shared_ptr<typename Service::Request> & request)
+  {
+    const auto deadline = SteadyClock::now() + 180ms;
+    auto handle = client.async_send_request(request);
+    const auto request_id = handle.request_id;
+    auto future = handle.future.share();
+    pending_ = PendingTerminalRequest{
+      operation, request_id, deadline,
+      [future]() {return future.wait_for(0ms) == std::future_status::ready;},
+      [future](const std::string & session_id) {
+        const auto & reply = future.get()->reply;
+        return reply.accepted && reply.session_id == session_id;
+      }};
   }
 
-  void poll_terminal_reply()
+  void remove_pending_terminal()
   {
-    poll_one<Cancel>(cancel_pending_, cancel_);
-    poll_one<Complete>(complete_pending_, complete_);
-    poll_one<Fault>(fault_pending_, fault_);
+    if (!pending_) {return;}
+    const auto request_id = pending_->request_id;
+    switch (pending_->operation) {
+      case Terminal::Cancel: cancel_->remove_pending_request(request_id); break;
+      case Terminal::Complete: complete_->remove_pending_request(request_id); break;
+      case Terminal::Fault: fault_->remove_pending_request(request_id); break;
+    }
+    pending_.reset();
+  }
+
+  void poll_pending_reply()
+  {
+    if (!pending_) {return;}
+    if (pending_->ready()) {
+      terminal_driver_->observe_reply(pending_->accepted(state_.identity.session_id));
+      pending_.reset();
+    } else if (SteadyClock::now() > pending_->deadline) {
+      remove_pending_terminal();
+      terminal_driver_->observe_reply(false);
+    }
   }
 
   void request_terminal(Terminal operation, const std::string & reason)
@@ -201,22 +232,28 @@ private:
     const bool ready = operation == Terminal::Cancel ? cancel_->service_is_ready() :
       operation == Terminal::Complete ? complete_->service_is_ready() : fault_->service_is_ready();
     if (!ready || !terminal_driver_->begin_request()) {return;}
-    terminal_sent_ = SteadyClock::now();
-    if (operation == Terminal::Cancel) {
-      auto request = std::make_shared<Cancel::Request>();
-      request->identity = state_.identity;
-      cancel_pending_.emplace(cancel_->async_send_request(request));
-    } else if (operation == Terminal::Complete) {
-      auto request = std::make_shared<Complete::Request>();
-      request->identity = state_.identity;
-      request->expected_revision = authority_->revision;
-      request->reason = reason;
-      complete_pending_.emplace(complete_->async_send_request(request));
-    } else {
-      auto request = std::make_shared<Fault::Request>();
-      request->identity = state_.identity;
-      request->reason = reason;
-      fault_pending_.emplace(fault_->async_send_request(request));
+    switch (operation) {
+      case Terminal::Cancel: {
+        auto request = std::make_shared<Cancel::Request>();
+        request->identity = state_.identity;
+        send_terminal(operation, *cancel_, request);
+        break;
+      }
+      case Terminal::Complete: {
+        auto request = std::make_shared<Complete::Request>();
+        request->identity = state_.identity;
+        request->expected_revision = authority_->revision;
+        request->reason = reason;
+        send_terminal(operation, *complete_, request);
+        break;
+      }
+      case Terminal::Fault: {
+        auto request = std::make_shared<Fault::Request>();
+        request->identity = state_.identity;
+        request->reason = reason;
+        send_terminal(operation, *fault_, request);
+        break;
+      }
     }
   }
 
@@ -296,7 +333,7 @@ private:
     {
       finish_authoritative();
     }
-    poll_terminal_reply();
+    poll_pending_reply();
     const auto ros_now = now();
     state_.header.stamp = ros_now;
     statuses_->publish(state_);
@@ -452,19 +489,17 @@ private:
     result->reason = state_.reason;
     result->run_id = state_.identity.run_id;
     result->progress_m = state_.progress_m;
-    if (goal_->is_canceling()) {
-      goal_->canceled(result);
-    } else if (state_.outcome == Drive::Result::COMPLETED) {
+    if (state_.outcome == Drive::Result::COMPLETED) {
       goal_->succeed(result);
+    } else if (state_.outcome == Drive::Result::CANCELLED && goal_->is_canceling()) {
+      goal_->canceled(result);
     } else {
       // Direct Stop has no action cancellation transition.
       goal_->abort(result);
     }
     state_.header.stamp = now();
     results_->publish(state_);
-    if (cancel_pending_) {cancel_->remove_pending_request(*cancel_pending_); cancel_pending_.reset();}
-    if (complete_pending_) {complete_->remove_pending_request(*complete_pending_); complete_pending_.reset();}
-    if (fault_pending_) {fault_->remove_pending_request(*fault_pending_); fault_pending_.reset();}
+    remove_pending_terminal();
     goal_.reset();
     qualification_.reset();
     if (basic_course_) {
@@ -479,10 +514,7 @@ private:
   Sample<Assessment> assessment_;
   Sample<Motion> motion_;
   std::shared_ptr<GoalHandle> goal_;
-  std::optional<rclcpp::Client<Cancel>::FutureAndRequestId> cancel_pending_;
-  std::optional<rclcpp::Client<Complete>::FutureAndRequestId> complete_pending_;
-  std::optional<rclcpp::Client<Fault>::FutureAndRequestId> fault_pending_;
-  SteadyClock::time_point terminal_sent_;
+  std::optional<PendingTerminalRequest> pending_;
   std::optional<TerminalDriver> terminal_driver_;
   int64_t recent_motion_{0};
   int64_t previous_publish_{0};
@@ -510,15 +542,9 @@ private:
   rclcpp_action::Server<Drive>::SharedPtr action_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
-}  // namespace uamc
 
-int main(int argc, char ** argv)
+std::shared_ptr<rclcpp::Node> make_practice_mission(const rclcpp::NodeOptions & options)
 {
-  rclcpp::init(argc, argv);
-  auto mission = std::make_shared<uamc::PracticeMission>();
-  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions{}, 2);
-  executor.add_node(mission);
-  executor.spin();
-  rclcpp::shutdown();
-  return 0;
+  return std::make_shared<PracticeMission>(options);
 }
+}  // namespace uamc

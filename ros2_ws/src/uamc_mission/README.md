@@ -11,10 +11,17 @@ The first fresh matching intent activates the reservation. An unused
 reservation expires at twice the command watchdog and disarms without
 producing an active run. The action server allows up to 180 ms for its
 registration reply on a separate executor thread to preserve this ordering.
-Direct Stop remains available during that wait. Cancel and completion use
-asynchronous authority requests. Completion uses the latest observed authority
-revision for the matching run and arm. Mission keeps renewing the hold and can
-retry on a later revision while its own finish criteria remain met.
+Direct Stop remains available during that wait. Cancel, Complete and Fault
+share one asynchronous terminal request slot. Completion uses the latest
+observed authority revision for the matching run and arm. Mission keeps
+renewing the hold and can retry on a later revision while its own finish
+criteria remain met.
+
+A service reply is not a terminal result. On matching revocation from motion
+authority, the mission publishes `/mission/result` once. A completed run
+succeeds and a faulted run aborts, even if action cancellation was accepted.
+A cancelled run reports `CANCELED` only for a canceling goal; direct Stop
+without action cancellation reports `ABORTED` with a `CANCELLED` result.
 
 The [interface control document](../../../docs/design/interface-control.md#if-run)
 defines run identity and outcomes. The

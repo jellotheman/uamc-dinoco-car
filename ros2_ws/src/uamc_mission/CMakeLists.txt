@@ -22,11 +22,16 @@ target_compile_features(practice_driving PUBLIC cxx_std_17)
 target_include_directories(practice_driving PUBLIC include)
 target_link_libraries(practice_driving PUBLIC uamc_assessment::uamc_assessment)
 
-add_executable(practice_mission src/basic_course.cpp src/practice_mission.cpp)
-ament_target_dependencies(practice_mission
+add_library(practice_mission_node STATIC src/basic_course.cpp src/practice_mission.cpp)
+target_compile_features(practice_mission_node PUBLIC cxx_std_17)
+target_include_directories(practice_mission_node PUBLIC include PRIVATE src)
+ament_target_dependencies(practice_mission_node
   rclcpp rclcpp_action sensor_msgs tf2_geometry_msgs tf2_ros uamc_interfaces)
-target_link_libraries(practice_mission
+target_link_libraries(practice_mission_node
   practice_driving uamc_perception::sample uamc_tracking::lane_steering)
+
+add_executable(practice_mission src/main.cpp)
+target_link_libraries(practice_mission practice_mission_node)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
@@ -40,6 +45,9 @@ if(BUILD_TESTING)
   target_link_libraries(task_policy_test practice_driving)
   ament_add_gtest(terminal_driver_test test/test_terminal_driver.cpp)
   target_link_libraries(terminal_driver_test practice_driving)
+  ament_add_gtest(practice_mission_node_test test/test_practice_mission_run.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+  target_link_libraries(practice_mission_node_test practice_mission_node)
 endif()
 
 install(TARGETS practice_mission DESTINATION lib/${PROJECT_NAME})

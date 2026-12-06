@@ -19,6 +19,11 @@ For a continuation note prepared on request, use the [handoffs](../development/h
 - [2026-12-05 review fix round 2](2026-12-05-review-fix-round-2-bypass.md)
   records the geometry B fix that makes the bypass steer only a
   clearance-checked alignment, with the Option B provenance ruling.
+- [2026-12-06 review fix round 3](2026-12-06-review-fix-round-3-run-control.md)
+  records the Run control A action status and pending request fix, and its
+  integration and archived-scoring evidence.
+- [2026-12-06 AD persistence study](2026-12-06-ad-persistence-bypass.md)
+  compares AD's obstacle tracking with UAMC's Round 2 bypass alignment fix.
 
 ## Vehicle inspection and rehearsals
 
