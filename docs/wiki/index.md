@@ -24,6 +24,9 @@ For a continuation note prepared on request, use the [handoffs](../development/h
   integration and archived-scoring evidence.
 - [2026-12-06 review fix round 4](2026-12-06-review-fix-round-4-launch.md)
   records replay ownership, simulator session precedence and launch verification.
+- [2026-12-06 review fix round 5](2026-12-06-review-fix-round-5-firmware.md)
+  records firmware bus-retry recovery, Pi decoder baseline safety, and the
+  repeatable C++/Python host test harness.
 - [2026-12-06 Basic bypass live-evidence fix](2026-12-06-basic-bypass-live-evidence.md)
   records the departure-proof vs live-freshness split, coherent departure
   pairing, bypass-only lookahead, and live Basic scoring verification.

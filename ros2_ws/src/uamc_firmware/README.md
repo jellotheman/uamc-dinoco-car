@@ -123,5 +123,20 @@ the watchdog. Confirm timing and the actual neutral, range and cutoff
 behavior on the hardware before using it. The default build is the
 sensor-commissioning upload.
 
+## Host tests
+
+Run the C++17 firmware simulation suite (both `UAMC_ENABLE_LEGACY_PWM=0` and
+`UAMC_ENABLE_LEGACY_PWM=1`) and the Python telemetry decoder/end-to-end tests:
+
+```sh
+./ros2_ws/src/uamc_firmware/test/run_tests.sh
+```
+
+To run only the Python decoder and end-to-end transcript tests:
+
+```sh
+python3 -m unittest discover -s ros2_ws/src/uamc_firmware/test -v
+```
+
 [Legacy protocol reference](https://github.com/iamepic24/dinoco-autonomous-car/blob/8b8262dc1074f3d1216be4f0959e61e6c54dd76f/ESP%20servo%20control) ·
 [Implementation plan](../../../docs/development/plans/dinoco-esp32-sensor-streams.md)

@@ -34,19 +34,23 @@ class Decoder:
         if not line.startswith((b"I1,", b"W1,")):
             return None  # The ESP32 ROM can print boot messages on the same port.
 
-        payload, _, checksum = line.rpartition(b",")
-        if len(checksum) != 4 or int(checksum, 16) != binascii.crc_hqx(payload, 0xFFFF):
-            raise ValueError("invalid telemetry CRC")
-        tag, sequence, sample_us, *fields = payload.decode("ascii").split(",")
-        sequence, sample_us = int(sequence), int(sample_us)
-        if not 0 <= sequence <= MAX_SEQUENCE or sample_us < 0:
-            raise ValueError("invalid sample header")
-        result = {"seq": sequence, "esp32_us": sample_us}
-        if tag == "I1":
-            result.update(self._imu(fields))
-        else:
-            result.update(self._wheel(fields, sequence, sample_us))
-        return result
+        try:
+            payload, _, checksum = line.rpartition(b",")
+            if len(checksum) != 4 or int(checksum, 16) != binascii.crc_hqx(payload, 0xFFFF):
+                raise ValueError("invalid telemetry CRC")
+            tag, sequence, sample_us, *fields = payload.decode("ascii").split(",")
+            sequence, sample_us = int(sequence), int(sample_us)
+            if not 0 <= sequence <= MAX_SEQUENCE or sample_us < 0:
+                raise ValueError("invalid sample header")
+            result = {"seq": sequence, "esp32_us": sample_us}
+            if tag == "I1":
+                result.update(self._imu(fields))
+            else:
+                result.update(self._wheel(fields, sequence, sample_us))
+            return result
+        except ValueError:
+            self.previous_wheel = None
+            raise
 
     @staticmethod
     def _imu(fields):
@@ -79,7 +83,6 @@ class Decoder:
             raise ValueError("invalid wheel fields")
 
         previous = self.previous_wheel
-        self.previous_wheel = (sequence, sample_us, angle) if state in ("B", "V") else None
         shaft_rate = None
         if state == "V" and previous is not None:
             last_sequence, last_us, last_angle = previous
@@ -89,6 +92,8 @@ class Decoder:
                 if (last_angle + delta) % COUNTS_PER_REV != angle:
                     raise ValueError("wheel delta disagrees with consecutive angles")
                 shaft_rate = delta * math.tau * 1_000_000 / (COUNTS_PER_REV * dt_us)
+
+        self.previous_wheel = (sequence, sample_us, angle) if state in ("B", "V") else None
         return {
             "stream": "wheel",
             "state": state,
@@ -119,7 +124,6 @@ def capture(port, seconds):
         try:
             record = decoder.decode(raw)
         except ValueError as error:
-            decoder.previous_wheel = None
             print(f"Discarded telemetry frame ({error})", file=sys.stderr)
             continue
         if record is not None:
