@@ -1,0 +1,162 @@
+# Pre-Increment 3 physical navigation plan
+
+2026-12-06. Common reference plan and checklist for the pre-Increment 3
+physical navigation tasks (**U1–U4** and **A1–A6**), forked from checkpoint
+`ec54f18` on `v2`.
+
+This plan prepares physical vehicle actuation, wheel-plus-IMU localization,
+TF, rolling local costmap, and Nav2 Regulated Pure Pursuit (RPP) on
+Qualification and Basic Heat before Increment 3 (traffic lights, roundabouts,
+autonomous parking, sign detection, and GraphML global routing).
+
+## Context ingestion (read first in every session)
+
+Every branch session, delegated worker, and read-only reviewer must read:
+
+1. [Root README](../../../README.md) and [documentation index](../../README.md).
+2. [Physical navigation handoff](../handoffs/2026-12-04-pre-increment-03-physical-navigation.md)
+   and [Dinoco stationary inspection](../../wiki/2026-12-04-dinoco-inspection.md).
+3. [Testing guide](../../guides/testing.md) and
+   [workspace README](../../../ros2_ws/src/README.md).
+4. Task-specific references as listed in each task brief below (for example
+   [interface control](../../design/interface-control.md) and
+   [Dinoco ESP32 firmware README](../../../ros2_ws/src/uamc_firmware/README.md)).
+
+## Workspace, branching, and safety rules
+
+- **Checkpoint base:** `/home/sreer/projects/uamc-v2`, branch `v2` at
+  `ec54f18`, ROS 2 Jazzy and Gazebo Harmonic.
+- **Branch nesting:** Fork independent branches (`A1`, `A2`, `A6-sim`) from
+  `v2` (`ec54f18`), and nest dependent branches along the dependency graph
+  below (`A1 → A3 → A4 → A5 → A6-phys`, joined with `A2`).
+- **Session precedence & replay isolation:** Follow Round 4 launch rules —
+  keep domain 97 locked for isolated replay, enforce session-file precedence
+  in `practice.launch.py`, and keep launch arguments in standalone
+  `practice_sim.launch.py`.
+- **Physical safety:** Keep drive power isolated and the physical cutoff
+  engaged until **U4** restrained bench checks pass. Do not commit or push
+  unverified physical actuation changes to shared remotes.
+- **Scope boundary:** Do **not** pull Increment 3 behaviors (traffic lights,
+  roundabouts, parking, sign detection, GraphML global routing) into
+  pre-Increment 3 branches.
+
+## Verification baseline & bookkeeping
+
+Run the checks matching what changed (per [testing guide](../../guides/testing.md)):
+
+- **Firmware / Pi capture (`A1`, `U1`, `U2`):** `./scripts/test-firmware.sh`
+- **ROS C++/Python, messages, launch (`A2–A6`):** `./scripts/test-ros.sh`
+- **Simulation / RPP / costmap (`A4–A6`):** `./scripts/test-sim.sh quick`
+  (and `basic` or `qual` for tracker/nav benchmarks)
+- **Replay (`A3–A5`):** `./scripts/test-replay.sh`
+
+After completing any task (`U1–U4` or `A1–A6`):
+
+1. Tick the task's `Done` box (`☐` → `☑`) in the tables below.
+2. Record dated findings, calibration constants, or evidence in a new
+   `docs/wiki/YYYY-MM-DD-topic.md` page and link it from the
+   [wiki index](../../wiki/index.md).
+3. Commit scoped changes on the task's branch with verification results noted
+   before starting downstream nested tasks.
+
+## Orchestration & skill usage
+
+- **One branch / one task scope per session.** Avoid mixing unrelated tasks
+  in the same branch.
+- **User-paired hardware tasks (`U1–U4`):** Run the paired user step inside
+  the linked agent session (`U1`/`U2` in `A1`, `U3` in `A5`, `U4` in `A2`
+  then `A6-phys`).
+- **Chief of Staff orchestration:** Each task session uses `chief-of-staff`
+  to orchestrate subagents toward the preset task goal. When a task needs a
+  detailed implementation plan, create one with the appropriate planning
+  skills/tools and save it under `docs/development/plans/YYYY-MM-DD-topic.md`;
+  if the change is small enough to be throwaway, keep a temporary artifact
+  instead.
+- **Situational skills:**
+  - `codebase-design` — when shaping module boundaries, public interfaces, or
+    seams between ROS nodes, hardware adapters, and controllers.
+  - `tdd` — when building deterministic protocol parsers, unit/contract
+    tests, or integration harnesses before wiring live hardware.
+  - `diagnosing-bugs` — when tracking down serial/watchdog timing failures,
+    clock-alignment issues, EKF drift, or costmap/planner mismatches.
+  - `research` — when verifying third-party package behavior, Nav2/EKF
+    configuration contracts, or sensor/hardware specifications from primary
+    sources.
+  - `domain-modeling` — when clarifying coordinate frames, state models, or
+    shared interface terminology across packages.
+  - `prototype` — when quickly sanity-checking a state transition, filter
+    pipeline, or controller configuration before committing to a full
+    implementation.
+  - `code-review` — when auditing a completed branch against repository
+    standards and the task's acceptance criteria before merging.
+
+---
+
+## Task checklists
+
+### User tasks (`U1–U4`)
+
+| # | Task | Paired Session | What it unlocks | Done |
+| --- | --- | --- | --- | --- |
+| **U1** | Confirm BNO055 wiring/pins in `config.h`, flash default `dinoco_esp32.ino` with drive power isolated, and connect ESP32 to the Pi. | **A1** | **A1** can capture live IMU readings. | ☐ |
+| **U2** | Mount AS5600 + magnet (prefer nonsteering rear hub); record standstill, then roll forward and reverse over a measured floor distance while counting wheel turns. | **A1** | **A1** / **A4** get encoder direction, m/rev, and standstill noise. | ☐ |
+| **U3** | Measure the car's outline from above relative to the rear-axle centre (forward, backward, left, right, including tires and bumpers). | **A5** | **A5** can configure and verify the costmap footprint. | ☐ |
+| **U4** | Be at the car for a restrained bench test once the adapter is ready (physical cutoff, steering sign, neutral on command expiry, serial check). | **A2** (then **A6-phys**) | **A2** bench acceptance and **A6-phys** track trial. | ☐ |
+
+### Agent tasks (`A1–A6`)
+
+| # | Task | Depends on (Nesting) | Verification Gate | Done |
+| --- | --- | --- | --- | --- |
+| **A1** | Capture BNO055 + AS5600 on Pi via `capture.py`; verify axes, stationary bias, cadence, wheel direction, m/rev, and standstill noise threshold. | `ec54f18` + **U1** (IMU), then **U2** (wheel) | `./scripts/test-firmware.sh` + logged Pi capture | ☐ |
+| **A2** | Build **v2 physical actuator adapter** from v1 serial code, subscribing to `motion_authority` approved Ackermann output; verify expiry, neutral, and serial framing offline, then bench-test. | `ec54f18` (offline); **U4** (bench) | `./scripts/test-ros.sh` + offline serial/expiry tests | ☐ |
+| **A3** | Build ROS 2 Pi sensor bridge (wheel + IMU from ESP32 serial, `LaserScan` stamping/axis check) and publish verified mounts on `/tf_static`. | **A1** (constants/axes) + Pi LiDAR feed | `./scripts/test-ros.sh` | ☐ |
+| **A4** | Configure wheel-plus-IMU EKF publishing `odom -> base_link` on `/tf`; verify time alignment, covariance, and drift on known movements. | **A3** + **U2** (wheel constants) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☐ |
+| **A5** | Configure rolling local costmap with stamped LiDAR, verified footprint (**U3**), and continuous odometry (**A4**); keep `uamc_assessment` stopping independent. | **A3** + **A4** + **U3** | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☐ |
+| **A6-sim** | Integrate Nav2 Controller Server (**RPP**) with feasible stamped paths upstream of `motion_authority`; benchmark against `uamc_tracking::lane_steering` in Gazebo. | `ec54f18` (or **A5** for costmap-aware RPP) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh basic` / `qual` | ☐ |
+| **A6-phys** | Run supervised physical Qualification/Basic trial with RPP + costmap + EKF + physical adapter. | **A2/U4** + **A4** + **A5** + **A6-sim** | Supervised track evidence in wiki | ☐ |
+
+---
+
+## Dependency & branch nesting map
+
+```text
+v2 @ ec54f18 (Checkpoint)
+│
+├── branch: A1 (ESP32 capture & calibration)       [Pair with U1 -> U2]
+│   └── branch: A3 (ROS sensor bridge + /tf_static)
+│       └── branch: A4 (Wheel+IMU EKF -> /tf odom->base_link) [Needs U2]
+│           └── branch: A5 (Rolling local costmap)           [Needs U3]
+│               └── branch: A6-phys (RPP physical trial)     [Needs A2/U4]
+│
+├── branch: A2 (v2 physical actuator adapter)      [Pair with U4]
+│   └── (joins A6-phys for vehicle bench & track trial)
+│
+└── branch: A6-sim (RPP vs current tracker in sim) [Starts in parallel]
+```
+
+## Task briefs & starting pointers
+
+- **A1 · Sensor capture & calibration:**
+  [dinoco_esp32.ino](../../../ros2_ws/src/uamc_firmware/dinoco_esp32/dinoco_esp32.ino),
+  [config.h](../../../ros2_ws/src/uamc_firmware/dinoco_esp32/config.h),
+  [capture.py](../../../ros2_ws/src/uamc_firmware/capture.py),
+  [firmware plan](dinoco-esp32-sensor-streams.md).
+- **A2 · v2 physical actuator adapter:**
+  [sim_adapter.cpp](../../../ros2_ws/src/uamc_bringup/src/sim_adapter.cpp),
+  [motion_authority.cpp](../../../ros2_ws/src/uamc_authority/src/motion_authority.cpp),
+  [IF-actuation](../../design/interface-control.md#if-actuation),
+  v1 `ros2_ws/src/io/README.md` (`/home/sreer/projects/uamc`).
+- **A3 · ROS sensor bridge & `/tf_static`:**
+  [Dinoco inspection](../../wiki/2026-12-04-dinoco-inspection.md) (provisional
+  extrinsics), [IF-feedback](../../design/interface-control.md#if-feedback),
+  [practice.launch.py](../../../ros2_ws/src/uamc_bringup/launch/practice.launch.py).
+- **A4 · Wheel-plus-IMU EKF:**
+  [A3] bridge outputs, [U2] wheel conversion & standstill noise,
+  [Increment 2 Q&A §3](../../archive/increment-2-qa.md#3-localization-and-the-ekf--decided-with-a-research-caveat).
+- **A5 · Rolling local costmap:**
+  [assessment.cpp](../../../ros2_ws/src/uamc_assessment/src/assessment.cpp)
+  (keep independent stopping check intact), [U3] measured footprint.
+- **A6-sim / A6-phys · Nav2 RPP:**
+  [uamc_tracking](../../../ros2_ws/src/uamc_tracking/README.md),
+  [motion_authority](../../../ros2_ws/src/uamc_authority/README.md),
+  [uamc_sim](../../../ros2_ws/src/uamc_sim/README.md).
