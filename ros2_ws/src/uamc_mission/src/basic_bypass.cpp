@@ -170,4 +170,32 @@ std::vector<BypassTrackingPoint> BasicBypassReference::tracking_points(
   points.push_back(to_base(last.x_m - x + LOOKAHEAD_EXTENSION_M, 0.0, lane));
   return points;
 }
+
+std::optional<LaneAlignment> BasicBypassReference::expected_alignment(double progress_m) const
+{
+  if (!std::isfinite(progress_m) || progress_m < 0.0) {
+    return std::nullopt;
+  }
+  const double progress = std::min(progress_m, lane_path_.back().progress_m);
+  const auto next = std::lower_bound(
+    lane_path_.begin(), lane_path_.end(), progress,
+    [](const auto & sample, double distance) {return sample.progress_m < distance;});
+  double y = next->y_m;
+  double yaw = next->yaw_rad;
+  if (next != lane_path_.begin() && next->progress_m > progress) {
+    const auto & previous = *std::prev(next);
+    const double fraction = (progress - previous.progress_m) /
+      (next->progress_m - previous.progress_m);
+    y = previous.y_m + fraction * (next->y_m - previous.y_m);
+    yaw = previous.yaw_rad + fraction * (next->yaw_rad - previous.yaw_rad);
+  }
+  // The lane centerline is the x-axis of the lane frame: a vehicle tracking
+  // this path at the given progress, at lane-frame pose (x, y, heading),
+  // observes it at this intercept and heading.
+  const double cos_yaw = std::cos(yaw);
+  if (!std::isfinite(y) || !std::isfinite(yaw) || !(cos_yaw > 0.5)) {
+    return std::nullopt;
+  }
+  return LaneAlignment{-y / cos_yaw, -yaw};
+}
 }  // namespace uamc

@@ -1,4 +1,5 @@
 # Basic task phase and source provenance for the live run.
+# camera_source.stamp carries the camera image that defined the reported course or bypass-candidate evidence; in WaitBypass and Bypass phases it is the lane observation that defined the checked bypass path.
 uint8 APPROACH_STOP=0
 uint8 STOP_INTERSECTION=1
 uint8 APPROACH_CROSSWALK=2

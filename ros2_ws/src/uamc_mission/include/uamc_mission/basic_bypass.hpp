@@ -46,6 +46,11 @@ public:
   // lookahead as the vehicle nears return. Actual travel ends at the candidate end.
   std::vector<BypassTrackingPoint> tracking_points(double progress_m, LaneAlignment lane) const;
 
+  // Lane alignment a vehicle tracking this reference at the given arc progress
+  // observes, from the path pose in the lane frame. At zero progress this
+  // reproduces the alignment the reference was built from.
+  std::optional<LaneAlignment> expected_alignment(double progress_m) const;
+
 private:
   std::vector<uamc_assessment::PathSample> lane_path_;
   std::vector<uamc_assessment::PathSample> departure_path_;

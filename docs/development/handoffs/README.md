@@ -12,6 +12,7 @@ permissions, and next actions refer to its own date.
 | 2026-12-03 | [Increment 2 delivery, part 1](2026-12-03-increment-02-delivery-part-01.md) | S0–S5 and saved S6 integration before live verification |
 | 2026-12-04 | [Increment 2 delivery, part 2](2026-12-04-increment-02-delivery-part-02.md) | Verified S6 and S7, S8 closeout, and the authority source follow-up |
 | 2026-12-04 | [Before Increment 3](2026-12-04-pre-increment-03-physical-navigation.md) | Physical adapter, localization, tracking, costmaps and evidence from the Pi runs |
+| 2026-12-05 | [Review fix rounds, part 1](2026-12-05-review-fix-rounds-part-01.md) | Rounds 1–2 of the thermo-nuclear review fix plan, the checkpoint process, and the Round 3 continuation prompt |
 
 The rewrite-planning note was recovered from the original write in the
 **Rewrite planning** chat after its Temp file was unavailable. The Increment 1

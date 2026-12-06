@@ -54,10 +54,25 @@ private:
   using Occupancy = uamc_interfaces::msg::CrossingOccupancy;
   using Scan = sensor_msgs::msg::LaserScan;
 
+  // Clearance-checked bypass departure candidate. `checked_alignment` is the
+  // lane alignment the path was built from and clearance-checked against,
+  // `lane_stamp` the image acquisition of that lane observation, `scan_stamp`
+  // the clearance-check scan, and `origin_m` the axle progress where the
+  // candidate was built. Steering in WaitBypass and Bypass uses this value.
+  struct BypassCandidate
+  {
+    BasicBypassReference reference;
+    LaneAlignment checked_alignment;
+    Time lane_stamp;
+    Time scan_stamp;
+    uamc_assessment::Coverage coverage{uamc_assessment::Coverage::Unknown};
+    double origin_m{};
+  };
+
   bool collect_occupancy(std::int64_t now_ns, BasicEvidence & evidence) const;
   void assess_departure(
-    const Sample<Lane::ConstSharedPtr> & lane, const LaneAlignment & alignment,
-    BasicEvidence & evidence);
+    std::int64_t now_ns, const Sample<Lane::ConstSharedPtr> & lane,
+    const LaneAlignment & alignment, BasicEvidence & evidence);
   void publish_state(
     const rclcpp::Time & time, const Status & status,
     const BasicDecision & decision, const BasicEvidence & evidence);
@@ -80,11 +95,8 @@ private:
   std::optional<BasicPolicy> policy_;
   std::optional<BasicDecision> last_decision_;
   std::optional<std::int64_t> still_since_;
-  std::optional<BasicBypassReference> candidate_;
-  std::optional<double> bypass_started_m_;
-  double candidate_origin_m_{};
-  Time candidate_scan_stamp_{};
-  uamc_assessment::Coverage candidate_coverage_{uamc_assessment::Coverage::Unknown};
+  std::optional<BypassCandidate> candidate_;
+  std::optional<double> bypass_started_m_;  // Bypass departure anchor, set once when the policy departs.
   Time reference_since_{};
 
   rclcpp::Subscription<Features>::SharedPtr course_sub_;

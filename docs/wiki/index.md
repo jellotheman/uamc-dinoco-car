@@ -14,6 +14,9 @@ For a continuation note prepared on request, use the [handoffs](../development/h
 - [2026-12-05 review fix round 1](2026-12-05-review-fix-round-1-geometry.md)
   records the geometry A fix that hardens the stopping assessment's
   transform, footprint and curvature checks.
+- [2026-12-05 review fix round 2](2026-12-05-review-fix-round-2-bypass.md)
+  records the geometry B fix that makes the bypass steer only a
+  clearance-checked alignment, with the Option B provenance ruling.
 
 ## Vehicle inspection and rehearsals
 

@@ -109,5 +109,50 @@ TEST(BasicBypassReference, TracksRelativeToTheNewLaneFrameAndDeniesInfeasibleDep
   EXPECT_NEAR(points.back().y, -0.02, 1e-12);
   EXPECT_GT(points.back().x, 0.6);
 }
+
+TEST(BasicBypassReference, ExpectedAlignmentFollowsTheCheckedPathAndItsDeparturePose)
+{
+  const LaneAlignment checked{-0.02, 0.04};
+  const auto reference = BasicBypassReference::make(checked, 2.35);
+  ASSERT_TRUE(reference);
+
+  // At the departure pose the checked path reproduces its own build alignment.
+  const auto departed = reference->expected_alignment(0.0);
+  ASSERT_TRUE(departed);
+  EXPECT_NEAR(departed->center_y_m, checked.center_y_m, 1e-12);
+  EXPECT_NEAR(departed->yaw_rad, checked.yaw_rad, 1e-12);
+
+  // Tracking the reference at the plateau offset observes the lane shifted
+  // by the offset, and clamped progress observes the path's end alignment.
+  const auto nominal = BasicBypassReference::make({0.0, 0.0}, 1.0);
+  ASSERT_TRUE(nominal);
+  const auto plateau = nominal->expected_alignment(1.0);
+  ASSERT_TRUE(plateau);
+  EXPECT_NEAR(plateau->center_y_m, -0.10, 0.005);
+  EXPECT_NEAR(plateau->yaw_rad, 0.0, 0.01);
+  const auto beyond = nominal->expected_alignment(1e4);
+  ASSERT_TRUE(beyond);
+  EXPECT_NEAR(beyond->center_y_m, 0.0, 1e-12);
+  EXPECT_NEAR(beyond->yaw_rad, 0.0, 1e-12);
+  EXPECT_FALSE(nominal->expected_alignment(-0.1));
+  EXPECT_FALSE(nominal->expected_alignment(std::numeric_limits<double>::quiet_NaN()));
+}
+
+TEST(BasicBypassReference, RealignedCandidateRechecksItsOwnPathAgainstTheSameScan)
+{
+  // The review's reproduced scenario at standstill: the checked candidate
+  // stays Clear while the lane alignment shifts, and the realigned path
+  // against the same obstacle scan does not clear, so the departure holds.
+  const auto checked = BasicBypassReference::make({0.0, 0.0}, 2.35);
+  ASSERT_TRUE(checked);
+  const ScanTransform transform{LASER_X_M, 0.0};
+  const auto clearance = post_scan(-0.060);
+  EXPECT_EQ(uamc_assessment::assess_path(clearance, transform, CAR, checked->path()).coverage,
+    Coverage::Clear);
+  const auto realigned = BasicBypassReference::make({-0.02, 0.0}, 2.35);
+  ASSERT_TRUE(realigned);
+  const auto blocked = uamc_assessment::assess_path(clearance, transform, CAR, realigned->path());
+  EXPECT_NE(blocked.coverage, Coverage::Clear) << blocked.reason;
+}
 }  // namespace
 }  // namespace uamc

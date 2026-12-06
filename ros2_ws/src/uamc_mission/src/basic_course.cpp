@@ -15,6 +15,17 @@ using uamc_assessment::Coverage;
 
 constexpr double DEPARTURE_DRIFT_M = 0.004;
 constexpr double RETURN_CLEARANCE_M = 0.008;
+// Provisional geometry: rebuild the bypass candidate when the standstill lane
+// fit moves a few millimetres laterally or a few hundredths of a radian in
+// heading, so the clearance-checked path always matches the lane the vehicle
+// would depart on.
+constexpr double ALIGNMENT_REALIGN_LATERAL_M = 0.008;
+constexpr double ALIGNMENT_REALIGN_HEADING_RAD = 0.04;
+// Provisional bounds for lane observations during the bypass: the checked path
+// fixes the alignment a tracking vehicle observes at each progress, so larger
+// deviations mean the live lane no longer describes the clearance-checked path.
+constexpr double BYPASS_DRIFT_LATERAL_M = 0.03;
+constexpr double BYPASS_DRIFT_HEADING_RAD = 0.10;
 
 bool nearby_stamps(const Time & left, const Time & right, double max_skew)
 {
@@ -179,8 +190,6 @@ void BasicCourse::end()
   still_since_.reset();
   candidate_.reset();
   bypass_started_m_.reset();
-  candidate_scan_stamp_ = Time{};
-  candidate_coverage_ = Coverage::Unknown;
   reference_since_ = Time{};
 }
 
@@ -253,8 +262,8 @@ bool BasicCourse::captured_while_still(const Time & stamp) const
 }
 
 void BasicCourse::assess_departure(
-  const Sample<Lane::ConstSharedPtr> & lane, const LaneAlignment & alignment,
-  BasicEvidence & evidence)
+  std::int64_t now_ns, const Sample<Lane::ConstSharedPtr> & lane,
+  const LaneAlignment & alignment, BasicEvidence & evidence)
 {
   if (!evidence.motion || evidence.motion->speed_mps > limits_.standstill_speed_mps ||
     !captured_while_still(lane.stamp) || !captured_while_still(scan_.stamp) ||
@@ -262,19 +271,35 @@ void BasicCourse::assess_departure(
   {
     return;
   }
-  if (!candidate_ || evidence.progress_m - candidate_origin_m_ > DEPARTURE_DRIFT_M ||
-    !captured_while_still(candidate_scan_stamp_))
+  if (candidate_ &&
+    (std::abs(alignment.center_y_m - candidate_->checked_alignment.center_y_m) >
+    ALIGNMENT_REALIGN_LATERAL_M ||
+    std::abs(alignment.yaw_rad - candidate_->checked_alignment.yaw_rad) >
+    ALIGNMENT_REALIGN_HEADING_RAD))
   {
-    candidate_ = BasicBypassReference::make(
-      alignment, std::tan(tracking_.max_steering_rad) / tracking_.wheelbase_m, geometry_);
-    candidate_scan_stamp_ = Time{};
-    candidate_coverage_ = Coverage::Unknown;
-    candidate_origin_m_ = evidence.progress_m;
+    // The standstill lane fit moved beyond the realignment tolerance: the
+    // clearance-checked path no longer matches the lane the vehicle would
+    // depart on, so restart clearance checking from the current alignment.
+    candidate_.reset();
+  }
+  if (!candidate_ || evidence.progress_m - candidate_->origin_m > DEPARTURE_DRIFT_M ||
+    !current_stamp(candidate_->lane_stamp, now_ns, sensor_timeout_))
+  {
+    // Axle creep or an aged checked lane observation also restart the check.
+    if (auto reference = BasicBypassReference::make(
+        alignment, std::tan(tracking_.max_steering_rad) / tracking_.wheelbase_m, geometry_))
+    {
+      candidate_ = BypassCandidate{
+        std::move(*reference), alignment, lane.stamp, Time{},
+        uamc_assessment::Coverage::Unknown, evidence.progress_m};
+    } else {
+      candidate_.reset();
+    }
   }
   if (!candidate_) {
     return;
   }
-  if (scan_.stamp != candidate_scan_stamp_) {
+  if (scan_.stamp != candidate_->scan_stamp) {
     const auto & scan = **scan_.value;
     try {
       const auto transform = transforms_.lookupTransform(
@@ -288,20 +313,20 @@ void BasicCourse::assess_departure(
         {basis[1][0], basis[1][1], basis[1][2]},
         {basis[2][0], basis[2][1], basis[2][2]}
       }}};
-      candidate_coverage_ = uamc_assessment::assess_path(
+      candidate_->coverage = uamc_assessment::assess_path(
         {scan.angle_min, scan.angle_increment, scan.range_min, scan.range_max, scan.ranges},
-        pose, footprint_, candidate_->path()).coverage;
-      candidate_scan_stamp_ = scan_.stamp;
+        pose, footprint_, candidate_->reference.path()).coverage;
+      candidate_->scan_stamp = scan_.stamp;
     } catch (const tf2::TransformException &) {
-      candidate_coverage_ = Coverage::Unknown;
+      candidate_->coverage = uamc_assessment::Coverage::Unknown;
       evidence.scan_current = false;
       return;
     }
   }
-  evidence.bypass = condition(candidate_coverage_);
-  evidence.bypass_stamp_ns = stamp_ns(candidate_scan_stamp_);
-  evidence.bypass_length_m = candidate_->path().back().progress_m;
-  const auto points = candidate_->tracking_points(0.0, alignment);
+  evidence.bypass = condition(candidate_->coverage);
+  evidence.bypass_stamp_ns = stamp_ns(candidate_->scan_stamp);
+  evidence.bypass_length_m = candidate_->reference.path().back().progress_m;
+  const auto points = candidate_->reference.tracking_points(0.0, candidate_->checked_alignment);
   evidence.bypass_steering_rad = lane_steering(points, tracking_,
     [](const auto & point) -> const auto & {return point;});
 }
@@ -350,12 +375,26 @@ BasicCourse::Command BasicCourse::step(
     if (evidence.scan_current && last_decision_ && last_decision_->phase == BasicPhase::WaitBypass &&
       limits_.bypass_allowed)
     {
-      assess_departure(lane, *alignment, evidence);
+      assess_departure(now_ns, lane, *alignment, evidence);
     }
-    if (bypass_started_m_ && candidate_) {
-      const auto points = candidate_->tracking_points(status.progress_m - *bypass_started_m_, *alignment);
-      evidence.bypass_steering_rad = lane_steering(points, tracking_,
-        [](const auto & point) -> const auto & {return point;});
+    if (bypass_started_m_ && candidate_ && last_decision_ &&
+      last_decision_->phase == BasicPhase::Bypass)
+    {
+      // Steer the clearance-checked path from one departure anchor, with the
+      // alignment the path was checked against. A live lane alignment that
+      // drifts beyond the checked path's own expectation no longer describes
+      // that path: drop the tracking evidence and the policy faults.
+      const double progress = status.progress_m - *bypass_started_m_;
+      const auto expected = candidate_->reference.expected_alignment(progress);
+      if (expected &&
+        std::abs(alignment->center_y_m - expected->center_y_m) <= BYPASS_DRIFT_LATERAL_M &&
+        std::abs(alignment->yaw_rad - expected->yaw_rad) <= BYPASS_DRIFT_HEADING_RAD)
+      {
+        const auto points =
+          candidate_->reference.tracking_points(progress, candidate_->checked_alignment);
+        evidence.bypass_steering_rad = lane_steering(points, tracking_,
+          [](const auto & point) -> const auto & {return point;});
+      }
     }
   }
   const auto decision = policy_->step(now_ns, evidence);
@@ -402,13 +441,17 @@ void BasicCourse::publish_state(
     state.scan_source.stamp = occupancy_.stamp;
   }
 
-  if (decision.phase == BasicPhase::WaitBypass ||
-    (decision.phase == BasicPhase::Bypass && last_decision_ &&
-    last_decision_->phase == BasicPhase::WaitBypass))
+  if (decision.phase == BasicPhase::WaitBypass || decision.phase == BasicPhase::Bypass)
   {
-    state.bypass_coverage = static_cast<std::uint8_t>(candidate_coverage_);
-    if (stamp_ns(candidate_scan_stamp_) > 0) {
-      state.scan_source.stamp = candidate_scan_stamp_;
+    state.bypass_coverage = static_cast<std::uint8_t>(
+      candidate_ ? candidate_->coverage : uamc_assessment::Coverage::Unknown);
+    if (candidate_ && stamp_ns(candidate_->lane_stamp) > 0) {
+      // Option B provenance: the camera image of the lane observation that
+      // defined the checked path, alongside its clearance-check scan.
+      state.camera_source.stamp = candidate_->lane_stamp;
+      if (stamp_ns(candidate_->scan_stamp) > 0) {
+        state.scan_source.stamp = candidate_->scan_stamp;
+      }
     }
   }
   state.reason = decision.reason;

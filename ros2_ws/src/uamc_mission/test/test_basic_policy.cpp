@@ -212,6 +212,43 @@ TEST(BasicPolicy, FinishesAfterTheActualEventsAndAFreshlyObservedLaneReturn)
   EXPECT_EQ(run.tick().task.state, TaskState::Fault);
 }
 
+TEST(BasicPolicy, ABypassDepartureHoldsUntilTheRealignedCandidateIsRechecked)
+{
+  BasicRun run;
+  run.park_at_obstruction();
+  // The checked candidate is clear, but the departure still holds for the
+  // measured standstill dwell before it may release.
+  run.evidence.bypass = CourseCondition::Clear;
+  EXPECT_EQ(run.tick().task.state, TaskState::Hold);
+  // A lane realignment restarts the clearance check: the realigned candidate
+  // against the same obstacle is not clear, so the departure stays held.
+  run.evidence.bypass = CourseCondition::Blocked;
+  EXPECT_EQ(run.tick().task.state, TaskState::Hold);
+  EXPECT_EQ(run.tick().phase, BasicPhase::WaitBypass);
+  // Fresh clearance of the realigned path releases the departure again.
+  run.evidence.bypass = CourseCondition::Clear;
+  EXPECT_EQ(run.dwell().phase, BasicPhase::Bypass);
+}
+
+TEST(BasicPolicy, LaneDriftMidBypassFaultsThroughTheLostTrackingEvidence)
+{
+  BasicRun run;
+  run.park_at_obstruction();
+  run.evidence.bypass = CourseCondition::Clear;
+  ASSERT_EQ(run.dwell().phase, BasicPhase::Bypass);
+  run.evidence.progress_m = 3.30;
+  EXPECT_EQ(run.tick(0.06).phase, BasicPhase::Bypass);
+  // The course drops its checked-path tracking evidence when the live lane
+  // drifts beyond the checked path's own expectation; the bypass faults.
+  run.evidence.bypass_steering_rad.reset();
+  const auto fault = run.tick(0.06);
+  EXPECT_EQ(fault.phase, BasicPhase::Fault);
+  EXPECT_STREQ(fault.reason, "Required bypass tracking evidence lost");
+  // The fault latches across restored steering evidence.
+  run.evidence.bypass_steering_rad = 0.15;
+  EXPECT_EQ(run.tick(0.06).phase, BasicPhase::Fault);
+}
+
 TEST(BasicPolicy, MissingExpectedFeatureCannotBePassedUsingProgressAlone)
 {
   BasicRun run;
