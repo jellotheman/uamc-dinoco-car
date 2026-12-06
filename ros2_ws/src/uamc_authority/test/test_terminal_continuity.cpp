@@ -243,8 +243,10 @@ protected:
       last_basic_hold_ = state.hold;
     }
     state.reference_since = basic_epoch_;
-    state.camera_source.stamp = intent.header.stamp;
-    state.scan_source.stamp = intent.header.stamp;
+    if (!freeze_basic_camera_) {basic_camera_stamp_ = intent.header.stamp;}
+    if (!freeze_basic_scan_) {basic_scan_stamp_ = intent.header.stamp;}
+    state.camera_source.stamp = basic_camera_stamp_;
+    state.scan_source.stamp = basic_scan_stamp_;
     basic_->publish(state);
   }
 
@@ -351,6 +353,10 @@ protected:
   Status status_;
   builtin_interfaces::msg::Time last_readiness_stamp_;
   builtin_interfaces::msg::Time basic_epoch_;
+  builtin_interfaces::msg::Time basic_camera_stamp_;
+  builtin_interfaces::msg::Time basic_scan_stamp_;
+  bool freeze_basic_camera_{};
+  bool freeze_basic_scan_{};
   std::uint8_t basic_phase_{BasicState::STOP_INTERSECTION};
   std::uint8_t last_basic_phase_{BasicState::FAULT};
   bool last_basic_hold_{};
@@ -363,6 +369,78 @@ class BasicTerminalContinuity : public TerminalContinuity
 protected:
   bool basic_task() const override {return true;}
 };
+
+TEST_F(BasicTerminalContinuity, BypassJoinsAdvancingEvidencePastDepartureFreshness)
+{
+  basic_phase_ = BasicState::BYPASS;
+  refresh(Assessment::CLEAR, false);
+  const auto departure_epoch = basic_epoch_;
+  const auto end = Clock::now() + 400ms;
+  bool permitted_after_expiry = false;
+  while (Clock::now() < end) {
+    refresh(Assessment::CLEAR, false);
+    feedback(0.0);
+    pump_for(8ms);
+    if (Clock::now() + 200ms >= end && status_.permitted) {permitted_after_expiry = true;}
+  }
+  EXPECT_EQ(basic_epoch_, departure_epoch);
+  EXPECT_TRUE(permitted_after_expiry) << status_.reason;
+  EXPECT_TRUE(status_.armed) << status_.revoked_reason;
+}
+
+TEST_F(BasicTerminalContinuity, BypassRejectsExpiredCameraReference)
+{
+  const std::string expected_reason =
+    "Waiting for matching current Basic state, intent and observations";
+  basic_phase_ = BasicState::BYPASS;
+  refresh(Assessment::CLEAR, false);
+  wait_for_next_status();
+  ASSERT_TRUE(status_.permitted) << status_.reason;
+  freeze_basic_camera_ = true;
+  bool saw_wait_reason = false;
+  const auto end = Clock::now() + 500ms;
+  while (Clock::now() < end && status_.armed) {
+    refresh(Assessment::CLEAR, false);
+    feedback(0.0);
+    pump_for(8ms);
+    if (!status_.permitted && status_.reason == expected_reason) {
+      saw_wait_reason = true;
+    }
+  }
+  EXPECT_TRUE(saw_wait_reason) << status_.reason;
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_EQ(status_.revoked_reason, expected_reason);
+  EXPECT_EQ(status_.reason, expected_reason);
+}
+
+TEST_F(BasicTerminalContinuity, BypassRejectsExpiredScanReference)
+{
+  const std::string expected_reason =
+    "Waiting for matching current Basic state, intent and observations";
+  basic_phase_ = BasicState::BYPASS;
+  refresh(Assessment::CLEAR, false);
+  wait_for_next_status();
+  ASSERT_TRUE(status_.permitted) << status_.reason;
+  freeze_basic_scan_ = true;
+  bool saw_wait_reason = false;
+  const auto end = Clock::now() + 500ms;
+  while (Clock::now() < end && status_.armed) {
+    refresh(Assessment::CLEAR, false);
+    feedback(0.0);
+    pump_for(8ms);
+    if (!status_.permitted && status_.reason == expected_reason) {
+      saw_wait_reason = true;
+    }
+  }
+  EXPECT_TRUE(saw_wait_reason) << status_.reason;
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_EQ(status_.revoked_reason, expected_reason);
+  EXPECT_EQ(status_.reason, expected_reason);
+}
 
 TEST_F(BasicTerminalContinuity, ACurrentOldRequestCannotDriveAfterAReferenceTransition)
 {

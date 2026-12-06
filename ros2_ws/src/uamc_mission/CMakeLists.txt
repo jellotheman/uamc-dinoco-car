@@ -48,6 +48,9 @@ if(BUILD_TESTING)
   ament_add_gtest(practice_mission_node_test test/test_practice_mission_run.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   target_link_libraries(practice_mission_node_test practice_mission_node)
+  ament_add_gtest(basic_mission_bypass_test test/test_basic_mission_bypass.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=81)
+  target_link_libraries(basic_mission_bypass_test practice_mission_node)
 endif()
 
 install(TARGETS practice_mission DESTINATION lib/${PROJECT_NAME})

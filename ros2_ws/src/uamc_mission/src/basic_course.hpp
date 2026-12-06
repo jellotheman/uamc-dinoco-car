@@ -40,6 +40,7 @@ public:
     double sensor_timeout);
   void start();
   void end();
+  void observe_lane(const Lane::ConstSharedPtr & message);
   void observe_motion(std::optional<MeasuredMotion> motion, bool continuous);
   void observe_straight(const Assessment & message);
   void publish_idle(const rclcpp::Time & time, const Status & status);
@@ -69,10 +70,15 @@ private:
     double origin_m{};
   };
 
+  struct LaneSample
+  {
+    Time stamp;
+    LaneAlignment alignment;
+  };
+
   bool collect_occupancy(std::int64_t now_ns, BasicEvidence & evidence) const;
   void assess_departure(
-    std::int64_t now_ns, const Sample<Lane::ConstSharedPtr> & lane,
-    const LaneAlignment & alignment, BasicEvidence & evidence);
+    std::int64_t now_ns, const LaneAlignment & alignment, BasicEvidence & evidence);
   void publish_state(
     const rclcpp::Time & time, const Status & status,
     const BasicDecision & decision, const BasicEvidence & evidence);
@@ -91,7 +97,10 @@ private:
   Sample<Occupancy::ConstSharedPtr> occupancy_;
   Sample<Scan::ConstSharedPtr> scan_;
   Sample<Assessment> straight_;
+  std::deque<LaneSample> lane_history_;
   std::deque<Features::ConstSharedPtr> course_history_;
+  std::deque<Scan::ConstSharedPtr> scan_history_;
+  std::deque<Assessment> straight_history_;
   std::optional<BasicPolicy> policy_;
   std::optional<BasicDecision> last_decision_;
   std::optional<std::int64_t> still_since_;

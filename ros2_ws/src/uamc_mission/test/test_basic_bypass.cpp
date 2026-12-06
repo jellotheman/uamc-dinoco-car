@@ -110,6 +110,47 @@ TEST(BasicBypassReference, TracksRelativeToTheNewLaneFrameAndDeniesInfeasibleDep
   EXPECT_GT(points.back().x, 0.6);
 }
 
+TEST(BasicBypassReference, CheckedPathTrackingIsExpressedAtTheProgressPose)
+{
+  const auto reference = BasicBypassReference::make({0.0, 0.0}, 1.0);
+  ASSERT_TRUE(reference);
+  const auto & path = reference->path();
+  const auto pose = std::find_if(path.begin(), path.end(),
+    [](const auto & point) {return point.x_m >= 0.50;});
+  ASSERT_NE(pose, path.end());
+  ASSERT_GT(std::abs(pose->yaw_rad), 0.05);
+  const auto alignment = reference->expected_alignment(pose->progress_m);
+  ASSERT_TRUE(alignment);
+  const auto points = reference->tracking_points(pose->progress_m, *alignment);
+  ASSERT_FALSE(points.empty());
+  EXPECT_NEAR(points.front().x, 0.0, 1e-9);
+  EXPECT_NEAR(points.front().y, 0.0, 1e-9);
+}
+
+TEST(BasicBypassReference, LivePoseTransformsTheSameCheckedLaneFramePoints)
+{
+  const auto reference = BasicBypassReference::make({0.0, 0.0}, 1.0);
+  ASSERT_TRUE(reference);
+  const double progress = 0.50;
+  const LaneAlignment a{-0.03, -0.12};
+  const LaneAlignment b{-0.05, -0.18};
+  const auto first = reference->tracking_points(progress, a);
+  const auto second = reference->tracking_points(progress, b);
+  ASSERT_EQ(first.size(), second.size());
+  ASSERT_GT(first.size(), 5U);
+  for (std::size_t i = 0; i < first.size(); ++i) {
+    const auto lane_y = [](BypassTrackingPoint p, LaneAlignment lane) {
+      return -p.x * std::sin(lane.yaw_rad) + p.y * std::cos(lane.yaw_rad) -
+             lane.center_y_m * std::cos(lane.yaw_rad);
+    };
+    const auto lane_x = [](BypassTrackingPoint p, LaneAlignment lane) {
+      return p.x * std::cos(lane.yaw_rad) + p.y * std::sin(lane.yaw_rad);
+    };
+    EXPECT_NEAR(lane_x(first[i], a), lane_x(second[i], b), 1e-12);
+    EXPECT_NEAR(lane_y(first[i], a), lane_y(second[i], b), 1e-12);
+  }
+}
+
 TEST(BasicBypassReference, ExpectedAlignmentFollowsTheCheckedPathAndItsDeparturePose)
 {
   const LaneAlignment checked{-0.02, 0.04};

@@ -22,6 +22,13 @@ For a continuation note prepared on request, use the [handoffs](../development/h
 - [2026-12-06 review fix round 3](2026-12-06-review-fix-round-3-run-control.md)
   records the Run control A action status and pending request fix, and its
   integration and archived-scoring evidence.
+- [2026-12-06 review fix round 4](2026-12-06-review-fix-round-4-launch.md)
+  records replay ownership, simulator session precedence and launch verification.
+- [2026-12-06 Basic bypass live-evidence fix](2026-12-06-basic-bypass-live-evidence.md)
+  records the departure-proof vs live-freshness split, coherent departure
+  pairing, bypass-only lookahead, and live Basic scoring verification.
+- [2026-12-06 Basic bypass freshness diagnosis](2026-12-06-basic-bypass-freshness-diagnosis.md)
+  traces the nominal simulator stop to a mismatch between path provenance and live freshness.
 - [2026-12-06 AD persistence study](2026-12-06-ad-persistence-bypass.md)
   compares AD's obstacle tracking with UAMC's Round 2 bypass alignment fix.
 

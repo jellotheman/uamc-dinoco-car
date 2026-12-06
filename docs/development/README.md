@@ -8,6 +8,8 @@
 - [Thermo-nuclear review fix plan](plans/2026-12-05-thermo-nuclear-review-fixes.md)
   orders all nine 2026-12-05 review findings into eight Chief of Staff
   delegation rounds and links the review table's tick boxes.
+- [Basic bypass live-evidence plan](plans/2026-12-06-basic-bypass-live-evidence.md)
+  separates departure proof from the live evidence required to keep moving.
 - [Handoffs](handoffs/README.md) lists the dated continuation notes prepared
   on request.
 

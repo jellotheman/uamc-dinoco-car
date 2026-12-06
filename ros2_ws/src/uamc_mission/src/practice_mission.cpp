@@ -101,6 +101,9 @@ public:
 
     lane_sub_ = create_subscription<Lane>("/perception/lane", 5, [this](Lane::ConstSharedPtr message) {
       lane_.update(message, message->path.header.stamp);
+      if (basic_course_ && lane_.value == message) {
+        basic_course_->observe_lane(message);
+      }
     });
     assessment_sub_ = create_subscription<Assessment>("/perception/stopping", 10,
       [this](const Assessment & message) {

@@ -348,6 +348,18 @@ preserves acquisition or production time: the named lane, request, camera
 and scan fields identify the known source. These times remain distinct and
 their existing freshness and coverage semantics apply.
 
+For Basic bypass, `BasicStateV2` in `WAIT_BYPASS` and the first `BYPASS`
+decision identify the lane image and scan used for the checked candidate; the
+latter carries the observed-clear departure reason and its reference epoch.
+The mission selects a fresh scan paired with its straight assessment and a
+fresh, bounded-skew lane image with a valid matching course observation.
+Subsequent `BYPASS` decisions identify current course-feature and scan samples,
+not another full-path clearance assessment. Coverage remains the departure
+assessment. Authority still joins state and intent and requires receipt and
+freshness of the referenced observations and an independent stopping assessment.
+If the recorder misses the first departure decision, later tracking evidence is
+not a substitute for departure proof. No message layout or archive schema changes.
+
 | Endpoint | Request | Owner and decision |
 | --- | --- | --- |
 | `/authority/arm` | session ID, expected revision | Operator requests a fresh arm against current readiness and standstill. |

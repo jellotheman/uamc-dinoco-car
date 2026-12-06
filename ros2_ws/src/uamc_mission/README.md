@@ -23,6 +23,23 @@ succeeds and a faulted run aborts, even if action cancellation was accepted.
 A cancelled run reports `CANCELED` only for a canceling goal; direct Stop
 without action cancellation reports `ABORTED` with a `CANCELLED` result.
 
+## Basic bypass tracking
+
+The mission retains the clearance-checked lane-frame path and departure anchor.
+It checks a fresh lane fit against the path's expected alignment and transforms
+those same path points into the observed vehicle frame only inside the existing
+drift bounds. Measured rear-axle travel approximates progress along the path;
+it is not a global pose estimate. For the supported Basic practice profile the
+bypass uses a fixed 0.35 m pure-pursuit lookahead; the shared lane and
+Qualification lookahead remains unchanged. This simulation setting does not
+validate other geometry or physical operation.
+
+The first bypass state preserves the checked lane image and scan for departure
+proof. Later bypass states reference independently current course-feature and
+scan observations; their coverage is still the departure assessment, not a new
+full-path clearance claim. Motion authority continues to require matching live
+observations and independent stopping evidence.
+
 The [interface control document](../../../docs/design/interface-control.md#if-run)
 defines run identity and outcomes. The
 [verification gate](../../../docs/design/verification-validation.md#first-increment-acceptance)
