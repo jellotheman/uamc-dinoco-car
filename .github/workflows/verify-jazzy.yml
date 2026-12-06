@@ -1,0 +1,45 @@
+name: Verify ROS 2 Jazzy
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-jazzy:
+    runs-on: ubuntu-24.04
+    container: ros:jazzy-ros-base-noble
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install workspace dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          rosdep update --rosdistro jazzy
+          rosdep install --from-paths ros2_ws/src --ignore-src --rosdistro jazzy -y
+
+      - name: Build and test workspace
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: ./scripts/verify-jazzy.sh
+
+      - name: Upload colcon logs and test results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jazzy-verification
+          path: |
+            ${{ runner.temp }}/uamc-jazzy.*/log/build_*/**
+            ${{ runner.temp }}/uamc-jazzy.*/log/test_*/**
+            ${{ runner.temp }}/uamc-jazzy.*/log/test-result*.txt
+            ${{ runner.temp }}/uamc-jazzy.*/build/**/test_results/**/*.xml
+            ${{ runner.temp }}/uamc-jazzy.*/build/**/Testing/**/*.xml
+          retention-days: 14

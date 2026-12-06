@@ -1,11 +1,51 @@
 # ROS 2 workspace
 
 The qualification practice workspace targets ROS 2 Jazzy, Gazebo Harmonic and
-C++17. Build from `ros2_ws` on Ubuntu 24.04 after sourcing Jazzy.
+C++17. On Ubuntu 24.04, install [ROS 2 Jazzy from deb packages][jazzy-debs]
+(ROS Base is sufficient), plus the colcon and rosdep tools:
 
 ```bash
+sudo apt install python3-colcon-common-extensions python3-rosdep
+```
+
+If rosdep has not been initialized on the machine, run `sudo rosdep init` once.
+From the repository root, install the workspace dependencies:
+
+```bash
+rosdep update --rosdistro jazzy
+rosdep install --from-paths ros2_ws/src --ignore-src --rosdistro jazzy -y
+```
+
+## Clean build and test
+
+Run the same check as [GitHub Actions](../../.github/workflows/verify-jazzy.yml)
+from the repository root:
+
+```bash
+./scripts/verify-jazzy.sh
+```
+
+The script uses only the Jazzy underlay, not any sourced workspace or local
+colcon defaults. Each run creates fresh `build`, `install` and `log` bases
+in a new directory under `${TMPDIR:-/tmp}`. It prints that directory and keeps
+it for inspection, including verbose test results in `log/test-result.txt`
+when testing was reached. Remove the printed directory when done. A build
+failure stops the run; a test failure still produces the available report and
+fails the check. CI attaches the colcon logs and test XML even on failure when
+those files are available.
+
+This check builds the ROS packages and runs their registered tests. It does
+not score [archived recordings][archived-checks], run a
+[live Gazebo rehearsal][simulation-guide], or verify physical hardware.
+Use those manual checks separately; passing CI does not commission the car.
+
+## Build an overlay to run the system
+
+From a fresh shell at the repository root with dependencies installed:
+
+```bash
+cd ros2_ws
 source /opt/ros/jazzy/setup.bash
-rosdep install --from-paths src --ignore-src -r -y
 colcon build --symlink-install
 source install/setup.bash
 ```
@@ -25,4 +65,10 @@ The [operator view](uamc_operator/README.md) shows the course and run. Find
 the operating scenarios and acceptance criteria in the [design overview](../../docs/design/README.md).
 
 Build the [Dinoco ESP32 sensor firmware](uamc_firmware/README.md) separately
-with Arduino IDE for physical commissioning.
+with Arduino IDE for physical commissioning. Follow the
+[physical verification gates](../../docs/design/verification-validation.md#evidence-by-environment)
+before enabling actuation.
+
+[jazzy-debs]: https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html
+[archived-checks]: ../../docs/guides/scorer-regression.md
+[simulation-guide]: ../../docs/guides/practice-simulation.md

@@ -5,6 +5,8 @@ import importlib.util
 import json
 from pathlib import Path
 import shutil
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
@@ -51,6 +53,48 @@ def practice(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def simulator(tmp_path, monkeypatch):
+    launch = load_launch(SIM, 'practice_sim')
+    monkeypatch.setattr(launch, 'get_package_share_path', lambda _: SIM)
+    monkeypatch.setattr(launch, 'get_package_prefix', lambda _: str(tmp_path))
+    monkeypatch.setattr(launch, 'gettempdir', lambda: str(tmp_path))
+    monkeypatch.setattr(launch, 'TemporaryDirectory',
+                        lambda **kwargs: TemporaryDirectory(dir=tmp_path, **kwargs))
+    monkeypatch.setenv('ROS_DOMAIN_ID', '42')
+    return launch, LaunchContext()
+
+
+def simulator_artifacts(launch, context):
+    # Only evaluate the launch description to produce actions and their inputs.
+    with (
+        patch.object(launch, 'Node', wraps=launch.Node) as nodes,
+        patch.object(launch, 'ExecuteProcess', wraps=ExecuteProcess) as processes,
+    ):
+        children = [action.execute(context) for action in launch.generate_launch_description().entities]
+        assert children[-1]
+        gazebo, = processes.call_args_list
+        world = ET.parse(gazebo.kwargs['cmd'][-1]).find('world')
+        by_name = {node.kwargs['name']: node.kwargs for node in nodes.call_args_list}
+        bridge = by_name['practice_sensor_bridge']['parameters'][0]['config_file']
+        sensors = yaml.safe_load(Path(bridge).read_text())
+    return world, by_name, {entry['ros_topic_name'] for entry in sensors}
+
+
+@pytest.fixture
+def replay(tmp_path):
+    launch = load_launch(BRINGUP, 'replay')
+    context = LaunchContext()
+    context.launch_configurations.update(
+        record=str(tmp_path), recompute_lane='false', start_offset='0.0', headless='true',
+    )
+    (tmp_path / 'session.json').write_text(json.dumps({'ros_domain_id': '78'}))
+    (tmp_path / 'bag').mkdir()
+    # Only the presence gate is real; the test always replaces the bag reader.
+    (tmp_path / 'bag/metadata.yaml').touch()
+    return launch, context, tmp_path
+
+
+@pytest.fixture
 def inputs():
     return {
         'profile': yaml.safe_load((SIM / 'config/profile.yaml').read_text()),
@@ -58,6 +102,15 @@ def inputs():
         'limits': yaml.safe_load((BRINGUP / 'config/practice_limits.yaml').read_text()),
         'overrides': {'obstacle': 'in_path', 'camera': True, 'lidar': True},
     }
+
+
+def test_practice_rejects_reserved_replay_domain_before_creating_a_session(practice, monkeypatch):
+    launch, context, directory = practice
+    monkeypatch.setenv('ROS_DOMAIN_ID', '97')
+    with pytest.raises(RuntimeError, match='97.*reserved'):
+        launch.assemble(context)
+    assert not (directory / 'recordings').exists()
+    assert not (directory / '.cache').exists()
 
 
 @pytest.mark.parametrize(('source', 'edit', 'diagnostic'), [
@@ -156,51 +209,54 @@ def test_practice_passes_resolved_values_and_keeps_recorded_fields(practice, inp
     }
     assert parameters['session_monitor']['settings_path'] == str(settings_path)
     simulation, = (action for action in actions if isinstance(action, IncludeLaunchDescription))
-    assert dict(simulation.launch_arguments) == {
-        'obstacle': 'absent', 'camera': 'false', 'lidar': 'false',
-        '_practice_session_settings': str(settings_path),
-    }
+    assert dict(simulation.launch_arguments)['_practice_session_settings'] == str(settings_path)
 
 
-@pytest.mark.parametrize('basic', [False, True])
-def test_simulator_uses_the_recorded_profile_and_scene(inputs, tmp_path, monkeypatch, basic):
-    launch = load_launch(SIM, 'practice_sim')
-    monkeypatch.setattr(launch, 'get_package_share_path', lambda _: SIM)
-    monkeypatch.setattr(launch, 'get_package_prefix', lambda _: str(tmp_path))
-    monkeypatch.setattr(launch, 'gettempdir', lambda: str(tmp_path))
-    context = LaunchContext()
-    settings = tmp_path / 'session.json'
-    inputs['profile'].update(max_speed=0.21, max_steering=0.41)
-    if basic:
-        inputs['scene'] = json.loads((SIM / 'config/basic_practice.json').read_text())
-        context.launch_configurations['obstacle'] = 'blocked'
-    inputs['scene']['spawn']['x'] = 0.2
-    settings.write_text(json.dumps({
-        'profile': inputs['profile'], 'scene': inputs['scene'],
-        **({'task': 'basic_heat', 'obstacle': 'blocked'} if basic else {}),
-    }))
-    context.launch_configurations['_practice_session_settings'] = str(settings)
+@pytest.mark.parametrize(('task', 'variant'), [('obstacle_stop', 'adjacent'), ('basic_heat', 'blocked')])
+def test_combined_simulator_artifacts_agree_with_the_recorded_session(practice, simulator, task, variant):
+    bringup, context, directory = practice
+    config = directory / 'uamc_sim/config'
+    scene_path = config / ('basic_practice.json' if task == 'basic_heat' else 'practice.json')
+    scene = json.loads(scene_path.read_text())
+    scene['spawn']['x'] = 0.05
+    scene_path.write_text(json.dumps(scene))
+    profile = yaml.safe_load((config / 'profile.yaml').read_text())
+    profile.update(max_speed=0.21, max_steering=0.41)
+    (config / 'profile.yaml').write_text(yaml.safe_dump(profile))
+    context.launch_configurations.update(task=task, obstacle=variant, camera='false', lidar='true')
+    simulation, = (action for action in bringup.assemble(context)
+                   if isinstance(action, IncludeLaunchDescription))
+    settings_path, = (directory / 'recordings').glob('*/session.json')
+    settings = json.loads(settings_path.read_text())
 
-    description = launch.generate_launch_description()
-    with (
-        patch.object(launch, 'Node', wraps=launch.Node) as nodes,
-        patch.object(launch, 'ExecuteProcess', wraps=ExecuteProcess) as processes,
-    ):
-        children = [action.execute(context) for action in description.entities]
+    launch, sim_context = simulator
+    sim_context.launch_configurations.update(dict(simulation.launch_arguments))
+    world, nodes, sensors = simulator_artifacts(launch, sim_context)
 
-    assert children[-1]
-    if basic:
-        world = ET.parse(processes.call_args.kwargs['cmd'][-1]).find('world')
-        post = world.find("model[@name='basic_obstacle']")
-        assert post.findtext('pose').split()[:2] == ['3.6', '-0.046']
+    assert settings['obstacle'] == variant
+    obstacle = settings['scene']['obstacles'][variant]
+    model = world.find(f"model[@name='{obstacle['name']}']")
+    assert [float(value) for value in model.findtext('pose').split()[:2]] == pytest.approx(obstacle['pose'][:2])
+    assert settings['scene']['spawn']['x'] == 0.05
+    spawn = nodes['spawn_practice_vehicle']['arguments']
+    assert float(spawn[spawn.index('-x') + 1]) == settings['scene']['spawn']['x']
+    robot = nodes['practice_robot_state_publisher']['parameters'][0]['robot_description']
+    root = ET.fromstring(robot.evaluate(sim_context))
+    assert float(root.findtext('.//max_velocity')) == settings['profile']['max_speed'] == 0.21
+    assert float(root.findtext('.//steering_limit')) == settings['profile']['max_steering'] == 0.41
+    assert settings['camera'] is False and settings['lidar'] is True
+    assert sensors.isdisjoint({'/camera/image_raw', '/camera/camera_info'})
+    assert {'/clock', '/scan'} <= sensors
 
-    by_executable = {node.kwargs['executable']: node.kwargs for node in nodes.call_args_list}
-    spawn_arguments = by_executable['create']['arguments']
-    assert spawn_arguments[spawn_arguments.index('-x') + 1] == '0.2'
-    robot = by_executable['robot_state_publisher']['parameters'][0]['robot_description']
-    root = ET.fromstring(robot.evaluate(context))
-    assert root.findtext('.//max_velocity') == '0.21'
-    assert root.findtext('.//steering_limit') == '0.41'
+
+def test_standalone_simulator_applies_obstacle_and_sensor_arguments(simulator):
+    launch, context = simulator
+    context.launch_configurations.update(obstacle='absent', camera='true', lidar='false')
+    world, _, sensors = simulator_artifacts(launch, context)
+
+    assert world.find("model[@name='practice_obstacle']") is None
+    assert {'/clock', '/camera/image_raw', '/camera/camera_info'} <= sensors
+    assert sensors.isdisjoint({'/scan', '/sim/cmd_vel'})
 
 
 def test_missing_limit_does_not_silently_fall_back(inputs):
@@ -246,14 +302,73 @@ def test_cruise_can_equal_profile_speed_but_cannot_exceed_it(inputs):
         load(**inputs)
 
 
-def test_archive_can_be_replayed_in_isolation_with_recorded_lane_settings(inputs, tmp_path):
-    launch = load_launch(BRINGUP, 'replay')
-    context = LaunchContext()
-    context.launch_configurations.update(
-        record=str(tmp_path), recompute_lane='true', start_offset='0.0', headless='true',
-    )
-    (tmp_path / 'bag').mkdir()
-    (tmp_path / 'bag/metadata.yaml').touch()
+@pytest.mark.parametrize('missing', ['session.json', 'bag/metadata.yaml'])
+def test_replay_requires_closed_evidence_before_opening_the_bag(replay, missing):
+    launch, context, directory = replay
+    (directory / missing).unlink()
+    with patch.object(launch, 'SequentialReader') as reader:
+        with pytest.raises(ValueError, match='session.json and a closed bag'):
+            launch.assemble(context)
+    reader.assert_not_called()
+
+
+@pytest.mark.parametrize(('offset', 'recompute', 'reason'), [
+    ('-1', 'false', 'finite and nonnegative'),
+    ('nan', 'false', 'finite and nonnegative'),
+    ('inf', 'false', 'finite and nonnegative'),
+    ('1.5', 'true', 'must start at the beginning'),
+])
+def test_replay_validates_offset_before_opening_the_bag(replay, offset, recompute, reason):
+    launch, context, _ = replay
+    context.launch_configurations.update(start_offset=offset, recompute_lane=recompute)
+    with patch.object(launch, 'SequentialReader') as reader:
+        with pytest.raises(ValueError, match=reason):
+            launch.assemble(context)
+    reader.assert_not_called()
+
+
+def test_replay_rejects_invalid_metadata_before_building_playback_actions(replay):
+    launch, context, _ = replay
+    context.launch_configurations['headless'] = 'false'
+    topic = SimpleNamespace(name='/drive/authorized', type='uamc_interfaces/msg/AuthorizedDriveV2',
+                            serialization_format='cdr', type_description_hash='')
+    with (
+        patch.object(launch, 'SequentialReader') as reader,
+        patch.object(launch, 'ExecuteProcess') as player,
+        patch.object(launch, 'Node') as nodes,
+    ):
+        reader.return_value.get_all_topics_and_types.return_value = [topic]
+        with pytest.raises(ValueError, match=r'hash for /drive/authorized'):
+            launch.assemble(context)
+    player.assert_not_called()
+    nodes.assert_not_called()
+
+
+def test_headless_seek_assembles_only_the_read_only_player(replay):
+    launch, context, directory = replay
+    context.launch_configurations['start_offset'] = '1.5'
+    with (
+        patch.object(launch, 'SequentialReader') as reader,
+        patch.object(launch, 'ExecuteProcess', wraps=ExecuteProcess) as player,
+        patch.object(launch, 'Node') as nodes,
+    ):
+        reader.return_value.get_all_topics_and_types.return_value = []
+        launch.assemble(context)
+    player.assert_called_once()
+    nodes.assert_not_called()
+    command = player.call_args.kwargs['cmd']
+    assert command[:4] == ['ros2', 'bag', 'play', str(directory / 'bag')]
+    assert command[command.index('--start-offset') + 1] == '1.5'
+    assert command.count('--clock') == 1
+    topics = set(command[command.index('--topics') + 1:command.index('--remap')])
+    assert topics.isdisjoint({'/clock', '/sim/cmd_vel', '/mission/intent'})
+    assert not any(topic.endswith('/_service_event') for topic in topics)
+    assert '--services' not in command
+
+
+def test_replay_assembles_read_only_actions_with_recorded_lane_settings(inputs, replay):
+    launch, context, directory = replay
+    context.launch_configurations['recompute_lane'] = 'true'
     archive = deepcopy(inputs)
     del archive['overrides']
     del archive['limits']['standstill_dwell_s']
@@ -262,7 +377,7 @@ def test_archive_can_be_replayed_in_isolation_with_recorded_lane_settings(inputs
     archive['profile']['max_speed'] = 0.10
     archive['scene']['clear_lane_width_m'] = 0.30
     archive['ros_domain_id'] = '78'
-    (tmp_path / 'session.json').write_text(json.dumps(archive))
+    (directory / 'session.json').write_text(json.dumps(archive))
 
     with (
         patch.object(launch, 'Node', wraps=launch.Node) as nodes,
@@ -274,6 +389,7 @@ def test_archive_can_be_replayed_in_isolation_with_recorded_lane_settings(inputs
         launch.assemble(context)
 
     environment.assert_any_call('ROS_DOMAIN_ID', '97')
+    environment.assert_any_call('ROS_AUTOMATIC_DISCOVERY_RANGE', 'LOCALHOST')
     nodes.assert_called_once_with(
         package='uamc_perception', executable='lane_perception', name='recompute_lane', output='screen',
         parameters=[{
@@ -323,7 +439,6 @@ def test_basic_launch_binds_scene_task_permissions_and_recorder(practice, crossi
     assert recorder[start:end] == [*launch.RECORD_TOPICS, *basic_topics]
     assert all(topic in by_name['session_monitor']['required_topics'] for topic in basic_topics)
     simulation, = (action for action in actions if isinstance(action, IncludeLaunchDescription))
-    assert dict(simulation.launch_arguments)['obstacle'] == 'blocked'
     assert dict(simulation.launch_arguments)['_practice_session_settings'] == str(settings_path)
 
 
@@ -344,21 +459,16 @@ def test_incompatible_basic_settings_precede_session_creation(practice, choices,
     assert not (directory / '.cache').exists()
 
 
-def test_basic_replay_plays_recorded_diagnostics_and_remaps_recomputation(inputs, tmp_path):
-    launch = load_launch(BRINGUP, 'replay')
-    context = LaunchContext()
-    context.launch_configurations.update(
-        record=str(tmp_path), recompute_lane='true', start_offset='0.0', headless='false',
-    )
-    (tmp_path / 'bag').mkdir()
-    (tmp_path / 'bag/metadata.yaml').touch()
+def test_basic_replay_selects_recorded_diagnostics_and_remaps_recomputation(inputs, replay):
+    launch, context, directory = replay
+    context.launch_configurations.update(recompute_lane='true', headless='false')
     archive = deepcopy(inputs)
     del archive['overrides']
     archive.update(
         task='basic_heat', ros_domain_id='78',
         parameters={'observe_basic_course': True},
     )
-    (tmp_path / 'session.json').write_text(json.dumps(archive))
+    (directory / 'session.json').write_text(json.dumps(archive))
     with (
         patch.object(launch, 'Node', wraps=launch.Node) as nodes,
         patch.object(launch, 'ExecuteProcess', wraps=launch.ExecuteProcess) as player,
@@ -386,11 +496,8 @@ def test_basic_replay_plays_recorded_diagnostics_and_remaps_recomputation(inputs
     assert '--services' not in playback
 
 
-def test_simulator_requires_the_basic_snapshot_to_accept_blocked(tmp_path, monkeypatch):
-    launch = load_launch(SIM, 'practice_sim')
-    monkeypatch.setattr(launch, 'get_package_share_path', lambda _: SIM)
-    monkeypatch.setattr(launch, 'gettempdir', lambda: str(tmp_path))
-    context = LaunchContext()
+def test_simulator_requires_the_basic_snapshot_to_accept_blocked(tmp_path, simulator):
+    launch, context = simulator
     context.launch_configurations['obstacle'] = 'blocked'
     with pytest.raises(ValueError, match='blocked obstacle requires.*Basic practice session snapshot'):
         launch._start(context)

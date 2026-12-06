@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Capture or compare full offline scorer reports for the retained S6/S7 matrix."""
+
+from argparse import ArgumentParser
+from decimal import Decimal, InvalidOperation
+from difflib import unified_diff
+import json
+import math
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+SCRIPTS = Path(__file__).resolve().parent
+ACTOR_CASES = {'nominal', 'uncertain', 'prohibited', 'blocked'}
+ACTOR_LOGS = ('actor-before.log', 'actor-after.log', 'actor-remove.log', 'actor-confirm-clock.log')
+
+
+def json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f'duplicate JSON key {key!r}')
+        result[key] = value
+    return result
+
+
+def json_number(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f'non-finite JSON number {text}')
+    if Decimal(text) != Decimal(str(value)):
+        raise ValueError(f'JSON number would round during comparison: {text}')
+    return value
+
+
+def read_object(text, source):
+    try:
+        value = json.loads(text, object_pairs_hook=json_object,
+                           parse_constant=json_number, parse_float=json_number)
+    except (ValueError, InvalidOperation, RecursionError) as error:
+        raise ValueError(f'{source}: invalid JSON: {error}') from error
+    if not isinstance(value, dict):
+        raise ValueError(f'{source}: expected a JSON object')
+    return value
+
+
+def read_file(path):
+    return read_object(path.read_text(encoding='utf-8'), path)
+
+
+def render(value):
+    return json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + '\n'
+
+
+def load_matrix():
+    matrix = read_file(SCRIPTS / 'scorer_regression_matrix.json')
+    expected = {'basic': 12, 'qualification': 1}
+    if matrix.keys() != expected.keys():
+        raise ValueError('matrix must contain Basic and Qualification case lists')
+    cases = {}
+    for kind, count in expected.items():
+        records = matrix[kind]
+        if not isinstance(records, list) or len(records) != count:
+            raise ValueError(f'matrix must contain exactly {count} {kind} cases')
+        for entry in records:
+            if not isinstance(entry, str):
+                raise ValueError(f'invalid matrix record: {entry!r}')
+            path = Path(entry)
+            if (path.is_absolute() or '..' in path.parts or len(path.parts) != 4
+                    or path.as_posix() != entry or entry in cases):
+                raise ValueError(f'invalid or duplicate matrix record: {entry!r}')
+            cases[entry] = kind
+    return cases
+
+
+def require_file(path):
+    if not path.is_file():
+        raise ValueError(f'missing required file: {path}')
+    return path
+
+
+def absolute_record(value, relative):
+    if isinstance(value, str):
+        path = Path(value)
+        if (path.is_absolute() and '..' not in path.parts
+                and path.parts[-len(relative.parts):] == relative.parts):
+            return path.resolve()
+    raise ValueError(f'expected an absolute record path ending in {relative}, got {value!r}')
+
+
+def validate_report(report, kind):
+    if not isinstance(report, dict):
+        raise ValueError('expected a JSON object for the score report')
+    if kind == 'basic':
+        if report.get('pass') is not True:
+            raise ValueError(f'Basic score requires pass=true; report error: {report.get("error")!r}')
+        if not isinstance(report.get('trace'), dict):
+            raise ValueError('Basic score is missing trace.record provenance')
+    else:
+        results = report.get('results')
+        if (report.get('geometry_pass') is not True or not isinstance(results, list)
+                or len(results) != 1 or not isinstance(results[0], dict)
+                or type(results[0].get('outcome')) is not int or results[0]['outcome'] != 1):
+            raise ValueError('Qualification requires geometry_pass=true and exactly one completed outcome (1)')
+
+
+def run_scorer(scorer, record, *args):
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / scorer), str(record), *map(str, args)],
+        capture_output=True, encoding='utf-8', timeout=60, check=False,
+    )
+    if result.returncode:
+        details = '\n'.join(text.strip()[:1000] for text in (result.stderr, result.stdout) if text.strip())
+        raise ValueError(f'{scorer} exited {result.returncode}\n{details}'.rstrip())
+    return read_object(result.stdout, f'{scorer} stdout')
+
+
+def score_basic(record, relative, archive, scratch):
+    require_file(record / 'capture_end.json')
+    probe_path = require_file(record.parent / 'check.json')
+    probe = read_file(probe_path)
+    if probe.get('case') != relative.parent.name:
+        raise ValueError(f'{probe_path}: probe case does not match {relative.parent.name!r}')
+    try:
+        original_record = absolute_record(probe.get('record'), relative)
+    except ValueError as error:
+        raise ValueError(f'{probe_path}: {error}') from error
+    companions = []
+    if probe['case'] in ACTOR_CASES:
+        for name in ACTOR_LOGS:
+            path = require_file(probe_path.with_name(name))
+            if path.resolve() != probe_path.parent.resolve() / name:
+                raise ValueError(f'{path}: expected the original sibling actor log, not a redirected file')
+            companions.append(path.resolve())
+
+    if original_record == record.resolve():
+        report = run_scorer('score_basic', record, '--probe', probe_path)
+    else:
+        # The scorer checks and reports the probe's absolute archive location.
+        if scratch.is_relative_to(archive):
+            raise ValueError('baseline parent for temporary probe must be outside the archive root')
+        with TemporaryDirectory(prefix='uamc-scorer-regression-', dir=scratch) as temporary:
+            temporary_probe = Path(temporary) / probe_path.name
+            probe['record'] = str(record)
+            temporary_probe.write_text(render(probe), encoding='utf-8')
+            for path in companions:
+                temporary_probe.with_name(path.name).symlink_to(path)
+            report = run_scorer('score_basic', record, '--probe', temporary_probe)
+
+    validate_report(report, 'basic')
+    if absolute_record(report['trace'].get('record'), relative) != record.resolve():
+        raise ValueError('score trace.record does not identify the selected recording')
+    report['trace']['record'] = relative.as_posix()
+    return report
+
+
+def score_case(archive, entry, kind, scratch):
+    relative = Path(entry)
+    record = archive / relative
+    for name in ('session.json', 'bag/metadata.yaml', 'bag/bag_0.mcap'):
+        require_file(record / name)
+    if kind == 'basic':
+        return score_basic(record, relative, archive, scratch)
+    report = run_scorer('score_practice', record, '--expect', 'completed')
+    validate_report(report, kind)
+    return report
+
+
+def read_baseline(path, cases):
+    baseline = read_file(path)
+    checkpoint = baseline.get('checkpoint')
+    if not isinstance(checkpoint, str) or not checkpoint.strip():
+        raise ValueError(f'{path}: missing checkpoint label')
+    scores = baseline.get('scores')
+    if not isinstance(scores, dict) or scores.keys() != cases.keys():
+        raise ValueError(f'{path}: baseline cases must exactly match the archived matrix')
+    for entry, kind in cases.items():
+        try:
+            validate_report(scores[entry], kind)
+            if kind == 'basic' and scores[entry]['trace'].get('record') != entry:
+                raise ValueError('baseline trace.record does not identify the selected recording')
+        except ValueError as error:
+            raise ValueError(f'{path}: {entry}: {error}') from error
+    return checkpoint, scores
+
+
+def run(args):
+    archive = args.archive_root.resolve()
+    if not archive.is_dir():
+        raise ValueError(f'archive root is not a directory: {archive}')
+    cases = load_matrix()
+    expected = None
+    if args.command == 'capture':
+        checkpoint = args.checkpoint.strip()
+        if not checkpoint:
+            raise ValueError('checkpoint label must not be empty')
+        if args.baseline.resolve().is_relative_to(archive):
+            raise ValueError('baseline output must be outside the archive root')
+        if args.baseline.exists() or args.baseline.is_symlink():
+            raise ValueError(f'baseline already exists: {args.baseline}')
+    else:
+        checkpoint, expected = read_baseline(args.baseline, cases)
+
+    scores = {}
+    scratch = args.baseline.parent.resolve()
+    for entry, kind in cases.items():
+        try:
+            report = score_case(archive, entry, kind, scratch)
+        except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+            raise ValueError(f'{entry}: {error}') from error
+        if expected is not None:
+            before, after = render(expected[entry]), render(report)
+            if before != after:
+                difference = ''.join(unified_diff(before.splitlines(True), after.splitlines(True),
+                                                  'baseline', 'current'))
+                raise ValueError(f'{entry}: full JSON differs from {checkpoint}\n{difference}'.rstrip())
+            print(f'{entry}: passed and matched')
+        else:
+            scores[entry] = report
+            print(f'{entry}: passed')
+
+    if expected is None:
+        with args.baseline.open('x', encoding='utf-8') as output:
+            output.write(render({'checkpoint': checkpoint, 'scores': scores}))
+        print(f'Captured {len(cases)} passing scores at {checkpoint}: {args.baseline}')
+    else:
+        print(f'{len(cases)} cases matched checkpoint {checkpoint}')
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='command', required=True)
+    for name in ('capture', 'compare'):
+        command = commands.add_parser(name)
+        command.add_argument('--archive-root', type=Path, required=True,
+                             help='root of the retained increment-02-evidence archive')
+        command.add_argument('--baseline', type=Path, required=True, help='baseline JSON path')
+        if name == 'capture':
+            command.add_argument('--checkpoint', required=True, help='known-good scorer revision label')
+    try:
+        run(parser.parse_args())
+    except (ValueError, OSError) as error:
+        print(f'scorer regression: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

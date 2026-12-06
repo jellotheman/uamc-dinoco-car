@@ -1,0 +1,19 @@
+{
+  "basic": [
+    "s6/live-basic-nominal-r5/nominal/20261204T022534Z-e83ecdea",
+    "s6/live-basic-variants/blocked/20261204T023008Z-c7048b5d",
+    "s6/live-basic-variants/prohibited/20261204T022924Z-471233e5",
+    "s6/live-basic-variants/stale/20261204T023053Z-822d9fb3",
+    "s6/live-basic-variants/uncertain/20261204T022718Z-82a626a8",
+    "s6/live-basic-variants/withheld/20261204T022856Z-23cb682f",
+    "s7/live-basic/nominal/20261204T082351Z-25049ea2",
+    "s7/live-basic-variants/blocked/20261204T083148Z-a1b8830b",
+    "s7/live-basic-variants/prohibited/20261204T083118Z-34e38dcc",
+    "s7/live-basic-variants/stale/20261204T083218Z-f3366eb7",
+    "s7/live-basic-variants/uncertain/20261204T083006Z-005aec62",
+    "s7/live-basic-variants/withheld/20261204T083106Z-dff62f14"
+  ],
+  "qualification": [
+    "s7/live-qualification/nominal/20261204T082449Z-3f5a50a7"
+  ]
+}

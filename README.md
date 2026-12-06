@@ -8,7 +8,8 @@ platform is ROS 2 Jazzy, C++17 and Gazebo Harmonic.
 
 - [Documentation](docs/README.md) lists the guides, design and project records.
 - [Practice simulation](docs/guides/practice-simulation.md) walks through the
-  first run. The [ROS 2 workspace](ros2_ws/src/README.md) covers build and setup.
+  first run. The [ROS 2 workspace](ros2_ws/src/README.md) covers build, setup,
+  and the [clean Jazzy check](ros2_ws/src/README.md#clean-build-and-test).
 - [System design](docs/design/README.md) maps the competition milestones to
   requirements and verification.
 - [Development handoffs](docs/development/handoffs/README.md) and the

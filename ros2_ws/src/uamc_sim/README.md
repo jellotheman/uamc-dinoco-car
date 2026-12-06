@@ -28,7 +28,9 @@ the same model name for a 50 × 100 × 80 mm static panel centered at
 upstream of the crossing, through the LiDAR plane and above the camera's
 ground rays. The clear variant renders the same paint and empty region.
 Remove either prop during the corresponding practice hold to test
-recovery using real scan updates.
+recovery using real scan updates. In the shell used for the `gz` command,
+export `GZ_PARTITION` to the `gz_partition` value in the live session's
+`session.json` before running:
 
 ```bash
 gz service -s /world/practice/remove --reqtype gz.msgs.Entity \
@@ -36,9 +38,8 @@ gz service -s /world/practice/remove --reqtype gz.msgs.Entity \
   --req 'name: "basic_crossing_occupant" type: MODEL'
 ```
 
-Use the live session's Gazebo partition. The practice scene dimensions and
-permissions support rehearsal and independent scoring.
-
+The practice scene dimensions and permissions support rehearsal and
+independent scoring.
 
 `practice_sim.launch.py` is the simulator component of the qualification
 practice session. It starts a running Gazebo Harmonic server, a single
@@ -76,7 +77,7 @@ need commissioning before any corresponding vehicle claims.
 | `/joint_states`, `/tf`, `/tf_static` | Joint animation and the robot's local frame tree. No operational world-to-base transform. |
 | `/sim/odometry` | Gazebo OdometryPublisher estimates body twist from simulated model motion at the rear axle. Only twist is used at runtime, for simulation standstill. Pose is in `simulation_motion_reference`. |
 | `/sim/truth` | Independent Gazebo PosePublisher at 50 Hz. Model origin in the `practice` world frame, for scoring and visual context only. |
-| `/sim/cmd_vel` | ROS-to-Gazebo bridge to the stock Ackermann system. Writes come from the session's authorized adapter. |
+| `/sim/cmd_vel` | ROS-to-Gazebo bridge to the stock Ackermann system. Full bringup uses the session's authorized adapter as the writer; standalone simulation does not start that adapter. |
 
 No wheel encoder or tracking odometry is bridged. No pose data crosses into
 the motion path. The command bridge, Gazebo and spawn failure are supervised
@@ -95,13 +96,17 @@ Use `obstacle:=adjacent` or `obstacle:=absent` for the alternative
 placements. The defaults `camera:=true` and `lidar:=true` can be changed to
 withhold the corresponding ROS bridge. `headless_rendering:=false` uses the
 display server for offscreen sensor rendering when EGL headless rendering is
-unavailable. A second simulator in the same ROS domain is rejected.
+unavailable. Use an unused ROS domain other than replay's 97; the standalone
+launch does not yet reject 97. A second UAMC simulator for the same user
+and ROS domain is rejected by the simulator lock.
 
-For direct Gazebo diagnostics, use the partition configured by the caller.
-The default derives from the ROS domain.
+For direct Gazebo diagnostics, use the same `GZ_PARTITION` as the launch.
+If none was set when launching, use `uamc_practice_<domain>`, where `<domain>`
+is the numeric ROS domain (0 by default). For example, from the launch shell
+with an unset or canonical decimal `ROS_DOMAIN_ID`:
 
 ```bash
-export GZ_PARTITION="uamc_practice_${ROS_DOMAIN_ID:-0}"
+export GZ_PARTITION="${GZ_PARTITION:-uamc_practice_${ROS_DOMAIN_ID:-0}}"
 gz topic -l
 gz service -s /world/practice/remove --reqtype gz.msgs.Entity \
   --reptype gz.msgs.Boolean --timeout 2000 \
@@ -110,3 +115,31 @@ gz service -s /world/practice/remove --reqtype gz.msgs.Entity \
 
 Removing an obstacle is a simulation fault or lifecycle test. Reload the
 session to restore the published layout.
+
+## Bag-free launch coverage
+
+The [bringup Ament checks](../uamc_bringup/README.md#launch-checks-and-simulation-smoke-tests)
+inspect generated SDF, robot description, spawn arguments and bridge YAML
+without starting the simulator or ROS nodes. They exercise the standalone
+obstacle and sensor options and the combined launch for both Qualification
+and Basic with matching inputs.
+They do not prove that Gazebo loads the generated files, publishes the
+sensors, or tears down its bridges and releases ownership at runtime.
+
+### Combined session precedence
+
+Finding 8 remains open. The combined launch currently passes obstacle and
+sensor options as both launch arguments and session settings. Profile and
+scene come from the session file, but fixture and sensor selections can
+still come from the arguments. A passing matching-input test is not evidence
+that the saved session wins when the two sources disagree.
+
+For Round 4, extend the bag-free test at the simulator include boundary:
+record a valid session with an in-path obstacle, camera off and LiDAR on;
+assemble with conflicting `obstacle:=absent`, `camera:=true` and
+`lidar:=false` arguments. Use temporary lock and artifact directories and do
+not execute the assembled children. Verify the obstacle in the generated
+SDF matches the selected pose from `session.json`, and verify that bridge
+YAML keeps `/scan` and `/clock` but omits both camera topics. Check that the
+saved settings have not changed and keep a standalone case proving the
+public arguments still take effect without a session snapshot.

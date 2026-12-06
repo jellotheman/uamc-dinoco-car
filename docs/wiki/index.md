@@ -7,6 +7,8 @@ For a continuation note prepared on request, use the [handoffs](../development/h
 
 ## Code reviews
 
+- [2026-12-06 verification retrospective](2026-12-06-verification-retrospective.md)
+  records the clean Jazzy check, launch coverage and archived scorer regression.
 - [2026-12-05 v2 thermo-nuclear review](2026-12-05-v2-thermo-nuclear-review.md)
   records the whole-codebase review and links the ranked findings and verification.
 - [2026-12-05 v2 Deslop review](2026-12-05-deslop-review.md) records the
