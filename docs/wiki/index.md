@@ -30,6 +30,9 @@ For a continuation note prepared on request, use the [handoffs](../development/h
 - [2026-12-06 review fix round 6](2026-12-06-review-fix-round-6-authority.md)
   records motion authority's explicit `std::variant` run-phase ownership,
   phase-disposal tests, and live simulation verification.
+- [2026-12-06 review fix round 8](2026-12-06-review-fix-round-8-operator.md)
+  records the operator view's explicit `std::variant` request state,
+  unified V1/V2 display types, and headless gtest suite.
 - [2026-12-06 testing framework](2026-12-06-testing-framework.md) records the
   situation-based `scripts/test-*.sh` commands, `docs/guides/testing.md`, and
   the fast cross-node `practice_mission` ↔ `motion_authority` contract test.
