@@ -34,7 +34,7 @@ checkpoint `83c4e60` on `v2`. At acceptance, Round 4 was unstaged.
   `/clock` with both camera topics omitted for the camera-off case.
 - The supervisor captured the scorer baseline at `83c4e60`. All **13 archived
   cases** passed and matched the full reports under the [regression runner's
-  path normalization](../guides/scorer-regression.md): 12 Basic and one
+  path normalization](../archive/scorer-regression.md): 12 Basic and one
   Qualification.
 - Native playback of legacy Qualification (`20261202T153229Z-14383994`)
   and V2 Qualification (`20261204T082449Z-3f5a50a7`) independently passed on

@@ -1,6 +1,11 @@
-# Dinoco stationary inspection on 2026-12-04
+# Dinoco vehicle inspection
 
-This inspection followed the Increment 2 closeout at UAMC v2 `6525bf6`.
+Reference for the physical Dinoco vehicle's inspected device inventory,
+provisional mounts and stationary sensor captures, recorded on 2026-12-04
+with a 2026-12-05 follow-up. Read it before vehicle or commissioning tasks:
+the U1–U4 bench tests, A1 wiring, A3 measured feedback and the physical
+adapter bench verification. The inspection followed the Increment 2 closeout
+at UAMC v2 `6525bf6`.
 The team kept the physical emergency stop engaged and connected the ESP32 USB
 cable during the session. The inspection read the Pi, archived runs, and
 device metadata. It captured from the camera and LiDAR only.
@@ -107,7 +112,7 @@ command output and archive checksums are in the local
 `~/.local/state/uamc/rewrite-delivery/increment-02-evidence/physical-dinoco-inspection-2026-12-04/`
 directory. The [physical vehicle dependencies](../design/README.md#external-dependencies),
 [feedback contract](../design/interface-control.md#if-feedback) and
-[Basic Heat rehearsal](2026-12-04-basic-heat-rehearsal.md) give the context
+[Basic Heat rehearsal](../wiki/2026-12-04-basic-heat-rehearsal.md) give the context
 for the follow-up evidence.
 
 ### Follow-up on 2026-12-05

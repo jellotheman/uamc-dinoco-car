@@ -51,7 +51,17 @@ changed; report results and explain any checks that could not run.
 Passing the Jazzy check, CI, simulation, replay, or firmware checks does not
 establish physical readiness.
 
-## Save documentation
+## Documentation
+
+### Write documentation
+
+- When starting a new task or initializing its context, first build an
+  understanding of the current documentation tree: list the folders and
+  files under `docs/` (an agent-parseable tree or
+  `find docs -name '*.md' | sort` view), and learn each folder's purpose
+  and file-naming structure from its README, not only where new files go.
+
+### Save documentation
 
 - **Handoffs:** Save project continuation notes in
   [`docs/development/handoffs/`](docs/development/handoffs/README.md) as

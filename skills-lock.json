@@ -35,6 +35,13 @@
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
+    "deslop": {
+      "commit": "dc596cc050ee187d0a3d67360e764e4c8238f543",
+      "computedHash": "104e1041830c5ad58da3805289a77dbba4eee7dd96d4547b3eaeecbd761618d8",
+      "skillPath": "cursor-team-kit/skills/deslop/SKILL.md",
+      "source": "cursor/plugins",
+      "sourceType": "github"
+    },
     "diagnosing-bugs": {
       "commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643",
       "computedHash": "87c78ae966e591f9ceb177789cc5cc9de69277cd26679ffd36ca5300f430d513",

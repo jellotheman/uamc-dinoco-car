@@ -35,7 +35,7 @@ So the next session should, in order:
 
 ## Core references (read these first, in this order)
 
-1. [AGENTS.md](../../../../AGENTS.md) — workspace rules (verify root, branch
+1. [AGENTS.md](../../../AGENTS.md) — workspace rules (verify root, branch
    `v2`, preserve unrelated changes, no commits/pushes without authorization —
    note the user HAS authorized these checkpoint commits).
 2. [Fix plan](../plans/2026-12-05-thermo-nuclear-review-fixes.md) — **the
@@ -47,7 +47,7 @@ So the next session should, in order:
    second-to-last heading) is the source of the groups/efforts/start-pointers.
    Rows 1 and 2 are ticked ☑; 3–9 are ☐. Findings 1–9 each have a
    "Possible fix" list that **is the spec** for its round's worker brief.
-4. [Chief of Staff](../../../../.agents/skills/chief-of-staff/SKILL.md) — the
+4. [Chief of Staff](../../../.agents/skills/chief-of-staff/SKILL.md) — the
    delegation pattern the user asked the rounds to follow.
 5. Wiki records for the two finished rounds:
    [round 1](../../wiki/2026-12-05-review-fix-round-1-geometry.md),

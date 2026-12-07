@@ -15,7 +15,7 @@ Every branch session, delegated worker, and read-only reviewer must read:
 
 1. [Root README](../../../README.md) and [documentation index](../../README.md).
 2. [Physical navigation handoff](../handoffs/2026-12-04-pre-increment-03-physical-navigation.md)
-   and [Dinoco stationary inspection](../../wiki/2026-12-04-dinoco-inspection.md).
+   and [Dinoco stationary inspection](../../reference/dinoco-vehicle-inspection.md).
 3. [Testing guide](../../guides/testing.md) and
    [workspace README](../../../ros2_ws/src/README.md).
 4. Task-specific references as listed in each task brief below (for example
@@ -150,7 +150,7 @@ v2 @ ec54f18 (Checkpoint)
   [Post-fix offline gates passed](../../wiki/2026-12-06-a2-physical-actuator-adapter.md);
   A2 bench acceptance remains open under **U4**.
 - **A3 · ROS sensor bridge & `/tf_static`:**
-  [Dinoco inspection](../../wiki/2026-12-04-dinoco-inspection.md) (provisional
+  [Dinoco inspection](../../reference/dinoco-vehicle-inspection.md) (provisional
   extrinsics), [IF-feedback](../../design/interface-control.md#if-feedback),
   [practice.launch.py](../../../ros2_ws/src/uamc_bringup/launch/practice.launch.py).
 - **A4 · Wheel-plus-IMU EKF:**

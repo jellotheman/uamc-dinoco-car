@@ -1,9 +1,10 @@
 # UAMC wiki
 
 The wiki holds dated decisions, evidence and task results, including findings
-from Chief of Staff sessions. Add new records here and link them from this
-index. For the current design, use the [design overview](../design/README.md).
-For a continuation note prepared on request, use the [handoffs](../development/handoffs/README.md).
+from Chief of Staff sessions. Wiki records are named `YYYY-MM-DD-topic.md`.
+Add new records here and link them from this index. For the current design,
+use the [design overview](../design/README.md). For a continuation note
+prepared on request, use the [handoffs](../development/handoffs/README.md).
 
 ## Code reviews
 
@@ -48,9 +49,6 @@ For a continuation note prepared on request, use the [handoffs](../development/h
 
 ## Vehicle inspection and rehearsals
 
-- [2026-12-04 Dinoco stationary inspection](2026-12-04-dinoco-inspection.md)
-  records the Pi, camera, LiDAR and controller discovery, with the Dec 5
-  follow-up on the Jazzy trial and ESP32 sensor plan.
 - [2026-12-04 Basic Heat rehearsal](2026-12-04-basic-heat-rehearsal.md)
   records the Increment 2 checkpoint evidence and remaining dependencies.
 - [2026-12-02 qualification rehearsal](2026-12-02-qualification-rehearsal.md)

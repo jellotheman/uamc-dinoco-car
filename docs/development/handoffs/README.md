@@ -1,5 +1,8 @@
 # UAMC v2 development handoffs
 
+Handoffs are dated continuation notes named `YYYY-MM-DD-topic.md` (add
+`-part-NN` for a series), prepared on request.
+
 These dated snapshots trace the rewrite, the work ahead of Intermediate
 Heat, and the review fix rounds. Start with the latest handoff for follow-up
 work. Read the older notes in order for decision history. Each note's branch

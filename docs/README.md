@@ -18,6 +18,9 @@
   verification gates.
 - [TechFest racetrack reference](reference/techfest-racetrack.md) covers the
   published layout, markings and route graph.
+- [Dinoco vehicle inspection](reference/dinoco-vehicle-inspection.md) records
+  the physical vehicle's device inventory, provisional sensor mounts and
+  stationary captures; read it before vehicle or commissioning tasks.
 - [ROS package documentation](../ros2_ws/src/README.md) links the module
   READMEs next to their code.
 
@@ -27,6 +30,8 @@
   Start with the [physical navigation handoff](development/handoffs/2026-12-04-pre-increment-03-physical-navigation.md)
   for the work ahead of Intermediate Heat.
 - [Wiki](wiki/index.md) holds dated decisions, inspection findings and results
-  from Chief of Staff sessions.
+  from Chief of Staff sessions; it stays the chronological decision and
+  evidence index, while current reference material lives in
+  [reference](reference/README.md).
 - [Archive](archive/README.md) holds completed plans, old prompts and
   superseded design notes.

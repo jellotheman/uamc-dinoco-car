@@ -14,9 +14,27 @@ maneuvers and finish. The mission owns the run's progress and outcome.
 Motion authorization independently decides what the vehicle may execute.
 A traffic wait can continue the same run when conditions permit. Completion,
 cancellation and faults end the run and require a fresh arm and Start.
+The design lives in five documents; see the [file index](#file-index) below.
 [Operating workflow](concept-of-operations.md#operating-scenarios) ·
 [System responsibilities](system-architecture.md#responsibilities-and-command-flow) ·
 [Course and rule inputs](interface-control.md#if-course)
+
+## File index
+
+Design documents use short topic names (`topic.md`). Names and IDs stay
+stable across revisions.
+
+| Document | Purpose |
+| --- | --- |
+| [concept-of-operations.md](concept-of-operations.md) | Who operates the car, what happens on each type of course and how a run starts, waits, ends and recovers. |
+| [system-requirements.md](system-requirements.md) | Observable behavior, requirement IDs and the acceptance conditions for each capability. |
+| [system-architecture.md](system-architecture.md) | Enduring responsibilities, information and command flow, deployment profiles and component decisions. |
+| [interface-control.md](interface-control.md) | Data and authority between owners, including source age, validity, run identity and capability bindings. |
+| [verification-validation.md](verification-validation.md) | Requirement checks, scenario gates, regressions and evidence by environment. |
+
+The [evolution table](#how-the-five-documents-evolve) below restates the
+same five documents from the ownership angle; use it when a capability
+changes.
 
 The design targets ROS 2 Jazzy, Gazebo Harmonic and C++17 in the
 [v2 worktree](../../AGENTS.md). The [ROS 2 workspace](../../ros2_ws/src/README.md)
