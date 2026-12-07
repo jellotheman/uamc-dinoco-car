@@ -1,0 +1,147 @@
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+
+#include "physical_adapter_core.hpp"
+
+namespace uamc::physical_adapter
+{
+
+enum class ReadStatus {Ok, Timeout, Eof, Error};
+
+struct ReadResult
+{
+  ReadStatus status{ReadStatus::Error};
+  uint8_t byte{0};
+  std::string error;
+};
+
+class SerialPort
+{
+public:
+  virtual ~SerialPort() = default;
+  virtual ReadResult read_byte(std::chrono::milliseconds timeout) = 0;
+  // Exactly one nonblocking write attempt. Zero means retry; errors populate error.
+  virtual size_t write_some(std::string_view data, std::string & error) = 0;
+  virtual void wait_writable(std::chrono::milliseconds timeout, std::string & error) = 0;
+  virtual void wake() = 0;
+};
+
+class PosixSerialPort : public SerialPort
+{
+public:
+  static std::unique_ptr<PosixSerialPort> open(
+    const std::string & device, int baud, std::string & error);
+
+  ~PosixSerialPort() override;
+  PosixSerialPort(const PosixSerialPort &) = delete;
+  PosixSerialPort & operator=(const PosixSerialPort &) = delete;
+
+  ReadResult read_byte(std::chrono::milliseconds timeout) override;
+  size_t write_some(std::string_view data, std::string & error) override;
+  void wait_writable(std::chrono::milliseconds timeout, std::string & error) override;
+  void wake() override;
+
+private:
+  PosixSerialPort(int fd, int wake_fd);
+  void clear_wake();
+
+  int fd_;
+  int wake_fd_;
+};
+
+struct SerialTransportConfig
+{
+  std::string device;
+  int baud{115200};
+  std::chrono::milliseconds handshake_timeout{5000};
+  std::chrono::milliseconds write_timeout{50};
+  double neutral_steering{0.0};
+  double neutral_throttle{0.0};
+};
+
+struct SerialTransportStatus
+{
+  bool ready{false};
+  bool closed{false};
+  bool failed{false};
+  bool neutral_written{false};
+  std::string error;
+};
+
+class SerialTransport : public ActuatorSink
+{
+public:
+  using PortFactory = std::function<std::unique_ptr<SerialPort>(
+        const std::string & device, int baud, std::string & error)>;
+  using ClockFn = std::function<SteadyClock::time_point()>;
+
+  explicit SerialTransport(
+    SerialTransportConfig config,
+    PortFactory port_factory = nullptr,
+    ClockFn clock = nullptr);
+  ~SerialTransport() override;
+
+  SerialTransport(const SerialTransport &) = delete;
+  SerialTransport & operator=(const SerialTransport &) = delete;
+
+  bool submit(double steering, double throttle, SteadyClock::time_point deadline) override;
+  bool submit_neutral(SteadyClock::time_point deadline) override;
+  void invalidate() override;
+
+  SerialTransportStatus status() const;
+  bool is_ready() const override;
+  bool neutral_written() const override;
+  uint64_t write_epoch() const override;
+  std::string status_error() const override;
+  void close();
+
+private:
+  struct PendingWrite
+  {
+    std::string packet;
+    SteadyClock::time_point deadline;
+    uint64_t generation;
+    bool neutral;
+  };
+
+  void queue_neutral_locked(SteadyClock::time_point deadline);
+  void wake_locked();
+  void worker_loop();
+  bool perform_handshake(SerialPort & port, std::string & error);
+  // Returns true when no more RX is immediately available; error means link loss.
+  bool drain_active_rx(SerialPort & port, std::string & rx_line, std::string & error);
+  void write_frame(
+    SerialPort & port, const PendingWrite & item, std::string & rx_line, std::string & error);
+
+  SerialTransportConfig config_;
+  std::string neutral_packet_;
+  PortFactory port_factory_;
+  ClockFn clock_;
+
+  mutable std::mutex mutex_;
+  std::condition_variable wake_cv_;
+  bool ready_{false};
+  bool closing_{false};
+  bool closed_{false};
+  bool failed_{false};
+  bool neutral_required_{false};
+  bool neutral_written_{false};
+  uint64_t write_epoch_{0};
+  uint64_t generation_{0};
+  std::optional<PendingWrite> pending_;
+  std::string error_{"Serial link starting"};
+  std::unique_ptr<SerialPort> port_;
+  std::thread worker_;
+};
+
+}  // namespace uamc::physical_adapter

@@ -97,9 +97,40 @@ parent-death signaling to stop if launch is killed. After `SIGKILL` or a launch
 crash the lock can be released before those children have fully stopped; verify
 that the old replay processes have exited before restarting.
 
+## Physical actuator adapter
+
+`physical_adapter` translates authorized Ackermann commands from
+`/drive/authorized` (`AuthorizedDriveV2`) into normalized
+`S,<steer>,<throttle>\n` serial frames for the Dinoco ESP32 firmware built with
+`UAMC_ENABLE_LEGACY_PWM=1`. It loads and validates a version 1 measured
+calibration YAML (`calibration_file`), enforces the `IF-ACTUATION` session,
+sequence, source-age, envelope, armed-identity, neutral-requalification, and
+local watchdog checks, and publishes `BackendStatus` on `status_topic` (default `/physical/backend`).
+It is not in the live or replay launches. A future physical launch must bind
+the authority's backend-status subscription to `/physical/backend` explicitly
+(e.g. remap the authority's `/sim/backend` input in a **physical-only** graph);
+do not publish physical status on the simulation topic in a shared graph.
+
+The adapter attempts calibrated neutral on startup, command invalidation or
+expiry, and orderly shutdown. Motion cannot replace a required neutral;
+requalification needs a fresh authorized neutral and a complete host write.
+Host serial writes do not acknowledge firmware receipt, PWM application or
+standstill. Already accepted bytes cannot be recalled, and serial buffering
+can delay delivery beyond the host deadline. If a frame becomes stale after
+a short write, the adapter closes the link without appending any bytes to the
+partial frame. An observed repeated `READY`, firmware fault or
+link failure also fails closed without reconnecting. A fresh process and
+neutral requalification are required; a failed link relies on the firmware
+watchdog and independent cutoff. The adapter does not fabricate
+`/feedback/motion`. Keep drive power disabled pending restrained bench verification.
+
 ## Launch checks and simulation smoke tests
 
 The registered Ament checks require no archived recordings. In `uamc_bringup`,
+`test_physical_adapter` (GoogleTest) covers strict v1 calibration loading and
+mapping, ESP32 framing and Round 5 CRC-16/CCITT-FALSE line classification,
+adapter state-machine and watchdog checks, and real Linux PTY serial transport
+behavior with scripted backpressure, a short write, and controller reset.
 `effective_session_test` checks configuration rejection, agreement between
 saved settings and simulator artifacts for conflicting include inputs, and read-only
 replay action assembly and rejection paths using synthetic metadata.

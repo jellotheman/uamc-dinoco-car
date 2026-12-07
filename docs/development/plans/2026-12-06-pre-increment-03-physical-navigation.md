@@ -107,13 +107,13 @@ After completing any task (`U1–U4` or `A1–A6`):
 
 | # | Task | Depends on (Nesting) | Verification Gate | Done |
 | --- | --- | --- | --- | --- |
-| **A1** | Capture BNO055 + AS5600 on Pi via `capture.py`; verify axes, stationary bias, cadence, wheel direction, m/rev, and standstill noise threshold. | `ec54f18` + **U1** (IMU), then **U2** (wheel) | `./scripts/test-firmware.sh` + logged Pi capture | ☐ |
-| **A2** | Build **v2 physical actuator adapter** from v1 serial code, subscribing to `motion_authority` approved Ackermann output; verify expiry, neutral, and serial framing offline, then bench-test. | `ec54f18` (offline); **U4** (bench) | `./scripts/test-ros.sh` + offline serial/expiry tests | ☐ |
-| **A3** | Build ROS 2 Pi sensor bridge (wheel + IMU from ESP32 serial, `LaserScan` stamping/axis check) and publish verified mounts on `/tf_static`. | **A1** (constants/axes) + Pi LiDAR feed | `./scripts/test-ros.sh` | ☐ |
-| **A4** | Configure wheel-plus-IMU EKF publishing `odom -> base_link` on `/tf`; verify time alignment, covariance, and drift on known movements. | **A3** + **U2** (wheel constants) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☐ |
-| **A5** | Configure rolling local costmap with stamped LiDAR, verified footprint (**U3**), and continuous odometry (**A4**); keep `uamc_assessment` stopping independent. | **A3** + **A4** + **U3** | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☐ |
-| **A6-sim** | Integrate Nav2 Controller Server (**RPP**) with feasible stamped paths upstream of `motion_authority`; benchmark against `uamc_tracking::lane_steering` in Gazebo. | `ec54f18` (or **A5** for costmap-aware RPP) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh basic` / `qual` | ☐ |
-| **A6-phys** | Run supervised physical Qualification/Basic trial with RPP + costmap + EKF + physical adapter. | **A2/U4** + **A4** + **A5** + **A6-sim** | Supervised track evidence in wiki | ☐ |
+| **A1** | Capture BNO055 + AS5600 read-only on Pi via `capture.py` (no ROS bridge yet); verify axes, stationary bias, cadence, wheel direction, m/rev, and standstill deadband, and record constants in a wiki note. | `ec54f18` + **U1** (IMU), then **U2** (wheel) | `./scripts/test-firmware.sh` + logged Pi capture | ☐ |
+| **A2** | Build **v2 physical actuator adapter** (in `uamc_bringup` alongside `sim_adapter.cpp`) from v1 serial code, subscribing to `motion_authority` approved Ackermann output (`IF-actuation` → `S,<steer>,<throttle>\n`); verify expiry, neutral, and framing offline, then bench-test. | `ec54f18` (offline); **U4** (bench) | `./scripts/test-ros.sh` + offline serial/expiry tests | ☑ (offline; U4 bench pending) |
+| **A3** | Build ROS 2 Pi sensor bridge (`sensor_msgs/Imu` + wheel telemetry from ESP32 serial, acquisition-stamped `LaserScan` via maintained LiDAR driver) and publish verified mounts on `/tf_static` following Round 4 session-file launch precedence. | **A1** (constants/axes) + Pi LiDAR feed | `./scripts/test-ros.sh` | ☐ |
+| **A4** | Configure wheel-plus-IMU EKF (`uamc_localization` / `robot_localization`) from **A3** inputs and **U2** wheel constants, publishing `odom -> base_link` on `/tf` and filtered `nav_msgs/Odometry` (no global `map` frame yet); verify time alignment, covariance, and drift. | **A3** + **U2** (wheel constants) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☐ |
+| **A5** | Configure rolling local costmap (`nav2_costmap_2d`, no global costmap) with **A3** stamped LiDAR, **U3** measured footprint, and **A4** continuous odometry; verify obstacle marking/clearing while keeping `uamc_assessment` stopping independent. | **A3** + **A4** + **U3** | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☐ |
+| **A6-sim** | Integrate Nav2 `nav2_controller` (**RPP**) consuming feasible stamped `nav_msgs/Path` and emitting Ackermann requests **upstream of `motion_authority`**; benchmark against `uamc_tracking::lane_steering` on Qualification/Basic in Gazebo. | `ec54f18` (or **A5** for costmap-aware RPP) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh basic` / `qual` | ☐ |
+| **A6-phys** | Run supervised physical Qualification/Basic trial (no Increment 3 routing/signs/parking) with **A6-sim** RPP + **A5** costmap + **A4** EKF + **A2** physical adapter. | **A2/U4** + **A4** + **A5** + **A6-sim** | Supervised track evidence in wiki | ☐ |
 
 ---
 
@@ -142,10 +142,13 @@ v2 @ ec54f18 (Checkpoint)
   [capture.py](../../../ros2_ws/src/uamc_firmware/capture.py),
   [firmware plan](dinoco-esp32-sensor-streams.md).
 - **A2 · v2 physical actuator adapter:**
+  [A2 offline plan](2026-12-06-a2-physical-actuator-adapter.md),
   [sim_adapter.cpp](../../../ros2_ws/src/uamc_bringup/src/sim_adapter.cpp),
   [motion_authority.cpp](../../../ros2_ws/src/uamc_authority/src/motion_authority.cpp),
   [IF-actuation](../../design/interface-control.md#if-actuation),
   v1 `ros2_ws/src/io/README.md` (`/home/sreer/projects/uamc`).
+  [Post-fix offline gates passed](../../wiki/2026-12-06-a2-physical-actuator-adapter.md);
+  A2 bench acceptance remains open under **U4**.
 - **A3 · ROS sensor bridge & `/tf_static`:**
   [Dinoco inspection](../../wiki/2026-12-04-dinoco-inspection.md) (provisional
   extrinsics), [IF-feedback](../../design/interface-control.md#if-feedback),
