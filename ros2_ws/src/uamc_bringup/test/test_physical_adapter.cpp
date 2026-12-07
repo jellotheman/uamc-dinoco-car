@@ -417,10 +417,6 @@ AuthorizedDriveInput make_drive(
   return msg;
 }
 
-// ============================================================================
-// 1. ActuatorCalibration tests
-// ============================================================================
-
 TEST(ActuatorCalibrationTest, LoadsValidV1YamlAndFile)
 {
   const auto cal = load_calibration_from_string(kValidCalibrationYaml);
@@ -765,11 +761,6 @@ TEST(ActuatorCalibrationTest, ValidateCapsAndMapCommand)
   EXPECT_THROW(cal.map_command(0.20, -0.51), std::invalid_argument);
   EXPECT_THROW(cal.map_command(0.20, 0.56), std::invalid_argument);
 }
-
-// ============================================================================
-// 2. ESP32 protocol tests
-// ============================================================================
-
 TEST(Esp32ProtocolTest, EncodeDriveCommandFormattingAndBounds)
 {
   EXPECT_EQ(encode_drive_command(0.0, 0.0), "S,0.000,0.000\n");
@@ -848,11 +839,6 @@ TEST(Esp32ProtocolTest, IncompleteControlRecordDetection)
     EXPECT_FALSE(is_incomplete_control_record(other)) << other;
   }
 }
-
-// ============================================================================
-// 3. PhysicalAdapterCore state machine tests
-// ============================================================================
-
 TEST(PhysicalAdapterCoreTest, StartupNeutralRequalificationAndFiltering)
 {
   const auto cal = load_calibration_from_string(kValidCalibrationYaml);
@@ -1211,11 +1197,6 @@ TEST(PhysicalAdapterCoreTest, HonestBackendStatusTracksTransportReadiness)
   EXPECT_EQ(status.backend_session_id, "backend-1");
   EXPECT_EQ(status.reason, "Serial link unavailable: handshake timeout");
 }
-
-// ============================================================================
-// 4. SerialTransport real Linux PTY end-to-end tests
-// ============================================================================
-
 TEST(SerialTransportPtyTest, HandshakeWithInterleavedTelemetryAndCalibratedNeutral)
 {
   PtyPair pty;

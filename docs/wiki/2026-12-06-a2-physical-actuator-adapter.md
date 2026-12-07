@@ -43,3 +43,23 @@ firmware changed, and no hardware was exercised. Keep drive power disabled
 pending **U4** restrained bench verification; **A3** measured feedback remains
 separate. The physical backend status topic defaults to `/physical/backend` and
 requires an explicit authority binding in a future physical-only launch.
+
+## Deslop pass (2026-12-07)
+
+A read-only deslop sweep of the merge diff (run `1a4a5b9e`, glm-5.3 via the
+user's current provider) returned **OK — clean, not slopped**: the contract
+comments and both `catch` boundaries (worker thread top, YAML parse) are
+justified; no AI-narration phrasing was found. Actions taken from it at
+`39c3810`:
+
+- Removed the unreachable second `if (neutral_budget_) return;` guard on the
+  motion path of `physical_adapter_core.cpp` (first flagged by the acceptance
+  review's P2 note).
+- Deleted the unused `#include <memory>` from `actuator_calibration.cpp`.
+- Deleted the four decorative `// ==== N. ... ====` section banners from
+  `test_physical_adapter.cpp` (no other test file in the repo uses them).
+
+Skip-listed by the reviewer: `<cmath>` include-order nit, `require_exact_keys`
+triple-throw shape, `warn_unused_result` silencing idiom, and the plan doc's
+"Comprehensive GoogleTest suite" phrasing (historical record, left as written).
+`test-ros.sh` was re-run on the deslopped sources before committing.

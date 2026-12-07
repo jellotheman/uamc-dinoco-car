@@ -189,11 +189,6 @@ void PhysicalAdapterCore::on_authorized_drive(
     neutral_budget_ = DecisionBudget{stamp_ns, deadline};
     return;
   }
-  // A motion command while a stop is merely pending is inhibited, not fatal:
-  // the queued neutral keeps its budget and the motion waits for a new decision.
-  if (neutral_budget_) {
-    return;
-  }
   if (needs_neutral_requalification_) {
     if (last_fault_reason_.empty()) {
       fault_to_neutral("Non-neutral command rejected before neutral requalification");
