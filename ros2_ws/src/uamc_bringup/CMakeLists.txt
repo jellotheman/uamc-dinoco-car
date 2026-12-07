@@ -6,7 +6,10 @@ find_package(ament_cmake_python REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(Threads REQUIRED)
 find_package(uamc_interfaces REQUIRED)
+find_package(yaml_cpp_vendor REQUIRED)
+find_package(yaml-cpp REQUIRED)
 
 add_executable(sim_adapter src/sim_adapter.cpp)
 target_compile_features(sim_adapter PRIVATE cxx_std_17)
@@ -16,13 +19,37 @@ add_executable(session_monitor src/session_monitor.cpp)
 target_compile_features(session_monitor PRIVATE cxx_std_17)
 ament_target_dependencies(session_monitor rclcpp uamc_interfaces)
 
-install(TARGETS sim_adapter session_monitor DESTINATION lib/${PROJECT_NAME})
+add_library(physical_adapter_lib STATIC
+  src/physical_adapter/actuator_calibration.cpp
+  src/physical_adapter/esp32_protocol.cpp
+  src/physical_adapter/serial_transport.cpp
+  src/physical_adapter/physical_adapter_core.cpp
+)
+target_include_directories(physical_adapter_lib PUBLIC src/physical_adapter)
+target_compile_features(physical_adapter_lib PUBLIC cxx_std_17)
+target_compile_options(physical_adapter_lib PRIVATE -Wall -Wextra)
+target_link_libraries(physical_adapter_lib PUBLIC yaml-cpp::yaml-cpp Threads::Threads)
+
+add_executable(physical_adapter src/physical_adapter/physical_adapter_node.cpp)
+target_compile_features(physical_adapter PRIVATE cxx_std_17)
+target_compile_options(physical_adapter PRIVATE -Wall -Wextra)
+ament_target_dependencies(physical_adapter rclcpp uamc_interfaces)
+target_link_libraries(physical_adapter physical_adapter_lib)
+
+install(TARGETS sim_adapter session_monitor physical_adapter DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS scripts/score_practice scripts/score_basic DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 ament_python_install_package(${PROJECT_NAME})
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_cmake_pytest REQUIRED)
+  ament_add_gtest(test_physical_adapter test/test_physical_adapter.cpp)
+  if(TARGET test_physical_adapter)
+    target_compile_features(test_physical_adapter PRIVATE cxx_std_17)
+    target_compile_options(test_physical_adapter PRIVATE -Wall -Wextra)
+    target_link_libraries(test_physical_adapter physical_adapter_lib util)
+  endif()
   ament_add_pytest_test(archive_test test/test_archive.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   ament_add_pytest_test(basic_effective_session_test test/test_basic_effective_session.py
