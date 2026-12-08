@@ -68,10 +68,10 @@ the magnet or sensor if the field is weak or strong. Use a centred,
 diametrically magnetized magnet fixed to the rotating shaft and keep sensor
 and magnet alignment stable under suspension travel. Measure the loaded
 rolling circumference and shaft-to-wheel ratio before converting
-`shaft_rad_s` into a wheel speed in m/s. Prefer a nonsteering rear hub
-where the mount is practical. One hub follows a different arc from the
-rear-axle centre during a turn, and a steered front hub also needs steering
-geometry for that conversion.
+`shaft_rad_s` into a wheel speed in m/s. On Dinoco the magnet sits on a
+differential shaft, so a straight roll gives the axle-average speed. Whether
+that shaft is the input or one output, and so how it reads in a turn, still
+needs a curved-run check against the gyro.
 
 ## Wheel roll test
 
