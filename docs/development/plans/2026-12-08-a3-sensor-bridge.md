@@ -153,11 +153,11 @@ validity and rate rules, and ESP32 → ROS time mapping with reset handling.
 `/wheel/twist`, `/wheel/encoder`, with diagnostics for CRC errors, gaps and
 stream age. Adds the new encoder message to `uamc_interfaces`.
 
-- [ ] End-to-end PTY test: frames in, correctly stamped messages out, with
+- [x] End-to-end PTY test: frames in, correctly stamped messages out, with
       unit conversion, sign and covariances checked.
-- [ ] Refuses a legacy-PWM banner. Re-baselines on a mid-stream banner.
+- [x] Refuses a legacy-PWM banner. Re-baselines on a mid-stream banner.
       Reports a silent port as stale.
-- [ ] No `/feedback/motion` publisher.
+- [x] No `/feedback/motion` publisher.
 
 ### T3: Physical profile, static TF and sensors launch
 

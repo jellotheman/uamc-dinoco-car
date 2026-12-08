@@ -24,6 +24,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/RecorderStatus.msg"
   "msg/SessionSetup.msg"
   "msg/StoppingAssessment.msg"
+  "msg/WheelEncoder.msg"
   "srv/ChangeAuthority.srv"
   "msg/RunIdentity.msg"
   "msg/SourceRef.msg"

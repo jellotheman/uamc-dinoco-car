@@ -124,6 +124,55 @@ neutral requalification are required; a failed link relies on the firmware
 watchdog and independent cutoff. The adapter does not fabricate
 `/feedback/motion`. Keep drive power disabled pending restrained bench verification.
 
+## Physical sensor bridge
+
+`sensor_bridge` reads the Dinoco ESP32 `I1`/`W1` telemetry over serial and
+publishes it as ROS topics. It needs the sensors-only firmware (banner
+`READY,UAMC,1,SENSORS`) and is not in any launch yet (T3 adds
+`physical_sensors.launch.py`). Run it by hand with
+`ros2 run uamc_bringup sensor_bridge --ros-args -p serial_device:=/dev/serial/by-id/...`.
+
+| Topic | Message | Contents |
+| --- | --- | --- |
+| `/imu/data_raw` | `sensor_msgs/Imu` | Frame `imu_link`. Gyro and accel only; `orientation_covariance[0]` is -1. Diagonal covariances are the squared noise sigmas. Invalid samples are skipped, never sent as zeros. |
+| `/wheel/twist` | `geometry_msgs/TwistWithCovarianceStamped` | Frame `base_link`. `linear.x` is forward speed in m/s, only for continuous wheel rates. Unused axes have variance 1e6. |
+| `/wheel/encoder` | `uamc_interfaces/WheelEncoder` | Every accepted wheel frame: state, magnet status, raw counts, delta, validity of the rate, cumulative sequence gaps. |
+| `/diagnostics` | `diagnostic_msgs/DiagnosticArray` | One `sensor_bridge` status at 1 Hz: serial connection, firmware banner, stream ages and rates, CRC rejects, sequence gaps, overlong lines. ERROR when the port is down, nothing arrived within `stale_timeout_ms` or the firmware was refused; WARN when one stream is stale. |
+
+All data topics use sensor-data QoS (best effort). The bridge never publishes
+`/feedback/motion`.
+
+Stamps are acquisition time. The ESP32 microsecond clock is mapped onto the
+host steady clock by the lower envelope of the receipt offset
+(`ClockMapper`), then onto ROS time as `now() - (steady_now - mapped)`. Nothing
+is published until the first frame sets the offset, and a boot banner, a
+backwards ESP32 clock or a silent second resets the mapping. A wheel twist
+carries the stamp of the later sample of the pair that produced its rate.
+
+Parameters are validated when the node starts and a bad value makes it exit.
+
+| Parameter | Default | Notes |
+| --- | --- | --- |
+| `serial_device` | required | Prefer a `/dev/serial/by-id/` path. |
+| `serial_baud` | 115200 | |
+| `imu_frame_id`, `base_frame_id` | `imu_link`, `base_link` | |
+| `wheel_forward_sign` | -1 | +1 or -1. Measured: counts fall when the car rolls forward. |
+| `wheel_m_per_count` | 1.4551e-5 | Measured, runs 1-4 of the [commissioning](../../../docs/wiki/2026-12-08-sensor-commissioning.md). |
+| `wheel_counts_per_turn` | 4096 | Must be 4096: the decoder's shaft rate assumes the AS5600. |
+| `gyro_noise_sigma_rad_s`, `accel_noise_sigma_m_s2` | measured 1-sigma, 3 values each | Sensor axes; squared into the covariance diagonals. |
+| `wheel_speed_sigma_mps`, `wheel_speed_relative_sigma` | 0.01, 0.03 | Wheel sigma = absolute + relative x \|v\|. The relative term covers the 0.8 to 2.9 % calibration spread; no wheel noise was measured. |
+| `stale_timeout_ms` | 500 | A stream with no accepted frame for this long is stale. |
+| `max_line_bytes` | 128 | Longer lines are discarded and the wheel baseline is dropped. |
+| `reopen_interval_ms` | 1000 | Retry period after the port fails or is missing. |
+
+A legacy-PWM or PWM-fault banner makes the bridge log an error, publish
+nothing and report `refused` in diagnostics until a sensors banner arrives.
+
+**Serial ownership.** Only one process may hold the ESP32 port (the open takes
+an exclusive lock). The A2 `physical_adapter` needs the legacy-PWM firmware
+and this bridge needs the sensors-only firmware, so they are mutually
+exclusive until A6-phys merges them into one serial owner.
+
 ## Launch checks and simulation smoke tests
 
 The registered Ament checks require no archived recordings. In `uamc_bringup`,

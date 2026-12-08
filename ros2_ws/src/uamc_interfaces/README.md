@@ -31,3 +31,13 @@ The typed authority services and endpoint bindings are specified in the
 These declarations alone do not migrate the runtime or establish replay
 compatibility. The existing `ChangeAuthority` endpoint is deprecated for the
 migration; its schema remains available for archived service events.
+
+## Physical sensor topics
+
+| Topic | Message | Time and validity |
+| --- | --- | --- |
+| `/wheel/encoder` | `WheelEncoder` | Published by `sensor_bridge` for every accepted wheel frame. The header stamp is the ESP32 sample time mapped onto ROS time. `rate_valid` is false when no continuous speed exists, which means unknown, not standstill. |
+
+The bridge's other topics use standard messages (`/imu/data_raw`,
+`/wheel/twist`, `/diagnostics`); see the
+[Physical sensor bridge](../uamc_bringup/README.md#physical-sensor-bridge).

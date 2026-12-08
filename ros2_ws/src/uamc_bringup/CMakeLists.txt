@@ -6,6 +6,8 @@ find_package(ament_cmake_python REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(diagnostic_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
 find_package(Threads REQUIRED)
 find_package(uamc_interfaces REQUIRED)
 find_package(yaml_cpp_vendor REQUIRED)
@@ -33,6 +35,7 @@ target_link_libraries(physical_adapter_lib PUBLIC yaml-cpp::yaml-cpp Threads::Th
 add_library(sensor_bridge_lib STATIC
   src/sensor_bridge/telemetry_decoder.cpp
   src/sensor_bridge/clock_mapper.cpp
+  src/sensor_bridge/sensor_bridge_core.cpp
 )
 target_include_directories(sensor_bridge_lib PUBLIC src/sensor_bridge)
 target_compile_features(sensor_bridge_lib PUBLIC cxx_std_17)
@@ -40,13 +43,26 @@ target_compile_options(sensor_bridge_lib PRIVATE -Wall -Wextra)
 # The CRC lives in the A2 protocol module; do not duplicate it.
 target_link_libraries(sensor_bridge_lib PUBLIC physical_adapter_lib)
 
+add_library(sensor_bridge_node_lib STATIC src/sensor_bridge/sensor_bridge_node.cpp)
+target_include_directories(sensor_bridge_node_lib PUBLIC src/sensor_bridge)
+target_compile_features(sensor_bridge_node_lib PUBLIC cxx_std_17)
+target_compile_options(sensor_bridge_node_lib PRIVATE -Wall -Wextra)
+ament_target_dependencies(sensor_bridge_node_lib PUBLIC
+  diagnostic_msgs geometry_msgs rclcpp sensor_msgs uamc_interfaces)
+target_link_libraries(sensor_bridge_node_lib PUBLIC sensor_bridge_lib)
+
+add_executable(sensor_bridge src/sensor_bridge/sensor_bridge_main.cpp)
+target_compile_features(sensor_bridge PRIVATE cxx_std_17)
+target_compile_options(sensor_bridge PRIVATE -Wall -Wextra)
+target_link_libraries(sensor_bridge sensor_bridge_node_lib)
+
 add_executable(physical_adapter src/physical_adapter/physical_adapter_node.cpp)
 target_compile_features(physical_adapter PRIVATE cxx_std_17)
 target_compile_options(physical_adapter PRIVATE -Wall -Wextra)
 ament_target_dependencies(physical_adapter rclcpp uamc_interfaces)
 target_link_libraries(physical_adapter physical_adapter_lib)
 
-install(TARGETS sim_adapter session_monitor physical_adapter DESTINATION lib/${PROJECT_NAME})
+install(TARGETS sim_adapter session_monitor physical_adapter sensor_bridge DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS scripts/score_practice scripts/score_basic DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 ament_python_install_package(${PROJECT_NAME})
@@ -67,6 +83,20 @@ if(BUILD_TESTING)
     target_compile_definitions(test_sensor_decoder PRIVATE
       SENSOR_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
     target_link_libraries(test_sensor_decoder sensor_bridge_lib)
+  endif()
+  ament_add_gtest(test_sensor_bridge_core test/test_sensor_bridge_core.cpp)
+  if(TARGET test_sensor_bridge_core)
+    target_compile_features(test_sensor_bridge_core PRIVATE cxx_std_17)
+    target_compile_options(test_sensor_bridge_core PRIVATE -Wall -Wextra)
+    target_link_libraries(test_sensor_bridge_core sensor_bridge_lib)
+  endif()
+  ament_add_gtest(test_sensor_bridge_node test/test_sensor_bridge_node.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=84
+    TIMEOUT 120)
+  if(TARGET test_sensor_bridge_node)
+    target_compile_features(test_sensor_bridge_node PRIVATE cxx_std_17)
+    target_compile_options(test_sensor_bridge_node PRIVATE -Wall -Wextra)
+    target_link_libraries(test_sensor_bridge_node sensor_bridge_node_lib util)
   endif()
   ament_add_pytest_test(sensor_decoder_fixture_test test/test_sensor_decoder_fixture.py)
   ament_add_pytest_test(archive_test test/test_archive.py
