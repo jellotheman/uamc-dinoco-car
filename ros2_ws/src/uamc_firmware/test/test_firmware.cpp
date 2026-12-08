@@ -540,6 +540,42 @@ int emitScenarios(const std::string& dir) {
 
 }  // namespace
 
+void testSampleCadenceHoldsUnderLoopOverhead() {
+  // On the bench each loop took about 3 ms (delay(1) plus I2C), which
+  // stretched the 10/20 ms periods to 12/24 ms. Rates must hold anyway.
+  sim::SimPlatform plat;
+  plat.setImuSamples(1, 2, 981, 3, 4, 5);
+  dinoco::DinocoController<sim::SimPlatform> ctrl(plat);
+  ctrl.setup(false);
+  runSteps(ctrl, plat, 1000, 3000);  // Settle past the IMU power-on guard.
+
+  const uint32_t wheel_start = ctrl.wheelSequence();
+  const uint32_t imu_start = ctrl.imuSequence();
+  runSteps(ctrl, plat, 2000, 3000);  // Six seconds of loops.
+  const uint32_t wheel_frames = ctrl.wheelSequence() - wheel_start;
+  const uint32_t imu_frames = ctrl.imuSequence() - imu_start;
+  CHECK(wheel_frames >= 599 && wheel_frames <= 601);
+  CHECK(imu_frames >= 299 && imu_frames <= 301);
+}
+
+void testCadenceResyncsAfterStallWithoutBurst() {
+  sim::SimPlatform plat;
+  dinoco::DinocoController<sim::SimPlatform> ctrl(plat);
+  ctrl.setup(false);
+  runSteps(ctrl, plat, 100, 1000);
+
+  // A 100 ms stall must not be repaid with a burst of back-to-back samples.
+  mock_arduino::advanceUs(100000);
+  const uint32_t wheel_before = ctrl.wheelSequence();
+  const uint32_t imu_before = ctrl.imuSequence();
+  runSteps(ctrl, plat, 5, 1000);
+  CHECK(ctrl.wheelSequence() - wheel_before == 1);
+  CHECK(ctrl.imuSequence() - imu_before == 1);
+  runSteps(ctrl, plat, 100, 1000);
+  CHECK(ctrl.wheelSequence() - wheel_before == 11);
+  CHECK(ctrl.imuSequence() - imu_before == 6);
+}
+
 int main(int argc, char** argv) {
   if (argc == 3 && std::string(argv[1]) == "--emit-dir") {
     return emitScenarios(argv[2]);
@@ -550,6 +586,8 @@ int main(int argc, char** argv) {
   testWheelEncoderWrapFaultsHalfTurnGapAndClockReset();
   testUartTxFullDropsNonBlockingAndExposesSequenceGap();
   testLegacyPwmAndWatchdog();
+  testSampleCadenceHoldsUnderLoopOverhead();
+  testCadenceResyncsAfterStallWithoutBurst();
 
   if (g_failures != 0) {
     std::cerr << g_failures << " firmware test assertion(s) failed.\n";

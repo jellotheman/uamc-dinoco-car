@@ -55,7 +55,7 @@ class DinocoController {
 
     const int64_t wheel_us = platform_.nowUs();
     if (wheel_us >= next_wheel_us_) {
-      next_wheel_us_ = wheel_us + WheelSensor::kPeriodUs;
+      next_wheel_us_ = nextDeadline(next_wheel_us_, wheel_us, WheelSensor::kPeriodUs);
       const WheelSample sample = wheel_.poll(
           wheel_us, bus_.ready(),
           [&](uint8_t reg, uint8_t* bytes, size_t length) {
@@ -70,7 +70,7 @@ class DinocoController {
 
     const int64_t imu_us = platform_.nowUs();
     if (imu_us >= next_imu_us_) {
-      next_imu_us_ = imu_us + ImuSensor::kPeriodUs;
+      next_imu_us_ = nextDeadline(next_imu_us_, imu_us, ImuSensor::kPeriodUs);
       const ImuSample sample = imu_.poll(
           imu_us, bus_.ready(),
           [&](uint8_t reg, uint8_t* bytes, size_t length) {
@@ -103,6 +103,15 @@ class DinocoController {
   uint32_t imuSequence() const { return imu_sequence_; }
 
  private:
+  // Keep the nominal rate despite loop overhead by advancing from the previous
+  // deadline. After a stall longer than one period, restart from now instead of
+  // emitting a burst of catch-up samples.
+  static int64_t nextDeadline(int64_t deadline_us, int64_t now_us,
+                              int64_t period_us) {
+    const int64_t next_us = deadline_us + period_us;
+    return next_us > now_us ? next_us : now_us + period_us;
+  }
+
   bool sendFrame(const char* frame, int length) {
     // Keep the acquisition and control loop moving if the UART TX queue is full.
     if (length > 0 && platform_.serialAvailableForWrite() >= length) {

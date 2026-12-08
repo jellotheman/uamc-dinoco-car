@@ -82,8 +82,9 @@ calibration; check it against the gyro during a curved run in A4.
 
 - **Firmware cadence.** `DinocoController` schedules each sample at
   `now + period` after the loop runs, so loop overhead stretches 20/10 ms to
-  24/12 ms. Scheduling from the previous deadline restores 50/100 Hz. Fix,
-  test and reflash before A3 relies on the rates.
+  24/12 ms. The follow-up commit schedules from the previous deadline and
+  restarts from now after a stall, with host tests at a 3 ms loop. Reflash
+  and confirm 50/100 Hz on the car before A3 relies on the rates.
 - **Accelerometer use.** The suspension tilt and the 2.7 % scale error mean
   the accelerometer needs bias handling before the EKF uses it beyond gravity
   direction. A4 decides whether to fuse it or use gyro yaw rate only.
