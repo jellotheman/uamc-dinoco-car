@@ -64,7 +64,7 @@ def test_snapshot_is_written_before_any_child(launch, tmp_path):
     assert snapshot['environment'] == 'PhysicalSensors'
     assert snapshot['ros_domain_id'] == '78'
     assert snapshot['session_id'] and snapshot['revision']
-    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-08-1'
+    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-08-2'
     assert [child['name'] for child in recorder.children] == [
         'sensor_bridge', 'static_tf', 'scan_watchdog', 'rplidar_node']
     assert all(child['snapshot_present'] for child in recorder.children)
@@ -161,7 +161,7 @@ def test_static_tf_matches_the_profile(launch, tmp_path):
     for joint in joints.values():
         assert joint.get('type') == 'fixed' and joint.find('parent').get('link') == 'base_link'
     imu = joints['imu_link'].find('origin')
-    assert [float(v) for v in imu.get('xyz').split()] == [0.0, 0.0, 0.0]
+    assert [float(v) for v in imu.get('xyz').split()] == [0.150, 0.0, 0.083]
     assert [float(v) for v in imu.get('rpy').split()] == [0.0, 0.0, -1.5707963267948966]
     laser = joints['laser_link'].find('origin')
     assert [float(v) for v in laser.get('xyz').split()] == [0.210, 0.0, 0.133]

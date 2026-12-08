@@ -1,17 +1,18 @@
 # Physical Dinoco sensor profile. Loaded strictly by uamc_bringup.physical_profile
 # and copied into session.json by physical_sensors.launch.py. Every group needs a
 # real provenance string. The simulator profile (uamc_sim/config/profile.yaml) is separate.
-profile_revision: physical-2026-12-08-1
+profile_revision: physical-2026-12-08-2
 
 mounts:
   # Transform base_link -> frame, metres and radians (REP 103: x forward, y left, z up).
   imu_link:
-    xyz: [0.0, 0.0, 0.0]
+    xyz: [0.150, 0.0, 0.083]
     rpy: [0.0, 0.0, -1.5707963267948966]
     provenance: >-
       rpy: measured 2026-12-08 (sensor +y forward, -x left, +z up; yaw -pi/2 snapped,
-      docs/wiki/2026-12-08-sensor-commissioning.md). xyz: PROVISIONAL, not measured;
-      zero stands in until the board position on the chassis is measured.
+      docs/wiki/2026-12-08-sensor-commissioning.md). xyz: hand-measured by the team
+      2026-12-08, about 15 cm ahead of the rear axle, centred, 10-15 cm above the floor;
+      z uses 12.5 cm minus the 42 mm loaded hub height. Rough, about +/-2.5 cm in z.
   laser_link:
     xyz: [0.210, 0.0, 0.133]
     rpy: [0.0, 0.0, 3.141592653589793]

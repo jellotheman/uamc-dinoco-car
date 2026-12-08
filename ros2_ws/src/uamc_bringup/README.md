@@ -218,7 +218,7 @@ or duplicate keys, wrong types, non-finite numbers and empty or placeholder
 | Field | Meaning |
 | --- | --- |
 | `profile_revision` | Recorded in the snapshot. |
-| `mounts.imu_link`, `mounts.laser_link` | `xyz`, `rpy` of `base_link` to the frame, plus provenance. IMU rpy 0, 0, -pi/2 is measured; IMU xyz is provisional (not measured). LiDAR xyz is the inspection estimate; its yaw (pi) is provisional and unverified until the T4 box test. |
+| `mounts.imu_link`, `mounts.laser_link` | `xyz`, `rpy` of `base_link` to the frame, plus provenance. IMU rpy 0, 0, -pi/2 is measured; IMU xyz (0.150, 0, 0.083) is a rough hand measurement. LiDAR xyz is the inspection estimate; its yaw (pi) is provisional and unverified until the T4 box test. |
 | `wheel` | `forward_sign` (-1), `m_per_count` (1.4551e-5) and the chosen `speed_sigma_mps`, `speed_relative_sigma`. |
 | `imu_noise` | Measured 1-sigma gyro and accel, sensor axes. |
 | `serial` | `esp32`, `lidar` as `/dev/serial/by-id/` paths and `esp32_baud`. |
