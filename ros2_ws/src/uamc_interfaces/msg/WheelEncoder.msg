@@ -1,23 +1,32 @@
 # Raw physical wheel-encoder frame from the ESP32 sensor bridge.
 # header.stamp is the ESP32 sample time mapped onto ROS time (acquisition time,
 # not receipt time). header.frame_id is the base frame.
+#
+# Absent-value convention: every measurement that a frame may not carry has its own
+# *_valid flag. The value field is 0 whenever its flag is false, and 0 then means
+# "not measured", never a reading.
 std_msgs/Header header
 # ESP32 frame sequence number (wraps at 2^32).
 uint32 sequence
-# Encoder state, one character: E sensor error, M no magnet,
-# B baseline (first frame after a reset), V valid delta.
-string state
-# AS5600 magnet status bits; -1 when the frame did not carry a value.
-int32 magnet_status
-# 12-bit angle, 0..4095; -1 when absent.
-int32 raw_counts
-# Signed counts since the previous frame. Meaningful only when delta_valid.
-int32 delta_counts
+
+# Encoder state reported by the ESP32.
+uint8 STATE_ERROR=0           # sensor read error
+uint8 STATE_MISSING_MAGNET=1  # magnet not detected
+uint8 STATE_BASELINE=2        # first frame after a reset
+uint8 STATE_VALID=3           # valid delta since the previous frame
+uint8 state
+
+# AS5600 magnet status bits.
+bool magnet_status_valid
+uint8 magnet_status
+# 12-bit angle, 0..4095.
+bool raw_counts_valid
+uint16 raw_counts
+# Signed counts since the previous frame (state VALID only).
 bool delta_valid
-# True when shaft_rad_s is a continuous measurement (state V, consecutive
+int32 delta_counts
+# True when shaft_rad_s is a continuous measurement (state VALID, consecutive
 # sequence, 0 < interval <= 30 ms). False means no speed, not zero speed.
 bool rate_valid
-# Signed sensor-shaft rate in the sensor's own sign convention; 0.0 unless rate_valid.
+# Signed sensor-shaft rate in the sensor's own sign convention.
 float64 shaft_rad_s
-# Cumulative number of wheel-sequence discontinuities since the bridge started.
-uint32 sequence_gaps

@@ -36,7 +36,7 @@ migration; its schema remains available for archived service events.
 
 | Topic | Message | Time and validity |
 | --- | --- | --- |
-| `/wheel/encoder` | `WheelEncoder` | Published by `sensor_bridge` for every accepted wheel frame. The header stamp is the ESP32 sample time mapped onto ROS time. `rate_valid` is false when no continuous speed exists, which means unknown, not standstill. |
+| `/wheel/encoder` | `WheelEncoder` | Published by `sensor_bridge` for every wheel frame it can stamp. The header stamp is the ESP32 sample time mapped onto ROS time. `state` is a `uint8` with `STATE_ERROR`, `STATE_MISSING_MAGNET`, `STATE_BASELINE` and `STATE_VALID` constants. Each optional value (`magnet_status`, `raw_counts`, `delta_counts`, `shaft_rad_s`) has its own `*_valid` flag and is 0 when the flag is false. `rate_valid` is false when no continuous speed exists, which means unknown, not standstill. Sequence gaps are in `/diagnostics`, not in the message. |
 
 The bridge's other topics use standard messages (`/imu/data_raw`,
 `/wheel/twist`, `/diagnostics`); see the

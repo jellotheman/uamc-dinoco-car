@@ -34,7 +34,7 @@ protected:
     diag_sub_ = probe_->create_subscription<diagnostic_msgs::msg::DiagnosticArray>(
       "/diagnostics", 10, [this](diagnostic_msgs::msg::DiagnosticArray::SharedPtr msg) {
         for (const auto & status : msg->status) {
-          if (status.name == "scan_watchdog") {last_ = status; have_ = true;}
+          if (status.name.rfind("scan_watchdog: ", 0) == 0) {last_ = status; have_ = true;}
         }
       });
     executor_.add_node(watchdog_);
@@ -52,6 +52,14 @@ protected:
     return false;
   }
 
+  std::string value(const std::string & key) const
+  {
+    for (const auto & kv : last_.values) {
+      if (kv.key == key) {return kv.value;}
+    }
+    return "<missing>";
+  }
+
   std::shared_ptr<uamc::bringup::ScanWatchdog> watchdog_;
   std::shared_ptr<rclcpp::Node> probe_;
   rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr scan_pub_;
@@ -67,22 +75,31 @@ TEST_F(ScanWatchdogTest, ReportsErrorWhenNoScanEverArrives)
   ASSERT_TRUE(wait([](const auto & s) {return s.level == DiagnosticStatus::ERROR;}, 3s));
 }
 
+TEST_F(ScanWatchdogTest, NoScanYetIsReportedAsNever)
+{
+  start(0.3);
+  ASSERT_TRUE(wait([](const auto & s) {return s.level == DiagnosticStatus::ERROR;}, 3s));
+  EXPECT_EQ(value("scan_receipt_age_s"), "never");
+}
+
 TEST_F(ScanWatchdogTest, FreshScansAreOkAndSilenceBecomesStale)
 {
   start(0.5);
-  const auto end = std::chrono::steady_clock::now() + 1500ms;
+  const auto end = std::chrono::steady_clock::now() + 2500ms;
   bool ok = false;
   while (std::chrono::steady_clock::now() < end && !ok) {
     scan_pub_->publish(sensor_msgs::msg::LaserScan());
     executor_.spin_some(50ms);
-    ok = have_ && last_.level == DiagnosticStatus::OK;
+    // The updater also publishes a "starting up" placeholder at OK: a scan age proves a
+    // real report.
+    ok = have_ && last_.level == DiagnosticStatus::OK && value("scan_receipt_age_s") != "never" &&
+      value("scan_receipt_age_s") != "<missing>";
   }
   ASSERT_TRUE(ok);
   // Stop publishing: the age grows past the timeout.
   ASSERT_TRUE(wait([](const auto & s) {return s.level == DiagnosticStatus::ERROR;}, 3s));
-  bool has_age = false;
-  for (const auto & kv : last_.values) {has_age = has_age || kv.key == "scan_age_s";}
-  EXPECT_TRUE(has_age);
+  EXPECT_NE(value("scan_receipt_age_s"), "<missing>");
+  EXPECT_NE(value("scan_receipt_age_s"), "never");
 }
 
 }  // namespace

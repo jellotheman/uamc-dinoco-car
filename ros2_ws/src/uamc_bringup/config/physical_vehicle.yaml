@@ -25,9 +25,16 @@ mounts:
 wheel:
   forward_sign: -1
   m_per_count: 1.4551e-5
+  # Wheel speed 1-sigma = speed_sigma_mps + speed_relative_sigma * |v|.
+  speed_sigma_mps: 0.01
+  speed_relative_sigma: 0.03
   provenance: >-
-    Measured 2026-12-08, runs 1-4 of the commissioning record: AS5600 counts fall when
-    the car rolls forward; 68,722 counts per metre (docs/wiki/2026-12-08-sensor-commissioning.md).
+    forward_sign and m_per_count: measured 2026-12-08, runs 1-4 of the commissioning record:
+    AS5600 counts fall when the car rolls forward; 68,722 counts per metre
+    (docs/wiki/2026-12-08-sensor-commissioning.md). speed_sigma_mps and
+    speed_relative_sigma: CHOSEN, not measured. The 3 % term covers the 0.76 % to 2.9 %
+    calibration spread between pushes with margin; the 0.01 m/s floor is an engineering
+    estimate. A4 should revisit both once the EKF residuals exist.
 
 imu_noise:
   # Measured 1-sigma in sensor axes.
@@ -44,6 +51,16 @@ serial:
   provenance: >-
     by-id names read from the Pi on 2026-12-08 (docs/reference/dinoco-vehicle-inspection.md);
     they stay stable across re-plugging, unlike /dev/ttyUSB*.
+
+bridge:
+  # ESP32 telemetry link behaviour of the sensor_bridge node.
+  stale_timeout_ms: 500
+  max_line_bytes: 128
+  reopen_interval_ms: 1000
+  provenance: >-
+    CHOSEN, not measured, 2026-12-08. stale_timeout_ms is about 25 IMU periods at the 50 Hz
+    telemetry rate. max_line_bytes is roughly twice the longest expected telemetry line.
+    reopen_interval_ms is the serial reopen retry period after an unplug.
 
 lidar:
   enabled: true

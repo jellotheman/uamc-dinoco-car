@@ -12,26 +12,26 @@
 namespace uamc::sensor_bridge
 {
 
+/// Every value comes from the physical profile (physical_vehicle.yaml, through the launch's
+/// session snapshot). Calibration-type values deliberately have no usable default: an
+/// unset value is rejected by validate() instead of silently using a stale number.
 struct SensorBridgeConfig
 {
   std::string serial_device;
-  int serial_baud{115200};
+  int serial_baud{0};
   std::string imu_frame_id{"imu_link"};
   std::string base_frame_id{"base_link"};
   /// +1 or -1: sign that makes positive linear.x mean the car rolls forward.
-  int wheel_forward_sign{-1};
-  double wheel_m_per_count{1.4551e-5};
-  /// The decoder's shaft rate assumes the AS5600's 4096 counts per turn.
-  int wheel_counts_per_turn{4096};
-  /// 1-sigma white noise in sensor axes (commissioning Recording A).
-  std::array<double, 3> gyro_noise_sigma_rad_s{0.0013, 0.0015, 0.0011};
-  std::array<double, 3> accel_noise_sigma_m_s2{0.014, 0.020, 0.023};
-  /// Wheel speed sigma = absolute + relative * |v|. The relative term covers
-  /// the 0.76 % to 2.9 % calibration spread between pushes.
-  double wheel_speed_sigma_mps{0.01};
-  double wheel_speed_relative_sigma{0.03};
-  int64_t stale_timeout_ms{500};
-  int64_t max_line_bytes{128};
+  int wheel_forward_sign{0};
+  double wheel_m_per_count{0.0};
+  /// 1-sigma white noise in sensor axes.
+  std::array<double, 3> gyro_noise_sigma_rad_s{};
+  std::array<double, 3> accel_noise_sigma_m_s2{};
+  /// Wheel speed sigma = absolute + relative * |v|.
+  double wheel_speed_sigma_mps{0.0};
+  double wheel_speed_relative_sigma{-1.0};
+  int64_t stale_timeout_ms{0};
+  int64_t max_line_bytes{0};
 
   /// Throws std::invalid_argument on any bad value.
   void validate() const;
@@ -51,18 +51,23 @@ struct WheelTwistOutput
   double variance_x{0.0};
 };
 
+/// Values equal the WheelEncoder.msg STATE_* constants.
+enum class WheelState : uint8_t { Error = 0, MissingMagnet = 1, Baseline = 2, Valid = 3 };
+
+/// Every optional measurement has an explicit *_valid flag; its value is 0 when absent.
 struct WheelEncoderOutput
 {
   int64_t stamp_steady_ns{0};
   uint32_t sequence{0};
-  char state{'E'};
-  int magnet_status{-1};
-  int raw_counts{-1};
-  int delta_counts{0};
+  WheelState state{WheelState::Error};
+  bool magnet_status_valid{false};
+  int magnet_status{0};
+  bool raw_counts_valid{false};
+  int raw_counts{0};
   bool delta_valid{false};
+  int delta_counts{0};
   bool rate_valid{false};
   double shaft_rad_s{0.0};
-  uint32_t sequence_gaps{0};
 };
 
 struct BridgeOutput
@@ -78,11 +83,13 @@ enum class FirmwareKind { Unknown, Sensors, LegacyPwm, PwmAttachFault };
 
 struct StreamStats
 {
-  uint64_t accepted{0};
-  uint64_t published{0};
+  uint64_t accepted{0};   // frames that passed decoding
+  uint64_t published{0};  // samples handed out for publication (valid and stamped)
   uint64_t sequence_gaps{0};
   uint64_t missing_frames{0};
-  int64_t last_receipt_ns{-1};  // -1: never
+  /// Receipt time of the newest published sample; -1: never. Freshness keys off this, not
+  /// off accepted frames, so a stream of invalid frames still reads as stale.
+  int64_t last_published_receipt_ns{-1};
 };
 
 struct BridgeSnapshot
@@ -105,7 +112,7 @@ struct BridgeSnapshot
 class SensorBridgeCore
 {
 public:
-  explicit SensorBridgeCore(SensorBridgeConfig config);
+  explicit SensorBridgeCore(SensorBridgeConfig config, ClockMapperConfig clock = {});
 
   const SensorBridgeConfig & config() const {return config_;}
 
@@ -117,8 +124,8 @@ public:
   void on_link_down();
 
   BridgeSnapshot snapshot() const {return snapshot_;}
-  /// True when the link is down or the stream has not produced an accepted
-  /// frame within stale_timeout_ms.
+  /// True when the link is down or the stream has not published a sample within
+  /// stale_timeout_ms.
   bool stream_stale(const StreamStats & stream, int64_t now_ns) const;
 
 private:

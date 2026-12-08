@@ -10,10 +10,22 @@ namespace
 
 constexpr double kTau = 6.283185307179586476925286766559;
 constexpr int64_t kNsPerMs = 1'000'000;
+/// The AS5600 resolves 12 bits; the decoder's shaft rate assumes the same.
+constexpr double kCountsPerTurn = 4096.0;
 
 bool positive_finite(double v)
 {
   return std::isfinite(v) && v > 0.0;
+}
+
+WheelState wheel_state(char decoded)
+{
+  switch (decoded) {
+    case 'M': return WheelState::MissingMagnet;
+    case 'B': return WheelState::Baseline;
+    case 'V': return WheelState::Valid;
+    default: return WheelState::Error;  // 'E'
+  }
 }
 
 }  // namespace
@@ -35,9 +47,6 @@ void SensorBridgeConfig::validate() const
   }
   if (!positive_finite(wheel_m_per_count) || wheel_m_per_count > 1.0) {
     fail("wheel_m_per_count must be finite, positive and at most 1 m");
-  }
-  if (wheel_counts_per_turn != 4096) {
-    fail("wheel_counts_per_turn must be 4096 (the decoder's shaft rate assumes the AS5600)");
   }
   for (double s : gyro_noise_sigma_rad_s) {
     if (!positive_finite(s)) {
@@ -63,8 +72,8 @@ void SensorBridgeConfig::validate() const
   }
 }
 
-SensorBridgeCore::SensorBridgeCore(SensorBridgeConfig config)
-: config_(std::move(config))
+SensorBridgeCore::SensorBridgeCore(SensorBridgeConfig config, ClockMapperConfig clock)
+: config_(std::move(config)), mapper_(clock)
 {
   config_.validate();
 }
@@ -88,8 +97,8 @@ void SensorBridgeCore::on_link_down()
 
 bool SensorBridgeCore::stream_stale(const StreamStats & stream, int64_t now_ns) const
 {
-  return !snapshot_.link_up || stream.last_receipt_ns < 0 ||
-         now_ns - stream.last_receipt_ns > config_.stale_timeout_ms * kNsPerMs;
+  return !snapshot_.link_up || stream.last_published_receipt_ns < 0 ||
+         now_ns - stream.last_published_receipt_ns > config_.stale_timeout_ms * kNsPerMs;
 }
 
 BridgeOutput SensorBridgeCore::feed(std::string_view bytes, int64_t host_receipt_ns)
@@ -190,7 +199,6 @@ void SensorBridgeCore::handle_imu(const ImuSample & s, int64_t receipt_ns, Bridg
   mapper_.observe(s.esp32_us, receipt_ns);
   snapshot_.mapper_ready = mapper_.ready();
   ++snapshot_.imu.accepted;
-  snapshot_.imu.last_receipt_ns = receipt_ns;
   count_sequence(snapshot_.imu, s.sequence, have_imu_seq_, imu_seq_);
   const auto stamp = mapper_.map(s.esp32_us);
   if (!stamp || !s.valid || !s.accel_m_s2 || !s.gyro_rad_s) {
@@ -202,6 +210,7 @@ void SensorBridgeCore::handle_imu(const ImuSample & s, int64_t receipt_ns, Bridg
   o.gyro_rad_s = *s.gyro_rad_s;
   out.imu.push_back(o);
   ++snapshot_.imu.published;
+  snapshot_.imu.last_published_receipt_ns = receipt_ns;
 }
 
 void SensorBridgeCore::handle_wheel(const WheelSample & s, int64_t receipt_ns, BridgeOutput & out)
@@ -213,7 +222,6 @@ void SensorBridgeCore::handle_wheel(const WheelSample & s, int64_t receipt_ns, B
   mapper_.observe(s.esp32_us, receipt_ns);
   snapshot_.mapper_ready = mapper_.ready();
   ++snapshot_.wheel.accepted;
-  snapshot_.wheel.last_receipt_ns = receipt_ns;
   count_sequence(snapshot_.wheel, s.sequence, have_wheel_seq_, wheel_seq_);
   const auto stamp = mapper_.map(s.esp32_us);
   if (!stamp) {
@@ -223,19 +231,21 @@ void SensorBridgeCore::handle_wheel(const WheelSample & s, int64_t receipt_ns, B
   WheelEncoderOutput e;
   e.stamp_steady_ns = *stamp;
   e.sequence = s.sequence;
-  e.state = s.state;
-  e.magnet_status = s.magnet_status.value_or(-1);
-  e.raw_counts = s.raw_counts.value_or(-1);
+  e.state = wheel_state(s.state);
+  e.magnet_status_valid = s.magnet_status.has_value();
+  e.magnet_status = s.magnet_status.value_or(0);
+  e.raw_counts_valid = s.raw_counts.has_value();
+  e.raw_counts = s.raw_counts.value_or(0);
   e.delta_valid = s.delta_counts.has_value();
   e.delta_counts = s.delta_counts.value_or(0);
   e.rate_valid = s.shaft_rad_s.has_value();
   e.shaft_rad_s = s.shaft_rad_s.value_or(0.0);
-  e.sequence_gaps = static_cast<uint32_t>(snapshot_.wheel.sequence_gaps);
   out.encoder.push_back(e);
   ++snapshot_.wheel.published;
+  snapshot_.wheel.last_published_receipt_ns = receipt_ns;
 
   if (s.shaft_rad_s) {
-    const double counts_per_s = *s.shaft_rad_s / kTau * config_.wheel_counts_per_turn;
+    const double counts_per_s = *s.shaft_rad_s / kTau * kCountsPerTurn;
     WheelTwistOutput t;
     // The stamp is the later sample of the pair that produced the rate.
     t.stamp_steady_ns = *stamp;

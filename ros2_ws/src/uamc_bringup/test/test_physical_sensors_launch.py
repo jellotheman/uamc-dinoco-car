@@ -2,16 +2,19 @@
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import PackageNotFoundError
+from launch import LaunchContext
 import pytest
 import yaml
 
 
 BRINGUP = Path(__file__).resolve().parents[1]
 PROFILE = BRINGUP / 'config/physical_vehicle.yaml'
+BRIDGE_SOURCE = BRINGUP / 'src/sensor_bridge/sensor_bridge_node.cpp'
 
 
 @pytest.fixture(scope='module')
@@ -47,10 +50,10 @@ def missing(_package):
     raise PackageNotFoundError('rplidar_ros')
 
 
-def assemble(launch, tmp_path, *, profile=PROFILE, domain='', find=installed, env=None):
+def assemble(launch, tmp_path, *, profile=PROFILE, find=installed, env=None):
     recorder = Recorder(tmp_path)
     record_dir, actions = launch.plan(
-        profile, tmp_path, env if env is not None else {}, domain,
+        profile, tmp_path, env if env is not None else {},
         find_package=find, make_node=recorder)
     return record_dir, recorder
 
@@ -67,16 +70,32 @@ def test_snapshot_is_written_before_any_child(launch, tmp_path):
     assert all(child['snapshot_present'] for child in recorder.children)
 
 
+def declared_bridge_parameters():
+    """Parameter names the node declares, read from its source."""
+    names = set(re.findall(
+        r'(?:declare_parameter|require)<[^;]+?>\(\s*"(\w+)"', BRIDGE_SOURCE.read_text()))
+    assert len(names) >= 12, names  # guards against the pattern silently matching nothing
+    return names
+
+
+def test_launch_passes_every_parameter_the_bridge_declares(launch, tmp_path):
+    _, recorder = assemble(launch, tmp_path)
+    passed = set(recorder.named('sensor_bridge')['parameters'][0])
+    assert passed == declared_bridge_parameters()
+
+
 def test_children_take_settings_only_from_the_snapshot(launch, tmp_path):
     record_dir, recorder = assemble(launch, tmp_path)
     profile = json.loads((record_dir / 'session.json').read_text())['profile']
     bridge = recorder.named('sensor_bridge')['parameters'][0]
-    assert bridge['serial_device'] == profile['serial']['esp32']
-    assert bridge['serial_baud'] == 115200
-    assert bridge['wheel_forward_sign'] == -1
-    assert bridge['wheel_m_per_count'] == 1.4551e-5
-    assert bridge['gyro_noise_sigma_rad_s'] == [0.0013, 0.0015, 0.0011]
-    assert bridge['accel_noise_sigma_m_s2'] == [0.014, 0.020, 0.023]
+    assert bridge == {
+        'serial_device': profile['serial']['esp32'], 'serial_baud': 115200,
+        'imu_frame_id': 'imu_link', 'base_frame_id': 'base_link',
+        'wheel_forward_sign': -1, 'wheel_m_per_count': 1.4551e-5,
+        'wheel_speed_sigma_mps': 0.01, 'wheel_speed_relative_sigma': 0.03,
+        'gyro_noise_sigma_rad_s': [0.0013, 0.0015, 0.0011],
+        'accel_noise_sigma_m_s2': [0.014, 0.020, 0.023],
+        'stale_timeout_ms': 500, 'max_line_bytes': 128, 'reopen_interval_ms': 1000}
     lidar = recorder.named('rplidar_node')
     assert lidar['parameters'][0] == {
         'serial_port': profile['serial']['lidar'], 'serial_baudrate': 460800,
@@ -86,15 +105,31 @@ def test_children_take_settings_only_from_the_snapshot(launch, tmp_path):
     assert recorder.named('scan_watchdog')['parameters'][0]['stale_timeout_s'] == 1.0
 
 
+def test_bridge_settings_in_the_snapshot_come_from_the_profile_file(launch, tmp_path):
+    raw = yaml.safe_load(PROFILE.read_text())
+    raw['bridge']['stale_timeout_ms'] = 750
+    raw['wheel']['speed_sigma_mps'] = 0.02
+    raw['serial']['esp32_baud'] = 230400
+    changed = tmp_path / 'changed.yaml'
+    changed.write_text(yaml.safe_dump(raw))
+    root = tmp_path / 'records'
+    root.mkdir()
+    _, recorder = assemble(launch, root, profile=changed)
+    bridge = recorder.named('sensor_bridge')['parameters'][0]
+    assert (bridge['stale_timeout_ms'], bridge['wheel_speed_sigma_mps'],
+            bridge['serial_baud']) == (750, 0.02, 230400)
+
+
 def test_arguments_cannot_override_the_snapshot(launch, tmp_path, monkeypatch):
     monkeypatch.setattr(launch, 'get_package_share_directory', lambda _name: str(BRINGUP))
-    # Only three launch arguments exist; every other key is ignored.
+    # Only two launch arguments exist; every other key is ignored. The ROS domain comes from
+    # the environment, like practice.launch.py.
     arguments = {entry.name for entry in launch.generate_launch_description().entities
                  if hasattr(entry, 'name') and hasattr(entry, 'default_value')}
-    assert arguments == {'profile', 'record_root', 'ros_domain_id'}
-    context = launch.LaunchContext()
+    assert arguments == {'profile', 'record_root'}
+    context = LaunchContext()
     context.launch_configurations.update({
-        'profile': str(PROFILE), 'record_root': str(tmp_path), 'ros_domain_id': '',
+        'profile': str(PROFILE), 'record_root': str(tmp_path),
         'wheel_m_per_count': '9.0', 'serial_device': '/dev/ttyUSB9', 'laser_yaw': '1.0'})
     recorder = Recorder(tmp_path)
     launch.assemble(context, find_package=installed, make_node=recorder)
@@ -112,7 +147,7 @@ def test_bad_profile_is_rejected_before_any_child_or_record(launch, tmp_path):
     root.mkdir()
     recorder = Recorder(root)
     with pytest.raises(ValueError, match='provenance'):
-        launch.plan(bad, root, {}, '', find_package=installed, make_node=recorder)
+        launch.plan(bad, root, {}, find_package=installed, make_node=recorder)
     assert recorder.children == [] and list(root.iterdir()) == []
 
 
@@ -150,23 +185,19 @@ def test_disabled_lidar_needs_no_driver(launch, tmp_path):
     root = tmp_path / 'records'
     root.mkdir()
     recorder = Recorder(root)
-    launch.plan(off, root, {}, '', find_package=missing, make_node=recorder)
-    assert [child['name'] for child in recorder.children] == [
-        'sensor_bridge', 'static_tf', 'scan_watchdog']
+    launch.plan(off, root, {}, find_package=missing, make_node=recorder)
+    # No driver, so nothing publishes /scan and the watchdog would report ERROR forever.
+    assert [child['name'] for child in recorder.children] == ['sensor_bridge', 'static_tf']
 
 
 @pytest.mark.parametrize('domain,error', [
     ('97', RuntimeError), ('233', ValueError), ('07', ValueError), ('x', ValueError)])
 def test_domain_is_validated_like_live_launches(launch, tmp_path, domain, error):
     with pytest.raises(error):
-        assemble(launch, tmp_path, domain=domain)
+        assemble(launch, tmp_path, env={'ROS_DOMAIN_ID': domain})
     assert list(tmp_path.iterdir()) == []
 
 
-def test_domain_from_environment_and_argument(launch, tmp_path):
+def test_domain_comes_from_the_environment(launch, tmp_path):
     record_dir, _ = assemble(launch, tmp_path, env={'ROS_DOMAIN_ID': '12'})
     assert json.loads((record_dir / 'session.json').read_text())['ros_domain_id'] == '12'
-    other = tmp_path / 'b'
-    other.mkdir()
-    record_dir, _ = assemble(launch, other, domain='5', env={'ROS_DOMAIN_ID': '12'})
-    assert json.loads((record_dir / 'session.json').read_text())['ros_domain_id'] == '5'

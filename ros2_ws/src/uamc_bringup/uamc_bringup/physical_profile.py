@@ -51,10 +51,11 @@ def _provenance(value, field):
     return ' '.join(text.split())
 
 
-def _number(value, field, *, positive=False):
-    if type(value) not in (int, float) or not isfinite(value) or (positive and value <= 0):
-        raise ValueError(
-            f'{field}: expected a {"positive " if positive else ""}finite number, got {value!r}')
+def _number(value, field, *, positive=False, nonnegative=False):
+    if (type(value) not in (int, float) or not isfinite(value) or (positive and value <= 0)
+            or (nonnegative and value < 0)):
+        kind = 'positive ' if positive else 'non-negative ' if nonnegative else ''
+        raise ValueError(f'{field}: expected a {kind}finite number, got {value!r}')
     return float(value)
 
 
@@ -77,6 +78,12 @@ def _count(value, field):
     return value
 
 
+def _bounded_count(value, field, upper):
+    if type(value) is not int or not 0 < value <= upper:
+        raise ValueError(f'{field}: expected an integer in (0, {upper}], got {value!r}')
+    return value
+
+
 def _device(value, field):
     path = _text(value, field)
     name = path[len(_BY_ID):]
@@ -87,7 +94,7 @@ def _device(value, field):
 
 def validate(data):
     """Return a normalized copy of a parsed profile, or raise ValueError."""
-    _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'serial', 'lidar',
+    _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'serial', 'bridge', 'lidar',
                  'scan_stale_timeout_s'}, 'physical profile')
     result = {'profile_revision': _text(data['profile_revision'], 'profile_revision')}
 
@@ -104,12 +111,17 @@ def validate(data):
         }
 
     wheel = data['wheel']
-    _keys(wheel, {'forward_sign', 'm_per_count', 'provenance'}, 'wheel')
+    _keys(wheel, {'forward_sign', 'm_per_count', 'speed_sigma_mps', 'speed_relative_sigma',
+                  'provenance'}, 'wheel')
     if type(wheel['forward_sign']) is not int or wheel['forward_sign'] not in (-1, 1):
         raise ValueError(f'wheel.forward_sign: expected 1 or -1, got {wheel["forward_sign"]!r}')
     result['wheel'] = {
         'forward_sign': wheel['forward_sign'],
         'm_per_count': _number(wheel['m_per_count'], 'wheel.m_per_count', positive=True),
+        'speed_sigma_mps': _number(
+            wheel['speed_sigma_mps'], 'wheel.speed_sigma_mps', positive=True),
+        'speed_relative_sigma': _number(
+            wheel['speed_relative_sigma'], 'wheel.speed_relative_sigma', nonnegative=True),
         'provenance': _provenance(wheel['provenance'], 'wheel.provenance'),
     }
 
@@ -133,6 +145,21 @@ def validate(data):
     }
     if result['serial']['esp32'] == result['serial']['lidar']:
         raise ValueError('serial: esp32 and lidar need distinct devices')
+
+    bridge = data['bridge']
+    _keys(bridge, {'stale_timeout_ms', 'max_line_bytes', 'reopen_interval_ms', 'provenance'},
+          'bridge')
+    max_line = bridge['max_line_bytes']
+    if type(max_line) is not int or not 32 <= max_line <= 4096:
+        raise ValueError(f'bridge.max_line_bytes: expected an integer in [32, 4096], got {max_line!r}')
+    result['bridge'] = {
+        'stale_timeout_ms': _bounded_count(
+            bridge['stale_timeout_ms'], 'bridge.stale_timeout_ms', 60000),
+        'max_line_bytes': max_line,
+        'reopen_interval_ms': _bounded_count(
+            bridge['reopen_interval_ms'], 'bridge.reopen_interval_ms', 60000),
+        'provenance': _provenance(bridge['provenance'], 'bridge.provenance'),
+    }
 
     lidar = data['lidar']
     _keys(lidar, {'enabled', 'baud', 'scan_mode', 'angle_compensate', 'frame_id', 'provenance'},

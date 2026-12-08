@@ -282,18 +282,47 @@ TEST(TelemetryDecoder, MatchesCaptureDecoderOnSharedTranscript)
 
 constexpr int64_t kMs = 1'000'000;
 
-TEST(ClockMapper, NotReadyUntilFirstObservation)
+// Ready after one observation, for tests about the mapping rather than readiness.
+ClockMapperConfig one_observation()
+{
+  ClockMapperConfig c;
+  c.min_observations = 1;
+  return c;
+}
+
+TEST(ClockMapper, NotReadyUntilMinimumObservations)
 {
   ClockMapper m;
+  const int needed = ClockMapperConfig{}.min_observations;
+  ASSERT_GE(needed, 10);
   EXPECT_FALSE(m.ready());
   EXPECT_FALSE(m.map(1000).has_value());
-  m.observe(1000, 5 * kMs);
+  for (int i = 0; i < needed - 1; ++i) {
+    m.observe(1000 + i * 10'000, 5 * kMs + i * 10 * kMs);
+    EXPECT_FALSE(m.ready()) << i;
+    EXPECT_FALSE(m.map(1000).has_value()) << i;
+  }
+  m.observe(1000 + (needed - 1) * 10'000, 5 * kMs + (needed - 1) * 10 * kMs);
+  EXPECT_TRUE(m.ready());
+}
+
+TEST(ClockMapper, ReadinessIsLostAndRelearnedAfterAReset)
+{
+  ClockMapperConfig c;
+  c.min_observations = 3;
+  ClockMapper m(c);
+  for (int i = 0; i < 3; ++i) {m.observe(i * 10'000, i * 10 * kMs);}
+  EXPECT_TRUE(m.ready());
+  m.observe(0, 100 * kMs);  // backwards ESP32 clock
+  EXPECT_FALSE(m.ready());
+  m.observe(10'000, 110 * kMs);
+  m.observe(20'000, 120 * kMs);
   EXPECT_TRUE(m.ready());
 }
 
 TEST(ClockMapper, ConstantLatencyMapsToReceiptMinusLatency)
 {
-  ClockMapper m;
+  ClockMapper m(one_observation());
   const int64_t boot_host = 10'000 * kMs, latency = 3 * kMs;
   for (int i = 0; i < 100; ++i) {
     const int64_t us = 1'000'000 + i * 10'000;
@@ -305,7 +334,7 @@ TEST(ClockMapper, ConstantLatencyMapsToReceiptMinusLatency)
 
 TEST(ClockMapper, JitterTracksMinimumLatency)
 {
-  ClockMapper m;
+  ClockMapper m(one_observation());
   const int64_t boot_host = 500 * kMs;
   const int64_t lat[] = {9 * kMs, 4 * kMs, 7 * kMs, 2 * kMs, 8 * kMs, 3 * kMs};
   for (int i = 0; i < 60; ++i) {
@@ -317,7 +346,7 @@ TEST(ClockMapper, JitterTracksMinimumLatency)
 
 TEST(ClockMapper, WindowSlidesToFollowDrift)
 {
-  ClockMapper m;  // 5 s window
+  ClockMapper m(one_observation());  // 5 s window
   // Host clock runs 100 ppm fast relative to the ESP32 over 60 s.
   for (int i = 0; i < 6000; ++i) {
     const int64_t us = i * 10'000;
@@ -332,7 +361,7 @@ TEST(ClockMapper, WindowSlidesToFollowDrift)
 
 TEST(ClockMapper, ResetClearsAndRelearns)
 {
-  ClockMapper m;
+  ClockMapper m(one_observation());
   m.observe(1000, 1000 * 1000 + 1 * kMs);
   m.reset();
   EXPECT_FALSE(m.ready());
@@ -342,7 +371,7 @@ TEST(ClockMapper, ResetClearsAndRelearns)
 
 TEST(ClockMapper, BackwardsEsp32ClockRelearns)
 {
-  ClockMapper m;
+  ClockMapper m(one_observation());
   m.observe(50'000'000, 50'000 * kMs + 1 * kMs);
   m.observe(50'010'000, 50'010 * kMs + 1 * kMs);
   // ESP32 reboots without a banner seen: clock restarts near zero.
@@ -354,7 +383,7 @@ TEST(ClockMapper, BackwardsEsp32ClockRelearns)
 
 TEST(ClockMapper, LongSilenceRelearns)
 {
-  ClockMapper m;
+  ClockMapper m(one_observation());
   m.observe(0, 1 * kMs);                       // offset 1 ms
   m.observe(10'000, 10 * kMs + 1 * kMs);
   // 3 s of silence, then a sample whose offset is 5 ms (lower envelope would

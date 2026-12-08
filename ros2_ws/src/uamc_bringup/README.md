@@ -136,8 +136,8 @@ publishes it as ROS topics. It needs the sensors-only firmware (banner
 | --- | --- | --- |
 | `/imu/data_raw` | `sensor_msgs/Imu` | Frame `imu_link`. Gyro and accel only; `orientation_covariance[0]` is -1. Diagonal covariances are the squared noise sigmas. Invalid samples are skipped, never sent as zeros. |
 | `/wheel/twist` | `geometry_msgs/TwistWithCovarianceStamped` | Frame `base_link`. `linear.x` is forward speed in m/s, only for continuous wheel rates. Unused axes have variance 1e6. |
-| `/wheel/encoder` | `uamc_interfaces/WheelEncoder` | Every accepted wheel frame: state, magnet status, raw counts, delta, validity of the rate, cumulative sequence gaps. |
-| `/diagnostics` | `diagnostic_msgs/DiagnosticArray` | One `sensor_bridge` status at 1 Hz: serial connection, firmware banner, stream ages and rates, CRC rejects, sequence gaps, overlong lines. ERROR when the port is down, nothing arrived within `stale_timeout_ms` or the firmware was refused; WARN when one stream is stale. |
+| `/wheel/encoder` | `uamc_interfaces/WheelEncoder` | Every wheel frame that could be stamped: `STATE_*` constant, magnet status, raw counts, delta and shaft rate, each optional value with its own `*_valid` flag (0 means not measured when the flag is false). Sequence gaps are in diagnostics only. |
+| `/diagnostics` | `diagnostic_msgs/DiagnosticArray` | Published by `diagnostic_updater` at 1 Hz as three statuses, `sensor_bridge: link`, `sensor_bridge: imu topic status` and `sensor_bridge: wheel topic status`. `link`: serial connection, firmware banner, mapper readiness, CRC and other rejects, overlong lines, banners, refused frames, unstamped samples; ERROR when the port is down, nothing was published within `stale_timeout_ms` or the firmware was refused. Each stream status merges a `FrequencyStatus` (floor `1000 / stale_timeout_ms` Hz) with `<stream>_receipt_age_s` (host steady-clock age of the newest *published* sample's receipt, or `never`), `<stream>_stale`, accepted and published counts, sequence gaps and missing frames; ERROR when stale. Freshness and rates count published samples only, so a stream of invalid IMU frames reads as stale. |
 
 All data topics use sensor-data QoS (best effort). The bridge never publishes
 `/feedback/motion`.
@@ -145,25 +145,37 @@ All data topics use sensor-data QoS (best effort). The bridge never publishes
 Stamps are acquisition time. The ESP32 microsecond clock is mapped onto the
 host steady clock by the lower envelope of the receipt offset
 (`ClockMapper`), then onto ROS time as `now() - (steady_now - mapped)`. Nothing
-is published until the first frame sets the offset, and a boot banner, a
-backwards ESP32 clock or a silent second resets the mapping. A wheel twist
-carries the stamp of the later sample of the pair that produced its rate.
+is published until the mapper has seen `ClockMapperConfig::min_observations`
+(10) frames, so the first stamps are not one sample's full USB latency. A boot
+banner, a backwards ESP32 clock or a silent second resets the mapping. A wheel
+twist carries the stamp of the later sample of the pair that produced its rate.
+A sample whose stamp cannot be formed (ROS time still 0 under `use_sim_time`, so
+`now() - age` would precede the epoch) is skipped, not given a fake stamp, and
+counted in the `unstamped_samples` diagnostic. An exception on the serial reader
+thread is caught, reported in `serial_error` and the port is reopened.
 
 Parameters are validated when the node starts and a bad value makes it exit.
+Every parameter except the two frame ids is **required**: the node has no
+calibration or setting defaults, so `config/physical_vehicle.yaml` (through the
+launch's session snapshot) is the only source and the snapshot records every
+effective value. A launch test compares the passed parameters with the ones the
+node declares.
 
-| Parameter | Default | Notes |
+| Parameter | Profile field | Notes |
 | --- | --- | --- |
-| `serial_device` | required | Prefer a `/dev/serial/by-id/` path. |
-| `serial_baud` | 115200 | |
-| `imu_frame_id`, `base_frame_id` | `imu_link`, `base_link` | |
-| `wheel_forward_sign` | -1 | +1 or -1. Measured: counts fall when the car rolls forward. |
-| `wheel_m_per_count` | 1.4551e-5 | Measured, runs 1-4 of the [commissioning](../../../docs/wiki/2026-12-08-sensor-commissioning.md). |
-| `wheel_counts_per_turn` | 4096 | Must be 4096: the decoder's shaft rate assumes the AS5600. |
-| `gyro_noise_sigma_rad_s`, `accel_noise_sigma_m_s2` | measured 1-sigma, 3 values each | Sensor axes; squared into the covariance diagonals. |
-| `wheel_speed_sigma_mps`, `wheel_speed_relative_sigma` | 0.01, 0.03 | Wheel sigma = absolute + relative x \|v\|. The relative term covers the 0.8 to 2.9 % calibration spread; no wheel noise was measured. |
-| `stale_timeout_ms` | 500 | A stream with no accepted frame for this long is stale. |
-| `max_line_bytes` | 128 | Longer lines are discarded and the wheel baseline is dropped. |
-| `reopen_interval_ms` | 1000 | Retry period after the port fails or is missing. |
+| `serial_device` | `serial.esp32` | Prefer a `/dev/serial/by-id/` path. |
+| `serial_baud` | `serial.esp32_baud` | |
+| `imu_frame_id`, `base_frame_id` | | Optional; defaults `imu_link`, `base_link`. |
+| `wheel_forward_sign` | `wheel.forward_sign` | +1 or -1. Measured: counts fall when the car rolls forward. |
+| `wheel_m_per_count` | `wheel.m_per_count` | Measured, runs 1-4 of the [commissioning](../../../docs/wiki/2026-12-08-sensor-commissioning.md). |
+| `gyro_noise_sigma_rad_s`, `accel_noise_sigma_m_s2` | `imu_noise.*` | Measured 1-sigma, 3 values each, sensor axes; squared into the covariance diagonals. |
+| `wheel_speed_sigma_mps`, `wheel_speed_relative_sigma` | `wheel.speed_sigma_mps`, `wheel.speed_relative_sigma` | Wheel sigma = absolute + relative x \|v\|. Chosen, not measured; the relative term covers the 0.8 to 2.9 % calibration spread. |
+| `stale_timeout_ms` | `bridge.stale_timeout_ms` | A stream with no published sample for this long is stale. |
+| `max_line_bytes` | `bridge.max_line_bytes` | Longer lines are discarded and the wheel baseline is dropped. |
+| `reopen_interval_ms` | `bridge.reopen_interval_ms` | Retry period after the port fails or is missing. |
+
+The decoder's shaft rate assumes the AS5600's 4096 counts per turn; that is a
+constant, not a parameter.
 
 A legacy-PWM or PWM-fault banner makes the bridge log an error, publish
 nothing and report `refused` in diagnostics until a sensors banner arrives.
@@ -185,10 +197,13 @@ ros2 launch uamc_bringup physical_sensors.launch.py
 ```
 
 The only arguments are `profile` (default
-`config/physical_vehicle.yaml`), `record_root` (default
-`~/.local/state/uamc/sensors`) and `ros_domain_id` (empty uses `ROS_DOMAIN_ID`,
-then 78; canonical decimal 0 to 232, and 97 is rejected as the replay domain).
-No argument overrides a mount, constant or device.
+`config/physical_vehicle.yaml`) and `record_root` (default
+`~/.local/state/uamc/sensors`). `profile` selects a whole profile file, which is
+validated and snapshotted exactly like the default; no other argument overrides a
+mount, constant or device. The ROS domain is not an argument: like
+`practice.launch.py`, the launch reads `ROS_DOMAIN_ID` from the environment (default
+78) and validates it with the same helper (canonical decimal 0 to 232; 97 is
+rejected as the replay domain).
 
 **Session snapshot rule.** The launch loads and validates the profile first. A
 bad profile, domain or missing driver stops it before any directory or child
@@ -204,9 +219,10 @@ or duplicate keys, wrong types, non-finite numbers and empty or placeholder
 | --- | --- |
 | `profile_revision` | Recorded in the snapshot. |
 | `mounts.imu_link`, `mounts.laser_link` | `xyz`, `rpy` of `base_link` to the frame, plus provenance. IMU rpy 0, 0, -pi/2 is measured; IMU xyz is provisional (not measured). LiDAR xyz is the inspection estimate; its yaw (pi) is provisional and unverified until the T4 box test. |
-| `wheel` | `forward_sign` (-1), `m_per_count` (1.4551e-5). |
+| `wheel` | `forward_sign` (-1), `m_per_count` (1.4551e-5) and the chosen `speed_sigma_mps`, `speed_relative_sigma`. |
 | `imu_noise` | Measured 1-sigma gyro and accel, sensor axes. |
 | `serial` | `esp32`, `lidar` as `/dev/serial/by-id/` paths and `esp32_baud`. |
+| `bridge` | Chosen link settings: `stale_timeout_ms`, `max_line_bytes`, `reopen_interval_ms`. |
 | `lidar` | `enabled`, `baud`, `scan_mode`, `angle_compensate`, `frame_id` (`laser_link`). |
 | `scan_stale_timeout_s` | Age at which the watchdog reports ERROR. |
 
@@ -231,10 +247,11 @@ driver publishes `/scan` in `laser_link` with host-time stamps; its 0 rad axis
 points at the device's rear, which the profile's yaw handles.
 
 **Scan watchdog.** The driver goes silent, not dead, after an unplug. The
-`scan_watchdog` node reports `/diagnostics` status `scan_watchdog` at 1 Hz with
-`scan_age_s` (steady-clock age at receipt): WARN before the first scan, OK while
-fresh, ERROR when older than `scan_stale_timeout_s` or never received. On
-ERROR, check the USB connection and restart the sensors launch (stop it, then
+`scan_watchdog` node (started only when `lidar.enabled` is true) reports the
+`diagnostic_updater` status `scan_watchdog: scan topic status` at 1 Hz. It merges a
+`FrequencyStatus` (floor `1 / scan_stale_timeout_s` Hz) with `scan_receipt_age_s`
+(steady-clock age at receipt): WARN before the first scan, OK while fresh, ERROR
+when older than `scan_stale_timeout_s` or never received. On ERROR, check the USB connection and restart the sensors launch (stop it, then
 launch again).
 
 The launch's domain is set for its children only. It does not set
@@ -251,7 +268,7 @@ behavior with scripted backpressure, a short write, and controller reset.
 saved settings and simulator artifacts for conflicting include inputs, and read-only
 replay action assembly and rejection paths using synthetic metadata.
 `basic_effective_session_test` checks Basic variant rendering and validation;
-`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading and launch assembly (snapshot first, TF, domain, missing driver); `test_scan_watchdog` checks stale-scan diagnostics; `archive_test` checks type/hash validation and in-memory CDR decoding.
+`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading and launch assembly (snapshot first, TF, domain, missing driver); `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`); `archive_test` checks type/hash validation and in-memory CDR decoding.
 `basic_score_test` exercises offline scorer checks, and
 `scorer_regression_test` checks the regression runner with synthetic inputs.
 `replay_launch_test` runs independent launch subprocesses with a test-local lock,

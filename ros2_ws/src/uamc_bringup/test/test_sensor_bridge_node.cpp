@@ -2,12 +2,7 @@
 // process and the test subscribes to its topics.
 #include <gtest/gtest.h>
 
-#include <fcntl.h>
-#include <poll.h>
-#include <pty.h>
-#include <termios.h>
-#include <unistd.h>
-
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -27,10 +22,14 @@
 #include "uamc_interfaces/msg/wheel_encoder.hpp"
 
 #include "esp32_protocol.hpp"
+#include "pty_pair.hpp"
 #include "sensor_bridge_node.hpp"
 
 using namespace std::chrono_literals;
+using diagnostic_msgs::msg::DiagnosticStatus;
 using uamc::sensor_bridge::SensorBridgeNode;
+using uamc::test::PtyPair;
+using Encoder = uamc_interfaces::msg::WheelEncoder;
 
 namespace
 {
@@ -42,58 +41,19 @@ std::string frame(const std::string & payload)
   return payload + crc;
 }
 
-class PtyPair
-{
-public:
-  PtyPair()
-  {
-    char name[256] = {};
-    int slave = -1;
-    if (::openpty(&master_, &slave, name, nullptr, nullptr) != 0) {
-      throw std::runtime_error("openpty failed");
-    }
-    struct termios tio {};
-    if (::tcgetattr(slave, &tio) == 0) {
-      ::cfmakeraw(&tio);
-      ::tcsetattr(slave, TCSANOW, &tio);
-    }
-    ::close(slave);
-    path_ = name;
-  }
-  ~PtyPair() {::close(master_);}
-  PtyPair(const PtyPair &) = delete;
-  PtyPair & operator=(const PtyPair &) = delete;
-
-  const std::string & path() const {return path_;}
-
-  void write(const std::string & text)
-  {
-    size_t off = 0;
-    while (off < text.size()) {
-      const ssize_t n = ::write(master_, text.data() + off, text.size() - off);
-      if (n > 0) {
-        off += static_cast<size_t>(n);
-      } else {
-        std::this_thread::sleep_for(1ms);
-      }
-    }
-  }
-
-private:
-  int master_{-1};
-  std::string path_;
-};
-
 class SensorBridgeNodeTest : public ::testing::Test
 {
 protected:
   static void SetUpTestSuite() {rclcpp::init(0, nullptr);}
   static void TearDownTestSuite() {rclcpp::shutdown();}
 
-  void start(std::vector<rclcpp::Parameter> params)
+  void start(std::vector<rclcpp::Parameter> overrides, bool sim_time = false)
   {
     rclcpp::NodeOptions options;
-    options.parameter_overrides(std::move(params));
+    options.parameter_overrides(profile_params(std::move(overrides)));
+    if (sim_time) {
+      options.append_parameter_override("use_sim_time", true);
+    }
     node_ = std::make_shared<SensorBridgeNode>(options);
     probe_ = std::make_shared<rclcpp::Node>("sensor_bridge_probe");
     imu_sub_ = probe_->create_subscription<sensor_msgs::msg::Imu>(
@@ -118,9 +78,17 @@ protected:
       "/diagnostics", rclcpp::QoS(10),
       [this](diagnostic_msgs::msg::DiagnosticArray::ConstSharedPtr m) {
         std::lock_guard<std::mutex> l(mutex_);
-        if (!m->status.empty()) {
-          last_diag_ = m->status[0];
-          have_diag_ = true;
+        for (const auto & status : m->status) {
+          if (status.name.rfind("sensor_bridge: ", 0) == 0) {
+            diag_[status.name.substr(15)] = status;
+            have_diag_ = true;
+            if (status.name.find("imu") != std::string::npos &&
+              status.level == DiagnosticStatus::OK &&
+              status.message.find("starting up") == std::string::npos)
+            {
+              saw_imu_ok_ = true;
+            }
+          }
         }
       });
     executor_.add_node(node_);
@@ -142,10 +110,41 @@ protected:
   std::vector<rclcpp::Parameter> base_params(const PtyPair & pty)
   {
     return {
-      rclcpp::Parameter("serial_device", pty.path()),
+      rclcpp::Parameter("serial_device", pty.slave_path()),
       rclcpp::Parameter("stale_timeout_ms", 300),
       rclcpp::Parameter("reopen_interval_ms", 100),
     };
+  }
+
+  // Every value the physical profile supplies; the node has no calibration defaults.
+  static std::vector<rclcpp::Parameter> profile_params(
+    std::vector<rclcpp::Parameter> overrides = {})
+  {
+    std::vector<rclcpp::Parameter> params = {
+      rclcpp::Parameter("serial_baud", 115200),
+      rclcpp::Parameter("wheel_forward_sign", -1),
+      rclcpp::Parameter("wheel_m_per_count", 1.4551e-5),
+      rclcpp::Parameter("wheel_speed_sigma_mps", 0.01),
+      rclcpp::Parameter("wheel_speed_relative_sigma", 0.03),
+      rclcpp::Parameter("gyro_noise_sigma_rad_s", std::vector<double>{0.0013, 0.0015, 0.0011}),
+      rclcpp::Parameter("accel_noise_sigma_m_s2", std::vector<double>{0.014, 0.020, 0.023}),
+      rclcpp::Parameter("stale_timeout_ms", 500),
+      rclcpp::Parameter("max_line_bytes", 128),
+      rclcpp::Parameter("reopen_interval_ms", 1000),
+    };
+    for (auto & override : overrides) {
+      bool replaced = false;
+      for (auto & p : params) {
+        if (p.get_name() == override.get_name()) {
+          p = override;
+          replaced = true;
+        }
+      }
+      if (!replaced) {
+        params.push_back(override);
+      }
+    }
+    return params;
   }
 
   template<typename Pred>
@@ -165,8 +164,10 @@ protected:
     return pred();
   }
 
-  // Wait for a diagnostic published after this call whose level/value match.
-  bool wait_diag(std::function<bool(const diagnostic_msgs::msg::DiagnosticStatus &)> pred)
+  using DiagMap = std::map<std::string, DiagnosticStatus>;
+
+  // Wait for a diagnostics update published after this call whose statuses satisfy `pred`.
+  bool wait_diag(std::function<bool(const DiagMap &)> pred)
   {
     {
       std::lock_guard<std::mutex> l(mutex_);
@@ -176,7 +177,7 @@ protected:
     while (std::chrono::steady_clock::now() < deadline) {
       {
         std::lock_guard<std::mutex> l(mutex_);
-        if (have_diag_ && pred(last_diag_)) {
+        if (have_diag_ && pred(diag_)) {
           return true;
         }
         have_diag_ = false;
@@ -186,11 +187,26 @@ protected:
     return false;
   }
 
-  static std::string value(const diagnostic_msgs::msg::DiagnosticStatus & s, const std::string & key)
+  // Status whose task name contains `part` ("link", "imu", "wheel").
+  static const DiagnosticStatus & status(const DiagMap & diag, const std::string & part)
   {
-    for (const auto & kv : s.values) {
-      if (kv.key == key) {
-        return kv.value;
+    static const DiagnosticStatus none;
+    for (const auto & [name, s] : diag) {
+      if (name.find(part) != std::string::npos) {
+        return s;
+      }
+    }
+    return none;
+  }
+
+  // Value of `key` in whichever status carries it.
+  static std::string value(const DiagMap & diag, const std::string & key)
+  {
+    for (const auto & [name, s] : diag) {
+      for (const auto & kv : s.values) {
+        if (kv.key == key) {
+          return kv.value;
+        }
       }
     }
     return "<missing>";
@@ -200,7 +216,7 @@ protected:
   void send_imu(PtyPair & pty, int count, int first_seq, int64_t first_us)
   {
     for (int i = 0; i < count; ++i) {
-      pty.write(
+      pty.write_all(
         frame(
           "I1," + std::to_string(first_seq + i) + "," + std::to_string(first_us + 20000 * i) +
           ",1,981,-50,200,900,-1800,45"));
@@ -221,26 +237,44 @@ protected:
   std::vector<rclcpp::Time> imu_receipt_;
   std::vector<geometry_msgs::msg::TwistWithCovarianceStamped> twist_;
   std::vector<uamc_interfaces::msg::WheelEncoder> encoder_;
-  diagnostic_msgs::msg::DiagnosticStatus last_diag_;
+  DiagMap diag_;
   bool have_diag_{false};
+  bool saw_imu_ok_{false};
 };
 
-TEST_F(SensorBridgeNodeTest, RejectsBadParametersAtConstruction)
+TEST_F(SensorBridgeNodeTest, RejectsBadOrMissingParametersAtConstruction)
 {
-  auto make = [](std::vector<rclcpp::Parameter> params) {
+  auto make = [](std::vector<rclcpp::Parameter> overrides, const char * drop = nullptr) {
+      auto params = profile_params(std::move(overrides));
+      params.erase(
+        std::remove_if(
+          params.begin(), params.end(),
+          [drop](const rclcpp::Parameter & p) {return drop && p.get_name() == drop;}),
+        params.end());
       rclcpp::NodeOptions options;
       options.parameter_overrides(std::move(params));
       SensorBridgeNode node(options);
     };
+  const rclcpp::Parameter device("serial_device", "/dev/null");
   EXPECT_THROW(make({}), std::invalid_argument);  // no serial_device
+  EXPECT_THROW(make({device, rclcpp::Parameter("wheel_forward_sign", 0)}), std::invalid_argument);
   EXPECT_THROW(
-    make({rclcpp::Parameter("serial_device", "/dev/null"),
-      rclcpp::Parameter("wheel_forward_sign", 0)}),
+    make({device, rclcpp::Parameter("gyro_noise_sigma_rad_s", std::vector<double>{0.1, 0.1})}),
     std::invalid_argument);
-  EXPECT_THROW(
-    make({rclcpp::Parameter("serial_device", "/dev/null"),
-      rclcpp::Parameter("gyro_noise_sigma_rad_s", std::vector<double>{0.1, 0.1})}),
-    std::invalid_argument);
+  // The profile is the only source of calibration: no parameter, no default.
+  for (const char * required :
+    {"serial_baud", "wheel_forward_sign", "wheel_m_per_count", "wheel_speed_sigma_mps",
+      "wheel_speed_relative_sigma", "gyro_noise_sigma_rad_s", "accel_noise_sigma_m_s2",
+      "stale_timeout_ms", "max_line_bytes", "reopen_interval_ms"})
+  {
+    EXPECT_THROW(make({device}, required), std::invalid_argument) << required;
+  }
+  EXPECT_THROW(make({device, rclcpp::Parameter("reopen_interval_ms", 0)}), std::invalid_argument);
+  // wheel_counts_per_turn no longer exists (only 4096 was ever legal).
+  rclcpp::NodeOptions options;
+  options.parameter_overrides(profile_params({device}));
+  SensorBridgeNode ok(options);
+  EXPECT_FALSE(ok.has_parameter("wheel_counts_per_turn"));
 }
 
 TEST_F(SensorBridgeNodeTest, FramesInProduceCorrectlyStampedMessages)
@@ -249,14 +283,19 @@ TEST_F(SensorBridgeNodeTest, FramesInProduceCorrectlyStampedMessages)
   start(base_params(pty));
   std::this_thread::sleep_for(300ms);  // let discovery settle
 
-  pty.write("READY,UAMC,1,SENSORS\n");
-  pty.write(frame("W1,10,50000,B,32,1000,0"));
+  pty.write_all("READY,UAMC,1,SENSORS\n");
+  // The clock mapper needs several frames before anything is stamped and published.
+  send_imu(pty, 16, 1, 1'000'000);
+  pty.write_all(frame("W1,10,1320000,B,32,1000,0"));
   std::this_thread::sleep_for(10ms);
-  pty.write(frame("W1,11,60000,V,32,990,-10"));  // -10 counts in 10 ms
-  send_imu(pty, 6, 1, 1'000'000);
+  pty.write_all(frame("W1,11,1330000,V,32,990,-10"));  // -10 counts in 10 ms
+  std::this_thread::sleep_for(10ms);
+  send_imu(pty, 6, 17, 1'340'000);
 
-  ASSERT_TRUE(wait_for([&] {return imu_.size() >= 6 && twist_.size() >= 1 && encoder_.size() >= 2;}));
+  ASSERT_TRUE(wait_for([&] {return imu_.size() >= 13 && twist_.size() >= 1 && encoder_.size() >= 2;}));
   std::lock_guard<std::mutex> l(mutex_);
+  // Frames seen before the mapper was ready (the first 9 of 16) were not published.
+  ASSERT_EQ(imu_.size(), 13u);
 
   const auto & imu = imu_[0];
   EXPECT_EQ(imu.header.frame_id, "imu_link");
@@ -273,12 +312,15 @@ TEST_F(SensorBridgeNodeTest, FramesInProduceCorrectlyStampedMessages)
 
   // Stamps follow ESP32 sample spacing (20 ms) and are never later than
   // the moment the message was received.
-  for (size_t i = 1; i < 6; ++i) {
+  for (size_t i = 1; i < imu_.size(); ++i) {
+    if (i == 7) {
+      continue;  // wheel frames sit between the two IMU bursts
+    }
     const auto dt = (rclcpp::Time(imu_[i].header.stamp) - rclcpp::Time(imu_[i - 1].header.stamp));
     // The offset estimate may move by receipt jitter, never by whole periods.
     EXPECT_NEAR(static_cast<double>(dt.nanoseconds()), 20e6, 5e6) << i;
   }
-  for (size_t i = 0; i < 6; ++i) {
+  for (size_t i = 0; i < imu_.size(); ++i) {
     const auto lead = imu_receipt_[i] - rclcpp::Time(imu_[i].header.stamp);
     EXPECT_GE(lead.nanoseconds(), 0) << i;
     EXPECT_LT(lead.nanoseconds(), 1'000'000'000) << i;
@@ -294,12 +336,15 @@ TEST_F(SensorBridgeNodeTest, FramesInProduceCorrectlyStampedMessages)
   EXPECT_DOUBLE_EQ(twist.twist.covariance[7], 1.0e6);
   EXPECT_DOUBLE_EQ(twist.twist.covariance[35], 1.0e6);
 
-  EXPECT_EQ(encoder_[0].state, "B");
+  EXPECT_EQ(encoder_[0].state, Encoder::STATE_BASELINE);
   EXPECT_FALSE(encoder_[0].rate_valid);
-  EXPECT_EQ(encoder_[1].state, "V");
+  EXPECT_FALSE(encoder_[0].delta_valid);
+  EXPECT_TRUE(encoder_[0].raw_counts_valid);
+  EXPECT_EQ(encoder_[0].raw_counts, 1000);
+  EXPECT_EQ(encoder_[1].state, Encoder::STATE_VALID);
   EXPECT_EQ(encoder_[1].delta_counts, -10);
+  EXPECT_TRUE(encoder_[1].delta_valid);
   EXPECT_TRUE(encoder_[1].rate_valid);
-  EXPECT_EQ(encoder_[1].sequence_gaps, 0u);
   EXPECT_NEAR(
     static_cast<double>(
       (rclcpp::Time(encoder_[1].header.stamp) - rclcpp::Time(encoder_[0].header.stamp))
@@ -315,7 +360,7 @@ TEST_F(SensorBridgeNodeTest, LegacyPwmBannerIsRefusedAndReported)
   PtyPair pty;
   start(base_params(pty));
   std::this_thread::sleep_for(300ms);
-  pty.write("READY,UAMC,1,LEGACY_PWM\n");
+  pty.write_all("READY,UAMC,1,LEGACY_PWM\n");
   send_imu(pty, 5, 1, 1'000'000);
   std::this_thread::sleep_for(200ms);
   {
@@ -323,10 +368,11 @@ TEST_F(SensorBridgeNodeTest, LegacyPwmBannerIsRefusedAndReported)
     EXPECT_TRUE(imu_.empty());
     EXPECT_TRUE(encoder_.empty());
   }
-  ASSERT_TRUE(wait_diag([&](const auto & s) {return value(s, "refused") == "true";}));
-  EXPECT_EQ(last_diag_.level, diagnostic_msgs::msg::DiagnosticStatus::ERROR);
-  EXPECT_EQ(value(last_diag_, "firmware"), "LEGACY_PWM");
-  EXPECT_EQ(value(last_diag_, "refused_frames"), "5");
+  ASSERT_TRUE(wait_diag([&](const auto & d) {return value(d, "refused") == "true";}));
+  std::lock_guard<std::mutex> l(mutex_);
+  EXPECT_EQ(status(diag_, "link").level, DiagnosticStatus::ERROR);
+  EXPECT_EQ(value(diag_, "firmware"), "LEGACY_PWM");
+  EXPECT_EQ(value(diag_, "refused_frames"), "5");
 }
 
 TEST_F(SensorBridgeNodeTest, MidStreamSensorsBannerRebaselinesClock)
@@ -334,19 +380,28 @@ TEST_F(SensorBridgeNodeTest, MidStreamSensorsBannerRebaselinesClock)
   PtyPair pty;
   start(base_params(pty));
   std::this_thread::sleep_for(300ms);
-  pty.write("READY,UAMC,1,SENSORS\n");
-  send_imu(pty, 3, 1, 90'000'000);  // ESP32 has been up 90 s
-  ASSERT_TRUE(wait_for([&] {return imu_.size() >= 3;}));
+  pty.write_all("READY,UAMC,1,SENSORS\n");
+  send_imu(pty, 16, 1, 90'000'000);
+  ASSERT_TRUE(wait_for([&] {return imu_.size() >= 7;}));
+  size_t before = 0;
+  {
+    std::lock_guard<std::mutex> l(mutex_);
+    before = imu_.size();
+  }
 
-  // ESP32 resets: new banner, clock and sequence restart at zero.
-  pty.write("READY,UAMC,1,SENSORS\n");
-  send_imu(pty, 3, 0, 20'000);
-  ASSERT_TRUE(wait_for([&] {return imu_.size() >= 6;}));
+  // The banner restarts the clock estimate. The ESP32 time keeps counting upwards (no
+  // backwards clock to trigger a mapper reset on its own), but 500 ms of host time pass for
+  // 20 ms of ESP32 time. Without the banner reset the old, smaller offset would stay the
+  // window minimum and stamps would lag the receipt time by about 500 ms.
+  pty.write_all("READY,UAMC,1,SENSORS\n");
+  std::this_thread::sleep_for(500ms);
+  send_imu(pty, 16, 0, 90'000'000 + 16 * 20'000 + 20'000);
+  ASSERT_TRUE(wait_for([&] {return imu_.size() >= before + 7;}));
   std::lock_guard<std::mutex> l(mutex_);
-  for (size_t i = 3; i < 6; ++i) {
+  for (size_t i = before; i < imu_.size(); ++i) {
     const auto lead = imu_receipt_[i] - rclcpp::Time(imu_[i].header.stamp);
     EXPECT_GE(lead.nanoseconds(), 0) << i;
-    EXPECT_LT(lead.nanoseconds(), 1'000'000'000) << i;
+    EXPECT_LT(lead.nanoseconds(), 200'000'000) << i;
   }
 }
 
@@ -356,17 +411,59 @@ TEST_F(SensorBridgeNodeTest, SilentPortIsReportedStaleThenRecovers)
   start(base_params(pty));
   ASSERT_TRUE(
     wait_diag(
-      [&](const auto & s) {
-        return s.level == diagnostic_msgs::msg::DiagnosticStatus::ERROR &&
-        value(s, "serial_connected") == "true" && value(s, "imu_age_s") == "never";
+      [&](const auto & d) {
+        return status(d, "link").level == DiagnosticStatus::ERROR &&
+        value(d, "serial_connected") == "true" && value(d, "imu_receipt_age_s") == "never";
       }));
-  EXPECT_NE(last_diag_.message.find("Stale"), std::string::npos);
+  {
+    std::lock_guard<std::mutex> l(mutex_);
+    EXPECT_NE(status(diag_, "link").message.find("No telemetry"), std::string::npos);
+    EXPECT_EQ(value(diag_, "imu_stale"), "true");
+  }
 
-  send_imu(pty, 40, 1, 1'000'000);  // keep streaming through one diagnostics tick
-  ASSERT_TRUE(wait_diag([&](const auto & s) {
-      return s.level == diagnostic_msgs::msg::DiagnosticStatus::WARN ||
-      s.level == diagnostic_msgs::msg::DiagnosticStatus::OK;
-    }));
+  // Keep streaming through at least one diagnostics tick.
+  send_imu(pty, 100, 1, 1'000'000);
+  std::lock_guard<std::mutex> l(mutex_);
+  EXPECT_TRUE(saw_imu_ok_);
+}
+
+TEST_F(SensorBridgeNodeTest, InvalidImuFramesDoNotKeepTheStreamFresh)
+{
+  PtyPair pty;
+  start(base_params(pty));
+  std::this_thread::sleep_for(300ms);
+  pty.write_all("READY,UAMC,1,SENSORS\n");
+  // The BNO055 left sensor mode: frames keep arriving at 50 Hz with valid=0, so nothing is
+  // published to /imu/data_raw and the diagnostics must say so.
+  for (int i = 0; i < 100; ++i) {
+    pty.write_all(
+      frame("I1," + std::to_string(i) + "," + std::to_string(1'000'000 + 20'000 * i) +
+      ",0,0,0,0,0,0,0"));
+    std::this_thread::sleep_for(20ms);
+  }
+  ASSERT_TRUE(
+    wait_diag(
+      [&](const auto & d) {
+        return status(d, "imu").level == DiagnosticStatus::ERROR &&
+        value(d, "imu_stale") == "true" && value(d, "imu_accepted") != "0";
+      }));
+  std::lock_guard<std::mutex> l(mutex_);
+  EXPECT_TRUE(imu_.empty());
+  EXPECT_EQ(value(diag_, "imu_published"), "0");
+  EXPECT_FALSE(saw_imu_ok_);
+}
+
+TEST_F(SensorBridgeNodeTest, UnstampableSamplesAreSkippedAndCountedWithoutCrashing)
+{
+  PtyPair pty;
+  // Simulated time with no /clock: now() is 0, so "now - age" would precede the ROS epoch.
+  start(base_params(pty), true);
+  std::this_thread::sleep_for(300ms);
+  pty.write_all("READY,UAMC,1,SENSORS\n");
+  send_imu(pty, 16, 1, 1'000'000);
+  ASSERT_TRUE(wait_for([&] {return node_->unstamped_samples() >= 7;}));
+  std::lock_guard<std::mutex> l(mutex_);
+  EXPECT_TRUE(imu_.empty());  // skipped, not clamped to a fake stamp
 }
 
 TEST_F(SensorBridgeNodeTest, MissingDeviceIsReportedWithoutCrashing)
@@ -375,10 +472,9 @@ TEST_F(SensorBridgeNodeTest, MissingDeviceIsReportedWithoutCrashing)
       rclcpp::Parameter("reopen_interval_ms", 100)});
   ASSERT_TRUE(
     wait_diag(
-      [&](const auto & s) {
-        return value(s, "serial_connected") == "false" &&
-        s.level == diagnostic_msgs::msg::DiagnosticStatus::ERROR &&
-        value(s, "serial_error") != "";
+      [&](const auto & d) {
+        return value(d, "serial_connected") == "false" &&
+        status(d, "link").level == DiagnosticStatus::ERROR && value(d, "serial_error") != "";
       }));
 }
 

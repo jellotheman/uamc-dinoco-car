@@ -103,3 +103,41 @@ was present, with no running container.
   flaky on `v2`. The review stage reruns the full gate.
 - Friction: colcon can't build `uamc_bringup` on its own without its exec
   dependencies, so the implementer iterated with plain cmake.
+
+## Review fixes on 2026-12-08 (after `248adae`)
+
+Two Opus reviews (standards and spec) of T1 to T3 led to these changes. The
+commit ids are in the branch log.
+
+- Freshness and rates key off published samples, not accepted frames. A stream
+  of `valid=0` IMU frames is now stale. Wheel frames dropped while the clock
+  isn't ready no longer count as fresh.
+- Samples whose ROS stamp can't be formed (ROS time 0 under `use_sim_time`, or a
+  stamp before the epoch) are skipped and counted as `unstamped_samples`. The
+  stamp is never clamped. The reader thread also catches every exception, so
+  the node can't `std::terminate`.
+- The physical profile is the single source of every bridge setting. The new
+  `wheel.speed_sigma_mps`, `wheel.speed_relative_sigma` and `bridge.*` fields
+  are marked CHOSEN in their provenance. The node has no defaults for them (only
+  the two frame ids have), and `wheel_counts_per_turn` is gone (the constant
+  4096). A launch test compares the passed parameters with the node's
+  declared set.
+- `/diagnostics` now comes from `diagnostic_updater` (`sensor_bridge: link`,
+  `sensor_bridge: imu topic status`, `sensor_bridge: wheel topic status`,
+  `scan_watchdog: scan topic status`). Rates come from `FrequencyStatus` with a
+  floor of `1 / stale timeout`, so one stale stream is now ERROR, not WARN, and
+  the `imu_rate_hz`/`wheel_rate_hz` keys are replaced by the standard
+  `FrequencyStatus` keys. Receipt-age keys are named `<stream>_receipt_age_s`
+  (host steady-clock receipt, not source age).
+- `WheelEncoder.msg` (unreleased): `state` is a `uint8` with `STATE_*`
+  constants, every optional value has a `*_valid` flag and `sequence_gaps` is
+  gone (it stays in diagnostics).
+- `ClockMapper` needs 10 observations before it is ready, so the first stamps
+  are not one sample's full USB latency.
+- Launch: the `ros_domain_id` argument is removed (the environment is the only
+  source, validated like `practice.launch.py`); `scan_watchdog` starts only when
+  the LiDAR is enabled.
+- Tests: `PtyPair` is shared in `test/pty_pair.hpp`; the mid-stream banner tests
+  (node and core) no longer use a backwards clock, so they prove the banner
+  itself re-baselines. The catch-all in the reader thread has no direct test
+  because no code path throws there any more.

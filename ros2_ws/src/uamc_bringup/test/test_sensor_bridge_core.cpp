@@ -23,16 +23,42 @@ std::string frame(const std::string & payload)
 constexpr double kTau = 6.283185307179586;
 constexpr int64_t kMs = 1'000'000;
 
+// The core has no calibration defaults: the physical profile is the only source, so tests
+// state every value they depend on.
 SensorBridgeConfig config()
 {
   SensorBridgeConfig c;
   c.serial_device = "/dev/null";
+  c.serial_baud = 115200;
+  c.stale_timeout_ms = 500;
+  c.max_line_bytes = 128;
+  c.wheel_forward_sign = -1;
+  c.wheel_m_per_count = 1.4551e-5;
+  c.gyro_noise_sigma_rad_s = {0.0013, 0.0015, 0.0011};
+  c.accel_noise_sigma_m_s2 = {0.014, 0.020, 0.023};
+  c.wheel_speed_sigma_mps = 0.01;
+  c.wheel_speed_relative_sigma = 0.03;
   return c;
 }
 
-TEST(SensorBridgeConfig, DefaultsValidate)
+// Mapper that is ready after one frame, so tests can follow single-frame behaviour.
+ClockMapperConfig instant()
+{
+  ClockMapperConfig m;
+  m.min_observations = 1;
+  return m;
+}
+
+TEST(SensorBridgeConfig, ExplicitCalibrationValidates)
 {
   EXPECT_NO_THROW(config().validate());
+}
+
+TEST(SensorBridgeConfig, UncalibratedConfigIsRejected)
+{
+  SensorBridgeConfig c;
+  c.serial_device = "/dev/null";
+  EXPECT_THROW(c.validate(), std::invalid_argument);
 }
 
 TEST(SensorBridgeConfig, RejectsBadValues)
@@ -50,7 +76,6 @@ TEST(SensorBridgeConfig, RejectsBadValues)
   bad([](auto & c) {c.wheel_forward_sign = 2;});
   bad([](auto & c) {c.wheel_m_per_count = 0.0;});
   bad([](auto & c) {c.wheel_m_per_count = std::nan("");});
-  bad([](auto & c) {c.wheel_counts_per_turn = 1024;});
   bad([](auto & c) {c.gyro_noise_sigma_rad_s[1] = 0.0;});
   bad([](auto & c) {c.accel_noise_sigma_m_s2[2] = -1.0;});
   bad([](auto & c) {c.wheel_speed_sigma_mps = -0.1;});
@@ -61,7 +86,7 @@ TEST(SensorBridgeConfig, RejectsBadValues)
 
 TEST(SensorBridgeCore, ImuSampleIsScaledAndStampedAtSampleTime)
 {
-  SensorBridgeCore core(config());
+  SensorBridgeCore core(config(), instant());
   auto out = core.feed(frame("I1,1,1000000,1,981,-50,200,900,-1800,45"), 5'000 * kMs);
   ASSERT_EQ(out.imu.size(), 1u);
   EXPECT_NEAR(out.imu[0].accel_m_s2[0], 9.81, 1e-12);
@@ -76,7 +101,7 @@ TEST(SensorBridgeCore, ImuSampleIsScaledAndStampedAtSampleTime)
 
 TEST(SensorBridgeCore, InvalidImuSampleIsNeverPublishedAsZeros)
 {
-  SensorBridgeCore core(config());
+  SensorBridgeCore core(config(), instant());
   auto out = core.feed(frame("I1,1,1000,0,0,0,0,0,0,0"), 1 * kMs);
   EXPECT_TRUE(out.imu.empty());
   EXPECT_EQ(core.snapshot().imu.accepted, 1u);
@@ -85,7 +110,7 @@ TEST(SensorBridgeCore, InvalidImuSampleIsNeverPublishedAsZeros)
 
 TEST(SensorBridgeCore, WheelSpeedUsesForwardSignAndUnits)
 {
-  SensorBridgeCore core(config());  // sign -1, 1.4551e-5 m/count
+  SensorBridgeCore core(config(), instant());  // sign -1, 1.4551e-5 m/count
   core.feed(frame("W1,10,100000,B,32,1000,0"), 1'000 * kMs);
   auto out = core.feed(frame("W1,11,110000,V,32,990,-10"), 1'010 * kMs);
   // -10 counts in 10 ms is -1000 counts/s; the sign flips it to forward.
@@ -98,7 +123,7 @@ TEST(SensorBridgeCore, WheelSpeedUsesForwardSignAndUnits)
 
   auto c = config();
   c.wheel_forward_sign = 1;
-  SensorBridgeCore plus(c);
+  SensorBridgeCore plus(c, instant());
   plus.feed(frame("W1,10,100000,B,32,1000,0"), 1'000 * kMs);
   out = plus.feed(frame("W1,11,110000,V,32,990,-10"), 1'010 * kMs);
   ASSERT_EQ(out.twist.size(), 1u);
@@ -107,10 +132,11 @@ TEST(SensorBridgeCore, WheelSpeedUsesForwardSignAndUnits)
 
 TEST(SensorBridgeCore, EncoderTopicCarriesEveryWheelFrameAndGapCount)
 {
-  SensorBridgeCore core(config());
+  SensorBridgeCore core(config(), instant());
   auto out = core.feed(frame("W1,10,100000,B,32,1000,0"), 1'000 * kMs);
   ASSERT_EQ(out.encoder.size(), 1u);
-  EXPECT_EQ(out.encoder[0].state, 'B');
+  EXPECT_EQ(out.encoder[0].state, WheelState::Baseline);
+  EXPECT_TRUE(out.encoder[0].raw_counts_valid);
   EXPECT_EQ(out.encoder[0].raw_counts, 1000);
   EXPECT_FALSE(out.encoder[0].delta_valid);
   EXPECT_FALSE(out.encoder[0].rate_valid);
@@ -122,12 +148,12 @@ TEST(SensorBridgeCore, EncoderTopicCarriesEveryWheelFrameAndGapCount)
   EXPECT_EQ(out.encoder[0].delta_counts, 10);
   EXPECT_TRUE(out.encoder[0].rate_valid);
   EXPECT_NEAR(out.encoder[0].shaft_rad_s, 10.0 / 4096.0 * kTau / 0.01, 1e-9);
-  EXPECT_EQ(out.encoder[0].sequence_gaps, 0u);
+  EXPECT_EQ(core.snapshot().wheel.sequence_gaps, 0u);
 
   // Two frames lost.
   out = core.feed(frame("W1,14,140000,V,32,1040,30"), 1'040 * kMs);
   ASSERT_EQ(out.encoder.size(), 1u);
-  EXPECT_EQ(out.encoder[0].sequence_gaps, 1u);
+  EXPECT_EQ(core.snapshot().wheel.sequence_gaps, 1u);
   EXPECT_FALSE(out.encoder[0].rate_valid);  // decoder rule: not consecutive
   EXPECT_TRUE(out.twist.empty());
   EXPECT_EQ(core.snapshot().wheel.missing_frames, 2u);
@@ -135,24 +161,28 @@ TEST(SensorBridgeCore, EncoderTopicCarriesEveryWheelFrameAndGapCount)
 
 TEST(SensorBridgeCore, ErrorAndMagnetFramesAreRecordedWithAbsentValues)
 {
-  SensorBridgeCore core(config());
+  SensorBridgeCore core(config(), instant());
   auto out = core.feed(frame("W1,1,1000,E,-1,-1,0"), 1 * kMs);
   ASSERT_EQ(out.encoder.size(), 1u);
-  EXPECT_EQ(out.encoder[0].state, 'E');
-  EXPECT_EQ(out.encoder[0].magnet_status, -1);
-  EXPECT_EQ(out.encoder[0].raw_counts, -1);
+  EXPECT_EQ(out.encoder[0].state, WheelState::Error);
+  EXPECT_FALSE(out.encoder[0].magnet_status_valid);
+  EXPECT_EQ(out.encoder[0].magnet_status, 0);
+  EXPECT_FALSE(out.encoder[0].raw_counts_valid);
+  EXPECT_EQ(out.encoder[0].raw_counts, 0);
   EXPECT_FALSE(out.encoder[0].delta_valid);
   EXPECT_TRUE(out.twist.empty());
   out = core.feed(frame("W1,2,2000,M,0,0,0"), 2 * kMs);
   ASSERT_EQ(out.encoder.size(), 1u);
-  EXPECT_EQ(out.encoder[0].state, 'M');
+  EXPECT_EQ(out.encoder[0].state, WheelState::MissingMagnet);
+  EXPECT_TRUE(out.encoder[0].magnet_status_valid);
   EXPECT_EQ(out.encoder[0].magnet_status, 0);
+  EXPECT_TRUE(out.encoder[0].raw_counts_valid);
   EXPECT_EQ(out.encoder[0].raw_counts, 0);
 }
 
 TEST(SensorBridgeCore, CrcErrorIsCountedAndNothingPublished)
 {
-  SensorBridgeCore core(config());
+  SensorBridgeCore core(config(), instant());
   std::string bad = frame("I1,1,1000,1,981,0,0,0,0,0");
   bad[bad.size() - 3] = bad[bad.size() - 3] == '0' ? '1' : '0';
   auto out = core.feed(bad, 1 * kMs);
@@ -162,7 +192,7 @@ TEST(SensorBridgeCore, CrcErrorIsCountedAndNothingPublished)
 
 TEST(SensorBridgeCore, LinesAssembleAcrossChunksAndShareNoState)
 {
-  SensorBridgeCore core(config());
+  SensorBridgeCore core(config(), instant());
   const std::string text = frame("I1,1,1000,1,981,0,0,0,0,0");
   auto out = core.feed(text.substr(0, 9), 1 * kMs);
   EXPECT_TRUE(out.imu.empty());
@@ -174,7 +204,7 @@ TEST(SensorBridgeCore, OverlongLineIsDiscardedAndWheelBaselineDropped)
 {
   auto c = config();
   c.max_line_bytes = 64;
-  SensorBridgeCore core(c);
+  SensorBridgeCore core(c, instant());
   core.feed(frame("W1,10,100000,B,32,1000,0"), 1'000 * kMs);
   core.feed(std::string(200, 'x'), 1'005 * kMs);  // no newline, over the limit
   // The tail of the garbage line ends here; it must not be decoded.
@@ -188,25 +218,27 @@ TEST(SensorBridgeCore, OverlongLineIsDiscardedAndWheelBaselineDropped)
 
 TEST(SensorBridgeCore, SensorsBannerRebaselinesClockAndWheel)
 {
-  SensorBridgeCore core(config());
-  core.feed(frame("W1,10,5000000,B,32,1000,0"), 1'000 * kMs);
-  auto out = core.feed("READY,UAMC,1,SENSORS\n", 2'000 * kMs);
+  SensorBridgeCore core(config(), instant());
+  core.feed(frame("W1,10,5000000,B,32,1000,0"), 1'000 * kMs);  // offset -4000 ms
+  auto out = core.feed("READY,UAMC,1,SENSORS\n", 1'300 * kMs);
   EXPECT_TRUE(out.imu.empty());
   EXPECT_EQ(core.snapshot().firmware, FirmwareKind::Sensors);
   EXPECT_EQ(core.snapshot().banners, 1u);
-  // The ESP32 rebooted: its clock restarts near zero, sequence restarts.
-  out = core.feed(frame("W1,0,100000,B,32,1000,0"), 2'100 * kMs);
+  // The ESP32 clock keeps increasing, so only the banner can trigger the reset: without
+  // it the old -4000 ms offset would stay the window minimum and the stamp would be
+  // 1100 ms instead of the receipt time. The sequence restarts too.
+  out = core.feed(frame("W1,0,5100000,B,32,1000,0"), 1'400 * kMs);
   ASSERT_EQ(out.encoder.size(), 1u);
-  EXPECT_EQ(out.encoder[0].stamp_steady_ns, 2'100 * kMs);
-  EXPECT_EQ(out.encoder[0].sequence_gaps, 0u);
-  out = core.feed(frame("W1,1,110000,V,32,1010,10"), 2'110 * kMs);
+  EXPECT_EQ(out.encoder[0].stamp_steady_ns, 1'400 * kMs);
+  EXPECT_EQ(core.snapshot().wheel.sequence_gaps, 0u);
+  out = core.feed(frame("W1,1,5110000,V,32,1010,10"), 1'410 * kMs);
   ASSERT_EQ(out.twist.size(), 1u);
-  EXPECT_EQ(out.twist[0].stamp_steady_ns, 2'110 * kMs);
+  EXPECT_EQ(out.twist[0].stamp_steady_ns, 1'410 * kMs);
 }
 
 TEST(SensorBridgeCore, LegacyPwmBannerRefusesAllFurtherOutput)
 {
-  SensorBridgeCore core(config());
+  SensorBridgeCore core(config(), instant());
   auto out = core.feed("READY,UAMC,1,LEGACY_PWM\n", 1 * kMs);
   EXPECT_FALSE(out.errors.empty());
   EXPECT_TRUE(core.snapshot().refused);
@@ -223,16 +255,63 @@ TEST(SensorBridgeCore, LegacyPwmBannerRefusesAllFurtherOutput)
 
 TEST(SensorBridgeCore, PwmAttachFaultAlsoRefuses)
 {
-  SensorBridgeCore core(config());
+  SensorBridgeCore core(config(), instant());
   auto out = core.feed("FAULT,UAMC,1,PWM_ATTACH\n", 1 * kMs);
   EXPECT_FALSE(out.errors.empty());
   EXPECT_TRUE(core.snapshot().refused);
   EXPECT_EQ(core.snapshot().firmware, FirmwareKind::PwmAttachFault);
 }
 
-TEST(SensorBridgeCore, StaleWhenSilentOrLinkDown)
+TEST(SensorBridgeCore, ClockIsNotReadyUntilEnoughFramesHaveBeenSeen)
+{
+  SensorBridgeCore core(config());  // default mapper: needs ClockMapperConfig::min_observations
+  const int needed = ClockMapperConfig{}.min_observations;
+  ASSERT_GT(needed, 1);
+  for (int i = 0; i < needed - 1; ++i) {
+    const auto out = core.feed(
+      frame("I1," + std::to_string(i) + "," + std::to_string(1000 * i) + ",1,981,0,0,0,0,0"),
+      (5 + i) * kMs);
+    EXPECT_TRUE(out.imu.empty()) << i;
+  }
+  EXPECT_FALSE(core.snapshot().mapper_ready);
+  const auto out = core.feed(
+    frame("I1,9," + std::to_string(1000 * (needed - 1)) + ",1,981,0,0,0,0,0"),
+    (5 + needed - 1) * kMs);
+  EXPECT_TRUE(core.snapshot().mapper_ready);
+  EXPECT_EQ(out.imu.size(), 1u);
+}
+
+TEST(SensorBridgeCore, StreamOfInvalidImuFramesIsStale)
+{
+  SensorBridgeCore core(config(), instant());
+  core.on_link_up();
+  // The BNO055 left sensor mode: frames keep coming at 50 Hz with valid=0.
+  for (int i = 0; i < 100; ++i) {
+    core.feed(frame("I1," + std::to_string(i) + "," + std::to_string(20000 * i) + ",0,0,0,0,0,0,0"),
+      1'000 * kMs + i * 20 * kMs);
+  }
+  EXPECT_EQ(core.snapshot().imu.accepted, 100u);
+  EXPECT_EQ(core.snapshot().imu.published, 0u);
+  EXPECT_TRUE(core.stream_stale(core.snapshot().imu, 3'000 * kMs));
+  // One valid frame makes the stream fresh until the timeout passes.
+  core.feed(frame("I1,100,2000000,1,981,0,0,0,0,0"), 3'000 * kMs);
+  EXPECT_FALSE(core.stream_stale(core.snapshot().imu, 3'100 * kMs));
+  EXPECT_TRUE(core.stream_stale(core.snapshot().imu, 3'501 * kMs));
+}
+
+TEST(SensorBridgeCore, WheelFramesBeforeTheClockIsReadyAreNotFresh)
 {
   SensorBridgeCore core(config());
+  core.on_link_up();
+  core.feed(frame("W1,1,1000,B,32,1000,0"), 1 * kMs);
+  EXPECT_EQ(core.snapshot().wheel.accepted, 1u);
+  EXPECT_EQ(core.snapshot().wheel.published, 0u);
+  EXPECT_TRUE(core.stream_stale(core.snapshot().wheel, 2 * kMs));
+}
+
+TEST(SensorBridgeCore, StaleWhenSilentOrLinkDown)
+{
+  SensorBridgeCore core(config(), instant());
   EXPECT_TRUE(core.stream_stale(core.snapshot().imu, 0));  // never received
   core.on_link_up();
   core.feed(frame("I1,1,1000,1,981,0,0,0,0,0"), 1'000 * kMs);

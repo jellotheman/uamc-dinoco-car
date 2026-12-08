@@ -1,8 +1,10 @@
 """Run the physical Dinoco sensors in one launch-owned session.
 
 Settings come only from the validated physical vehicle profile, which is written to
-session.json before any child starts. No launch argument can override a mount,
-constant or device.
+session.json before any child starts. The `profile` argument selects a whole profile file
+(validated and snapshotted like the default); nothing else, including the ROS domain, can
+override a mount, constant or device. The ROS domain is read from the environment exactly
+like practice.launch.py.
 """
 
 import json
@@ -15,7 +17,7 @@ from uuid import uuid4
 from ament_index_python.packages import (
     PackageNotFoundError, get_package_prefix, get_package_share_directory,
 )
-from launch import LaunchContext, LaunchDescription  # noqa: F401 (LaunchContext for tests)
+from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction, SetEnvironmentVariable
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -40,10 +42,9 @@ def source_revision():
     return 'installed checkout; source revision unavailable'
 
 
-def plan(profile_path, record_root, environment, domain_argument, *, find_package, make_node):
+def plan(profile_path, record_root, environment, *, find_package, make_node):
     """Validate, write the session snapshot, then build the children from the snapshot."""
     profile = load_path(profile_path)
-    environment = {'ROS_DOMAIN_ID': domain_argument} if domain_argument else environment
     domain = live_domain(environment, '78')
     if profile['lidar']['enabled']:
         try:
@@ -66,8 +67,9 @@ def plan(profile_path, record_root, environment, domain_argument, *, find_packag
 
     # Everything below reads the snapshot, never the arguments.
     settings = json.loads(snapshot_path.read_text())['profile']
-    noise, wheel, serial, lidar = (
-        settings['imu_noise'], settings['wheel'], settings['serial'], settings['lidar'])
+    noise, wheel, serial, bridge, lidar = (
+        settings['imu_noise'], settings['wheel'], settings['serial'], settings['bridge'],
+        settings['lidar'])
     common = {'output': 'screen'}
     nodes = [
         make_node(
@@ -77,18 +79,24 @@ def plan(profile_path, record_root, environment, domain_argument, *, find_packag
                 'imu_frame_id': 'imu_link', 'base_frame_id': 'base_link',
                 'wheel_forward_sign': wheel['forward_sign'],
                 'wheel_m_per_count': wheel['m_per_count'],
+                'wheel_speed_sigma_mps': wheel['speed_sigma_mps'],
+                'wheel_speed_relative_sigma': wheel['speed_relative_sigma'],
                 'gyro_noise_sigma_rad_s': noise['gyro_sigma_rad_s'],
                 'accel_noise_sigma_m_s2': noise['accel_sigma_m_s2'],
+                'stale_timeout_ms': bridge['stale_timeout_ms'],
+                'max_line_bytes': bridge['max_line_bytes'],
+                'reopen_interval_ms': bridge['reopen_interval_ms'],
             }], **common),
         make_node(
             package='robot_state_publisher', executable='robot_state_publisher',
             name='static_tf',
             parameters=[{'robot_description': static_tf_urdf(settings)}], **common),
-        make_node(
-            package='uamc_bringup', executable='scan_watchdog', name='scan_watchdog',
-            parameters=[{'stale_timeout_s': settings['scan_stale_timeout_s']}], **common),
     ]
     if lidar['enabled']:
+        # The watchdog only makes sense with a driver to watch.
+        nodes.append(make_node(
+            package='uamc_bringup', executable='scan_watchdog', name='scan_watchdog',
+            parameters=[{'stale_timeout_s': settings['scan_stale_timeout_s']}], **common))
         nodes.append(make_node(
             package='rplidar_ros', executable='rplidar_node', name='rplidar_node',
             parameters=[{
@@ -109,7 +117,7 @@ def assemble(context, *, find_package=get_package_prefix, make_node=Node):
 
     _, actions = plan(
         Path(value('profile')), value('record_root'), context.environment,
-        value('ros_domain_id'), find_package=find_package, make_node=make_node)
+        find_package=find_package, make_node=make_node)
     return actions
 
 
@@ -118,12 +126,9 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument(
             'profile', default_value=str(Path(share) / 'config/physical_vehicle.yaml'),
-            description='Physical vehicle profile YAML (validated, then snapshotted)'),
+            description='Whole physical vehicle profile YAML (validated, then snapshotted)'),
         DeclareLaunchArgument(
             'record_root', default_value=str(Path(os.environ.get(
                 'XDG_STATE_HOME', str(Path.home() / '.local' / 'state'))) / 'uamc' / 'sensors')),
-        DeclareLaunchArgument(
-            'ros_domain_id', default_value='',
-            description='ROS domain; empty uses ROS_DOMAIN_ID, then 78. 97 is reserved for replay'),
         OpaqueFunction(function=assemble),
     ])
