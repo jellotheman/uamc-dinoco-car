@@ -32,7 +32,7 @@ Flat 16 s, nose up 29.6°, left side up 39.8°, then a left turn. Verdict
 | Accel noise (1σ) | [0.014, 0.020, 0.023] m/s² |
 | Gravity magnitude | 9.545 m/s², 2.7 % below standard (uncalibrated accelerometer) |
 | Left turn | +83.4° about measured up (sign correct) |
-| Sample rate | **41.7 Hz** (target 50 Hz) |
+| Sample rate | **41.7 Hz** during the recording; 50.0 Hz after the cadence fix |
 
 ## Wheel encoder (Recording B)
 
@@ -63,7 +63,7 @@ breaks, magnet in range (`0x20`) throughout, forward/back closure within
 | Metres per count | **1.4551 × 10⁻⁵** |
 | Implied wheel circumference | 0.268 m at 4.5 magnet turns per wheel turn (about 85 mm tires), consistent with the hand-counted ratio |
 | Standstill | 0 counts peak-to-peak over 50 s |
-| Sample rate | **83.3 Hz** (target 100 Hz, 12 ms period) |
+| Sample rate | **83.3 Hz** during the recording (12 ms period); 100.0 Hz after the cadence fix |
 | Tracking speed limit | 2.48 m/s at 12 ms; 2.98 m/s at the intended 10 ms. Brisk pushes reached 1.48 m/s. |
 
 The published tire size agrees with this calibration. The effective rolling
@@ -82,9 +82,13 @@ calibration; check it against the gyro during a curved run in A4.
 
 - **Firmware cadence.** `DinocoController` schedules each sample at
   `now + period` after the loop runs, so loop overhead stretches 20/10 ms to
-  24/12 ms. The follow-up commit schedules from the previous deadline and
-  restarts from now after a stall, with host tests at a 3 ms loop. Reflash
-  and confirm 50/100 Hz on the car before A3 relies on the rates.
+  24/12 ms. **Fixed in `d15eb8a`**, which schedules from the previous
+  deadline and restarts from now after a stall. After the reflash, a 12 s
+  capture on the car measured **50.0 Hz IMU and 100.0 Hz wheel** with no
+  sequence gaps, 600/600 valid IMU samples and all wheel samples tracking.
+  Individual wheel intervals still vary from 6 to 12 ms with the loop's
+  granularity, so the 2.48 m/s tracking limit above still applies to the
+  longest interval.
 - **Accelerometer use.** The suspension tilt and the 2.7 % scale error mean
   the accelerometer needs bias handling before the EKF uses it beyond gravity
   direction. A4 decides whether to fuse it or use gyro yaw rate only.
