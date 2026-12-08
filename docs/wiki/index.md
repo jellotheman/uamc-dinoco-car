@@ -49,6 +49,9 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
 
 ## Vehicle inspection and rehearsals
 
+- [2026-12-08 sensor commissioning](2026-12-08-sensor-commissioning.md)
+  records the BNO055 mount and bias, the AS5600 counts per metre and
+  forward sign, and the open firmware cadence fix.
 - [2026-12-04 Basic Heat rehearsal](2026-12-04-basic-heat-rehearsal.md)
   records the Increment 2 checkpoint evidence and remaining dependencies.
 - [2026-12-02 qualification rehearsal](2026-12-02-qualification-rehearsal.md)
