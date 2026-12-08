@@ -128,8 +128,8 @@ watchdog and independent cutoff. The adapter does not fabricate
 
 `sensor_bridge` reads the Dinoco ESP32 `I1`/`W1` telemetry over serial and
 publishes it as ROS topics. It needs the sensors-only firmware (banner
-`READY,UAMC,1,SENSORS`) and is not in any launch yet (T3 adds
-`physical_sensors.launch.py`). Run it by hand with
+`READY,UAMC,1,SENSORS`) and is started by the
+[physical sensors launch](#physical-sensors-launch). Run it by hand with
 `ros2 run uamc_bringup sensor_bridge --ros-args -p serial_device:=/dev/serial/by-id/...`.
 
 | Topic | Message | Contents |
@@ -173,6 +173,73 @@ an exclusive lock). The A2 `physical_adapter` needs the legacy-PWM firmware
 and this bridge needs the sensors-only firmware, so they are mutually
 exclusive until A6-phys merges them into one serial owner.
 
+## Physical sensors launch
+
+`physical_sensors.launch.py` runs the car's sensors with no drive path: the
+sensor bridge, one static TF owner, the LiDAR driver and a stale-scan
+watchdog. Run it on the Pi with the sensors-only ESP32 firmware and drive power
+isolated.
+
+```bash
+ros2 launch uamc_bringup physical_sensors.launch.py
+```
+
+The only arguments are `profile` (default
+`config/physical_vehicle.yaml`), `record_root` (default
+`~/.local/state/uamc/sensors`) and `ros_domain_id` (empty uses `ROS_DOMAIN_ID`,
+then 78; canonical decimal 0 to 232, and 97 is rejected as the replay domain).
+No argument overrides a mount, constant or device.
+
+**Session snapshot rule.** The launch loads and validates the profile first. A
+bad profile, domain or missing driver stops it before any directory or child
+exists. It then writes `<record_root>/<stamp>-<id>/session.json` (environment
+`PhysicalSensors`, session id, source revision, domain and the full validated
+profile) and starts every child with settings read back from that snapshot.
+
+**Profile fields** (`uamc_bringup.physical_profile` is strict: unknown, missing
+or duplicate keys, wrong types, non-finite numbers and empty or placeholder
+`provenance` strings are rejected; the simulator `profile.yaml` is separate):
+
+| Field | Meaning |
+| --- | --- |
+| `profile_revision` | Recorded in the snapshot. |
+| `mounts.imu_link`, `mounts.laser_link` | `xyz`, `rpy` of `base_link` to the frame, plus provenance. IMU rpy 0, 0, -pi/2 is measured; IMU xyz is provisional (not measured). LiDAR xyz is the inspection estimate; its yaw (pi) is provisional and unverified until the T4 box test. |
+| `wheel` | `forward_sign` (-1), `m_per_count` (1.4551e-5). |
+| `imu_noise` | Measured 1-sigma gyro and accel, sensor axes. |
+| `serial` | `esp32`, `lidar` as `/dev/serial/by-id/` paths and `esp32_baud`. |
+| `lidar` | `enabled`, `baud`, `scan_mode`, `angle_compensate`, `frame_id` (`laser_link`). |
+| `scan_stale_timeout_s` | Age at which the watchdog reports ERROR. |
+
+**Static TF.** `robot_state_publisher` (node `static_tf`) is the single owner of
+`base_link` to `imu_link` and `base_link` to `laser_link`, from a URDF generated
+from the snapshot. Do not start another publisher for these frames.
+
+**LiDAR.** `rplidar_ros` is pinned in `ros2_ws/rplidar.repos` and is not a
+package dependency, so the clean Jazzy check never needs it. On the Pi, import
+and build it beside the workspace:
+
+```bash
+cd ros2_ws
+vcs import src/external < rplidar.repos   # gitignored: ros2_ws/src/external/
+colcon build --packages-select rplidar_ros uamc_bringup
+```
+
+With `lidar.enabled: true` and the driver missing, the launch fails at the start
+with a message naming `rplidar_ros`. The driver node is respawned every 2 s
+because it exits when the device is busy or not yet enumerated at startup. The
+driver publishes `/scan` in `laser_link` with host-time stamps; its 0 rad axis
+points at the device's rear, which the profile's yaw handles.
+
+**Scan watchdog.** The driver goes silent, not dead, after an unplug. The
+`scan_watchdog` node reports `/diagnostics` status `scan_watchdog` at 1 Hz with
+`scan_age_s` (steady-clock age at receipt): WARN before the first scan, OK while
+fresh, ERROR when older than `scan_stale_timeout_s` or never received. On
+ERROR, check the USB connection and restart the sensors launch (stop it, then
+launch again).
+
+The launch's domain is set for its children only. It does not set
+`ROS_AUTOMATIC_DISCOVERY_RANGE`.
+
 ## Launch checks and simulation smoke tests
 
 The registered Ament checks require no archived recordings. In `uamc_bringup`,
@@ -184,7 +251,7 @@ behavior with scripted backpressure, a short write, and controller reset.
 saved settings and simulator artifacts for conflicting include inputs, and read-only
 replay action assembly and rejection paths using synthetic metadata.
 `basic_effective_session_test` checks Basic variant rendering and validation;
-`archive_test` checks type/hash validation and in-memory CDR decoding.
+`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading and launch assembly (snapshot first, TF, domain, missing driver); `test_scan_watchdog` checks stale-scan diagnostics; `archive_test` checks type/hash validation and in-memory CDR decoding.
 `basic_score_test` exercises offline scorer checks, and
 `scorer_regression_test` checks the regression runner with synthetic inputs.
 `replay_launch_test` runs independent launch subprocesses with a test-local lock,

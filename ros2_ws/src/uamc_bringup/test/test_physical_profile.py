@@ -1,0 +1,142 @@
+"""Strict loading of the physical vehicle profile."""
+
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+import yaml
+
+from uamc_bringup.physical_profile import load_path, load_text, validate
+
+
+PROFILE = Path(__file__).resolve().parents[1] / 'config/physical_vehicle.yaml'
+
+
+@pytest.fixture
+def raw():
+    return yaml.safe_load(PROFILE.read_text())
+
+
+def test_shipped_profile_carries_measured_values(raw):
+    profile = load_path(PROFILE)
+    # Literals come from the commissioning and inspection records, not the YAML.
+    assert profile['mounts']['imu_link']['rpy'] == [0.0, 0.0, -1.5707963267948966]
+    assert profile['mounts']['laser_link']['xyz'] == [0.210, 0.0, 0.133]
+    assert profile['wheel']['forward_sign'] == -1
+    assert profile['wheel']['m_per_count'] == 1.4551e-5
+    assert profile['imu_noise']['gyro_sigma_rad_s'] == [0.0013, 0.0015, 0.0011]
+    assert profile['imu_noise']['accel_sigma_m_s2'] == [0.014, 0.020, 0.023]
+    assert profile['serial']['esp32'].startswith('/dev/serial/by-id/usb-1a86_')
+    assert profile['serial']['lidar'].startswith('/dev/serial/by-id/usb-Silicon_Labs_')
+    assert profile['lidar'] == {
+        'enabled': True, 'baud': 460800, 'scan_mode': 'Standard',
+        'angle_compensate': True, 'frame_id': 'laser_link',
+        'provenance': profile['lidar']['provenance'],
+    }
+    assert profile == validate(raw)
+
+
+def test_integers_become_doubles(raw):
+    raw['mounts']['imu_link']['xyz'] = [0, 0, 0]
+    value = validate(raw)['mounts']['imu_link']['xyz']
+    assert value == [0.0, 0.0, 0.0] and all(type(item) is float for item in value)
+
+
+def test_rejects_unknown_key(raw):
+    raw['wheel']['extra'] = 1
+    with pytest.raises(ValueError, match="wheel.*unknown keys"):
+        validate(raw)
+
+
+def test_rejects_unknown_top_level_key(raw):
+    raw['sim_override'] = {}
+    with pytest.raises(ValueError, match='unknown keys'):
+        validate(raw)
+
+
+@pytest.mark.parametrize('path', [
+    ('profile_revision',), ('mounts',), ('mounts', 'laser_link'),
+    ('mounts', 'laser_link', 'xyz'), ('wheel', 'm_per_count'), ('serial', 'lidar'),
+    ('lidar', 'enabled'), ('scan_stale_timeout_s',), ('imu_noise', 'provenance'),
+])
+def test_rejects_missing_key(raw, path):
+    node = raw
+    for key in path[:-1]:
+        node = node[key]
+    del node[path[-1]]
+    with pytest.raises(ValueError, match='missing keys'):
+        validate(raw)
+
+
+def test_rejects_duplicate_key():
+    text = PROFILE.read_text() + '\nscan_stale_timeout_s: 2.0\n'
+    with pytest.raises(ValueError, match='duplicate key'):
+        load_text(text)
+
+
+def test_rejects_duplicate_nested_key():
+    text = PROFILE.read_text().replace(
+        '  forward_sign: -1\n', '  forward_sign: -1\n  forward_sign: 1\n')
+    assert text != PROFILE.read_text()
+    with pytest.raises(ValueError, match='duplicate key'):
+        load_text(text)
+
+
+@pytest.mark.parametrize('group', [
+    ('mounts', 'imu_link'), ('mounts', 'laser_link'), ('wheel',), ('imu_noise',),
+    ('serial',), ('lidar',),
+])
+@pytest.mark.parametrize('text', [
+    '', '   ', 'TODO', 'tbd', 'Placeholder value', 'FIXME later', 'n/a', 'unknown', 'xxx', 7,
+])
+def test_rejects_empty_or_placeholder_provenance(raw, group, text):
+    node = raw
+    for key in group:
+        node = node[key]
+    node['provenance'] = text
+    with pytest.raises(ValueError, match='provenance'):
+        validate(raw)
+
+
+@pytest.mark.parametrize('value', [float('nan'), float('inf'), -float('inf'), True, '0.2', None])
+def test_rejects_non_finite_or_mistyped_numbers(raw, value):
+    raw['mounts']['laser_link']['xyz'][0] = value
+    with pytest.raises(ValueError, match='xyz'):
+        validate(raw)
+
+
+def test_rejects_non_finite_in_yaml_text():
+    text = PROFILE.read_text().replace('m_per_count: 1.4551e-5', 'm_per_count: .nan')
+    with pytest.raises(ValueError, match='m_per_count'):
+        load_text(text)
+
+
+@pytest.mark.parametrize('edit,match', [
+    (lambda r: r['wheel'].update(forward_sign=2), 'forward_sign'),
+    (lambda r: r['wheel'].update(forward_sign=1.0), 'forward_sign'),
+    (lambda r: r['wheel'].update(m_per_count=0.0), 'm_per_count'),
+    (lambda r: r['wheel'].update(m_per_count=-1e-5), 'm_per_count'),
+    (lambda r: r['imu_noise'].update(gyro_sigma_rad_s=[0.001, 0.001]), 'gyro_sigma_rad_s'),
+    (lambda r: r['imu_noise'].update(accel_sigma_m_s2=[0.0, 0.1, 0.1]), 'accel_sigma_m_s2'),
+    (lambda r: r['serial'].update(esp32='/dev/ttyUSB0'), 'esp32'),
+    (lambda r: r['serial'].update(lidar='/dev/serial/by-id/../../ttyUSB0'), 'lidar'),
+    (lambda r: r['serial'].update(esp32=r['serial']['lidar']), 'distinct'),
+    (lambda r: r['lidar'].update(enabled='yes'), 'enabled'),
+    (lambda r: r['lidar'].update(baud=0), 'baud'),
+    (lambda r: r['lidar'].update(baud=460800.0), 'baud'),
+    (lambda r: r['lidar'].update(scan_mode=''), 'scan_mode'),
+    (lambda r: r['lidar'].update(angle_compensate=1), 'angle_compensate'),
+    (lambda r: r['lidar'].update(frame_id='base_link'), 'frame_id'),
+    (lambda r: r.update(scan_stale_timeout_s=0.0), 'scan_stale_timeout_s'),
+    (lambda r: r.update(profile_revision=' '), 'profile_revision'),
+])
+def test_rejects_invalid_values(raw, edit, match):
+    edit(raw)
+    with pytest.raises(ValueError, match=match):
+        validate(raw)
+
+
+def test_validate_does_not_mutate_input(raw):
+    before = deepcopy(raw)
+    validate(raw)
+    assert raw == before

@@ -1,0 +1,186 @@
+"""Strict loader for the physical vehicle sensor profile."""
+
+from math import isfinite
+from pathlib import Path
+import re
+
+import yaml
+
+# Provenance that only restates that nothing is known is rejected: say what was measured,
+# when, and what is still provisional.
+_PLACEHOLDER = re.compile(r'\b(todo|tbd|fixme|placeholder|xxx|unknown|n/a)\b', re.IGNORECASE)
+_MIN_PROVENANCE = 12
+_BY_ID = '/dev/serial/by-id/'
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """SafeLoader that refuses duplicate mapping keys instead of keeping the last."""
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=True)
+            if key in seen:
+                raise ValueError(f'duplicate key {key!r} (line {key_node.start_mark.line + 1})')
+            seen.add(key)
+        return super().construct_mapping(node, deep)
+
+
+def _keys(data, required, source):
+    if not isinstance(data, dict):
+        raise ValueError(f'{source}: expected a mapping')
+    problems = []
+    if missing := required - data.keys():
+        problems.append(f'missing keys {sorted(missing)}')
+    if unknown := data.keys() - required:
+        problems.append(f'unknown keys {sorted(map(repr, unknown))}')
+    if problems:
+        raise ValueError(f'{source}: {", ".join(problems)}')
+
+
+def _text(value, field):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f'{field}: expected a nonempty string, got {value!r}')
+    return value.strip()
+
+
+def _provenance(value, field):
+    text = _text(value, field) if isinstance(value, str) else ''
+    if len(' '.join(text.split())) < _MIN_PROVENANCE or _PLACEHOLDER.search(text):
+        raise ValueError(f'{field}: expected a real provenance statement, got {value!r}')
+    return ' '.join(text.split())
+
+
+def _number(value, field, *, positive=False):
+    if type(value) not in (int, float) or not isfinite(value) or (positive and value <= 0):
+        raise ValueError(
+            f'{field}: expected a {"positive " if positive else ""}finite number, got {value!r}')
+    return float(value)
+
+
+def _vector(values, field, *, positive=False):
+    if not isinstance(values, list) or len(values) != 3:
+        raise ValueError(f'{field}: expected three numbers, got {values!r}')
+    return [_number(item, f'{field}[{index}]', positive=positive)
+            for index, item in enumerate(values)]
+
+
+def _flag(value, field):
+    if type(value) is not bool:
+        raise ValueError(f'{field}: expected true or false, got {value!r}')
+    return value
+
+
+def _count(value, field):
+    if type(value) is not int or value <= 0:
+        raise ValueError(f'{field}: expected a positive integer, got {value!r}')
+    return value
+
+
+def _device(value, field):
+    path = _text(value, field)
+    name = path[len(_BY_ID):]
+    if not path.startswith(_BY_ID) or not name or '/' in name or name in ('.', '..'):
+        raise ValueError(f'{field}: expected a {_BY_ID}<name> path, got {value!r}')
+    return path
+
+
+def validate(data):
+    """Return a normalized copy of a parsed profile, or raise ValueError."""
+    _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'serial', 'lidar',
+                 'scan_stale_timeout_s'}, 'physical profile')
+    result = {'profile_revision': _text(data['profile_revision'], 'profile_revision')}
+
+    mounts = data['mounts']
+    _keys(mounts, {'imu_link', 'laser_link'}, 'mounts')
+    result['mounts'] = {}
+    for name, mount in mounts.items():
+        field = f'mounts.{name}'
+        _keys(mount, {'xyz', 'rpy', 'provenance'}, field)
+        result['mounts'][name] = {
+            'xyz': _vector(mount['xyz'], f'{field}.xyz'),
+            'rpy': _vector(mount['rpy'], f'{field}.rpy'),
+            'provenance': _provenance(mount['provenance'], f'{field}.provenance'),
+        }
+
+    wheel = data['wheel']
+    _keys(wheel, {'forward_sign', 'm_per_count', 'provenance'}, 'wheel')
+    if type(wheel['forward_sign']) is not int or wheel['forward_sign'] not in (-1, 1):
+        raise ValueError(f'wheel.forward_sign: expected 1 or -1, got {wheel["forward_sign"]!r}')
+    result['wheel'] = {
+        'forward_sign': wheel['forward_sign'],
+        'm_per_count': _number(wheel['m_per_count'], 'wheel.m_per_count', positive=True),
+        'provenance': _provenance(wheel['provenance'], 'wheel.provenance'),
+    }
+
+    noise = data['imu_noise']
+    _keys(noise, {'gyro_sigma_rad_s', 'accel_sigma_m_s2', 'provenance'}, 'imu_noise')
+    result['imu_noise'] = {
+        'gyro_sigma_rad_s': _vector(
+            noise['gyro_sigma_rad_s'], 'imu_noise.gyro_sigma_rad_s', positive=True),
+        'accel_sigma_m_s2': _vector(
+            noise['accel_sigma_m_s2'], 'imu_noise.accel_sigma_m_s2', positive=True),
+        'provenance': _provenance(noise['provenance'], 'imu_noise.provenance'),
+    }
+
+    serial = data['serial']
+    _keys(serial, {'esp32', 'esp32_baud', 'lidar', 'provenance'}, 'serial')
+    result['serial'] = {
+        'esp32': _device(serial['esp32'], 'serial.esp32'),
+        'esp32_baud': _count(serial['esp32_baud'], 'serial.esp32_baud'),
+        'lidar': _device(serial['lidar'], 'serial.lidar'),
+        'provenance': _provenance(serial['provenance'], 'serial.provenance'),
+    }
+    if result['serial']['esp32'] == result['serial']['lidar']:
+        raise ValueError('serial: esp32 and lidar need distinct devices')
+
+    lidar = data['lidar']
+    _keys(lidar, {'enabled', 'baud', 'scan_mode', 'angle_compensate', 'frame_id', 'provenance'},
+          'lidar')
+    if lidar['frame_id'] != 'laser_link':
+        raise ValueError(f'lidar.frame_id: must be laser_link, got {lidar["frame_id"]!r}')
+    result['lidar'] = {
+        'enabled': _flag(lidar['enabled'], 'lidar.enabled'),
+        'baud': _count(lidar['baud'], 'lidar.baud'),
+        'scan_mode': _text(lidar['scan_mode'], 'lidar.scan_mode'),
+        'angle_compensate': _flag(lidar['angle_compensate'], 'lidar.angle_compensate'),
+        'frame_id': 'laser_link',
+        'provenance': _provenance(lidar['provenance'], 'lidar.provenance'),
+    }
+
+    result['scan_stale_timeout_s'] = _number(
+        data['scan_stale_timeout_s'], 'scan_stale_timeout_s', positive=True)
+    return result
+
+
+def load_text(text):
+    try:
+        return validate(yaml.load(text, Loader=_StrictLoader))
+    except yaml.YAMLError as error:
+        raise ValueError(f'invalid YAML: {error}') from error
+
+
+def load_path(path):
+    path = Path(path)
+    try:
+        return load_text(path.read_text())
+    except (OSError, ValueError) as error:
+        raise ValueError(f'{path}: {error}') from error
+
+
+def static_tf_urdf(profile):
+    """URDF whose fixed joints are the profile's base_link mounts (one static TF owner)."""
+    lines = ['<?xml version="1.0"?>', '<robot name="uamc_physical">', '  <link name="base_link"/>']
+    for name, mount in profile['mounts'].items():
+        xyz = ' '.join(repr(value) for value in mount['xyz'])
+        rpy = ' '.join(repr(value) for value in mount['rpy'])
+        lines += [
+            f'  <link name="{name}"/>',
+            f'  <joint name="base_link_to_{name}" type="fixed">',
+            '    <parent link="base_link"/>',
+            f'    <child link="{name}"/>',
+            f'    <origin xyz="{xyz}" rpy="{rpy}"/>',
+            '  </joint>',
+        ]
+    lines.append('</robot>')
+    return '\n'.join(lines) + '\n'

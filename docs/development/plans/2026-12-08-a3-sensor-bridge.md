@@ -164,13 +164,13 @@ stream age. Adds the new encoder message to `uamc_interfaces`.
 Strict physical vehicle profile, `physical_sensors.launch.py` with session
 snapshot precedence, and static TF publication.
 
-- [ ] Profile loader rejects unknown, missing, duplicate and placeholder
+- [x] Profile loader rejects unknown, missing, duplicate and placeholder
       fields.
-- [ ] Launch test: snapshot written before children start, and it overrides
+- [x] Launch test: snapshot written before children start, and it overrides
       conflicting arguments. TF output matches the profile.
-- [ ] `.repos` file pinning `rplidar_ros`. Launch handles the driver being
+- [x] `.repos` file pinning `rplidar_ros`. Launch handles the driver being
       absent in CI.
-- [ ] Bringup README section and `uamc_interfaces` README row.
+- [x] Bringup README section and `uamc_interfaces` README row.
 
 ### T4: Pi build and on-car check (with the user)
 

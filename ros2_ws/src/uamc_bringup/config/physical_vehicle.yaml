@@ -1,0 +1,59 @@
+# Physical Dinoco sensor profile. Loaded strictly by uamc_bringup.physical_profile
+# and copied into session.json by physical_sensors.launch.py. Every group needs a
+# real provenance string. The simulator profile (uamc_sim/config/profile.yaml) is separate.
+profile_revision: physical-2026-12-08-1
+
+mounts:
+  # Transform base_link -> frame, metres and radians (REP 103: x forward, y left, z up).
+  imu_link:
+    xyz: [0.0, 0.0, 0.0]
+    rpy: [0.0, 0.0, -1.5707963267948966]
+    provenance: >-
+      rpy: measured 2026-12-08 (sensor +y forward, -x left, +z up; yaw -pi/2 snapped,
+      docs/wiki/2026-12-08-sensor-commissioning.md). xyz: PROVISIONAL, not measured;
+      zero stands in until the board position on the chassis is measured.
+  laser_link:
+    xyz: [0.210, 0.0, 0.133]
+    rpy: [0.0, 0.0, 3.141592653589793]
+    provenance: >-
+      xyz: inspection estimate, scan plane about 210 mm ahead of base_link and 133 mm
+      above it (docs/reference/dinoco-vehicle-inspection.md). yaw: PROVISIONAL and
+      UNVERIFIED. rplidar_ros publishes the datasheet dead-ahead direction along -x of
+      its frame, so yaw pi assumes the puck's front faces the car front. The T4 box
+      test must confirm or replace it.
+
+wheel:
+  forward_sign: -1
+  m_per_count: 1.4551e-5
+  provenance: >-
+    Measured 2026-12-08, runs 1-4 of the commissioning record: AS5600 counts fall when
+    the car rolls forward; 68,722 counts per metre (docs/wiki/2026-12-08-sensor-commissioning.md).
+
+imu_noise:
+  # Measured 1-sigma in sensor axes.
+  gyro_sigma_rad_s: [0.0013, 0.0015, 0.0011]
+  accel_sigma_m_s2: [0.014, 0.020, 0.023]
+  provenance: >-
+    Measured at rest during IMU Recording A, 2026-12-08
+    (docs/wiki/2026-12-08-sensor-commissioning.md).
+
+serial:
+  esp32: /dev/serial/by-id/usb-1a86_USB_Single_Serial_5B15011164-if00
+  esp32_baud: 115200
+  lidar: /dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_7650a6319731f1119a5c875f30d20014-if00-port0
+  provenance: >-
+    by-id names read from the Pi on 2026-12-08 (docs/reference/dinoco-vehicle-inspection.md);
+    they stay stable across re-plugging, unlike /dev/ttyUSB*.
+
+lidar:
+  enabled: true
+  baud: 460800
+  scan_mode: Standard
+  angle_compensate: true
+  frame_id: laser_link
+  provenance: >-
+    RPLIDAR C1 settings from the rplidar_ros C1 launch file pinned in
+    ros2_ws/rplidar.repos (460800 baud, Standard mode, angle compensation on).
+
+# /scan older than this is reported as ERROR by scan_watchdog.
+scan_stale_timeout_s: 1.0

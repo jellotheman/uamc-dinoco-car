@@ -29,3 +29,6 @@ __pycache__/
 # Local Pi session transcripts
 /docs/development/pi-sessions/
 /docs/development/pi_session.jsonl
+
+# Pi-only vendored drivers imported from ros2_ws/rplidar.repos
+/ros2_ws/src/external/

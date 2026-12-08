@@ -56,13 +56,24 @@ target_compile_features(sensor_bridge PRIVATE cxx_std_17)
 target_compile_options(sensor_bridge PRIVATE -Wall -Wextra)
 target_link_libraries(sensor_bridge sensor_bridge_node_lib)
 
+add_library(scan_watchdog_lib STATIC src/scan_watchdog.cpp)
+target_include_directories(scan_watchdog_lib PUBLIC src)
+target_compile_features(scan_watchdog_lib PUBLIC cxx_std_17)
+target_compile_options(scan_watchdog_lib PRIVATE -Wall -Wextra)
+ament_target_dependencies(scan_watchdog_lib PUBLIC diagnostic_msgs rclcpp sensor_msgs)
+
+add_executable(scan_watchdog src/scan_watchdog_main.cpp)
+target_compile_features(scan_watchdog PRIVATE cxx_std_17)
+target_compile_options(scan_watchdog PRIVATE -Wall -Wextra)
+target_link_libraries(scan_watchdog scan_watchdog_lib)
+
 add_executable(physical_adapter src/physical_adapter/physical_adapter_node.cpp)
 target_compile_features(physical_adapter PRIVATE cxx_std_17)
 target_compile_options(physical_adapter PRIVATE -Wall -Wextra)
 ament_target_dependencies(physical_adapter rclcpp uamc_interfaces)
 target_link_libraries(physical_adapter physical_adapter_lib)
 
-install(TARGETS sim_adapter session_monitor physical_adapter sensor_bridge DESTINATION lib/${PROJECT_NAME})
+install(TARGETS sim_adapter session_monitor physical_adapter sensor_bridge scan_watchdog DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS scripts/score_practice scripts/score_basic DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 ament_python_install_package(${PROJECT_NAME})
@@ -98,6 +109,18 @@ if(BUILD_TESTING)
     target_compile_options(test_sensor_bridge_node PRIVATE -Wall -Wextra)
     target_link_libraries(test_sensor_bridge_node sensor_bridge_node_lib util)
   endif()
+  ament_add_gtest(test_scan_watchdog test/test_scan_watchdog.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=85
+    TIMEOUT 60)
+  if(TARGET test_scan_watchdog)
+    target_compile_features(test_scan_watchdog PRIVATE cxx_std_17)
+    target_compile_options(test_scan_watchdog PRIVATE -Wall -Wextra)
+    target_link_libraries(test_scan_watchdog scan_watchdog_lib)
+  endif()
+  ament_add_pytest_test(physical_profile_test test/test_physical_profile.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
+  ament_add_pytest_test(physical_sensors_launch_test test/test_physical_sensors_launch.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim)
   ament_add_pytest_test(sensor_decoder_fixture_test test/test_sensor_decoder_fixture.py)
   ament_add_pytest_test(archive_test test/test_archive.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
