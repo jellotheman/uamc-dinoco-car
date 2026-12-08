@@ -183,3 +183,13 @@ accepted finding in `60f8b0d`. `./scripts/test-ros.sh` then passed with
   - The reader-thread exception catch has no direct test.
   - `./scripts/test-replay.sh` wasn't run, because A3 doesn't change
     replay.
+
+## On-car results on 2026-12-08 (`c6089b5`)
+
+See [A3 sensor bridge on the car](2026-12-08-a3-sensor-bridge-on-car.md).
+- The box test confirmed the `laser_link` yaw π recorded above as
+  provisional. On 2026-12-08 it is verified.
+- The "Risk for A5/A6-phys" angle-increment entry above is **superseded**.
+  The C1 publishes 720 rays at 0.0087 rad, under the 0.01 rad limit.
+- The IMU position (0.150, 0, 0.083) m was measured by hand by the team in
+  `c6089b5`. It's rough, about ±2.5 cm in z.

@@ -182,17 +182,17 @@ workspace plus `rplidar_ros` in a container from that image, with the
 checkout bind-mounted and the ESP32 and LiDAR passed in by their by-id paths.
 Run the sensors launch with drive power isolated.
 
-- [ ] Pi clone of `jellotheman/uamc-dinoco-car` on `A3`, and a documented,
+- [x] Pi clone of `jellotheman/uamc-dinoco-car` on `A3`, and a documented,
       repeatable container run command (Bringup README).
-- [ ] Rates: IMU about 50 Hz, wheel about 100 Hz, scan about 10 Hz. Stamps
+- [x] Rates: IMU about 50 Hz, wheel about 100 Hz, scan about 10 Hz. Stamps
       are monotonic and not in the future.
-- [ ] Mapped IMU and wheel stamps against receipt time. LiDAR stamp error
+- [x] Mapped IMU and wheel stamps against receipt time. LiDAR stamp error
       against scan period.
-- [ ] Box test (user): a box 30 cm ahead, then to the left, appears at
+- [x] Box test (user): a box 30 cm ahead, then to the left, appears at
       +x, then +y, in `base_link`. Set and record the LiDAR mount yaw.
-- [ ] Record the scan `angle_increment`. The stopping assessment accepts at
+- [x] Record the scan `angle_increment`. The stopping assessment accepts at
       most 0.01 rad (see the decisions page).
-- [ ] Wiki evidence page. Tick A3 in the pre-Increment 3 plan.
+- [x] Wiki evidence page. Tick A3 in the pre-Increment 3 plan.
 
 ## Out of scope
 
