@@ -236,7 +236,8 @@ and build it beside the workspace:
 
 ```bash
 cd ros2_ws
-vcs import src/external < rplidar.repos   # gitignored: ros2_ws/src/external/
+mkdir -p src/external                      # gitignored; vcs import fails without it
+vcs import src/external < rplidar.repos
 colcon build --packages-select rplidar_ros uamc_bringup
 ```
 
@@ -256,6 +257,65 @@ launch again).
 
 The launch's domain is set for its children only. It does not set
 `ROS_AUTOMATIC_DISCOVERY_RANGE`.
+
+### On the Pi
+
+The ESP32 and LiDAR are on the Pi, so the sensors launch runs there, in a ROS
+Jazzy container.
+
+**Code.** The repository is public. Clone it on the Pi once
+(`git clone <repo-url> ~/uamc-dinoco-car`, then `git checkout A3`). After that,
+push from WSL and run `git pull` on the Pi; code reaches the Pi no other way.
+
+**Container.** Created once on 2026-12-08 with the device paths from
+`config/physical_vehicle.yaml`:
+
+```bash
+docker create --name uamc-jazzy --network host --ipc host \
+  --user 1000:1000 --group-add 20 --restart unless-stopped \
+  -e HOME=/home/dinoco123 \
+  -v /home/dinoco123/uamc-container-home:/home/dinoco123 \
+  -v /home/dinoco123/uamc-dinoco-car:/home/dinoco123/uamc-dinoco-car \
+  -w /home/dinoco123/uamc-dinoco-car \
+  --device /dev/serial/by-id/usb-1a86_USB_Single_Serial_5B15011164-if00:/dev/serial/by-id/usb-1a86_USB_Single_Serial_5B15011164-if00 \
+  --device /dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_7650a6319731f1119a5c875f30d20014-if00-port0:/dev/serial/by-id/usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_7650a6319731f1119a5c875f30d20014-if00-port0 \
+  ros:jazzy-ros-base sleep infinity
+docker start uamc-jazzy
+```
+
+The container runs as the Pi user (uid 1000, group 20 `dialout` for the serial
+ports) with a writable `HOME` on the Pi, so build output in the mounted
+checkout is not root-owned. Devices bind when the container is created: after
+replugging the ESP32 or LiDAR, run `docker restart uamc-jazzy`.
+
+**Dependencies and build.** Install as root, build as the Pi user:
+
+```bash
+docker exec -u 0 uamc-jazzy bash -c 'apt-get update && apt-get install -y python3-vcstool python3-colcon-common-extensions python3-rosdep git'
+docker exec -u 0 uamc-jazzy bash -c 'source /opt/ros/jazzy/setup.bash && rosdep init; rosdep update; cd /home/dinoco123/uamc-dinoco-car/ros2_ws && rosdep install --from-paths src --ignore-src -y'
+docker exec uamc-jazzy bash -c 'source /opt/ros/jazzy/setup.bash && cd ros2_ws && mkdir -p src/external && vcs import src/external < rplidar.repos && colcon build --symlink-install'
+```
+
+`rosdep install` takes about 6 minutes the first time; the build about 5
+minutes on the Pi. (`rosdep update` as the Pi user may also be needed for its
+own cache.)
+
+**Run.**
+
+```bash
+docker exec -it uamc-jazzy bash -c 'source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash && ros2 launch uamc_bringup physical_sensors.launch.py'
+```
+
+Other shells must use the same `ROS_DOMAIN_ID` (default 78) to see the topics.
+
+**Known behaviour.**
+
+- Opening the port does not reset the ESP32, so no `READY` banner arrives and
+  the diagnostics show firmware `unknown` until a banner is seen.
+- The first line after opening may be partial; it is not counted as a CRC
+  reject, and the first frame only sets the sequence baseline.
+- `rplidar_node` takes more than 5 s to stop on SIGINT; the launch escalates to
+  SIGTERM and exits cleanly.
 
 ## Launch checks and simulation smoke tests
 

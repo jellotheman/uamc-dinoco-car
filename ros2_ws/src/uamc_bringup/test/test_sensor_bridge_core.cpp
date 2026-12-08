@@ -323,3 +323,62 @@ TEST(SensorBridgeCore, StaleWhenSilentOrLinkDown)
 }
 
 }  // namespace
+
+TEST(SensorBridgeCore, FirstFrameOnALinkSetsTheBaselineAndCountsNoGap)
+{
+  SensorBridgeCore core(config(), instant());
+  core.on_link_up();
+  // The ESP32 has been running for a while: opening the port does not reset it.
+  core.feed(frame("I1,271740,5000000,1,981,0,0,0,0,0"), 1'000 * kMs);
+  core.feed(frame("W1,543480,5000000,B,32,1000,0"), 1'000 * kMs);
+  EXPECT_EQ(core.snapshot().imu.sequence_gaps, 0u);
+  EXPECT_EQ(core.snapshot().imu.missing_frames, 0u);
+  EXPECT_EQ(core.snapshot().wheel.sequence_gaps, 0u);
+  EXPECT_EQ(core.snapshot().wheel.missing_frames, 0u);
+  core.feed(frame("I1,271741,5020000,1,981,0,0,0,0,0"), 1'020 * kMs);
+  EXPECT_EQ(core.snapshot().imu.sequence_gaps, 0u);
+}
+
+TEST(SensorBridgeCore, FirstFrameAfterReconnectSetsANewBaseline)
+{
+  SensorBridgeCore core(config(), instant());
+  core.on_link_up();
+  core.feed(frame("I1,10,1000000,1,981,0,0,0,0,0"), 1'000 * kMs);
+  core.on_link_down();
+  core.on_link_up();
+  core.feed(frame("I1,900000,9000000,1,981,0,0,0,0,0"), 9'000 * kMs);
+  EXPECT_EQ(core.snapshot().imu.sequence_gaps, 0u);
+  EXPECT_EQ(core.snapshot().imu.missing_frames, 0u);
+}
+
+TEST(SensorBridgeCore, DamagedFirstLineAfterOpenIsNotCountedAsACrcReject)
+{
+  SensorBridgeCore core(config(), instant());
+  core.on_link_up();
+  // The port opened mid-line, so the first line can be damaged yet still look like a frame.
+  std::string damaged = frame("I1,5,1000000,1,981,0,0,0,0,0");
+  damaged[damaged.size() - 3] = damaged[damaged.size() - 3] == '0' ? '1' : '0';
+  auto out = core.feed(damaged + frame("I1,6,1020000,1,981,0,0,0,0,0"), 1'000 * kMs);
+  EXPECT_EQ(core.snapshot().crc_rejects, 0u);
+  EXPECT_EQ(core.snapshot().other_rejects, 0u);
+  EXPECT_EQ(out.imu.size(), 1u);
+}
+
+TEST(SensorBridgeCore, WholeFirstLineAfterOpenIsStillDecoded)
+{
+  SensorBridgeCore core(config(), instant());
+  core.on_link_up();
+  auto out = core.feed(frame("I1,5,1000000,1,981,0,0,0,0,0"), 1'000 * kMs);
+  EXPECT_EQ(out.imu.size(), 1u);
+}
+
+TEST(SensorBridgeCore, CrcRejectAfterTheFirstLineStillCounts)
+{
+  SensorBridgeCore core(config(), instant());
+  core.on_link_up();
+  core.feed(frame("I1,5,1000000,1,981,0,0,0,0,0"), 1'000 * kMs);
+  std::string bad = frame("I1,6,1020000,1,981,0,0,0,0,0");
+  bad[bad.size() - 3] = bad[bad.size() - 3] == '0' ? '1' : '0';
+  core.feed(bad, 1'020 * kMs);
+  EXPECT_EQ(core.snapshot().crc_rejects, 1u);
+}

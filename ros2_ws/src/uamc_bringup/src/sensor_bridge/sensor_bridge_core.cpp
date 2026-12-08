@@ -81,6 +81,7 @@ SensorBridgeCore::SensorBridgeCore(SensorBridgeConfig config, ClockMapperConfig 
 void SensorBridgeCore::on_link_up()
 {
   snapshot_.link_up = true;
+  first_line_pending_ = true;
 }
 
 void SensorBridgeCore::on_link_down()
@@ -89,6 +90,7 @@ void SensorBridgeCore::on_link_down()
   snapshot_.mapper_ready = false;
   line_.clear();
   discarding_ = false;
+  first_line_pending_ = false;
   have_imu_seq_ = false;
   have_wheel_seq_ = false;
   decoder_.reset_baseline();
@@ -130,6 +132,9 @@ BridgeOutput SensorBridgeCore::feed(std::string_view bytes, int64_t host_receipt
 
 void SensorBridgeCore::handle_line(std::string_view line, int64_t receipt_ns, BridgeOutput & out)
 {
+  // Opening the port can land mid-line; a damaged first line is not a link fault.
+  const bool first_line = first_line_pending_;
+  first_line_pending_ = false;
   const DecodeResult result = decoder_.decode(line, receipt_ns);
   if (const auto * banner = std::get_if<BannerEvent>(&result)) {
     ++snapshot_.banners;
@@ -159,6 +164,9 @@ void SensorBridgeCore::handle_line(std::string_view line, int64_t receipt_ns, Br
     return;
   }
   if (const auto * rejected = std::get_if<Rejected>(&result)) {
+    if (first_line) {
+      return;
+    }
     if (rejected->reason == Rejected::Reason::BadCrc) {
       ++snapshot_.crc_rejects;
     } else {

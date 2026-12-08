@@ -140,6 +140,8 @@ private:
   BridgeSnapshot snapshot_;
   std::string line_;
   bool discarding_{false};
+  /// True from link-up until the first complete line has been handled.
+  bool first_line_pending_{false};
   bool have_imu_seq_{false};
   bool have_wheel_seq_{false};
   uint32_t imu_seq_{0};
