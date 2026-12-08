@@ -92,6 +92,7 @@ SensorBridgeNode::SensorBridgeNode(const rclcpp::NodeOptions & options)
   config_.wheel_speed_relative_sigma = require<double>("wheel_speed_relative_sigma");
   config_.stale_timeout_ms = require<int64_t>("stale_timeout_ms");
   config_.max_line_bytes = require<int64_t>("max_line_bytes");
+  config_.settle_ms = require<int64_t>("settle_ms");
   const int64_t reopen_ms = require<int64_t>("reopen_interval_ms");
   if (reopen_ms <= 0 || reopen_ms > 60000) {
     throw std::invalid_argument("reopen_interval_ms must be in (0, 60000]");
@@ -185,7 +186,8 @@ void SensorBridgeNode::run_link()
   }
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    core_->on_link_up();
+    port->discard_input();
+    core_->on_link_up(steady_now_ns());
     last_error_.clear();
   }
   RCLCPP_INFO(get_logger(), "Opened %s", config_.serial_device.c_str());
@@ -357,6 +359,8 @@ void SensorBridgeNode::report_link(diagnostic_updater::DiagnosticStatusWrapper &
   stat.add("overlong_lines", snap.overlong_lines);
   stat.add("banners", snap.banners);
   stat.add("refused_frames", snap.refused_frames);
+  stat.add("settle_discarded", snap.settle_discarded);
+  stat.add("resyncs", snap.resyncs);
   stat.add("unstamped_samples", unstamped_samples_.load());
 }
 

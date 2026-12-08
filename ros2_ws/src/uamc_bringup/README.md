@@ -137,7 +137,7 @@ publishes it as ROS topics. It needs the sensors-only firmware (banner
 | `/imu/data_raw` | `sensor_msgs/Imu` | Frame `imu_link`. Gyro and accel only; `orientation_covariance[0]` is -1. Diagonal covariances are the squared noise sigmas. Invalid samples are skipped, never sent as zeros. |
 | `/wheel/twist` | `geometry_msgs/TwistWithCovarianceStamped` | Frame `base_link`. `linear.x` is forward speed in m/s, only for continuous wheel rates. Unused axes have variance 1e6. |
 | `/wheel/encoder` | `uamc_interfaces/WheelEncoder` | Every wheel frame that could be stamped: `STATE_*` constant, magnet status, raw counts, delta and shaft rate, each optional value with its own `*_valid` flag (0 means not measured when the flag is false). Sequence gaps are in diagnostics only. |
-| `/diagnostics` | `diagnostic_msgs/DiagnosticArray` | Published by `diagnostic_updater` at 1 Hz as three statuses, `sensor_bridge: link`, `sensor_bridge: imu topic status` and `sensor_bridge: wheel topic status`. `link`: serial connection, firmware banner, mapper readiness, CRC and other rejects, overlong lines, banners, refused frames, unstamped samples; ERROR when the port is down, nothing was published within `stale_timeout_ms` or the firmware was refused. Each stream status merges a `FrequencyStatus` (floor `1000 / stale_timeout_ms` Hz) with `<stream>_receipt_age_s` (host steady-clock age of the newest *published* sample's receipt, or `never`), `<stream>_stale`, accepted and published counts, sequence gaps and missing frames; ERROR when stale. Freshness and rates count published samples only, so a stream of invalid IMU frames reads as stale. |
+| `/diagnostics` | `diagnostic_msgs/DiagnosticArray` | Published by `diagnostic_updater` at 1 Hz as three statuses, `sensor_bridge: link`, `sensor_bridge: imu topic status` and `sensor_bridge: wheel topic status`. `link`: serial connection, firmware banner, mapper readiness, CRC and other rejects, overlong lines, banners, refused frames, `settle_discarded`, `resyncs`, unstamped samples; ERROR when the port is down, nothing was published within `stale_timeout_ms` or the firmware was refused. Each stream status merges a `FrequencyStatus` (floor `1000 / stale_timeout_ms` Hz) with `<stream>_receipt_age_s` (host steady-clock age of the newest *published* sample's receipt, or `never`), `<stream>_stale`, accepted and published counts, sequence gaps and missing frames; ERROR when stale. Freshness and rates count published samples only, so a stream of invalid IMU frames reads as stale. |
 
 All data topics use sensor-data QoS (best effort). The bridge never publishes
 `/feedback/motion`.
@@ -173,6 +173,7 @@ node declares.
 | `stale_timeout_ms` | `bridge.stale_timeout_ms` | A stream with no published sample for this long is stale. |
 | `max_line_bytes` | `bridge.max_line_bytes` | Longer lines are discarded and the wheel baseline is dropped. |
 | `reopen_interval_ms` | `bridge.reopen_interval_ms` | Retry period after the port fails or is missing. |
+| `settle_ms` | `bridge.settle_ms` | After opening the port the kernel input queue is flushed and every line is dropped for this long (counted as `settle_discarded`), except boot banners. Guards against stale bytes from an earlier session. |
 
 The decoder's shaft rate assumes the AS5600's 4096 counts per turn; that is a
 constant, not a parameter.
@@ -222,7 +223,7 @@ or duplicate keys, wrong types, non-finite numbers and empty or placeholder
 | `wheel` | `forward_sign` (-1), `m_per_count` (1.4551e-5) and the chosen `speed_sigma_mps`, `speed_relative_sigma`. |
 | `imu_noise` | Measured 1-sigma gyro and accel, sensor axes. |
 | `serial` | `esp32`, `lidar` as `/dev/serial/by-id/` paths and `esp32_baud`. |
-| `bridge` | Chosen link settings: `stale_timeout_ms`, `max_line_bytes`, `reopen_interval_ms`. |
+| `bridge` | Chosen link settings: `stale_timeout_ms`, `max_line_bytes`, `reopen_interval_ms`, `settle_ms`. |
 | `lidar` | `enabled`, `baud`, `scan_mode`, `angle_compensate`, `frame_id` (`laser_link`). |
 | `scan_stale_timeout_s` | Age at which the watchdog reports ERROR. |
 
@@ -264,7 +265,7 @@ The ESP32 and LiDAR are on the Pi, so the sensors launch runs there, in a ROS
 Jazzy container.
 
 **Code.** The repository is public. Clone it on the Pi once
-(`git clone <repo-url> ~/uamc-dinoco-car`, then `git checkout A3`). After that,
+(`git clone https://github.com/jellotheman/uamc-dinoco-car.git ~/uamc-dinoco-car`, then `git checkout A3`). After that,
 push from WSL and run `git pull` on the Pi; code reaches the Pi no other way.
 
 **Container.** Created once on 2026-12-08 with the device paths from
@@ -312,6 +313,9 @@ Other shells must use the same `ROS_DOMAIN_ID` (default 78) to see the topics.
 
 - Opening the port does not reset the ESP32, so no `READY` banner arrives and
   the diagnostics show firmware `unknown` until a banner is seen.
+- A forward jump of the ESP32 clock larger than 1 s between accepted frames counts as a
+  `resync`: the clock mapper and all baselines restart, no gap or missing frames are
+  counted, and nothing publishes until the clock is learned again.
 - The first line after opening may be partial; it is not counted as a CRC
   reject, and the first frame only sets the sequence baseline.
 - `rplidar_node` takes more than 5 s to stop on SIGINT; the launch escalates to

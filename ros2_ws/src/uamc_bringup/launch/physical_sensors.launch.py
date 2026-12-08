@@ -86,6 +86,7 @@ def plan(profile_path, record_root, environment, *, find_package, make_node):
                 'stale_timeout_ms': bridge['stale_timeout_ms'],
                 'max_line_bytes': bridge['max_line_bytes'],
                 'reopen_interval_ms': bridge['reopen_interval_ms'],
+                'settle_ms': bridge['settle_ms'],
             }], **common),
         make_node(
             package='robot_state_publisher', executable='robot_state_publisher',

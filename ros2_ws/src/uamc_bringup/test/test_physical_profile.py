@@ -28,6 +28,7 @@ def test_shipped_profile_carries_measured_values(raw):
     assert profile['wheel']['speed_relative_sigma'] == 0.03
     assert profile['bridge'] == {
         'stale_timeout_ms': 500, 'max_line_bytes': 128, 'reopen_interval_ms': 1000,
+        'settle_ms': 200,
         'provenance': profile['bridge']['provenance']}
     assert profile['imu_noise']['gyro_sigma_rad_s'] == [0.0013, 0.0015, 0.0011]
     assert profile['imu_noise']['accel_sigma_m_s2'] == [0.014, 0.020, 0.023]
@@ -63,7 +64,7 @@ def test_rejects_unknown_top_level_key(raw):
     ('profile_revision',), ('mounts',), ('mounts', 'laser_link'),
     ('mounts', 'laser_link', 'xyz'), ('wheel', 'm_per_count'), ('wheel', 'speed_sigma_mps'),
     ('wheel', 'speed_relative_sigma'), ('bridge',), ('bridge', 'stale_timeout_ms'),
-    ('bridge', 'max_line_bytes'), ('bridge', 'reopen_interval_ms'), ('serial', 'lidar'),
+    ('bridge', 'max_line_bytes'), ('bridge', 'reopen_interval_ms'), ('bridge', 'settle_ms'), ('serial', 'lidar'),
     ('serial', 'esp32_baud'),
     ('lidar', 'enabled'), ('scan_stale_timeout_s',), ('imu_noise', 'provenance'),
 ])
@@ -130,6 +131,8 @@ def test_rejects_non_finite_in_yaml_text():
     (lambda r: r['bridge'].update(stale_timeout_ms=0), 'stale_timeout_ms'),
     (lambda r: r['bridge'].update(stale_timeout_ms=60001), 'stale_timeout_ms'),
     (lambda r: r['bridge'].update(max_line_bytes=16), 'max_line_bytes'),
+    (lambda r: r['bridge'].update(settle_ms=0), 'settle_ms'),
+    (lambda r: r['bridge'].update(settle_ms=10001), 'settle_ms'),
     (lambda r: r['bridge'].update(reopen_interval_ms=0), 'reopen_interval_ms'),
     (lambda r: r['bridge'].update(reopen_interval_ms=60001), 'reopen_interval_ms'),
     (lambda r: r['bridge'].update(reopen_interval_ms=1.5), 'reopen_interval_ms'),

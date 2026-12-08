@@ -113,6 +113,7 @@ protected:
       rclcpp::Parameter("serial_device", pty.slave_path()),
       rclcpp::Parameter("stale_timeout_ms", 300),
       rclcpp::Parameter("reopen_interval_ms", 100),
+      rclcpp::Parameter("settle_ms", 1),
     };
   }
 
@@ -131,6 +132,7 @@ protected:
       rclcpp::Parameter("stale_timeout_ms", 500),
       rclcpp::Parameter("max_line_bytes", 128),
       rclcpp::Parameter("reopen_interval_ms", 1000),
+      rclcpp::Parameter("settle_ms", 200),
     };
     for (auto & override : overrides) {
       bool replaced = false;
@@ -265,7 +267,7 @@ TEST_F(SensorBridgeNodeTest, RejectsBadOrMissingParametersAtConstruction)
   for (const char * required :
     {"serial_baud", "wheel_forward_sign", "wheel_m_per_count", "wheel_speed_sigma_mps",
       "wheel_speed_relative_sigma", "gyro_noise_sigma_rad_s", "accel_noise_sigma_m_s2",
-      "stale_timeout_ms", "max_line_bytes", "reopen_interval_ms"})
+      "stale_timeout_ms", "max_line_bytes", "reopen_interval_ms", "settle_ms"})
   {
     EXPECT_THROW(make({device}, required), std::invalid_argument) << required;
   }
@@ -275,6 +277,33 @@ TEST_F(SensorBridgeNodeTest, RejectsBadOrMissingParametersAtConstruction)
   options.parameter_overrides(profile_params({device}));
   SensorBridgeNode ok(options);
   EXPECT_FALSE(ok.has_parameter("wheel_counts_per_turn"));
+}
+
+TEST_F(SensorBridgeNodeTest, BytesQueuedBeforeOpeningAreFlushed)
+{
+  PtyPair pty;
+  // A stale burst long enough to ready the clock, queued before the node opens the port.
+  for (int i = 0; i < 15; ++i) {
+    pty.write_all(frame("I1," + std::to_string(i) + "," + std::to_string(100000 + i * 20000) +
+      ",1,981,0,0,0,0,0"));
+  }
+  start(base_params(pty));
+  std::this_thread::sleep_for(500ms);
+  pty.write_all(frame("I1,271740,5400000000,1,981,0,0,0,0,0"));
+  std::this_thread::sleep_for(300ms);
+  EXPECT_TRUE(imu_.empty());
+  ASSERT_TRUE(wait_diag([&](const DiagMap & d) {
+    const auto & link = status(d, "link");
+    for (const auto & kv : link.values) {
+      if (kv.key == "settle_discarded") {
+        EXPECT_EQ(kv.value, "0");
+      }
+      if (kv.key == "resyncs") {
+        EXPECT_EQ(kv.value, "0");
+      }
+    }
+    return !link.values.empty();
+  }));
 }
 
 TEST_F(SensorBridgeNodeTest, FramesInProduceCorrectlyStampedMessages)

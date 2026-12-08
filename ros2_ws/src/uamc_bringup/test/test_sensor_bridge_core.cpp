@@ -32,6 +32,7 @@ SensorBridgeConfig config()
   c.serial_baud = 115200;
   c.stale_timeout_ms = 500;
   c.max_line_bytes = 128;
+  c.settle_ms = 200;
   c.wheel_forward_sign = -1;
   c.wheel_m_per_count = 1.4551e-5;
   c.gyro_noise_sigma_rad_s = {0.0013, 0.0015, 0.0011};
@@ -82,6 +83,8 @@ TEST(SensorBridgeConfig, RejectsBadValues)
   bad([](auto & c) {c.wheel_speed_relative_sigma = std::nan("");});
   bad([](auto & c) {c.stale_timeout_ms = 0;});
   bad([](auto & c) {c.max_line_bytes = 16;});
+  bad([](auto & c) {c.settle_ms = -1;});
+  bad([](auto & c) {c.settle_ms = 10001;});
 }
 
 TEST(SensorBridgeCore, ImuSampleIsScaledAndStampedAtSampleTime)
@@ -284,7 +287,7 @@ TEST(SensorBridgeCore, ClockIsNotReadyUntilEnoughFramesHaveBeenSeen)
 TEST(SensorBridgeCore, StreamOfInvalidImuFramesIsStale)
 {
   SensorBridgeCore core(config(), instant());
-  core.on_link_up();
+  core.on_link_up(0);
   // The BNO055 left sensor mode: frames keep coming at 50 Hz with valid=0.
   for (int i = 0; i < 100; ++i) {
     core.feed(frame("I1," + std::to_string(i) + "," + std::to_string(20000 * i) + ",0,0,0,0,0,0,0"),
@@ -302,18 +305,18 @@ TEST(SensorBridgeCore, StreamOfInvalidImuFramesIsStale)
 TEST(SensorBridgeCore, WheelFramesBeforeTheClockIsReadyAreNotFresh)
 {
   SensorBridgeCore core(config());
-  core.on_link_up();
-  core.feed(frame("W1,1,1000,B,32,1000,0"), 1 * kMs);
+  core.on_link_up(0);
+  core.feed(frame("W1,1,1000,B,32,1000,0"), 1'000 * kMs);
   EXPECT_EQ(core.snapshot().wheel.accepted, 1u);
   EXPECT_EQ(core.snapshot().wheel.published, 0u);
-  EXPECT_TRUE(core.stream_stale(core.snapshot().wheel, 2 * kMs));
+  EXPECT_TRUE(core.stream_stale(core.snapshot().wheel, 1'001 * kMs));
 }
 
 TEST(SensorBridgeCore, StaleWhenSilentOrLinkDown)
 {
   SensorBridgeCore core(config(), instant());
   EXPECT_TRUE(core.stream_stale(core.snapshot().imu, 0));  // never received
-  core.on_link_up();
+  core.on_link_up(0);
   core.feed(frame("I1,1,1000,1,981,0,0,0,0,0"), 1'000 * kMs);
   EXPECT_FALSE(core.stream_stale(core.snapshot().imu, 1'400 * kMs));
   EXPECT_TRUE(core.stream_stale(core.snapshot().imu, 1'501 * kMs));
@@ -327,7 +330,7 @@ TEST(SensorBridgeCore, StaleWhenSilentOrLinkDown)
 TEST(SensorBridgeCore, FirstFrameOnALinkSetsTheBaselineAndCountsNoGap)
 {
   SensorBridgeCore core(config(), instant());
-  core.on_link_up();
+  core.on_link_up(0);
   // The ESP32 has been running for a while: opening the port does not reset it.
   core.feed(frame("I1,271740,5000000,1,981,0,0,0,0,0"), 1'000 * kMs);
   core.feed(frame("W1,543480,5000000,B,32,1000,0"), 1'000 * kMs);
@@ -342,10 +345,10 @@ TEST(SensorBridgeCore, FirstFrameOnALinkSetsTheBaselineAndCountsNoGap)
 TEST(SensorBridgeCore, FirstFrameAfterReconnectSetsANewBaseline)
 {
   SensorBridgeCore core(config(), instant());
-  core.on_link_up();
+  core.on_link_up(0);
   core.feed(frame("I1,10,1000000,1,981,0,0,0,0,0"), 1'000 * kMs);
   core.on_link_down();
-  core.on_link_up();
+  core.on_link_up(0);
   core.feed(frame("I1,900000,9000000,1,981,0,0,0,0,0"), 9'000 * kMs);
   EXPECT_EQ(core.snapshot().imu.sequence_gaps, 0u);
   EXPECT_EQ(core.snapshot().imu.missing_frames, 0u);
@@ -354,7 +357,7 @@ TEST(SensorBridgeCore, FirstFrameAfterReconnectSetsANewBaseline)
 TEST(SensorBridgeCore, DamagedFirstLineAfterOpenIsNotCountedAsACrcReject)
 {
   SensorBridgeCore core(config(), instant());
-  core.on_link_up();
+  core.on_link_up(0);
   // The port opened mid-line, so the first line can be damaged yet still look like a frame.
   std::string damaged = frame("I1,5,1000000,1,981,0,0,0,0,0");
   damaged[damaged.size() - 3] = damaged[damaged.size() - 3] == '0' ? '1' : '0';
@@ -367,7 +370,7 @@ TEST(SensorBridgeCore, DamagedFirstLineAfterOpenIsNotCountedAsACrcReject)
 TEST(SensorBridgeCore, WholeFirstLineAfterOpenIsStillDecoded)
 {
   SensorBridgeCore core(config(), instant());
-  core.on_link_up();
+  core.on_link_up(0);
   auto out = core.feed(frame("I1,5,1000000,1,981,0,0,0,0,0"), 1'000 * kMs);
   EXPECT_EQ(out.imu.size(), 1u);
 }
@@ -375,10 +378,104 @@ TEST(SensorBridgeCore, WholeFirstLineAfterOpenIsStillDecoded)
 TEST(SensorBridgeCore, CrcRejectAfterTheFirstLineStillCounts)
 {
   SensorBridgeCore core(config(), instant());
-  core.on_link_up();
+  core.on_link_up(0);
   core.feed(frame("I1,5,1000000,1,981,0,0,0,0,0"), 1'000 * kMs);
   std::string bad = frame("I1,6,1020000,1,981,0,0,0,0,0");
   bad[bad.size() - 3] = bad[bad.size() - 3] == '0' ? '1' : '0';
   core.feed(bad, 1'020 * kMs);
   EXPECT_EQ(core.snapshot().crc_rejects, 1u);
+}
+
+TEST(SensorBridgeCore, StaleBurstDuringSettleWindowIsDroppedWithoutCounting)
+{
+  // Ten frames would be enough to make the clock ready: they must not publish.
+  SensorBridgeCore core(config(), ClockMapperConfig{});
+  core.on_link_up(1'000 * kMs);
+  size_t published = 0;
+  for (int i = 0; i < 12; ++i) {
+    const std::string imu = "I1," + std::to_string(i) + "," + std::to_string(100000 + i * 20000) +
+      ",1,981,0,0,0,0,0";
+    const std::string wheel = "W1," + std::to_string(i) + "," + std::to_string(100000 + i * 10000) +
+      ",B,32,1000,0";
+    auto out = core.feed(frame(imu) + frame(wheel), (1'000 + 10 + i) * kMs);
+    published += out.imu.size() + out.encoder.size() + out.twist.size();
+  }
+  EXPECT_EQ(published, 0u);
+  EXPECT_EQ(core.snapshot().settle_discarded, 24u);
+  EXPECT_FALSE(core.snapshot().mapper_ready);
+  EXPECT_EQ(core.snapshot().imu.accepted, 0u);
+  EXPECT_EQ(core.snapshot().crc_rejects, 0u);
+
+  // Live frames after the window: baselines start here, so nothing is missing.
+  core.feed(frame("I1,271740,5000000,1,981,0,0,0,0,0"), 1'300 * kMs);
+  core.feed(frame("W1,543480,5000000,B,32,1000,0"), 1'300 * kMs);
+  core.feed(frame("I1,271741,5020000,1,981,0,0,0,0,0"), 1'320 * kMs);
+  EXPECT_EQ(core.snapshot().imu.accepted, 2u);
+  EXPECT_EQ(core.snapshot().imu.sequence_gaps, 0u);
+  EXPECT_EQ(core.snapshot().imu.missing_frames, 0u);
+  EXPECT_EQ(core.snapshot().wheel.missing_frames, 0u);
+  EXPECT_EQ(core.snapshot().settle_discarded, 24u);
+}
+
+TEST(SensorBridgeCore, BannerDuringSettleWindowIsStillHonoured)
+{
+  SensorBridgeCore core(config(), instant());
+  core.on_link_up(1'000 * kMs);
+  core.feed("READY,UAMC,1,SENSORS\n", 1'050 * kMs);
+  EXPECT_EQ(core.snapshot().firmware, FirmwareKind::Sensors);
+  EXPECT_EQ(core.snapshot().settle_discarded, 0u);
+}
+
+TEST(SensorBridgeCore, ForwardClockJumpResyncsWithoutCountingMissingFrames)
+{
+  SensorBridgeCore core(config(), instant());
+  core.feed(frame("I1,0,5000000,1,981,0,0,0,0,0"), 1'000 * kMs);
+  core.feed(frame("W1,0,5000000,B,32,1000,0"), 1'000 * kMs);
+  auto out = core.feed(frame("I1,1,5020000,1,981,0,0,0,0,0"), 1'020 * kMs);
+  EXPECT_EQ(out.imu.size(), 1u);
+  EXPECT_EQ(core.snapshot().resyncs, 0u);
+
+  // The ESP32 clock leaps 90 minutes ahead: earlier frames were stale.
+  const std::string live = "I1,271740,5400000000,1,981,0,0,0,0,0";
+  out = core.feed(frame(live), 1'040 * kMs);
+  EXPECT_EQ(core.snapshot().resyncs, 1u);
+  EXPECT_EQ(core.snapshot().imu.sequence_gaps, 0u);
+  EXPECT_EQ(core.snapshot().imu.missing_frames, 0u);
+  core.feed(frame("W1,543480,5400000000,B,32,1000,0"), 1'040 * kMs);
+  EXPECT_EQ(core.snapshot().wheel.sequence_gaps, 0u);
+  EXPECT_EQ(core.snapshot().wheel.missing_frames, 0u);
+  EXPECT_EQ(core.snapshot().resyncs, 1u);
+
+  // The clock re-learns: the next sample is stamped from the new offset.
+  out = core.feed(frame("I1,271741,5400020000,1,981,0,0,0,0,0"), 1'060 * kMs);
+  ASSERT_EQ(out.imu.size(), 1u);
+  EXPECT_EQ(out.imu[0].stamp_steady_ns, 1'060 * kMs);
+  EXPECT_EQ(core.snapshot().imu.missing_frames, 0u);
+}
+
+TEST(SensorBridgeCore, ResyncDropsTheWheelBaseline)
+{
+  SensorBridgeCore core(config(), instant());
+  core.feed(frame("W1,10,5000000,B,32,1000,0"), 1'000 * kMs);
+  core.feed(frame("W1,11,5010000,V,32,1010,10"), 1'010 * kMs);
+  auto out = core.feed(frame("W1,900,9000000000,V,32,1020,10"), 1'020 * kMs);
+  ASSERT_EQ(out.encoder.size(), 1u);
+  EXPECT_FALSE(out.encoder[0].rate_valid);
+  EXPECT_TRUE(out.twist.empty());
+  EXPECT_EQ(core.snapshot().resyncs, 1u);
+}
+
+TEST(SensorBridgeCore, NormalStreamNeverResyncs)
+{
+  SensorBridgeCore core(config(), instant());
+  core.on_link_up(0);
+  for (int i = 0; i < 100; ++i) {
+    core.feed(
+      frame("I1," + std::to_string(i) + "," + std::to_string(5000000 + i * 20000) +
+      ",1,981,0,0,0,0,0"),
+      (1'000 + 20 * i) * kMs);
+  }
+  EXPECT_EQ(core.snapshot().resyncs, 0u);
+  EXPECT_EQ(core.snapshot().settle_discarded, 0u);
+  EXPECT_EQ(core.snapshot().imu.published, 100u);
 }

@@ -95,7 +95,8 @@ def test_children_take_settings_only_from_the_snapshot(launch, tmp_path):
         'wheel_speed_sigma_mps': 0.01, 'wheel_speed_relative_sigma': 0.03,
         'gyro_noise_sigma_rad_s': [0.0013, 0.0015, 0.0011],
         'accel_noise_sigma_m_s2': [0.014, 0.020, 0.023],
-        'stale_timeout_ms': 500, 'max_line_bytes': 128, 'reopen_interval_ms': 1000}
+        'stale_timeout_ms': 500, 'max_line_bytes': 128, 'reopen_interval_ms': 1000,
+        'settle_ms': 200}
     lidar = recorder.named('rplidar_node')
     assert lidar['parameters'][0] == {
         'serial_port': profile['serial']['lidar'], 'serial_baudrate': 460800,

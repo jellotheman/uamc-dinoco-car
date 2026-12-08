@@ -28,6 +28,11 @@ WheelState wheel_state(char decoded)
   }
 }
 
+bool is_banner_line(std::string_view line)
+{
+  return line.substr(0, 6) == "READY," || line.substr(0, 6) == "FAULT,";
+}
+
 }  // namespace
 
 void SensorBridgeConfig::validate() const
@@ -67,21 +72,25 @@ void SensorBridgeConfig::validate() const
   if (stale_timeout_ms <= 0 || stale_timeout_ms > 60000) {
     fail("stale_timeout_ms must be in (0, 60000]");
   }
+  if (settle_ms < 0 || settle_ms > 10000) {
+    fail("settle_ms must be in [0, 10000]");
+  }
   if (max_line_bytes < 32 || max_line_bytes > 4096) {
     fail("max_line_bytes must be in [32, 4096]");
   }
 }
 
 SensorBridgeCore::SensorBridgeCore(SensorBridgeConfig config, ClockMapperConfig clock)
-: config_(std::move(config)), mapper_(clock)
+: config_(std::move(config)), mapper_(clock), resync_threshold_ns_(clock.silence_reset_ns)
 {
   config_.validate();
 }
 
-void SensorBridgeCore::on_link_up()
+void SensorBridgeCore::on_link_up(int64_t host_now_ns)
 {
   snapshot_.link_up = true;
   first_line_pending_ = true;
+  settle_until_ns_ = host_now_ns + config_.settle_ms * kNsPerMs;
 }
 
 void SensorBridgeCore::on_link_down()
@@ -91,6 +100,8 @@ void SensorBridgeCore::on_link_down()
   line_.clear();
   discarding_ = false;
   first_line_pending_ = false;
+  settle_until_ns_ = -1;
+  have_esp32_us_ = false;
   have_imu_seq_ = false;
   have_wheel_seq_ = false;
   decoder_.reset_baseline();
@@ -133,11 +144,17 @@ BridgeOutput SensorBridgeCore::feed(std::string_view bytes, int64_t host_receipt
 void SensorBridgeCore::handle_line(std::string_view line, int64_t receipt_ns, BridgeOutput & out)
 {
   // Opening the port can land mid-line; a damaged first line is not a link fault.
+  if (receipt_ns < settle_until_ns_ && !is_banner_line(line)) {
+    ++snapshot_.settle_discarded;
+    first_line_pending_ = false;
+    return;
+  }
   const bool first_line = first_line_pending_;
   first_line_pending_ = false;
   const DecodeResult result = decoder_.decode(line, receipt_ns);
   if (const auto * banner = std::get_if<BannerEvent>(&result)) {
     ++snapshot_.banners;
+    have_esp32_us_ = false;
     have_imu_seq_ = false;
     have_wheel_seq_ = false;
     decoder_.reset_baseline();
@@ -198,12 +215,28 @@ void SensorBridgeCore::count_sequence(
   prev = sequence;
 }
 
+void SensorBridgeCore::check_resync(int64_t esp32_us)
+{
+  if (have_esp32_us_ && (esp32_us - last_esp32_us_) * 1000 > resync_threshold_ns_) {
+    // Frames before the leap came from another time (stale buffered bytes): restart.
+    ++snapshot_.resyncs;
+    have_imu_seq_ = false;
+    have_wheel_seq_ = false;
+    decoder_.reset_baseline();
+    mapper_.reset();
+    snapshot_.mapper_ready = false;
+  }
+  have_esp32_us_ = true;
+  last_esp32_us_ = esp32_us;
+}
+
 void SensorBridgeCore::handle_imu(const ImuSample & s, int64_t receipt_ns, BridgeOutput & out)
 {
   if (snapshot_.refused) {
     ++snapshot_.refused_frames;
     return;
   }
+  check_resync(s.esp32_us);
   mapper_.observe(s.esp32_us, receipt_ns);
   snapshot_.mapper_ready = mapper_.ready();
   ++snapshot_.imu.accepted;
@@ -227,6 +260,7 @@ void SensorBridgeCore::handle_wheel(const WheelSample & s, int64_t receipt_ns, B
     ++snapshot_.refused_frames;
     return;
   }
+  check_resync(s.esp32_us);
   mapper_.observe(s.esp32_us, receipt_ns);
   snapshot_.mapper_ready = mapper_.ready();
   ++snapshot_.wheel.accepted;

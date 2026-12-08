@@ -132,6 +132,11 @@ std::unique_ptr<PosixSerialPort> PosixSerialPort::open(
   return std::unique_ptr<PosixSerialPort>(new PosixSerialPort(fd, wake_fd));
 }
 
+void PosixSerialPort::discard_input()
+{
+  ::tcflush(fd_, TCIFLUSH);
+}
+
 ReadResult PosixSerialPort::read_byte(std::chrono::milliseconds timeout)
 {
   const auto deadline = SteadyClock::now() + std::max(timeout, std::chrono::milliseconds(0));

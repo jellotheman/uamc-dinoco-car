@@ -32,6 +32,8 @@ struct SensorBridgeConfig
   double wheel_speed_relative_sigma{-1.0};
   int64_t stale_timeout_ms{0};
   int64_t max_line_bytes{0};
+  /// Lines received this long after link-up are dropped (stale bytes from an earlier session).
+  int64_t settle_ms{0};
 
   /// Throws std::invalid_argument on any bad value.
   void validate() const;
@@ -105,6 +107,8 @@ struct BridgeSnapshot
   uint64_t overlong_lines{0};
   uint64_t banners{0};
   uint64_t refused_frames{0};
+  uint64_t settle_discarded{0};  // lines dropped inside the post-link-up settle window
+  uint64_t resyncs{0};           // ESP32 clock leaps that restarted the clocks and baselines
 };
 
 /// ROS-free bridge logic: bytes and receipt times in, typed measurements out.
@@ -119,7 +123,8 @@ public:
   /// Feed serial bytes; `host_receipt_ns` stamps every line completed by them.
   BridgeOutput feed(std::string_view bytes, int64_t host_receipt_ns);
 
-  void on_link_up();
+  /// `host_now_ns`: steady time at which the port opened; starts the settle window.
+  void on_link_up(int64_t host_now_ns);
   /// Drops framing, decoder and clock state; the next stream starts afresh.
   void on_link_down();
 
@@ -132,6 +137,8 @@ private:
   void handle_line(std::string_view line, int64_t receipt_ns, BridgeOutput & out);
   void handle_imu(const ImuSample & s, int64_t receipt_ns, BridgeOutput & out);
   void handle_wheel(const WheelSample & s, int64_t receipt_ns, BridgeOutput & out);
+  /// True (after restarting clock and baselines) when the ESP32 clock leapt forward.
+  void check_resync(int64_t esp32_us);
   void count_sequence(StreamStats & stream, uint32_t sequence, bool & have_prev, uint32_t & prev);
 
   SensorBridgeConfig config_;
@@ -142,6 +149,10 @@ private:
   bool discarding_{false};
   /// True from link-up until the first complete line has been handled.
   bool first_line_pending_{false};
+  int64_t settle_until_ns_{-1};
+  int64_t resync_threshold_ns_{0};
+  bool have_esp32_us_{false};
+  int64_t last_esp32_us_{0};
   bool have_imu_seq_{false};
   bool have_wheel_seq_{false};
   uint32_t imu_seq_{0};

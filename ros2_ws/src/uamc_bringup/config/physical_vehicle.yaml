@@ -58,10 +58,14 @@ bridge:
   stale_timeout_ms: 500
   max_line_bytes: 128
   reopen_interval_ms: 1000
+  settle_ms: 200
   provenance: >-
     CHOSEN, not measured, 2026-12-08. stale_timeout_ms is about 25 IMU periods at the 50 Hz
     telemetry rate. max_line_bytes is roughly twice the longest expected telemetry line.
-    reopen_interval_ms is the serial reopen retry period after an unplug.
+    reopen_interval_ms is the serial reopen retry period after an unplug. settle_ms is how long
+    after opening the port every line is dropped: bytes buffered in the USB-serial chip or tty
+    from an earlier session otherwise reach the bridge as stale frames (seen on the car,
+    2026-12-08).
 
 lidar:
   enabled: true

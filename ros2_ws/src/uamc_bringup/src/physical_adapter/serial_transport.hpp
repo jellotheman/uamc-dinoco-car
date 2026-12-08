@@ -50,6 +50,8 @@ public:
   size_t write_some(std::string_view data, std::string & error) override;
   void wait_writable(std::chrono::milliseconds timeout, std::string & error) override;
   void wake() override;
+  /// Drops bytes the kernel queued before this call (stale data from an earlier session).
+  void discard_input();
 
 private:
   PosixSerialPort(int fd, int wake_fd);

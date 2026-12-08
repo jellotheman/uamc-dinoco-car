@@ -147,7 +147,8 @@ def validate(data):
         raise ValueError('serial: esp32 and lidar need distinct devices')
 
     bridge = data['bridge']
-    _keys(bridge, {'stale_timeout_ms', 'max_line_bytes', 'reopen_interval_ms', 'provenance'},
+    _keys(bridge, {'stale_timeout_ms', 'max_line_bytes', 'reopen_interval_ms', 'settle_ms',
+           'provenance'},
           'bridge')
     max_line = bridge['max_line_bytes']
     if type(max_line) is not int or not 32 <= max_line <= 4096:
@@ -158,6 +159,7 @@ def validate(data):
         'max_line_bytes': max_line,
         'reopen_interval_ms': _bounded_count(
             bridge['reopen_interval_ms'], 'bridge.reopen_interval_ms', 60000),
+        'settle_ms': _bounded_count(bridge['settle_ms'], 'bridge.settle_ms', 10000),
         'provenance': _provenance(bridge['provenance'], 'bridge.provenance'),
     }
 
