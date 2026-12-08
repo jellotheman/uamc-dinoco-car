@@ -141,3 +141,45 @@ commit ids are in the branch log.
   (node and core) no longer use a backwards clock, so they prove the banner
   itself re-baselines. The catch-all in the reader thread has no direct test
   because no code path throws there any more.
+
+## Code review on 2026-12-08 (`248adae` → `60f8b0d`)
+
+Two Opus reviewers ran the `code-review` skill against `v2..A3` at
+`248adae`, one on coding standards and one on the plan. The reports are
+supervisor notes and aren't committed. A Sonnet implementer fixed every
+accepted finding in `60f8b0d`. `./scripts/test-ros.sh` then passed with
+**503 tests and 0 failures**.
+
+- **Bugs fixed:**
+  - IMU and wheel freshness now keys off published samples, so a run of
+    invalid IMU frames reads as stale.
+  - A sample with no valid ROS stamp (sim time before `/clock`) is skipped
+    and counted rather than crashing the reader thread.
+  - Every bridge setting now comes from the session snapshot.
+  - Calibration values are required parameters, so the profile is their
+    only source.
+- **Standard applied:** health reporting moved to the maintained
+  `diagnostic_updater` (AGENTS.md "Prefer maintained packages").
+  - Statuses: `sensor_bridge: link`, `sensor_bridge: imu topic status`,
+    `sensor_bridge: wheel topic status` and
+    `scan_watchdog: scan topic status`.
+  - A single stale stream now reads ERROR.
+  - The Pi container needs `ros-jazzy-diagnostic-updater`, which rosdep
+    installs.
+- **Cleanups:**
+  - `WheelEncoder.msg` uses `uint8` state constants and one `*_valid`
+    flag per field. `sequence_gaps` moved to diagnostics.
+  - The `ros_domain_id` launch argument was removed; the domain comes from
+    the environment, as in the live launches.
+  - The watchdog starts only when the LiDAR is enabled.
+  - The PTY test helper is shared between the A2 and A3 tests.
+  - The banner test now proves the banner itself re-baselines.
+  - `ClockMapper` needs 10 observations before it's ready.
+- **Left open:**
+  - The parity transcript is hand-written and checked against
+    `capture.py`, not produced by the firmware emitter.
+  - The TF test checks the generated URDF, not live `/tf_static`. T4
+    checks that on the car.
+  - The reader-thread exception catch has no direct test.
+  - `./scripts/test-replay.sh` wasn't run, because A3 doesn't change
+    replay.
