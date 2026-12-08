@@ -37,3 +37,16 @@ the wire format, Arduino settings and the capture command.
   rate after a gap, partial frame or timestamp reset.
 - Board identification, upload, live IMU capture, encoder commissioning
   and physical cutout/neutral checks remain vehicle tests.
+
+## Vehicle verification on 2026-12-08
+
+- The default build was uploaded from Arduino IDE to the ESP32 Dev Module
+  and read on the Pi through
+  `/dev/serial/by-id/usb-1a86_USB_Single_Serial_5B15011164-if00`.
+- Live IMU capture and encoder commissioning passed. The
+  [sensor commissioning record](../../wiki/2026-12-08-sensor-commissioning.md)
+  has the IMU mount, gyro bias, wheel forward sign and counts per metre.
+- The BNO055 power-on wait is now 2 s (`f0ad88d`), and sample scheduling
+  holds 50 Hz IMU and 100 Hz wheel on the car (`d15eb8a`).
+- Physical cutout and neutral checks of the legacy PWM build remain with
+  **U4**.
