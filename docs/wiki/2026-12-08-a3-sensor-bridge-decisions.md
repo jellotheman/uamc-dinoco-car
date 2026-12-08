@@ -69,3 +69,37 @@ CP2102N at
 `usb-Silicon_Labs_CP2102N_USB_to_UART_Bridge_Controller_7650a6319731f1119a5c875f30d20014-if00-port0`
 (`/dev/ttyUSB0`), and a Lenovo FHD webcam. The `ros:jazzy-ros-base` image
 was present, with no running container.
+
+## T1 decoder on 2026-12-08 (`9a6b15f`)
+
+- As of `9a6b15f`, the C++ `TelemetryDecoder` follows `capture.py`'s rules,
+  checked against a committed transcript and expected output generated from
+  `capture.py`. The `esp32_us` field is the firmware's 64-bit microsecond
+  clock and doesn't wrap; only the sequence counters wrap at 2³². This
+  corrects the earlier plan wording that assumed a 32-bit clock wrap.
+- The C++ integer parser is stricter than Python's `int()`. It rejects
+  whitespace and underscores, which the firmware never sends.
+- `ClockMapper` takes the minimum receipt offset over a 5 s sliding window.
+  It resets after more than 1 s of silence or when the ESP32 clock goes
+  backwards. The bridge resets it on a boot banner.
+- Friction: the implementer staged the user's unrelated `.gitignore` edit
+  into the T1 commit. The supervisor removed it from the commit, and the
+  user then had it committed separately as `0e99b12`. Later implementer
+  briefs say to stage files by explicit path only.
+
+## T2 bridge node on 2026-12-08 (`95c8056`)
+
+- As of `95c8056`, `sensor_bridge` publishes `/imu/data_raw`,
+  `/wheel/twist`, `/wheel/encoder` (new `uamc_interfaces/WheelEncoder`) and a
+  1 Hz `/diagnostics` status. It doesn't publish `/feedback/motion`.
+- Wheel speed sigma is 0.01 m/s + 3 % of |v|. No wheel noise was measured in
+  motion, so the relative term is an implementer default that covers the
+  0.76 % calibration spread with margin. A4 should revisit it.
+- A legacy-PWM or PWM-fault banner switches all output off until a sensors
+  banner arrives, even across port reconnects.
+- The full `test-ros.sh` run reported one failure outside A3:
+  `mission_authority_contract_test::test_sensor_freeze_during_bypass_causes_safe_fault`.
+  It passed twice when run alone. It's unconfirmed whether the test is
+  flaky on `v2`. The review stage reruns the full gate.
+- Friction: colcon can't build `uamc_bringup` on its own without its exec
+  dependencies, so the implementer iterated with plain cmake.
