@@ -30,6 +30,16 @@ target_compile_features(physical_adapter_lib PUBLIC cxx_std_17)
 target_compile_options(physical_adapter_lib PRIVATE -Wall -Wextra)
 target_link_libraries(physical_adapter_lib PUBLIC yaml-cpp::yaml-cpp Threads::Threads)
 
+add_library(sensor_bridge_lib STATIC
+  src/sensor_bridge/telemetry_decoder.cpp
+  src/sensor_bridge/clock_mapper.cpp
+)
+target_include_directories(sensor_bridge_lib PUBLIC src/sensor_bridge)
+target_compile_features(sensor_bridge_lib PUBLIC cxx_std_17)
+target_compile_options(sensor_bridge_lib PRIVATE -Wall -Wextra)
+# The CRC lives in the A2 protocol module; do not duplicate it.
+target_link_libraries(sensor_bridge_lib PUBLIC physical_adapter_lib)
+
 add_executable(physical_adapter src/physical_adapter/physical_adapter_node.cpp)
 target_compile_features(physical_adapter PRIVATE cxx_std_17)
 target_compile_options(physical_adapter PRIVATE -Wall -Wextra)
@@ -50,6 +60,15 @@ if(BUILD_TESTING)
     target_compile_options(test_physical_adapter PRIVATE -Wall -Wextra)
     target_link_libraries(test_physical_adapter physical_adapter_lib util)
   endif()
+  ament_add_gtest(test_sensor_decoder test/test_sensor_decoder.cpp)
+  if(TARGET test_sensor_decoder)
+    target_compile_features(test_sensor_decoder PRIVATE cxx_std_17)
+    target_compile_options(test_sensor_decoder PRIVATE -Wall -Wextra)
+    target_compile_definitions(test_sensor_decoder PRIVATE
+      SENSOR_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
+    target_link_libraries(test_sensor_decoder sensor_bridge_lib)
+  endif()
+  ament_add_pytest_test(sensor_decoder_fixture_test test/test_sensor_decoder_fixture.py)
   ament_add_pytest_test(archive_test test/test_archive.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   ament_add_pytest_test(basic_effective_session_test test/test_basic_effective_session.py

@@ -140,12 +140,12 @@ Run in order. Each is blocked by the one before it.
 ROS-free C++ library: I1/W1 parsing on top of the CRC, the `capture.py`
 validity and rate rules, and ESP32 → ROS time mapping with reset handling.
 
-- [ ] Parity test against `capture.py` on shared transcripts, including CRC
+- [x] Parity test against `capture.py` on shared transcripts, including CRC
       errors, sequence gaps, the 30 ms continuity break, `E`/`M`/`B` states,
       banners and ESP32 clock wrap or reset.
-- [ ] Clock mapper tests: constant latency, jittered latency (offset tracks
+- [x] Clock mapper tests: constant latency, jittered latency (offset tracks
       the minimum), drift, reset on banner and on a backwards clock.
-- [ ] Invalid IMU samples and non-`V` wheel frames produce no measurement.
+- [x] Invalid IMU samples and non-`V` wheel frames produce no measurement.
 
 ### T2: Sensor bridge node
 

@@ -1,0 +1,56 @@
+ignored
+banner sensors
+imu 0 2000000 0 - - - - - -
+imu 1 2020000 1 9.81 -0.5 2.0 1.0 -2.0 0.05
+imu 2 2040000 1 -327.68 327.67 0.0 -36.40888888888889 36.40777777777778 0.0011111111111111111
+rejected
+rejected
+rejected
+rejected
+rejected
+rejected
+wheel 0 100000 M 0 0 - -
+wheel 1 110000 B 32 1000 - -
+wheel 2 120000 V 32 1010 10 1.5339807878856413
+wheel 3 130000 V 32 1000 -10 -1.5339807878856413
+wheel 5 150000 V 32 1000 0 -
+wheel 6 180000 V 32 1001 1 0.05113269292952137
+wheel 7 210001 V 32 1002 1 -
+wheel 8 210001 V 32 1003 1 -
+wheel 9 200000 V 32 1004 1 -
+wheel 10 300000 B 32 4095 - -
+wheel 11 310000 V 32 1 2 0.30679615757712825
+wheel 12 320000 E - - - -
+wheel 13 330000 V 32 3 2 -
+wheel 14 340000 V 32 5 2 0.30679615757712825
+wheel 15 350000 M 0 0 - -
+wheel 16 360000 V 32 9 1 -
+wheel 17 370000 B 32 100 - -
+rejected
+wheel 19 390000 V 32 102 1 -
+wheel 20 400000 B 32 200 - -
+rejected
+wheel 22 420000 V 32 211 1 -
+rejected
+rejected
+rejected
+rejected
+rejected
+rejected
+rejected
+rejected
+rejected
+rejected
+rejected
+wheel 4294967294 600000 B 32 50 - -
+wheel 4294967295 610000 V 32 51 1 0.15339807878856412
+wheel 0 620000 V 32 52 1 0.15339807878856412
+banner sensors
+wheel 1 10000 V 32 53 1 -
+wheel 2 20000 B 32 53 - -
+wheel 3 30000 V 32 54 1 0.15339807878856412
+wheel 4 5000 V 32 55 1 -
+banner legacy_pwm
+banner pwm_attach_fault
+rejected
+rejected
