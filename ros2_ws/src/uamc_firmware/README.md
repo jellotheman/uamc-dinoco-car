@@ -73,6 +73,64 @@ where the mount is practical. One hub follows a different arc from the
 rear-axle centre during a turn, and a steered front hub also needs steering
 geometry for that conversion.
 
+## Wheel roll test
+
+`wheel_commission.py` turns one capture into the encoder constants: forward
+sign, counts per metre, standstill jitter and the speed margin against the
+half-turn unwrap limit. On Dinoco the magnet sits on the differential, about
+4.5 magnet turns per wheel turn (18,432 counts), so measure counts per metre
+directly rather than from the ratio.
+
+With drive power isolated, tape two lines a measured distance apart (2 m
+works). Start a capture of about 3 minutes, then:
+
+1. Leave the car still at the start line for at least 10 s.
+2. Push forward to the end line and stop. Wait at least 3 s.
+3. Push back to the start line and stop. Wait at least 3 s.
+4. Repeat steps 2 and 3 twice more, at walking pace and then a bit faster.
+5. Do one brisk forward-and-back pair at the fastest practice speed.
+6. Leave the car still for 10 s.
+
+```sh
+python3 ros2_ws/src/uamc_firmware/capture.py /dev/ttyACM0 --seconds 180 > roll.jsonl
+python3 ros2_ws/src/uamc_firmware/wheel_commission.py roll.jsonl --distance-m 2.0 --json roll-report.json
+```
+
+The script splits the recording at the pauses and ignores small nudges, so
+nothing needs marking by hand. It fails on tracking breaks during a push,
+a spread of more than 2 % between the six measured runs, or a back push that
+doesn't return within 2 % of its forward push. Pass `--wheel-circumference-m`
+with a measured loaded tire circumference to also report the true shaft
+ratio.
+
+## IMU mounting check
+
+`imu_commission.py` measures the gyro bias and noise, gravity magnitude and
+sample rate, and works out which BNO055 axes point forward, left and up on
+the car. It prints the `base_link → imu_link` rotation for `/tf_static`. The
+firmware doesn't use the BNO055's onboard fusion or magnetometer, so no
+figure-8 or saved calibration is needed. The script skips the all-zero
+samples the chip reports just after power-on.
+
+With drive power isolated, start a capture of about 90 s, then:
+
+1. Leave the car flat and still for at least 10 s.
+2. Lift the nose about 30°, hold it still for 3 s, then lower it. Leave it
+   flat for 3 s.
+3. Lift the left side about 30°, hold it still for 3 s, then lower it.
+   Leave it flat for 3 s.
+4. Turn the car about 90° to the left (anticlockwise from above) on the
+   floor, then leave it still for 5 s.
+
+```sh
+python3 ros2_ws/src/uamc_firmware/capture.py /dev/ttyACM0 --seconds 90 > imu.jsonl
+python3 ros2_ws/src/uamc_firmware/imu_commission.py imu.jsonl --json imu-report.json
+```
+
+The script finds the holds itself. It fails if a tilt hold is missing or
+under 10°, if lifting the right side or the rear is mistaken for the left
+side or the nose, or if the turn reads as a right turn.
+
 ## Serial telemetry v1
 
 Newline-delimited ASCII at 115200, 8N1. The checksum is four hexadecimal

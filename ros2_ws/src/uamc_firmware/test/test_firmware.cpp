@@ -90,9 +90,9 @@ void testBusStartupFailureAndRecovery() {
   CHECK(plat.bus_begin_attempts == 3);
   CHECK(plat.bus_configured);
 
-  // Run long enough for IMU config (4 steps + delays) and wheel tracking.
+  // Run past the 2 s IMU power-on guard, then IMU config (4 steps + delays).
   plat.wheel_angle = 120;
-  runSteps(ctrl, plat, 300, 1000);
+  runSteps(ctrl, plat, 2300, 1000);
   plat.wheel_angle = 130;
   runSteps(ctrl, plat, 20, 1000);
 
@@ -120,8 +120,14 @@ void testImuBoundedOneStepPerLoopAndRecovery() {
   ctrl.setup(false);
   CHECK(ctrl.busState().ready());
 
-  // Advance to 700 ms power-on guard.
-  mock_arduino::resetClock(700000);
+  // Nothing touches the IMU before the 2 s power-on guard ends.
+  mock_arduino::resetClock(dinoco::ImuSensor::kPowerOnDelayUs - 1);
+  ctrl.step();
+  plat.drainTx();
+  CHECK(ctrl.imuSensor().state() == dinoco::ImuSensor::State::identify);
+  CHECK(plat.imu_writes.empty());
+
+  mock_arduino::resetClock(dinoco::ImuSensor::kPowerOnDelayUs);
 
   // Step 1: identify only.
   ctrl.step();
@@ -433,7 +439,7 @@ int emitScenarios(const std::string& dir) {
     ctrl.setup(false);
     runSteps(ctrl, plat, 400, 1000);
     plat.bus_begin_succeeds = true;
-    runSteps(ctrl, plat, 500, 1000);
+    runSteps(ctrl, plat, 2000, 1000);  // Past the 2 s IMU power-on guard.
     for (int i = 0; i < 6; ++i) {
       plat.wheel_angle = static_cast<uint16_t>((plat.wheel_angle + 10) % 4096);
       runSteps(ctrl, plat, 10, 1000);

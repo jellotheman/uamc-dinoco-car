@@ -9,7 +9,8 @@ namespace dinoco {
 class ImuSensor {
  public:
   static constexpr int64_t kPeriodUs = 20000;
-  static constexpr int64_t kPowerOnDelayUs = 700000;
+  // The BNO055 reports all-zero data for about 2 s after power-on (bench note).
+  static constexpr int64_t kPowerOnDelayUs = 2000000;
   static constexpr int64_t kRetryDelayUs = 1000000;
   static constexpr int64_t kConfigDelayUs = 25000;
   static constexpr int64_t kStartDelayUs = 100000;
