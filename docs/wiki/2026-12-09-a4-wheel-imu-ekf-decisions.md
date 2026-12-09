@@ -90,3 +90,38 @@ Sources: the installed `robot_localization` 3.8.3 package and upstream
   can't be exact (steering lock not yet known, limited room). The plan isn't
   changed. The shaft check uses wheel distance against gyro heading change
   over any steady-steering arc, so it doesn't need a closed circle.
+
+## T2 findings on 2026-12-09 (`37b966f`)
+
+- As of `37b966f`, `physical_sensors.launch.py` starts `ekf_filter_node`
+  (`robot_localization` `ekf_node`) right after `static_tf`, with or without
+  the LiDAR. Its parameters come only from the snapshot's `localization`
+  group (`profile_revision` `physical-2026-12-09-2`). The fused variables
+  (wheel vx, IMU vyaw) and frames are constants in the launch, not profile
+  fields, because they are design decisions.
+- The loader also requires absolute, distinct topic names and queue sizes
+  from 1 to 1000. The launch doesn't check that `robot_localization` is
+  installed, because the existing no-driver test stubs every package lookup;
+  the `exec_depend` covers it.
+- PyYAML reads `1e-6` as a string, so the profile writes `1.0e-6`.
+- `./scripts/test-ros.sh`: 614 tests, 0 failures.
+
+## T3 findings on 2026-12-09 (`3df002d`)
+
+- As of `3df002d`, `ekf_synthetic_test` (domain 86) runs the installed
+  `ekf_node` 3.8.3 with the launch-built parameters and the profile's
+  `/tf_static` mount against best-effort synthetic inputs. This confirms the
+  QoS research entry above for 3.8.3: best-effort publishers connect.
+- Measured on synthetic, noise-free input: standstill exactly 0; worst
+  position error 1.2 cm and yaw error 0.007 rad over 3 s straight and
+  circle runs (tolerances 5 cm and 0.04 rad). A flipped-mount case shows a
+  wrong mount reverses the turn.
+- With `predict_to_current_time` the output is stamped at the filter's own
+  time, within about 20 ms and never in the future. Steps in speed are
+  followed within three or four 20 ms ticks. `/tf` starts before the first
+  `/odometry/filtered`.
+- Friction: a crashed first run left orphan `ekf_node` and
+  `robot_state_publisher` processes that corrupted the next run. The test
+  now sets `PR_SET_PDEATHSIG` on its children.
+- Gates: `./scripts/test-ros.sh` 620 tests, 0 failures;
+  `./scripts/test-sim.sh quick` passed both cases.
