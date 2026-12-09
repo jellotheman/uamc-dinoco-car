@@ -183,11 +183,11 @@ Bridge core learns and subtracts the gyro bias at standstill. New
 Real `ekf_node` with launch-built parameters against synthetic standstill,
 straight and circle inputs, registered in the bringup tests.
 
-- [ ] Standstill, straight and both circle cases pass within stated
+- [x] Standstill, straight and both circle cases pass within stated
       tolerances.
-- [ ] Output frames, `/tf` edge, finite covariances, no `map` frame.
-- [ ] Best-effort publishers connect (QoS proven on Jazzy 3.8.x).
-- [ ] Full `./scripts/test-ros.sh` and `./scripts/test-sim.sh quick` pass.
+- [x] Output frames, `/tf` edge, finite covariances, no `map` frame.
+- [x] Best-effort publishers connect (QoS proven on Jazzy 3.8.x).
+- [x] Full `./scripts/test-ros.sh` and `./scripts/test-sim.sh quick` pass.
 
 ### Review
 
