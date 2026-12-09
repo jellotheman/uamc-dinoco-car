@@ -294,3 +294,47 @@ A Sonnet implementer fixed the accepted review findings in four commits.
 - **Gates at `fc664a4`.** `./scripts/test-ros.sh`: 787 tests, 0 failures.
   `./scripts/test-sim.sh quick`: both cases passed.
   `./scripts/test-replay.sh`: passed.
+
+## Shutdown crash on 2026-12-09 (`9903fa1`)
+
+- On 2026-12-09 the user asked when the shutdown crash would be fixed.
+  It had been parked under "Any later task" with no owner. The supervisor
+  then found that the Pi container's core limit is unlimited and its core
+  pattern is a plain `core` file, so every session end could drop a core
+  file. A Sonnet investigator took it on.
+- gdb placed the crash in `rclcpp::CallbackGroup::~CallbackGroup()`, from
+  `~Costmap2DROS`, after `rclcpp::shutdown()`.
+- Any node that has been configured crashes this way. No shutdown order
+  avoids it, and an explicit lifecycle shutdown aborts instead. There is no
+  upstream fix, and 1.3.14 is the newest jazzy package.
+- As of `9903fa1`, the physical launch runs the costmap through a wrapper
+  that sets `ulimit -c 0`. The crash still shows in the log.
+- On the car, the costmap's core limit read 0, and no core file was found
+  after the session.
+
+## On-car results on 2026-12-09 (`e1e6352`)
+
+See [A5 costmap on the car](2026-12-09-a5-costmap-on-car.md).
+
+- **Confirmed on the car:**
+  - marking and clearing ahead;
+  - marking to the side, with the face within 9 mm;
+  - the car's own body never marked;
+  - unseen space unknown, and newly exposed cells unknown after a push;
+  - on a clean 30 cm push, the window follows and a box stays within
+    2.6 cm in `odom`.
+- **The C1 reports a missed ray as `inf`.** So `inf_is_valid` is the right
+  choice, and the research question above is closed.
+- **`laser_link` x = 0.210 m stays.** The taped bumper and puck distances
+  agree within 5 mm.
+- **New finding: the scan plane dips forward**, because the chassis sits
+  about 5° nose-down. A 14 cm bag is seen ahead from about 0.5 m out, but
+  not beside the car. On 2026-12-09 the user raised that the competition's
+  obstacles are likely low. The
+  [organiser page](https://avishkar-13.github.io/techfest-racetrack-docs/data/racetrack/otherelements.html)
+  gives no heights: the obstacle cars are "similar to the one provided to
+  each team", and the pedestrians are small dolls. Carried forward to
+  A6-phys.
+- **New finding: wheel slip hides in `odom`.** A snagged cable made the
+  wheels slide, and `odom` read 18 cm for a 31 cm push, with no bridge
+  fault reported. Carried forward to A6-phys.

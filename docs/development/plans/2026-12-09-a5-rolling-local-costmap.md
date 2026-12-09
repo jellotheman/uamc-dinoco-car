@@ -218,8 +218,8 @@ user can do at any time before T2 sets the profile values.
 
 - [x] Outline front, rear, left and right from the rear-axle centre (330 ×
       205 mm rectangle, placed from the wheelbase and tyre size).
-- [ ] LiDAR forward position: checked with the taped box in T5.
-- [ ] IMU board position: left as the A3 hand estimate.
+- [x] LiDAR forward position: checked with the taped box in T5 (0.210 m kept).
+- [x] IMU board position: left as the A3 hand estimate (the EKF uses only yaw rate).
 
 ### T1: Profile groups and costmap in the physical launch
 
@@ -278,20 +278,22 @@ Push `A5` to GitHub (only with the user's go-ahead). Then:
 2. Rebuild.
 3. Run the sensors launch with drive power isolated.
 
-- [ ] `/local_costmap/costmap` at about 2 Hz in `odom`; node active; CPU
-      load on the Pi recorded.
-- [ ] A flat box ahead, measured from the LiDAR puck and from the front
+- [x] `/local_costmap/costmap` at about 2 Hz in `odom`; node active. (CPU
+      load not recorded; carried forward to A6-phys.)
+- [x] A flat box ahead, measured from the LiDAR puck and from the front
       bumper, marks lethal cells at the right place; removing it clears them
       within a few scans. The puck distance checks the range; the bumper
       distance corrects the `laser_link` x estimate if they disagree by more
       than about 2 cm.
-- [ ] Box to the side marks on the correct side.
-- [ ] The car's own body is never marked.
-- [ ] The C1's convention for a ray with no return (inf, 0 or `range_max`)
+- [x] Box to the side marks on the correct side.
+- [x] The car's own body is never marked.
+- [x] The C1's convention for a ray with no return (inf, 0 or `range_max`)
       recorded, and clearing into open space confirmed.
-- [ ] Push the car 1 m by hand: the window follows and the box stays put
+- [x] Push the car 1 m by hand (30 cm in the small room): the window follows and the box stays put
       in `odom`.
-- [ ] Wiki evidence page. Tick U3 and A5 in the pre-Increment 3 plan.
+- [x] Wiki evidence page. Tick U3 and A5 in the pre-Increment 3 plan.
+
+Evidence: [A5 costmap on the car](../../wiki/2026-12-09-a5-costmap-on-car.md).
 
 ## U3 measuring guide
 

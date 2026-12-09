@@ -107,7 +107,7 @@ After completing any task (`U1–U4` or `A1–A6`):
 | --- | --- | --- | --- | --- |
 | **U1** | Confirm BNO055 wiring/pins in `config.h`, flash default `dinoco_esp32.ino` with drive power isolated, and connect ESP32 to the Pi. | **A1** | **A1** can capture live IMU readings. | ☑ ([2026-12-08](../../wiki/2026-12-08-sensor-commissioning.md)) |
 | **U2** | Mount AS5600 + magnet (fitted inside the differential, about 4.5 magnet turns per wheel turn); record standstill, then roll forward and reverse over a measured floor distance. | **A1** | **A1** / **A4** get encoder direction, m/rev, and standstill noise. | ☑ ([2026-12-08](../../wiki/2026-12-08-sensor-commissioning.md)) |
-| **U3** | Measure the car's outline from above relative to the rear-axle centre (forward, backward, left, right, including tires and bumpers). | **A5** | **A5** can configure and verify the costmap footprint. | ☐ |
+| **U3** | Measure the car's outline from above relative to the rear-axle centre (forward, backward, left, right, including tires and bumpers). | **A5** | **A5** can configure and verify the costmap footprint. | ☑ ([330 × 205 mm](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md#u3-outline-on-2026-12-09)) |
 | **U4** | Be at the car for a restrained bench test once the adapter is ready (physical cutoff, steering sign, neutral on command expiry, serial check). | **A2** (then **A6-phys**) | **A2** bench acceptance and **A6-phys** track trial. | ☐ |
 
 ### Agent tasks (`A1–A6`)
@@ -118,7 +118,7 @@ After completing any task (`U1–U4` or `A1–A6`):
 | **A2** | Build **v2 physical actuator adapter** (in `uamc_bringup` alongside `sim_adapter.cpp`) from v1 serial code, subscribing to `motion_authority` approved Ackermann output (`IF-actuation` → `S,<steer>,<throttle>\n`); verify expiry, neutral, and framing offline, then bench-test. | `ec54f18` (offline); **U4** (bench) | `./scripts/test-ros.sh` + offline serial/expiry tests | ☑ (offline; U4 bench pending) |
 | **A3** | Build ROS 2 Pi sensor bridge (`sensor_msgs/Imu` + wheel telemetry from ESP32 serial, acquisition-stamped `LaserScan` via maintained LiDAR driver) and publish verified mounts on `/tf_static` following Round 4 session-file launch precedence. | **A1** (constants/axes) + Pi LiDAR feed | `./scripts/test-ros.sh` | ☑ ([plan](2026-12-08-a3-sensor-bridge.md); [on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)) |
 | **A4** | Configure wheel-plus-IMU EKF (`uamc_localization` / `robot_localization`) from **A3** inputs and **U2** wheel constants, publishing `odom -> base_link` on `/tf` and filtered `nav_msgs/Odometry` (no global `map` frame yet); verify time alignment, covariance, and drift. | **A3** + **U2** (wheel constants) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☑ ([plan](2026-12-09-a4-wheel-imu-ekf.md); [on car](../../wiki/2026-12-09-a4-ekf-on-car.md)) |
-| **A5** | Configure rolling local costmap (`nav2_costmap_2d`, no global costmap) with **A3** stamped LiDAR, **U3** measured footprint, and **A4** continuous odometry; verify obstacle marking/clearing while keeping `uamc_assessment` stopping independent. | **A3** + **A4** + **U3** | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☐ |
+| **A5** | Configure rolling local costmap (`nav2_costmap_2d`, no global costmap) with **A3** stamped LiDAR, **U3** measured footprint, and **A4** continuous odometry; verify obstacle marking/clearing while keeping `uamc_assessment` stopping independent. | **A3** + **A4** + **U3** | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☑ ([plan](2026-12-09-a5-rolling-local-costmap.md); [on car](../../wiki/2026-12-09-a5-costmap-on-car.md)) |
 | **A6-sim** | Integrate Nav2 `nav2_controller` (**RPP**) consuming feasible stamped `nav_msgs/Path` and emitting Ackermann requests **upstream of `motion_authority`**; benchmark against `uamc_tracking::lane_steering` on Qualification/Basic in Gazebo. | `ec54f18` (or **A5** for costmap-aware RPP) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh basic` / `qual` | ☐ |
 | **A6-phys** | Run supervised physical Qualification/Basic trial (no Increment 3 routing/signs/parking) with **A6-sim** RPP + **A5** costmap + **A4** EKF + **A2** physical adapter. | **A2/U4** + **A4** + **A5** + **A6-sim** | Supervised track evidence in wiki | ☐ |
 
@@ -209,10 +209,14 @@ the closing commit or wiki page.
 - ☑ **Stale design text.** The "lacks wheel odometry" lines in
   `docs/design/` are rewritten as dated statements of what A4 and A5
   delivered (A5 T4 commit).
-- ☐ **Mount estimates.** The `laser_link` x offset stays an estimate
+- ☑ **Mount estimates.** The `laser_link` x offset stays an estimate
   (0.210 m) and the IMU position is hand-measured. The LiDAR x is checked
   in the A5 T5 box test
   ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
+  Closed on 2026-12-09: the taped bumper and puck distances agree with x =
+  0.210 m within 5 mm. The user confirmed the 175 mm height. The IMU
+  position doesn't matter to the EKF, which uses only yaw rate
+  ([A5 on car](../../wiki/2026-12-09-a5-costmap-on-car.md)).
 
 ### A6-sim · sim odometry and RPP
 
@@ -281,9 +285,26 @@ the closing commit or wiki page.
     confirmed).
   - fixed traffic lights are 24 cm tall.
 
+  **Measured on 2026-12-09
+  ([A5 on car](../../wiki/2026-12-09-a5-costmap-on-car.md)):** the plane
+  dips forward, because the chassis sits about 5° nose-down.
+  - A 14 cm bag was seen 0.48 m and 1.0 m ahead of the LiDAR, but not 0.30 m
+    beside the car. A 20 cm box beside the car was missed too.
+  - The plane reaches the floor about 2–2.5 m ahead. In the room, glossy
+    tiles gave no floor returns; check the track surface.
+
   Before the trial, measure or obtain the real obstacle heights and decide:
   lower or tilt the LiDAR, or add a camera-based obstacle source. Raised by
   the user on 2026-12-09 during A5.
+
+- ☐ **Wheel slip hides in `odom`.** On 2026-12-09 a snagged cable made the
+  wheels slide during a 31 cm push, and `odom` read 18 cm. The bridge
+  reported no fault, and the costmap re-marked a box 13 cm off in `odom`.
+  Keep cables clear, and consider a slip check (wheel speed against IMU
+  yaw rate) before trusting `odom` for stopping
+  ([A5 on car](../../wiki/2026-12-09-a5-costmap-on-car.md)).
+- ☐ **Costmap CPU load on the Pi** wasn't recorded in A5 T5. Measure it
+  with the full A6 graph.
 
 ### U3 · footprint
 

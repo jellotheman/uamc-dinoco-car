@@ -62,6 +62,10 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
   records the 50 Hz odometry, the 0.05° per 5 min standstill heading drift,
   the 1.07 gyro z scale, the axle-average encoder shaft and 2–3 cm circle
   closure.
+- [2026-12-09 A5 costmap on the car](2026-12-09-a5-costmap-on-car.md)
+  records marking, clearing and the window following a push on the car,
+  the C1's `inf` no-return rays, the confirmed LiDAR x, and the forward-dipping
+  scan plane that misses low objects beside the car.
 - [2026-12-09 A4 wheel-plus-IMU EKF decisions](2026-12-09-a4-wheel-imu-ekf-decisions.md)
   records the standstill gyro-bias, launch and test-scope choices for the
   EKF, the `robot_localization` facts to check on the car, the T1-T3
