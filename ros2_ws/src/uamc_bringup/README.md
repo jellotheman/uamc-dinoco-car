@@ -329,7 +329,7 @@ share: frames `odom` and `base_link`, `rolling_window`, `track_unknown_space`,
 `always_send_full_costmap`, the explicit plugin list (`obstacle_layer`, `inflation_layer`;
 the default list would load a static map layer that does not exist), the `/scan` source
 (`marking` and `clearing` true, `inf_is_valid` true so a no-return ray clears) and its
-height window from -0.1 m to 2.0 m (the scan plane is about 0.13 m above `base_link`, and
+height window from -0.1 m to 2.0 m (the scan plane is about 0.13 m above `base_link` on the car, and
 the node default of 0 m drops every return). The launch passes a parameter dictionary built
 from the re-read session snapshot, with the node's name and namespace set, never a YAML
 file or a launch argument.
@@ -347,8 +347,11 @@ file or a launch argument.
 - **Unknown is -1.** Cells the LiDAR has not seen read -1, not free. A planner must treat
   them as unknown.
 - **Startup waits for `odom`.** Until `odom` to `base_link` exists the node is still
-  configuring and does not answer parameter requests or publish; it retries for 60 s and
-  then fails.
+  configuring and does not answer parameter requests or publish. The launch sets
+  `initial_transform_timeout` to 300 s (nav2's default is 60 s) so a late ESP32 or EKF start
+  does not kill it. If `odom` never arrives, the node fails activation and stays inactive for
+  the rest of the session, with no respawn: check `ros2 lifecycle get /local_costmap/local_costmap`
+  and that `/local_costmap/costmap` publishes (A5 T5 checks this).
 - **Advisory only.** Nothing in motion authority or the stopping assessment reads the
   costmap; both read `/scan` directly.
 
@@ -362,7 +365,10 @@ subscribes to `/sim/odometry` (Gazebo's measured odometry; pose in
 consume either unchanged. The pose is relative to the first sample (odom starts at the
 identity), planar (x, y, yaw; z, roll and pitch are dropped), and stamped with the sample's
 sim time. Twist, in `base_link`, and the covariances pass through unchanged (the simulator
-reports none). It never reads `/sim/truth`. The relay lives here beside `sim_adapter`,
+reports none). A sample with a non-finite pose or twist is dropped. The sim `odom` is
+effectively ground truth: the Gazebo OdometryPublisher has no noise and the relay only
+rebases it, so it has no drift or wheel slip and tracking results on it are optimistic
+relative to the car's EKF. It never reads `/sim/truth`. The relay lives here beside `sim_adapter`,
 the other node that turns simulator topics into the operational graph; `uamc_sim` has no
 ROS node. Its core is `OdomRebaser` (`test_odom_rebaser`, ROS-free) and a ROS-level
 `test_sim_odom_relay` runs on domain 88.
@@ -538,7 +544,7 @@ behavior with scripted backpressure, a short write, and controller reset.
 saved settings and simulator artifacts for conflicting include inputs, and read-only
 replay action assembly and rejection paths using synthetic metadata.
 `basic_effective_session_test` checks Basic variant rendering and validation;
-`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `localization`, `footprint` and `local_costmap` groups) and launch assembly (snapshot first, TF, EKF parameters and remap, costmap parameters, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner and the gyro scale; `archive_test` checks type/hash validation and in-memory CDR decoding.
+`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `localization`, `footprint` and `local_costmap` groups) and launch assembly (snapshot first, TF, EKF parameters and remap, costmap parameters, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `costmap_synthetic_test` (domain 87, about 12 s) runs the installed `nav2_costmap_2d` node with the launch's parameter dict against a synthetic `/scan` and `odom` to `base_link`, and fails (it does not skip) if nav2 is not installed; `test_odom_rebaser` (ROS-free) and `test_sim_odom_relay` (domain 88) check the simulation odometry relay, including dropping non-finite samples; `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner and the gyro scale; `archive_test` checks type/hash validation and in-memory CDR decoding.
 `basic_score_test` exercises offline scorer checks, and
 `scorer_regression_test` checks the regression runner with synthetic inputs.
 `replay_launch_test` runs independent launch subprocesses with a test-local lock,

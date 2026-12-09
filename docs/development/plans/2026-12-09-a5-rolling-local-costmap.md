@@ -197,8 +197,7 @@ costmap from them. Several pieces are missing or unmeasured:
   - `test_physical_profile.py`;
   - `test_physical_sensors_launch.py`;
   - `practice_smoke.py` (its `remove_obstacle` case);
-  - the scratch rig at
-    `/tmp/claude-1000/-home-sreer-projects-uamc-v2/65a00897-203f-4d86-a445-b160d6bafadd/scratchpad/cmtest/`.
+  - an earlier scratch rig, which was not committed.
 
 ## Tickets
 

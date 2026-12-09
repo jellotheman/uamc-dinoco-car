@@ -299,9 +299,17 @@ the closing commit or wiki page.
 - ☐ **Scan resolution.** The C1 publishes 720 rays at 0.0087 rad, under
   `uamc_assessment`'s 0.01 rad limit. Recheck if the LiDAR mode or
   `angle_compensate` changes ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)).
-- ☐ **`nav2_costmap_2d` SIGSEGV on deactivate.** The node exits with
-  SIGSEGV (-11) in its deactivate step at SIGINT. The launch still exits 0
+- ☐ **`nav2_costmap_2d` SIGSEGV on SIGINT.** Upstream `nav2_costmap_2d`
+  1.3.14 exits with SIGSEGV (-11) at SIGINT after cleanup and bond destroy
+  have completed, not during deactivate. It reproduces when the binary is run
+  directly, with no launch (3 of 3). Harmless for a run, the launch still
+  exits 0, but it logs a "process has died" line and may leave core files.
+  Check newer nav2 releases or file upstream
   ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
+- ☐ **A6-sim: sim `odom` is ground truth.** `/sim/odometry` has no noise or
+  drift and the relay only rebases it, so tracking results on sim `odom` are
+  optimistic. Consider noise or drift injection (or a sim EKF) before
+  trusting sim tracking benchmarks for the car.
 - ☐ **Practice launch loads the physical profile.** `practice.launch.py`
   reads the physical profile's `local_costmap` group, so an invalid physical
   profile fails the practice launch. Revisit if A6-sim needs the sim

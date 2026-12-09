@@ -209,8 +209,9 @@ placed the rectangle from the earlier measurements:
   time.
 - **Friction.** The costmap logs INFO "waiting for transform" at 2 Hz until
   the first `/sim/odometry` arrives (about 2.5 s). On SIGINT at the end of
-  a run the `nav2_costmap_2d` node exits with SIGSEGV (-11) in its
-  deactivate step. The launch still exits 0 and the gate passes. (The code
+  a run the `nav2_costmap_2d` node exits with SIGSEGV (-11) after cleanup
+  (reproduced directly, no launch; upstream 1.3.14). The launch still exits 0
+  and the gate passes. (The code
   review below places the crash after cleanup, upstream.)
 - **Gates at `5db9e91`.** `./scripts/test-ros.sh`: 786 tests, 0 failures.
   `./scripts/test-sim.sh quick`: qual nominal (clearance 0.209 m) and basic
