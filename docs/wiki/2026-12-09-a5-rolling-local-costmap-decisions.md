@@ -123,3 +123,26 @@ placed the rectangle from the earlier measurements:
   corrects x if the difference is beyond about 2 cm.
 - **IMU position** stays the A3 hand estimate. The EKF uses only yaw rate,
   which doesn't depend on the IMU's position.
+
+## T1 findings on 2026-12-09 (`59f4613`, `aecc9c5`, `c1df856`)
+
+- As of `aecc9c5`, `physical_sensors.launch.py` starts the costmap node
+  after `ekf_filter_node`, only when the LiDAR is enabled. The node is
+  `/local_costmap/local_costmap`, from package `nav2_costmap_2d`. Its
+  parameters come from the snapshot's `footprint` and `local_costmap` groups
+  through the ROS-free builder `uamc_bringup/local_costmap.py`.
+  `profile_revision` is `physical-2026-12-09-5`.
+- On domain 91 the implementer ran the installed node with the
+  launch-built dict. The dict applies directly to the namespaced node:
+  `plugins` is `[obstacle_layer, inflation_layer]`, `global_frame` is
+  `odom`, and the node became active and published a 60 × 60 grid.
+- Without `odom → base_link`, the node blocks in configure and its
+  parameter services don't answer; `ros2 param get` hangs.
+- Implementer's choices, not in the plan:
+  - min ranges 0.15 m, the C1's minimum; the bumper is 0.07 m from the
+    LiDAR;
+  - `expected_update_rate` 0.3 s (three scan periods);
+  - `observation_persistence` 0;
+  - caps on the footprint (1 m a side), window (50 m) and padding (0.5 m).
+- `./scripts/test-ros.sh`: 764 tests, 0 failures. `ekf_synthetic_test`
+  flaked once under `--ctest-jobs 4` in an incremental run, as recorded.
