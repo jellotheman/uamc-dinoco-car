@@ -9,8 +9,10 @@ what the costmap means, and a wrong parameter-file key or default fails silently
 - The frames are `odom` and `base_link`, and the window rolls with the car.
 - Unseen space is unknown (-1), not free.
 - The obstacle source is `/scan`, marking and clearing, with `inf` returns as clearing rays.
-  The height window reaches below base_link because the scan plane is about 0.13 m above it
-  and the node defaults (max_obstacle_height 0) would drop every return.
+  The height window reaches below base_link because the scan plane sits above it (about
+  0.13 m on the car, 0.215 m in the simulator) and the node default (max_obstacle_height 0)
+  would drop every return.
+- `initial_transform_timeout` is explicit; see INITIAL_TRANSFORM_TIMEOUT_S.
 """
 
 NODE_NAME = 'local_costmap'
@@ -21,6 +23,12 @@ SCAN_TOPIC = '/scan'
 PLUGINS = ['obstacle_layer', 'inflation_layer']
 MIN_OBSTACLE_HEIGHT_M = -0.1
 MAX_OBSTACLE_HEIGHT_M = 2.0
+# How long activation waits for odom -> base_link before the node gives up. nav2_costmap_2d
+# defaults to 60 s, and on timeout the node stays inactive for the rest of the session (no
+# respawn, no diagnostic). The EKF publishes odom only after its first wheel or IMU input, so a
+# late ESP32 enumeration or a reopening bridge could exceed 60 s. 300 s covers that and still
+# ends a session where odom never arrives.
+INITIAL_TRANSFORM_TIMEOUT_S = 300.0
 
 
 def footprint_polygon(front, rear, left, right):
@@ -49,6 +57,7 @@ def local_costmap_parameters(footprint, costmap, *, use_sim_time):
         'update_frequency': costmap['update_frequency_hz'],
         'publish_frequency': costmap['publish_frequency_hz'],
         'transform_tolerance': costmap['transform_tolerance_s'],
+        'initial_transform_timeout': INITIAL_TRANSFORM_TIMEOUT_S,
         'footprint': footprint_polygon(
             footprint['front'], footprint['rear'], footprint['left'], footprint['right']),
         'footprint_padding': costmap['footprint_padding_m'],

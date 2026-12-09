@@ -255,6 +255,8 @@ def test_costmap_layers_frames_and_scan_source(launch, tmp_path):
     assert parameters['track_unknown_space'] is True
     assert parameters['always_send_full_costmap'] is True
     assert parameters['autostart_node'] is True
+    assert parameters['initial_transform_timeout'] == 300.0
+    assert isinstance(parameters['initial_transform_timeout'], float)
     layer = parameters['obstacle_layer']
     assert layer['observation_sources'] == 'scan'
     assert (layer['min_obstacle_height'], layer['max_obstacle_height']) == (-0.1, 2.0)
