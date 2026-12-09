@@ -28,7 +28,9 @@ namespace uamc::sensor_bridge
 
 /// Owns the ESP32 serial port, feeds SensorBridgeCore and publishes
 /// /imu/data_raw, /wheel/twist and /wheel/encoder. /diagnostics comes from
-/// diagnostic_updater: one "link" status plus one rate/freshness status per stream.
+/// diagnostic_updater: one "link" status, one rate/freshness status per stream and a
+/// "gyro bias" status for the standstill bias learner (which lives in SensorBridgeCore; the
+/// node only publishes its corrected output and reports its state).
 /// Every parameter except the two frame ids is required (no defaults: the physical profile
 /// is the single source), and all are validated in the constructor, which throws
 /// std::invalid_argument on a missing or bad value.
@@ -63,6 +65,7 @@ private:
   void report_link(diagnostic_updater::DiagnosticStatusWrapper & stat);
   void report_stream(
     diagnostic_updater::DiagnosticStatusWrapper & stat, bool imu);
+  void report_gyro_bias(diagnostic_updater::DiagnosticStatusWrapper & stat);
   void sleep_unless_stopped(std::chrono::milliseconds duration);
 
   SensorBridgeConfig config_;
@@ -84,6 +87,7 @@ private:
   diagnostic_updater::FunctionDiagnosticTask link_task_;
   diagnostic_updater::FunctionDiagnosticTask imu_task_;
   diagnostic_updater::FunctionDiagnosticTask wheel_task_;
+  diagnostic_updater::FunctionDiagnosticTask gyro_bias_task_;
   // Ticked once per published sample, so rates and freshness follow what subscribers get.
   std::unique_ptr<diagnostic_updater::HeaderlessTopicDiagnostic> imu_topic_;
   std::unique_ptr<diagnostic_updater::HeaderlessTopicDiagnostic> wheel_topic_;

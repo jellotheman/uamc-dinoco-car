@@ -11,6 +11,28 @@ import yaml
 _PLACEHOLDER = re.compile(r'\b(todo|tbd|fixme|placeholder|xxx|unknown|n/a)\b', re.IGNORECASE)
 _MIN_PROVENANCE = 12
 _BY_ID = '/dev/serial/by-id/'
+# Sanity caps for the bias learner (the same ones the sensor_bridge node enforces): a longer
+# dwell or window is a typo, and a larger guard would no longer detect rotation.
+_MAX_BIAS_SECONDS = 600.0
+_MAX_ROTATION_GUARD = 1.0
+# Absolute ROS topic name: tokens start with a letter or underscore, as rcl requires.
+_TOPIC = re.compile(r'/[A-Za-z_][A-Za-z0-9_]*(/[A-Za-z_][A-Za-z0-9_]*)*')
+_STATE_SIZE = 15
+_MAX_QUEUE = 1000
+# Sanity caps for the standstill tolerance: more counts per frame (10 counts in 10 ms is
+# 1.5 cm/s) or per window is the car rolling, not encoder noise.
+_MAX_STANDSTILL_DELTA = 10
+_MAX_STANDSTILL_NET = 100
+_MAX_WHEEL_GAP_S = 1.0
+# A gyro scale factor outside this range is a typo, not a calibration (the same range the
+# sensor_bridge node enforces).
+_GYRO_SCALE_RANGE = (0.8, 1.25)
+
+# The topics sensor_bridge publishes. The EKF reads exactly these, so they are constants rather
+# than profile fields: a profile edit could otherwise point the filter at a topic nobody
+# publishes. test_physical_sensors_launch.py checks them against the bridge source.
+WHEEL_TOPIC = '/wheel/twist'
+IMU_TOPIC = '/imu/data_raw'
 
 
 class _StrictLoader(yaml.SafeLoader):
@@ -59,11 +81,30 @@ def _number(value, field, *, positive=False, nonnegative=False):
     return float(value)
 
 
+def _bounded_number(value, field, upper):
+    """A finite number in (0, upper]; returns it as a float."""
+    number = _number(value, field, positive=True)
+    if number > upper:
+        raise ValueError(f'{field}: expected a number in (0, {upper:g}], got {value!r}')
+    return number
+
+
 def _vector(values, field, *, positive=False):
     if not isinstance(values, list) or len(values) != 3:
         raise ValueError(f'{field}: expected three numbers, got {values!r}')
     return [_number(item, f'{field}[{index}]', positive=positive)
             for index, item in enumerate(values)]
+
+
+def _scale_vector(values, field):
+    """Three finite scale factors, each within _GYRO_SCALE_RANGE."""
+    low, high = _GYRO_SCALE_RANGE
+    scale = _vector(values, field)
+    for index, item in enumerate(scale):
+        if not low <= item <= high:
+            raise ValueError(f'{field}[{index}]: expected a number in [{low:g}, {high:g}], '
+                             f'got {values[index]!r}')
+    return scale
 
 
 def _flag(value, field):
@@ -78,10 +119,32 @@ def _count(value, field):
     return value
 
 
+def _small_count(value, field, upper):
+    """An integer in [0, upper]: zero is a legal (strict) tolerance."""
+    if type(value) is not int or not 0 <= value <= upper:
+        raise ValueError(f'{field}: expected an integer in [0, {upper}], got {value!r}')
+    return value
+
+
 def _bounded_count(value, field, upper):
     if type(value) is not int or not 0 < value <= upper:
         raise ValueError(f'{field}: expected an integer in (0, {upper}], got {value!r}')
     return value
+
+
+def _topic(value, field):
+    if not isinstance(value, str) or not _TOPIC.fullmatch(value):
+        raise ValueError(f'{field}: expected an absolute topic name like /wheel/twist, '
+                         f'got {value!r}')
+    return value
+
+
+def _covariance(values, field):
+    """The 15 diagonal entries of an EKF covariance matrix: finite and non-negative."""
+    if not isinstance(values, list) or len(values) != _STATE_SIZE:
+        raise ValueError(f'{field}: expected {_STATE_SIZE} numbers, got {values!r}')
+    return [_number(item, f'{field}[{index}]', nonnegative=True)
+            for index, item in enumerate(values)]
 
 
 def _device(value, field):
@@ -94,8 +157,8 @@ def _device(value, field):
 
 def validate(data):
     """Return a normalized copy of a parsed profile, or raise ValueError."""
-    _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'serial', 'bridge', 'lidar',
-                 'scan_stale_timeout_s'}, 'physical profile')
+    _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'imu_calibration', 'imu_bias', 'localization', 'serial',
+                 'bridge', 'lidar', 'scan_stale_timeout_s'}, 'physical profile')
     result = {'profile_revision': _text(data['profile_revision'], 'profile_revision')}
 
     mounts = data['mounts']
@@ -112,7 +175,7 @@ def validate(data):
 
     wheel = data['wheel']
     _keys(wheel, {'forward_sign', 'm_per_count', 'speed_sigma_mps', 'speed_relative_sigma',
-                  'provenance'}, 'wheel')
+                  'lateral_sigma_mps', 'provenance'}, 'wheel')
     if type(wheel['forward_sign']) is not int or wheel['forward_sign'] not in (-1, 1):
         raise ValueError(f'wheel.forward_sign: expected 1 or -1, got {wheel["forward_sign"]!r}')
     result['wheel'] = {
@@ -122,6 +185,8 @@ def validate(data):
             wheel['speed_sigma_mps'], 'wheel.speed_sigma_mps', positive=True),
         'speed_relative_sigma': _number(
             wheel['speed_relative_sigma'], 'wheel.speed_relative_sigma', nonnegative=True),
+        'lateral_sigma_mps': _number(
+            wheel['lateral_sigma_mps'], 'wheel.lateral_sigma_mps', positive=True),
         'provenance': _provenance(wheel['provenance'], 'wheel.provenance'),
     }
 
@@ -134,6 +199,71 @@ def validate(data):
             noise['accel_sigma_m_s2'], 'imu_noise.accel_sigma_m_s2', positive=True),
         'provenance': _provenance(noise['provenance'], 'imu_noise.provenance'),
     }
+
+    calibration = data['imu_calibration']
+    _keys(calibration, {'gyro_scale', 'provenance'}, 'imu_calibration')
+    result['imu_calibration'] = {
+        'gyro_scale': _scale_vector(calibration['gyro_scale'], 'imu_calibration.gyro_scale'),
+        'provenance': _provenance(calibration['provenance'], 'imu_calibration.provenance'),
+    }
+
+    bias = data['imu_bias']
+    _keys(bias, {'enabled', 'dwell_s', 'window_s', 'rotation_guard_rad_s', 'blend',
+                 'standstill_max_delta_counts', 'standstill_max_net_counts', 'max_wheel_gap_s',
+                 'provenance'}, 'imu_bias')
+    result['imu_bias'] = {
+        'enabled': _flag(bias['enabled'], 'imu_bias.enabled'),
+        'dwell_s': _bounded_number(bias['dwell_s'], 'imu_bias.dwell_s', _MAX_BIAS_SECONDS),
+        'window_s': _bounded_number(bias['window_s'], 'imu_bias.window_s', _MAX_BIAS_SECONDS),
+        'rotation_guard_rad_s': _bounded_number(
+            bias['rotation_guard_rad_s'], 'imu_bias.rotation_guard_rad_s', _MAX_ROTATION_GUARD),
+        'blend': _bounded_number(bias['blend'], 'imu_bias.blend', 1.0),
+        'standstill_max_delta_counts': _small_count(
+            bias['standstill_max_delta_counts'], 'imu_bias.standstill_max_delta_counts',
+            _MAX_STANDSTILL_DELTA),
+        'standstill_max_net_counts': _small_count(
+            bias['standstill_max_net_counts'], 'imu_bias.standstill_max_net_counts',
+            _MAX_STANDSTILL_NET),
+        'max_wheel_gap_s': _bounded_number(
+            bias['max_wheel_gap_s'], 'imu_bias.max_wheel_gap_s', _MAX_WHEEL_GAP_S),
+        'provenance': _provenance(bias['provenance'], 'imu_bias.provenance'),
+    }
+
+    localization = data['localization']
+    _keys(localization, {
+        'frequency', 'sensor_timeout', 'two_d_mode', 'predict_to_current_time',
+        'dynamic_process_noise_covariance', 'print_diagnostics', 'odometry_topic',
+        'wheel_queue_size', 'imu_queue_size', 'process_noise_covariance',
+        'initial_estimate_covariance', 'provenance'}, 'localization')
+    result['localization'] = {
+        'frequency': _number(
+            localization['frequency'], 'localization.frequency', positive=True),
+        'sensor_timeout': _number(
+            localization['sensor_timeout'], 'localization.sensor_timeout', positive=True),
+        'two_d_mode': _flag(localization['two_d_mode'], 'localization.two_d_mode'),
+        'predict_to_current_time': _flag(
+            localization['predict_to_current_time'], 'localization.predict_to_current_time'),
+        'dynamic_process_noise_covariance': _flag(
+            localization['dynamic_process_noise_covariance'],
+            'localization.dynamic_process_noise_covariance'),
+        'print_diagnostics': _flag(
+            localization['print_diagnostics'], 'localization.print_diagnostics'),
+        'odometry_topic': _topic(
+            localization['odometry_topic'], 'localization.odometry_topic'),
+        'wheel_queue_size': _bounded_count(
+            localization['wheel_queue_size'], 'localization.wheel_queue_size', _MAX_QUEUE),
+        'imu_queue_size': _bounded_count(
+            localization['imu_queue_size'], 'localization.imu_queue_size', _MAX_QUEUE),
+        'process_noise_covariance': _covariance(
+            localization['process_noise_covariance'], 'localization.process_noise_covariance'),
+        'initial_estimate_covariance': _covariance(
+            localization['initial_estimate_covariance'],
+            'localization.initial_estimate_covariance'),
+        'provenance': _provenance(localization['provenance'], 'localization.provenance'),
+    }
+    if result['localization']['odometry_topic'] in (WHEEL_TOPIC, IMU_TOPIC):
+        raise ValueError(
+            f'localization.odometry_topic: must not be an input topic ({WHEEL_TOPIC}, {IMU_TOPIC})')
 
     serial = data['serial']
     _keys(serial, {'esp32', 'esp32_baud', 'lidar', 'provenance'}, 'serial')

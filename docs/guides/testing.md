@@ -18,6 +18,12 @@ Passing any of the automated scripts above does **not** establish physical
 vehicle readiness. Keep physical actuation disabled until the commissioning
 gates are verified on the vehicle.
 
+The commands in the table, run **without** development options, are the
+authoritative gates and what CI runs. While iterating, the
+[fast development loop](#fast-development-loop-opt-in) cuts a
+`test-ros.sh` + `test-sim.sh quick` cycle from about 8:40 to about 2:00; run
+the clean gates once before you report or merge.
+
 ---
 
 ## `./scripts/test-ros.sh` (alias `./scripts/verify-jazzy.sh`)
@@ -27,7 +33,10 @@ registered `gtest` and `pytest` suite in an isolated environment (ignoring
 sourced overlays and local colcon defaults). `./scripts/verify-jazzy.sh`
 delegates directly to `test-ros.sh` for CI compatibility.
 
-- **Options:** `--help`
+- **Options:** `--help`. Without options this is the clean gate. The
+  development options `--incremental [DIR]`, `--packages-select PKG...`,
+  `--packages-above PKG...`, `--ctest-jobs N` and `--build-only` are described
+  under [Fast development loop](#fast-development-loop-opt-in).
 - **What it proves:** Everything compiles cleanly under ROS 2 Jazzy and all
   registered unit, geometry, archive-decoding, launch-assembly, and lock-logic
   tests pass.
@@ -46,7 +55,7 @@ Qualification, `score_basic` for Basic Heat). Prints a per-case `PASS`/`FAIL`
 summary table and exits non-zero if any case fails.
 
 ```bash
-./scripts/test-sim.sh [quick|basic|qual|all] [--install-base DIR] [--domain ID] [--evidence-dir DIR]
+./scripts/test-sim.sh [quick|basic|qual|all] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Modes:**
@@ -58,6 +67,10 @@ summary table and exits non-zero if any case fails.
 - **Options:**
   - `--install-base DIR`: Reuse a prebuilt colcon install directory (for
     example `<jazzy-run-dir>/install`) instead of building a clean temp workspace.
+  - `--incremental [DIR]`: Development shortcut. Brings the persistent
+    `test-ros.sh --incremental` workspace up to date (build only) and uses its
+    install instead of a clean temp build. See
+    [Fast development loop](#fast-development-loop-opt-in).
   - `--domain ID`: Localhost `ROS_DOMAIN_ID` (`0..232`, never `97`). By default,
     picks an unused domain starting at `108` with `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`.
   - `--evidence-dir DIR`: Keep outputs in a chosen directory instead of
@@ -72,6 +85,108 @@ summary table and exits non-zero if any case fails.
   - `check.json`: Live probe trace and checks (plus `probe-error.log` on Basic failure)
   - `score.json`: Ground-truth scorer output (`geometry_pass` or `pass`)
   - `<timestamp>-<id>/`: Full saved bag and `session.json`
+
+## Fast development loop (opt-in)
+
+Use these options while iterating on a change. They give faster feedback but
+do **not** replace the clean gates: before you report verification, open a
+pull request or merge, run `./scripts/test-ros.sh` (and `./scripts/test-sim.sh`
+if the change needs it) with no development options. CI always runs the clean
+gate.
+
+### Where the time goes
+
+Measured on 2026-12-09 at `f3a7566` (WSL2, about 5 GB RAM, 24 cores, builds at
+`MAKEFLAGS=-j2` with `--executor sequential`):
+
+| Gate | Total | Clean build | Tests or scenarios |
+| --- | --- | --- | --- |
+| `test-ros.sh` | 4:24 | 3:29 | 0:54 (517 tests) |
+| `test-sim.sh quick` | 4:18 | 2:53 (a second clean build) | 1:24 (qual 26 s, basic 58 s) |
+
+Clean builds are about 73% of a combined run. The slow packages are
+`uamc_authority`, `uamc_bringup`, `uamc_mission`, `uamc_operator` and
+`uamc_interfaces` (34–40 s each). The tests are dominated by `uamc_bringup`
+(41 s run one at a time); its longest single tests are
+`test_sensor_bridge_node` (12 s), `test_terminal_continuity` in
+`uamc_authority` (12 s) and `mission_authority_contract_test` (11 s). Those
+waits are real timing windows (stale timeouts, freshness windows, serial port
+reopen), not padding, so they are not shortened. Keep the build sequential at
+`-j2`: one build peaks at about 2.5 GB, and parallel package builds have been
+OOM-killed on this machine.
+
+### Commands
+
+```bash
+# Rebuild incrementally into a persistent workspace and run every test.
+./scripts/test-ros.sh --incremental --ctest-jobs 4
+
+# Rebuild, then test only the changed package and everything that depends on it.
+./scripts/test-ros.sh --incremental --packages-above uamc_mission --ctest-jobs 4
+
+# Run the simulation smoke cases on the same workspace (no second build).
+./scripts/test-sim.sh quick --incremental
+```
+
+- `--incremental [DIR]` reuses `build/`, `install/` and `log/` in `DIR`
+  (default `~/.cache/uamc-ros-ws/<hash of the checkout path>`, so each
+  worktree has its own). It keeps the gate's isolated environment, `-j2` and
+  sequential build. Every package is rebuilt incrementally, so the install is
+  never stale; an unchanged package costs well under a second. Results from
+  earlier runs are removed before testing, so `log/test-result.txt` reports
+  only this run. A lock stops two runs from sharing one directory.
+- `--packages-select PKG...` and `--packages-above PKG...` limit **testing**
+  (not building) to those packages, or those packages and everything that
+  depends on them. Use `--packages-above` for the package you changed.
+- `--ctest-jobs N` runs up to N tests in parallel inside each package (the
+  gate runs them one at a time; colcon already runs packages in parallel).
+  `4` is enough: the longest single test is then the critical path, and `8`
+  was no faster. On `v2` it passed 10 runs at `-j4` and 5 at `-j8`. On `A4`,
+  `ekf_synthetic_test` (40 s, wall-clock paced) failed once in 10 parallel runs
+  (yaw pose variance over its limit) and passed 6 of 6 runs alone. If a
+  wall-clock-paced test fails under `--ctest-jobs`, rerun it without the option
+  before treating it as a regression; the clean gate runs it alone.
+- `--build-only` updates the workspace without testing; `test-sim.sh
+  --incremental` uses it.
+- If [ccache](https://ccache.dev/) is installed (`sudo apt install ccache`),
+  incremental builds use it automatically (cache in `~/.cache/ccache`, or
+  `$CCACHE_DIR`). It mostly helps after branch switches.
+- To start fresh, delete the directory that the script prints as
+  `Incremental output:`. Do this after removing or renaming a package, since
+  its old install stays in place.
+
+Differences from the clean gates, and why they do not replace them:
+
+- An incremental tree can hide problems that only a clean build shows, such as
+  a missing dependency declaration or a stale generated file.
+- `--packages-*` skips the tests of packages you did not select.
+- `test-sim.sh --incremental` uses an install built with `BUILD_TESTING=ON`;
+  the clean simulation gate builds with `BUILD_TESTING=OFF`.
+- Parallel ctest runs ROS tests side by side on the same localhost domain,
+  which the gate does not.
+
+### Measured times
+
+Same machine and commit, each run passing:
+
+| Run | Time |
+| --- | --- |
+| Clean `test-ros.sh` (gate) | 4:24 |
+| `test-ros.sh --incremental --ctest-jobs 4`, first run (empty directory) | 3:51 |
+| `test-ros.sh --incremental`, nothing changed | 0:55 |
+| `test-ros.sh --incremental --ctest-jobs 4`, nothing changed | 0:28 |
+| `--incremental --packages-above uamc_mission --ctest-jobs 4`, all mission sources touched | 0:35 |
+| `--incremental --packages-above uamc_perception --ctest-jobs 4`, all perception sources touched | 0:38 |
+| Clean `test-sim.sh quick` (gate) | 4:18 |
+| `test-sim.sh quick --incremental`, workspace current | 1:26 |
+
+A typical edit gated by `test-ros.sh` then `test-sim.sh quick` drops from
+about 8:40 to about 2:00.
+
+On `A4` (merge `cf878e7`, 658 tests) the clean `test-ros.sh` gate took 5:13
+(build 3:25, tests 1:46). An incremental run with nothing changed took 0:55 at
+`--ctest-jobs 4` and 1:47 at one job; `ekf_synthetic_test` (40 s) is then the
+critical path.
 
 ## `./scripts/test-replay.sh`
 

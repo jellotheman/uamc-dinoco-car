@@ -89,6 +89,16 @@ heading drift) and the unknown shaft the wheel encoder reads (up to about
   BNO055 runs in raw mode). Non-holonomic behaviour comes from a tiny vy
   process noise, not from fusing vy = 0 (the wheel twist carries 1e6
   variance on unused axes).
+
+  > **Changed by the code review (2026-12-09, see the
+  > [decisions page](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md)).**
+  > Nothing measured sideways speed, so its covariance grew without bound.
+  > The bridge now publishes `vy = 0` on `/wheel/twist` (variance from the
+  > new `wheel.lateral_sigma_mps`, 0.05 m/s) and `twist0` fuses vx and vy;
+  > the process noise of ax, ay and az is 0. The EKF input topics are
+  > constants in the launch, not profile fields. Standstill tolerates 1
+  > count per wheel frame and 2 net per window, a guard breach restarts the
+  > dwell, and learning uses its own 50 ms wheel-gap limit.
 - **EKF filter settings.** `two_d_mode`, `publish_tf`, `world_frame: odom`,
   frames `odom`/`base_link`, `frequency` 50, `sensor_timeout` 0.1,
   `print_diagnostics` true (the code default is false),
@@ -141,8 +151,9 @@ heading drift) and the unknown shaft the wheel encoder reads (up to about
   (x grows, y and yaw stay ~0), a constant-radius circle in each direction
   (yaw and position follow the analytic circle within tolerance). Check
   `/odometry/filtered` frames, `odom → base_link` on `/tf`, finite
-  covariances and that no `map` frame appears. Skip cleanly with a clear
-  message only if `robot_localization` isn't installed.
+  covariances and that no `map` frame appears. Fail with a clear
+  message if `robot_localization` isn't installed (the code review changed
+  this from a skip, which would hide the QoS evidence).
 - Prior art: `test_sensor_bridge_core.cpp`, `test_sensor_bridge_node.cpp`
   (`PtyPair`), `test_physical_profile.py`, `test_physical_sensors_launch.py`,
   and the domain-isolated gtest registrations in the bringup `CMakeLists`.
@@ -159,12 +170,12 @@ Run in order. Each is blocked by the one before it.
 Bridge core learns and subtracts the gyro bias at standstill. New
 `imu_bias` profile group, node parameters and diagnostics.
 
-- [ ] Core tests: constant bias learned and removed; rotation guard; motion
+- [x] Core tests: constant bias learned and removed; rotation guard; motion
       pauses learning; uncorrected-and-flagged before readiness; bias kept
       across a banner.
-- [ ] Node PTY test: corrected `/imu/data_raw` and bias keys on
+- [x] Node PTY test: corrected `/imu/data_raw` and bias keys on
       `/diagnostics`.
-- [ ] Profile group with provenance, required node parameters, README
+- [x] Profile group with provenance, required node parameters, README
       update.
 
 ### T2: EKF in the physical profile and sensors launch
@@ -172,22 +183,22 @@ Bridge core learns and subtracts the gyro bias at standstill. New
 `localization` profile group, `ekf_node` child built from the snapshot,
 `robot_localization` exec dependency.
 
-- [ ] Profile loader rejects missing, unknown, duplicate and placeholder
+- [x] Profile loader rejects missing, unknown, duplicate and placeholder
       fields in the new group.
-- [ ] Launch test: EKF parameters equal the snapshot, inputs and output
+- [x] Launch test: EKF parameters equal the snapshot, inputs and output
       remapped, `world_frame` is `odom`, started with or without the LiDAR.
-- [ ] Bringup README: EKF section, topics, and the coasting caveat.
+- [x] Bringup README: EKF section, topics, and the coasting caveat.
 
 ### T3: Synthetic-motion EKF test
 
 Real `ekf_node` with launch-built parameters against synthetic standstill,
 straight and circle inputs, registered in the bringup tests.
 
-- [ ] Standstill, straight and both circle cases pass within stated
+- [x] Standstill, straight and both circle cases pass within stated
       tolerances.
-- [ ] Output frames, `/tf` edge, finite covariances, no `map` frame.
-- [ ] Best-effort publishers connect (QoS proven on Jazzy 3.8.x).
-- [ ] Full `./scripts/test-ros.sh` and `./scripts/test-sim.sh quick` pass.
+- [x] Output frames, `/tf` edge, finite covariances, no `map` frame.
+- [x] Best-effort publishers connect (QoS proven on Jazzy 3.8.x).
+- [x] Full `./scripts/test-ros.sh` and `./scripts/test-sim.sh quick` pass.
 
 ### Review
 
@@ -201,19 +212,29 @@ Push `A4` to GitHub (only with the user's go-ahead), `git pull` and
 `rosdep install` in the `uamc-jazzy` container, rebuild, then run the
 sensors launch with drive power isolated. The car is pushed by hand.
 
-- [ ] Rates: `/odometry/filtered` and `odom → base_link` about 50 Hz,
+- [x] Rates: `/odometry/filtered` and `odom → base_link` about 50 Hz,
       stamps not in the future, EKF diagnostics OK.
-- [ ] Standstill: 5 minutes still. The bias is learned; heading drift with
+- [x] Standstill: 5 minutes still. The bias is learned; heading drift with
       and without correction; x and y stay put.
-- [ ] Gyro scale: one full turn by hand on a tile line, integrated yaw
-      against 360°.
-- [ ] Encoder shaft: a full circle at steering lock each way, with the
+      Also record `gyro_bias_windows_learned` (the learner must not starve on
+      encoder jitter) and compare the learned bias with the commissioning
+      value: the rest bias on z (about 0.0004 rad/s) is below one gyro step
+      (1/900 rad/s), so it is resolved only through noise.
+- [x] Gyro scale: one full turn by hand on a tile line, integrated yaw
+      against 360°. (Reads about 6.5 % low; `gyro_scale` z 1.07 added in
+      `efcfc71`.)
+- [x] Encoder shaft: a full circle at steering lock each way, with the
       rear-axle-centre radius measured. Compare left and right wheel
       distances and the radius to settle input shaft, output shaft or front
-      differential. Revisit the wheel speed sigma.
-- [ ] Loop closure: push a marked loop and return to the start mark; record
-      the position and heading error.
-- [ ] Wiki evidence page. Tick A4 in the pre-Increment 3 plan.
+      differential. Revisit the wheel speed sigma. (Axle average; the
+      sigma is unchanged, see the open turn-distance item on the on-car
+      page.)
+- [x] Loop closure: push a marked loop and return to the start mark; record
+      the position and heading error. (The two full-lock circles served as
+      the loops; a separate loop run was dropped.)
+- [x] Wiki evidence page. Tick A4 in the pre-Increment 3 plan.
+
+Evidence: [A4 EKF on the car](../../wiki/2026-12-09-a4-ekf-on-car.md).
 
 ## Out of scope
 

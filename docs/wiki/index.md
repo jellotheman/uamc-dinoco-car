@@ -36,6 +36,9 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
 - [2026-12-06 review fix round 8](2026-12-06-review-fix-round-8-operator.md)
   records the operator view's explicit `std::variant` request state,
   unified V1/V2 display types, and headless gtest suite.
+- [2026-12-09 test-gate speed](2026-12-09-test-gate-speed.md) records where
+  the clean `test-ros.sh` and `test-sim.sh quick` gates spend their time and
+  the opt-in incremental, package-scoped and parallel-ctest development loop.
 - [2026-12-06 testing framework](2026-12-06-testing-framework.md) records the
   situation-based `scripts/test-*.sh` commands, `docs/guides/testing.md`, and
   the fast cross-node `practice_mission` ↔ `motion_authority` contract test.
@@ -55,9 +58,15 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
 - [2026-12-08 A3 sensor bridge on the car](2026-12-08-a3-sensor-bridge-on-car.md)
   records the live 50/100/10 Hz rates, stamp lags, static TF and the box test
   that confirmed the LiDAR mount yaw.
+- [2026-12-09 A4 EKF on the car](2026-12-09-a4-ekf-on-car.md)
+  records the 50 Hz odometry, the 0.05° per 5 min standstill heading drift,
+  the 1.07 gyro z scale, the axle-average encoder shaft and 2–3 cm circle
+  closure.
 - [2026-12-09 A4 wheel-plus-IMU EKF decisions](2026-12-09-a4-wheel-imu-ekf-decisions.md)
   records the standstill gyro-bias, launch and test-scope choices for the
-  EKF and the `robot_localization` facts to check on the car.
+  EKF, the `robot_localization` facts to check on the car, the T1-T3
+  findings with commit IDs and the code review with its fixes (vy = 0
+  measurement, encoder jitter tolerance).
 - [2026-12-08 A3 sensor bridge decisions](2026-12-08-a3-sensor-bridge-decisions.md)
   records the serial-owner and launch-scope choices for the Pi sensor bridge
   and the RPLIDAR C1 driver facts to check on the car.
