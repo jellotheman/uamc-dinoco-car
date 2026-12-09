@@ -67,3 +67,26 @@ Sources: the installed `robot_localization` 3.8.3 package and upstream
   output shaft gives about ±8 % speed error at a 1 m radius (sign flips with
   turn direction). A front differential reads up to about 15 % high at full
   lock. T4 settles it with circles in both directions.
+
+## T1 findings on 2026-12-09 (`aceb8cd`, `9d3075f`)
+
+- As of `aceb8cd`, `sensor_bridge` learns the gyro bias on all three sensor
+  axes at standstill and publishes corrected angular velocity on
+  `/imu/data_raw`. Standstill is judged on ESP32 sample times. A lost wheel
+  frame (sequence gap) also restarts the dwell. A continuous rotation above
+  the guard counts as one rejection, not one per sample.
+- The new `imu_bias` profile group (`profile_revision`
+  `physical-2026-12-09-1`) has CHOSEN values: dwell 1.0 s, window 2.0 s,
+  guard 0.02 rad/s, blend 0.2. The implementer added upper caps (times at
+  most 600 s, guard at most 1.0 rad/s). The settings are required even when
+  learning is disabled.
+- Diagnostics: a new `sensor_bridge: gyro bias` status, WARN until the first
+  window is learned.
+- `./scripts/test-ros.sh`: 568 tests, 0 failures.
+- Friction: `colcon build --packages-up-to uamc_bringup` was OOM-killed on
+  the 5 GB WSL machine. Building sequentially with `MAKEFLAGS=-j2` worked.
+  Later briefs say so up front.
+- On 2026-12-09 the user warned that the T4 hand-pushed circles and loop
+  can't be exact (steering lock not yet known, limited room). The plan isn't
+  changed. The shaft check uses wheel distance against gyro heading change
+  over any steady-steering arc, so it doesn't need a closed circle.
