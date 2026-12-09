@@ -419,3 +419,56 @@ These were the planning subagent's calls and can be revisited.
 ## Findings log
 
 Entries are appended per ticket, dated, with commits and gate totals.
+
+### 2026-12-09: T1, tracker seam and pure pursuit
+
+On 2026-12-09, T1 added the seam to `uamc_tracking` (commit `6b793ee`) and
+switched mission to it (commit `ac87ca5`), on top of `8593fc5`. No behaviour
+changed.
+
+- **Interface.** `uamc::Tracker` (`tracker.hpp`) has `initialize(TrackerConfig)`,
+  `reference_frame()` and `track(ReferencePath, speed_setpoint_mps,
+  TrackerState) -> TrackResult`. `TrackResult` holds either a `Steering`
+  (`steering_rad`, `curvature`, `saturated`) or a `CannotTrack`
+  (`TrackFailure` and a reason). `load_tracker(class_name, config)` loads by
+  pluginlib class name (`uamc_tracking/PurePursuitTracker`) and throws a
+  `std::runtime_error` naming the unknown class and the known ones.
+  `PurePursuitTracker` wraps `lane_steering` unchanged; its curvature is
+  `tan(steering) / wheelbase`. Mission parameters: `tracker` (lane following)
+  and `bypass_tracker` (Basic bypass, read by `BasicCourse`, which keeps its
+  0.35 m lookahead). The `observe_lane` gate calls the lane tracker.
+- **Tests.** `tracker_test` (12 tests): a parameterised contract suite
+  (straight, left, right, offset, reverse, stale, empty, clamp), exact
+  equality with direct `lane_steering` calls at 0.60 m and 0.35 m on a table of
+  lanes, the loader's unknown-class message, and invalid configuration.
+- **Gates.** Clean `./scripts/test-ros.sh`: 801 tests, 0 failures. An
+  incremental run with `--ctest-jobs 4` showed 718 tests with the known
+  parallel `ekf_synthetic_test` failure; the clean gate runs it alone and
+  passes. `./scripts/test-sim.sh quick` (clean): qual nominal PASS with
+  clearance 0.209 m (A5's figure at `33a89b8`: 0.209 m), basic nominal PASS
+  with progress 5.48 m. The qual clearance on the other runs was 0.210 and
+  0.212 m, which is wall-clock jitter, not a change.
+- **Flakes.** Two quick runs failed once each and passed on rerun: basic
+  nominal in an incremental run ("Unproven healthy same-run hold during
+  stop_intersection") and qual nominal in the clean run (`practice_smoke`
+  "Owning launch did not shut down after SIGINT", with the A5 costmap node dying
+  by SIGSEGV at exit, the carried-forward shutdown item). Neither touches the
+  tracker path; the basic flake was not reproduced.
+- **Deviations from the plan.**
+  - Mission does not yet put a "cannot track" reason into
+    `MissionStatusV2.reason`. The seam carries it, but surfacing it would
+    change status text, so every non-steering result is handled as an invalid
+    lane exactly as before. T2 should surface it.
+  - Staleness is judged by the tracker from `state.stamp_ns - reference.stamp_ns`
+    against `max_reference_age_s`; mission still applies its own freshness gate.
+  - The clamp contract test uses a short path ending 0.25 m ahead and aside,
+    because a lookahead on a long path can't reach the 0.50 rad clamp
+    (`atan(L / x)` is below 0.5 for x = 0.6 m).
+- **For T2 and T3.** `Tracker` is stateful and not thread-safe; mission calls
+  the lane tracker from the lane callback (`observe_lane`) and the timer, so a
+  stateful host needs either one callback group or its own lock. `observe_lane`
+  builds a body-frame state with the lane stamp as `now`; with an odom tracker it
+  needs a real state. `body_reference` and `body_state` in
+  `uamc_mission/body_reference.hpp` are the body-frame passthrough T2's adapter
+  replaces. `TrackerConfig` has no free-form parameter map; T3 adds one (or
+  has the host read its own parameters).
