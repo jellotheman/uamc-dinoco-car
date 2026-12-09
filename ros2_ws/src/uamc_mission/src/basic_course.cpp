@@ -4,8 +4,10 @@
 #include <cmath>
 #include <iterator>
 #include <stdexcept>
+#include <utility>
 
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
+#include "uamc_mission/body_reference.hpp"
 
 namespace uamc
 {
@@ -102,9 +104,9 @@ CourseCondition condition(Coverage coverage)
 }  // namespace
 
 BasicCourse::BasicCourse(
-  rclcpp::Node & node, TrackingLimits tracking, QualificationLimits qualification,
-  double sensor_timeout)
-: tracking_(tracking), sensor_timeout_(sensor_timeout),
+  rclcpp::Node & node, TrackerConfig tracking, std::shared_ptr<Tracker> lane_tracker,
+  QualificationLimits qualification, double sensor_timeout)
+: tracking_(tracking), lane_tracker_(std::move(lane_tracker)), sensor_timeout_(sensor_timeout),
   transforms_(node.get_clock()), listener_(transforms_)
 {
   const auto parameter = [&](const char * name, double value) {
@@ -135,6 +137,12 @@ BasicCourse::BasicCourse(
     parameter("basic_bypass_offset_m", 0.10), parameter("basic_bypass_length_m", 2.55),
     parameter("basic_bypass_shift_out_end_m", 0.83), parameter("basic_bypass_return_start_m", 1.52)
   };
+  auto bypass_config = tracking_;
+  bypass_config.name = "bypass";
+  bypass_config.lookahead_m = BYPASS_LOOKAHEAD_M;
+  bypass_tracker_ = load_tracker(
+    node.declare_parameter("bypass_tracker", std::string("uamc_tracking/PurePursuitTracker")),
+    bypass_config);
   const double corridor = parameter("basic_corridor_half_width_m", 0.325);
   // The selected Basic course has two 20 mm paint strips. The center spacing
   // parameter is also used by lane perception to associate the pair.
@@ -212,8 +220,10 @@ void BasicCourse::observe_lane(const Lane::ConstSharedPtr & message)
   {
     return;
   }
-  if (!lane_steering(message->path.poses, tracking_,
-    [](const auto & point) -> const auto & {return point.pose.position;}))
+  if (!lane_tracker_->track(
+      body_reference(message->path.poses, stamp_ns(stamp),
+        [](const auto & point) -> const auto & {return point.pose.position;}),
+      limits_.cruise_speed_mps, body_state(stamp_ns(stamp))).steering)
   {
     return;
   }
@@ -294,6 +304,17 @@ bool BasicCourse::collect_occupancy(std::int64_t now_ns, BasicEvidence & evidenc
     evidence.crosswalk_stamp_ns = stamp_ns(occupancy_.stamp);
   }
   return true;
+}
+
+std::optional<double> BasicCourse::bypass_steering(
+  const std::vector<BypassTrackingPoint> & points, std::int64_t now_ns)
+{
+  // The points are re-anchored to the current vehicle frame, so they are as
+  // fresh as now.
+  const auto tracked = bypass_tracker_->track(
+    body_reference(points, now_ns, [](const auto & point) -> const auto & {return point;}),
+    limits_.cruise_speed_mps, body_state(now_ns));
+  return tracked.steering ? std::optional<double>(tracked.steering->steering_rad) : std::nullopt;
 }
 
 bool BasicCourse::captured_while_still(const Time & stamp) const
@@ -439,10 +460,7 @@ void BasicCourse::assess_departure(
   evidence.bypass_stamp_ns = stamp_ns(candidate_->scan_stamp);
   evidence.bypass_length_m = candidate_->reference.path().back().progress_m;
   const auto points = candidate_->reference.tracking_points(0.0, candidate_->checked_alignment);
-  auto bypass_tracking = tracking_;
-  bypass_tracking.lookahead_m = BYPASS_LOOKAHEAD_M;
-  evidence.bypass_steering_rad = lane_steering(points, bypass_tracking,
-    [](const auto & point) -> const auto & {return point;});
+  evidence.bypass_steering_rad = bypass_steering(points, now_ns);
 }
 
 BasicCourse::Command BasicCourse::step(
@@ -504,10 +522,7 @@ BasicCourse::Command BasicCourse::step(
       {
         const auto points =
           candidate_->reference.tracking_points(progress, *alignment);
-        auto bypass_tracking = tracking_;
-        bypass_tracking.lookahead_m = BYPASS_LOOKAHEAD_M;
-        evidence.bypass_steering_rad = lane_steering(points, bypass_tracking,
-          [](const auto & point) -> const auto & {return point;});
+        evidence.bypass_steering_rad = bypass_steering(points, now_ns);
       }
     }
   }

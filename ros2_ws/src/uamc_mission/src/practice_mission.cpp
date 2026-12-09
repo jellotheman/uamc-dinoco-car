@@ -27,7 +27,8 @@
 #include "uamc_interfaces/srv/cancel_run.hpp"
 #include "uamc_interfaces/srv/complete_run.hpp"
 #include "uamc_interfaces/srv/fault_run.hpp"
-#include "uamc_tracking/lane_steering.hpp"
+#include "uamc_mission/body_reference.hpp"
+#include "uamc_tracking/tracker.hpp"
 #include "uamc_mission/qualification_policy.hpp"
 #include "uamc_perception/sample.hpp"
 #include "uamc_mission/terminal_driver.hpp"
@@ -58,20 +59,23 @@ public:
     state_.task = declare_parameter("task", std::string("obstacle_stop"));
     state_.phase = "idle";
     state_.reason = "Waiting for Arm and Start";
-    tracking_limits_.wheelbase_m = declare_parameter("wheelbase", 0.232);
-    tracking_limits_.lookahead_m = declare_parameter("lookahead_m", 0.60);
+    tracking_config_.name = "lane";
+    tracking_config_.wheelbase_m = declare_parameter("wheelbase", 0.232);
+    tracking_config_.lookahead_m = declare_parameter("lookahead_m", 0.60);
+    const auto tracker_class = declare_parameter("tracker", std::string("uamc_tracking/PurePursuitTracker"));
     const auto max_speed = declare_parameter("max_speed", 0.24);
     qualification_limits_.cruise_speed_mps = declare_parameter("cruise_speed_mps", 0.16);
-    tracking_limits_.max_steering_rad = declare_parameter("max_steering", 0.5);
+    tracking_config_.max_steering_rad = declare_parameter("max_steering", 0.5);
     timeout_ = declare_parameter("sensor_timeout_s", 0.35);
+    tracking_config_.max_reference_age_s = timeout_;
     qualification_limits_.stop_target_m = declare_parameter("stop_target_m", 0.22);
     qualification_limits_.stop_near_m = declare_parameter("stop_near_m", 0.12);
     qualification_limits_.stop_far_m = declare_parameter("stop_far_m", 0.32);
     qualification_limits_.standstill_speed_mps = declare_parameter("standstill_speed_mps", 0.015);
     qualification_limits_.standstill_dwell_s = declare_parameter("standstill_dwell_s", 0.45);
     const double positive_limits[] = {
-      tracking_limits_.wheelbase_m, tracking_limits_.lookahead_m, max_speed,
-      qualification_limits_.cruise_speed_mps, tracking_limits_.max_steering_rad, timeout_,
+      tracking_config_.wheelbase_m, tracking_config_.lookahead_m, max_speed,
+      qualification_limits_.cruise_speed_mps, tracking_config_.max_steering_rad, timeout_,
       qualification_limits_.stop_near_m, qualification_limits_.stop_target_m,
       qualification_limits_.stop_far_m, qualification_limits_.standstill_speed_mps,
       qualification_limits_.standstill_dwell_s
@@ -80,16 +84,17 @@ public:
       !std::all_of(std::begin(positive_limits), std::end(positive_limits),
         [](double limit) {return std::isfinite(limit) && limit > 0.0;}) ||
       qualification_limits_.cruise_speed_mps > max_speed ||
-      tracking_limits_.max_steering_rad >= 1.4 ||
+      tracking_config_.max_steering_rad >= 1.4 ||
       qualification_limits_.stop_target_m <= qualification_limits_.stop_near_m ||
       qualification_limits_.stop_far_m <= qualification_limits_.stop_target_m)
     {
       throw std::invalid_argument("Invalid simulated mission profile or session");
     }
 
+    tracker_ = load_tracker(tracker_class, tracking_config_);
     if (state_.task == "basic_heat") {
       basic_course_ = std::make_unique<BasicCourse>(
-        *this, tracking_limits_, qualification_limits_, timeout_);
+        *this, tracking_config_, tracker_, qualification_limits_, timeout_);
     } else if (state_.task != "obstacle_stop") {
       throw std::invalid_argument("Unknown practice task");
     }
@@ -362,8 +367,13 @@ private:
     if (lane_.current(now_ns, timeout_)) {
       const auto & lane = **lane_.value;
       if (lane.valid && lane.path.header.frame_id == "base_link") {
-        desired = lane_steering(lane.path.poses, tracking_limits_,
-          [](const auto & point) -> const auto & {return point.pose.position;});
+        const auto tracked = tracker_->track(
+          body_reference(lane.path.poses, stamp_ns(lane_.stamp),
+            [](const auto & point) -> const auto & {return point.pose.position;}),
+          qualification_limits_.cruise_speed_mps, body_state(now_ns));
+        if (tracked.steering) {
+          desired = tracked.steering->steering_rad;
+        }
       }
     }
     if (basic_course_) {
@@ -523,7 +533,8 @@ private:
   int64_t previous_publish_{0};
   double last_speed_{0.0};
 
-  TrackingLimits tracking_limits_{};
+  TrackerConfig tracking_config_{};
+  std::shared_ptr<Tracker> tracker_;
   QualificationLimits qualification_limits_{};
   std::optional<QualificationPolicy> qualification_;
   std::unique_ptr<BasicCourse> basic_course_;

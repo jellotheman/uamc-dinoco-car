@@ -18,7 +18,7 @@
 #include "uamc_mission/basic_policy.hpp"
 #include "uamc_mission/qualification_policy.hpp"
 #include "uamc_perception/sample.hpp"
-#include "uamc_tracking/lane_steering.hpp"
+#include "uamc_tracking/tracker.hpp"
 
 namespace uamc
 {
@@ -36,8 +36,8 @@ public:
   };
 
   BasicCourse(
-    rclcpp::Node & node, TrackingLimits tracking, QualificationLimits qualification,
-    double sensor_timeout);
+    rclcpp::Node & node, TrackerConfig tracking, std::shared_ptr<Tracker> lane_tracker,
+    QualificationLimits qualification, double sensor_timeout);
   void start();
   void end();
   void observe_lane(const Lane::ConstSharedPtr & message);
@@ -83,8 +83,12 @@ private:
     const rclcpp::Time & time, const Status & status,
     const BasicDecision & decision, const BasicEvidence & evidence);
   bool captured_while_still(const Time & stamp) const;
+  std::optional<double> bypass_steering(
+    const std::vector<BypassTrackingPoint> & points, std::int64_t now_ns);
 
-  TrackingLimits tracking_;
+  TrackerConfig tracking_;
+  std::shared_ptr<Tracker> lane_tracker_;
+  std::shared_ptr<Tracker> bypass_tracker_;
   BasicLimits limits_;
   BasicBypassGeometry geometry_;
   uamc_assessment::Footprint footprint_;

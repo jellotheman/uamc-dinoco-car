@@ -28,7 +28,7 @@ target_include_directories(practice_mission_node PUBLIC include PRIVATE src)
 ament_target_dependencies(practice_mission_node
   rclcpp rclcpp_action sensor_msgs tf2_geometry_msgs tf2_ros uamc_interfaces)
 target_link_libraries(practice_mission_node
-  practice_driving uamc_perception::sample uamc_tracking::lane_steering)
+  practice_driving uamc_perception::sample uamc_tracking::tracker_loader)
 
 add_executable(practice_mission src/main.cpp)
 target_link_libraries(practice_mission practice_mission_node)
