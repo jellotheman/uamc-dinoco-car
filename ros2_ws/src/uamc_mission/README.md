@@ -2,7 +2,9 @@
 
 The [practice launch](../uamc_bringup/README.md) starts the mission process.
 The practice mission steers through the [tracker seam](../uamc_tracking/README.md)
-(parameters `tracker` and `bypass_tracker`, default `uamc_tracking/PurePursuitTracker`)
+(parameters `tracker` and `bypass_tracker`, default `uamc_tracking/PurePursuitTracker`;
+`tracker_parameters_file` is the ROS parameters file for a tracker made of ROS nodes, such as the
+[Nav2 host](../uamc_tracking_nav2/README.md), default none)
 on the perceived path and measures progress from simulated rear-axle speed. It holds at a fresh in-path obstacle, then confirms the
 declared clearance and measured standstill dwell before asking motion
 authority to complete the run. The action goal UUID identifies the run.

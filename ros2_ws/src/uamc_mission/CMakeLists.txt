@@ -56,6 +56,13 @@ if(BUILD_TESTING)
   ament_add_gtest(basic_mission_bypass_test test/test_basic_mission_bypass.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=81)
   target_link_libraries(basic_mission_bypass_test practice_mission_node)
+  # Mission with the Nav2 host, loaded by class name; the ROS domain is pinned.
+  find_package(uamc_tracking_nav2 REQUIRED)
+  ament_add_gtest(mission_nav2_host_test test/test_mission_nav2_host.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=90
+    TIMEOUT 120)
+  target_link_libraries(mission_nav2_host_test practice_mission_node)
+  ament_target_dependencies(mission_nav2_host_test nav_msgs rclcpp rclcpp_action tf2_ros uamc_interfaces)
 endif()
 
 install(TARGETS practice_mission DESTINATION lib/${PROJECT_NAME})

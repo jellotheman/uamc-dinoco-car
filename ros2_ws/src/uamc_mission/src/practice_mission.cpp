@@ -68,6 +68,7 @@ public:
     tracking_config_.wheelbase_m = declare_parameter("wheelbase", 0.232);
     tracking_config_.lookahead_m = declare_parameter("lookahead_m", 0.60);
     const auto tracker_class = declare_parameter("tracker", std::string("uamc_tracking/PurePursuitTracker"));
+    tracking_config_.parameters_file = declare_parameter("tracker_parameters_file", std::string{});
     const auto max_speed = declare_parameter("max_speed", 0.24);
     qualification_limits_.cruise_speed_mps = declare_parameter("cruise_speed_mps", 0.16);
     tracking_config_.max_steering_rad = declare_parameter("max_steering", 0.5);
