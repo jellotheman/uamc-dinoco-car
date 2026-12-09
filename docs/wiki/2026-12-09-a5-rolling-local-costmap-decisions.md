@@ -1,0 +1,95 @@
+# A5 rolling local costmap decisions
+
+2026-12-09 · `v2` at `f957500` · Task **A5** (with **U3**) of the
+[pre-Increment 3 plan](../development/plans/2026-12-06-pre-increment-03-physical-navigation.md).
+Implementation plan and tickets:
+[A5 rolling local costmap plan](../development/plans/2026-12-09-a5-rolling-local-costmap.md).
+This page is the Chief of Staff record for A5. Later findings are added as
+new dated entries. Earlier entries are marked superseded, not rewritten.
+Inputs come from [A4 on the car](2026-12-09-a4-ekf-on-car.md),
+[A4 decisions](2026-12-09-a4-wheel-imu-ekf-decisions.md) and
+[A3 on the car](2026-12-08-a3-sensor-bridge-on-car.md).
+
+## Decisions on 2026-12-09
+
+The user took the supervisor's recommendation on all five questions.
+
+- **Costmap in the physical sensors launch.** `nav2_costmap_2d` runs as a
+  child of `physical_sensors.launch.py`, with `footprint` and
+  `local_costmap` groups in the strict physical profile, as A4 did for the
+  EKF. Rejected: a separate costmap launch.
+- **Sim odometry relay.** A small relay turns `/sim/odometry` into
+  `odom → base_link` and `nav_msgs/Odometry` in sim. It never reads
+  `/sim/truth`, and A6-sim shares it. Rejected: a sim EKF on A3-shaped sim
+  topics.
+- **Synthetic costmap test.** The real costmap node runs against synthetic
+  TF and scans in `./scripts/test-ros.sh`. `./scripts/test-sim.sh quick`
+  remains a check that the practice graph still runs. Rejected: costmap
+  assertions in the sim smoke cases as the main proof.
+- **`odom` freshness gate deferred to A6-phys.** The EKF coasting after
+  input loss is recorded as a known limitation of `odom`. A gate on the
+  bridge's topic-status diagnostics comes with the first consumer that moves
+  the car. Rejected: a gate node in A5.
+- **U3 guide in the plan.** The user measures the outline and mounts with
+  the step-by-step guide in the plan; the supervisor converts the numbers.
+
+## Research facts on 2026-12-09 (not yet checked on the car)
+
+Sources: the installed `ros-jazzy-nav2-costmap-2d` 1.3.14 in WSL
+(installed this session with `ros-jazzy-nav2-lifecycle-manager`), and
+upstream source at the 1.3.13 and 1.3.14 tags, which differ only in
+version. A scratch rig on domain 91 ran the installed binary headless. The
+rig is a supervisor note in the session scratchpad and isn't committed.
+
+- **Standalone node.** `nav2_costmap_2d/nav2_costmap_2d` is a lifecycle
+  node.
+  - With `autostart_node: true` it configures and activates itself, with
+    no lifecycle manager and no bond.
+  - Topics are relative to its namespace. Remapping `__node:=local_costmap`
+    and `__ns:=/local_costmap` gives `/local_costmap/costmap`.
+  - A parameter-file key that doesn't match the node is ignored silently.
+- **Silent defaults that are wrong for this car:**
+  - the default `plugins` list loads a static (map) layer;
+  - `global_frame` defaults to `map`;
+  - obstacle-source `clearing` is false;
+  - source `max_obstacle_height` is 0, so a scan plane at about 0.13 m
+    marks nothing;
+  - `track_unknown_space` is false, so unseen cells read free.
+- **Marking and clearing worked in the rig.** A return at 0.5 m marked a
+  lethal cell (100). A later 5 m return cleared it, and the footprint cells
+  stayed 0. The first grid appeared about 0.6 s after TF started.
+- **Rays with no return.** Inf, NaN and out-of-range rays are dropped and
+  neither mark nor clear. `inf_is_valid: true` turns inf into a clearing
+  ray. The C1's convention for a missed ray is unchecked.
+- **Stale scans.** With `observation_persistence` 0 the last scan is kept
+  forever. Past `expected_update_rate`, the node only logs a WARN every
+  cycle; no topic or diagnostic reports staleness. The existing
+  `scan_watchdog` stays the fault source.
+- **`odom` age.** If the newest `odom` TF is older than
+  `transform_tolerance` (0.3 s), the pose lookup fails and the window
+  freezes. Without `odom` at startup, activation retries at 2 Hz for 60 s,
+  then fails.
+- **QoS and topics.** Costmap topics are reliable, transient-local, depth 1.
+  The full grid is republished only on size or origin change unless
+  `always_send_full_costmap` is true.
+- **Size.** The package pulls in `nav2_util`, `nav2_msgs`, `nav2_voxel_grid`,
+  `laser_geometry` and `bondcpp`: about 45 MB installed, 34 MB of it
+  `nav2_msgs`. CPU cost on the Pi 5 is unmeasured (T5).
+
+## Codebase facts on 2026-12-09 (`f957500`)
+
+- **The stopping check reads the scan directly.** `stopping_assessment`
+  (`uamc_perception`) and `motion_authority` each subscribe to `/scan`
+  themselves. The footprint fields `footprint_front/rear/half_width` in the
+  sim profile have five consumers. The costmap keeps its own footprint
+  parameter and adds nothing to `/perception/*`, `/drive/*` or
+  `/authority/*`.
+- **The sim has no `odom`.** It publishes `/scan` (960 rays, `laser_link`),
+  `/imu/data`, `/sim/odometry` (pose in `simulation_motion_reference`) and
+  `/sim/truth`, but no `odom → base_link`.
+- **Recorded topics.** Adding a topic to `RECORD_TOPICS` in
+  `practice.launch.py` makes `session_monitor` require it.
+- **Free test domains.** 82 and 87–96 appear unused; A5 takes 87.
+- **Stale design text.** The "car lacks wheel odometry" line appears in
+  about eight places across `docs/design/`, more than the two the
+  carried-forward item names. T4 updates them all.
