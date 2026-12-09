@@ -213,3 +213,25 @@ describe the code before these fixes; where they disagree, this entry wins.
   (620 before). `./scripts/test-sim.sh quick`: both cases passed.
   `ekf_synthetic_test` passed three runs in a row. The sim doesn't run the
   EKF, so it is only a regression check.
+
+## Review fixes on 2026-12-09 (`b0f05f7` → `f91e2ea`)
+
+A Sonnet implementer fixed the accepted findings in four commits. Only the
+tip is green, because the bridge, profile and launch changes depend on each
+other. `profile_revision` is `physical-2026-12-09-3`.
+
+- P1: `/wheel/twist` carries vy = 0 with `wheel.lateral_sigma_mps` 0.05,
+  and the EKF fuses vx and vy. Process noise for ax, ay and az is 0, and for
+  vy 1e-6. In the 60 s standstill probe, the pose y variance went from
+  49.1 m² to 1.5e-3 m², and the vy variance levels off at 5e-6. The pose
+  variances still grow slowly and linearly, as dead reckoning must. The
+  test asserts no faster than linear growth and fails with the old settings.
+- The learner tolerates 1 count per frame and 2 net per window. Guard and
+  net-count breaches restart the dwell. `max_wheel_gap_s` is 0.05. The EKF
+  input topics are shared constants, tested against the bridge.
+- The synthetic test forces domain 86, fails if `robot_localization` is
+  missing, and builds its parameters through `plan()`.
+- Skipped: style-only smells. The review noted the learned bias is below
+  one gyro LSB, so T4 checks whether the correction measurably helps.
+- Gates: `./scripts/test-ros.sh` 658 tests, 0 failures;
+  `./scripts/test-sim.sh quick` passed both cases.
