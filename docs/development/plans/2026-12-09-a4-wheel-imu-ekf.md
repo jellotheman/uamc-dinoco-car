@@ -212,23 +212,29 @@ Push `A4` to GitHub (only with the user's go-ahead), `git pull` and
 `rosdep install` in the `uamc-jazzy` container, rebuild, then run the
 sensors launch with drive power isolated. The car is pushed by hand.
 
-- [ ] Rates: `/odometry/filtered` and `odom → base_link` about 50 Hz,
+- [x] Rates: `/odometry/filtered` and `odom → base_link` about 50 Hz,
       stamps not in the future, EKF diagnostics OK.
-- [ ] Standstill: 5 minutes still. The bias is learned; heading drift with
+- [x] Standstill: 5 minutes still. The bias is learned; heading drift with
       and without correction; x and y stay put.
       Also record `gyro_bias_windows_learned` (the learner must not starve on
       encoder jitter) and compare the learned bias with the commissioning
       value: the rest bias on z (about 0.0004 rad/s) is below one gyro step
       (1/900 rad/s), so it is resolved only through noise.
-- [ ] Gyro scale: one full turn by hand on a tile line, integrated yaw
-      against 360°.
-- [ ] Encoder shaft: a full circle at steering lock each way, with the
+- [x] Gyro scale: one full turn by hand on a tile line, integrated yaw
+      against 360°. (Reads about 6.5 % low; `gyro_scale` z 1.07 added in
+      `efcfc71`.)
+- [x] Encoder shaft: a full circle at steering lock each way, with the
       rear-axle-centre radius measured. Compare left and right wheel
       distances and the radius to settle input shaft, output shaft or front
-      differential. Revisit the wheel speed sigma.
-- [ ] Loop closure: push a marked loop and return to the start mark; record
-      the position and heading error.
-- [ ] Wiki evidence page. Tick A4 in the pre-Increment 3 plan.
+      differential. Revisit the wheel speed sigma. (Axle average; the
+      sigma is unchanged, see the open turn-distance item on the on-car
+      page.)
+- [x] Loop closure: push a marked loop and return to the start mark; record
+      the position and heading error. (The two full-lock circles served as
+      the loops; a separate loop run was dropped.)
+- [x] Wiki evidence page. Tick A4 in the pre-Increment 3 plan.
+
+Evidence: [A4 EKF on the car](../../wiki/2026-12-09-a4-ekf-on-car.md).
 
 ## Out of scope
 

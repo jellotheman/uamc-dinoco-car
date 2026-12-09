@@ -58,6 +58,10 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
 - [2026-12-08 A3 sensor bridge on the car](2026-12-08-a3-sensor-bridge-on-car.md)
   records the live 50/100/10 Hz rates, stamp lags, static TF and the box test
   that confirmed the LiDAR mount yaw.
+- [2026-12-09 A4 EKF on the car](2026-12-09-a4-ekf-on-car.md)
+  records the 50 Hz odometry, the 0.05° per 5 min standstill heading drift,
+  the 1.07 gyro z scale, the axle-average encoder shaft and 2–3 cm circle
+  closure.
 - [2026-12-09 A4 wheel-plus-IMU EKF decisions](2026-12-09-a4-wheel-imu-ekf-decisions.md)
   records the standstill gyro-bias, launch and test-scope choices for the
   EKF, the `robot_localization` facts to check on the car, the T1-T3
