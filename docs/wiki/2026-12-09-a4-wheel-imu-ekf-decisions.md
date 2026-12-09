@@ -125,3 +125,29 @@ Sources: the installed `robot_localization` 3.8.3 package and upstream
   now sets `PR_SET_PDEATHSIG` on its children.
 - Gates: `./scripts/test-ros.sh` 620 tests, 0 failures;
   `./scripts/test-sim.sh quick` passed both cases.
+
+## Code review on 2026-12-09 (`1f01ced`)
+
+An Opus reviewer ran the `code-review` skill against `v2..A4` at `1f01ced`,
+with Opus sub-agents for the Standards and Spec axes. The report is a
+supervisor note and isn't committed. It confirmed the bias learner's time
+logic, the all-axis guard, the reader-thread locking, the 15-element config
+order, snapshot-only EKF parameters and that nothing feeds
+`/feedback/motion`.
+
+- **Bug (P1):** nothing measured sideways speed, so the vy and ay variances
+  grew without bound. A 60 s standstill probe of the installed `ekf_node`
+  reached a pose y variance of 49 m² while the pose values stayed right.
+  This contradicts the "tiny vy process noise" entries above, which are
+  superseded. **Decision (user, recommended option):** the bridge publishes
+  vy = 0 with a small variance on `/wheel/twist` and the EKF fuses it, the
+  Nav2 pattern for car-like wheel odometry. A test checks the covariance
+  stays bounded.
+- **Risk (P3):** A3 saw ±1 encoder count at rest, and the learner needed
+  exactly zero. **Decision (user, recommended option):** allow 1-count jitter
+  per frame and a small net count per window, both in the profile.
+- Should-fix, accepted: a guard breach restarts the dwell (P2); the input
+  topic names are fixed in code, not editable in the profile (P4); learning
+  gets its own tight wheel-gap limit instead of the 500 ms stale timeout
+  (P5); the synthetic test forces its own domain (S1) and fails rather than
+  skips when `robot_localization` is missing (S2).
