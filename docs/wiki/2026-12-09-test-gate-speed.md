@@ -47,4 +47,16 @@ changing the clean gates. The commands and measured times are in the
 | Same loop, no change since last run (`--incremental --ctest-jobs 4`, then `quick --incremental`) | 8:42 | 1:54 |
 | Same loop after editing `uamc_mission` (`--packages-above uamc_mission`) | 8:42 | 2:01 |
 
+## After merging into A4
+
+The change was merged into `A4` as `cf878e7`. The clean `test-ros.sh` gate
+passed there (658 tests, 5:13; tests now take 1:46 because of the new
+`ekf_synthetic_test`, 40 s, and a longer `test_sensor_bridge_node`, 24 s).
+With `--incremental --ctest-jobs 4`, a no-change run took 0:55 against 1:47
+with one job. In 10 parallel runs, `ekf_synthetic_test` failed once: the yaw
+pose variance in `test_long_standstill_keeps_covariances_bounded` was 3.9e-4
+against a 1e-4 limit. It passed 6 of 6 runs alone, and it runs on its own
+domain (86), so the likely cause is CPU load on a wall-clock-paced test rather
+than cross-talk. The A4 work owns that test; its margin under load is still open.
+
 Before you report verification or merge, run the clean gates once.

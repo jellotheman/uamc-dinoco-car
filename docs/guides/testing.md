@@ -141,7 +141,11 @@ OOM-killed on this machine.
 - `--ctest-jobs N` runs up to N tests in parallel inside each package (the
   gate runs them one at a time; colcon already runs packages in parallel).
   `4` is enough: the longest single test is then the critical path, and `8`
-  was no faster. It passed 10 runs at `-j4` and 5 at `-j8`.
+  was no faster. On `v2` it passed 10 runs at `-j4` and 5 at `-j8`. On `A4`,
+  `ekf_synthetic_test` (40 s, wall-clock paced) failed once in 10 parallel runs
+  (yaw pose variance over its limit) and passed 6 of 6 runs alone. If a
+  wall-clock-paced test fails under `--ctest-jobs`, rerun it without the option
+  before treating it as a regression; the clean gate runs it alone.
 - `--build-only` updates the workspace without testing; `test-sim.sh
   --incremental` uses it.
 - If [ccache](https://ccache.dev/) is installed (`sudo apt install ccache`),
@@ -178,6 +182,11 @@ Same machine and commit, each run passing:
 
 A typical edit gated by `test-ros.sh` then `test-sim.sh quick` drops from
 about 8:40 to about 2:00.
+
+On `A4` (merge `cf878e7`, 658 tests) the clean `test-ros.sh` gate took 5:13
+(build 3:25, tests 1:46). An incremental run with nothing changed took 0:55 at
+`--ctest-jobs 4` and 1:47 at one job; `ekf_synthetic_test` (40 s) is then the
+critical path.
 
 ## `./scripts/test-replay.sh`
 
