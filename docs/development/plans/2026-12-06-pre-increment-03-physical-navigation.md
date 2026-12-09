@@ -25,9 +25,10 @@ Every branch session, delegated worker, and read-only reviewer must read:
    through the nesting map, read the plan and wiki pages linked in its
    `Done` cell, and the decisions page linked in its brief.
 6. **[Carried-forward open items](#carried-forward-open-items)** below: every
-   item listed under your task, and the "Any later task" items. When your task
-   closes an item, tick it here with the commit or wiki page. When it finds a
-   new one, add it under the task that owns it.
+   item listed under your task, and the "Any later task" items. Start with the
+   [grouped overview](#grouped-overview). When your task closes an item, tick
+   it here with the commit or wiki page. When it finds a new one, add it under
+   the task that owns it, and add it to its group in the overview.
 
 ## Workspace, branching, and safety rules
 
@@ -193,6 +194,31 @@ Collected on 2026-12-09 at `v2` `55ec5a8` from the A1–A4 wiki pages. Each item
 names its source. These are dated findings, not a description of the current
 code: check the cited page before acting, and tick an item (`☐` → `☑`) with
 the closing commit or wiki page.
+
+### Grouped overview
+
+Added on 2026-12-09 at `d41bf53`, after A5. It groups the open (☐) items
+below by the problem they share. The detailed items under each task heading
+stay the record: each row here names the items, and the details and sources
+are under the headings that follow. When you add, close or move an item,
+update its row here too.
+
+| Group | Open items (detail below) | Owner | Next step |
+| --- | --- | --- | --- |
+| **G1. What the LiDAR can see** | **Low obstacles are invisible to the LiDAR**, including the floor-return check about 2–2.5 m ahead (A6-phys); **Scan resolution** (Any later task) | A6-phys | Get the real obstacle heights. Then lower or tilt the LiDAR, or add a camera obstacle source. Check floor returns on the track surface. |
+| **G2. Stale or wrong inputs go unnoticed** | **The EKF coasts after input loss**; **Costmap keeps its last obstacles when scans stop**; **Wheel slip hides in `odom`**; **Stale-start guard** | A6-phys | Gate consumers on the bridge topic-status diagnostics and `scan_watchdog`. Consider a slip check (wheel speed against IMU yaw rate). Watch the resync counters. |
+| **G3. Before the car drives itself** | **One serial owner**; **Physical launch**; **A2 bench gates (U4)**; **No physical standstill source**; **Costmap CPU load on the Pi** | U4, then A6-phys | Run the U4 bench test, then combine the serial owners. Add the physical launch mode, qualify a standstill source and measure CPU. |
+| **G4. Odometry accuracy under real driving** | **Encoder in tight turns**; **Gyro scale under drive**; **Encoder speed limit**; **Turning radius** (A6-sim) | A6-phys (radius: A6-sim) | Recheck distance and heading on a driven loop, and keep speeds under 2.48 m/s. Use 0.410 m as RPP's minimum radius. |
+| **G5. Simulation realism** | **A6-sim: sim `odom` is ground truth**; **Practice launch loads the physical profile** | A6-sim | Add noise or drift (or a sim EKF) before trusting sim benchmarks. Decide whether the sim needs its own costmap settings. |
+| **G6. Housekeeping and test debt** | **Test debt from A3**; **`ekf_synthetic_test` under parallel ctest**; **LiDAR stamps mark scan start**; **`nav2_costmap_2d` SIGSEGV on SIGINT**; **`rplidar_node` shutdown**; **Uncommitted raw data on the Pi** | Any later task | None blocks a trial. Fix when convenient. |
+
+**Why G4 isn't the turn geometry.** The encoder reads the rear differential
+input. An open differential turns its input at the average of the two rear
+wheels, which is the rear-axle-centre speed `odom` assumes. So the inner and
+outer wheels' different speeds in a turn cancel out exactly. A4's symmetric
+ratios (0.86 left, 0.87 right) confirm it. The remaining shortfall is slip:
+front-tyre scrub at full lock, and rear tyres skidding against the unpowered
+drivetrain when the car is pushed by hand.
 
 ### A5 · Rolling local costmap
 
