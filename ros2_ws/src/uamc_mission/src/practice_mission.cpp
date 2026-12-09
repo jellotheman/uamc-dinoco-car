@@ -11,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "basic_course.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -27,7 +28,11 @@
 #include "uamc_interfaces/srv/cancel_run.hpp"
 #include "uamc_interfaces/srv/complete_run.hpp"
 #include "uamc_interfaces/srv/fault_run.hpp"
+#include "nav_msgs/msg/odometry.hpp"
+#include "tf2_ros/buffer.h"
+#include "tf2_ros/transform_listener.h"
 #include "uamc_mission/body_reference.hpp"
+#include "uamc_mission/reference_adapter.hpp"
 #include "uamc_tracking/tracker.hpp"
 #include "uamc_mission/qualification_policy.hpp"
 #include "uamc_perception/sample.hpp"
@@ -92,9 +97,24 @@ public:
     }
 
     tracker_ = load_tracker(tracker_class, tracking_config_);
+    OdomFromBodyLookup lookup;
+    if (tracker_->reference_frame() == ReferenceFrame::Odom) {
+      transforms_ = std::make_unique<tf2_ros::Buffer>(get_clock());
+      listener_ = std::make_unique<tf2_ros::TransformListener>(*transforms_);
+      lookup = [this](std::int64_t stamp_ns) {return odom_from_body(stamp_ns);};
+    }
+    adapter_.emplace(tracker_->reference_frame(), timeout_, lookup);
     if (state_.task == "basic_heat") {
       basic_course_ = std::make_unique<BasicCourse>(
-        *this, tracking_config_, tracker_, qualification_limits_, timeout_);
+        *this, tracking_config_,
+        [this](const Lane::ConstSharedPtr & message) {
+          // Body-frame trackers keep judging the lane against its own stamp,
+          // as before; an odom-frame tracker needs the real time.
+          const auto stamp = stamp_ns(message->path.header.stamp);
+          return track_lane(*message, stamp,
+            tracker_->reference_frame() == ReferenceFrame::Body ? stamp : now().nanoseconds());
+        },
+        qualification_limits_, timeout_);
     } else if (state_.task != "obstacle_stop") {
       throw std::invalid_argument("Unknown practice task");
     }
@@ -104,6 +124,11 @@ public:
     statuses_ = create_publisher<Status>("/mission/status", 10);
     results_ = create_publisher<Status>("/mission/result", rclcpp::QoS(10).transient_local());
 
+    // Latest odometry only matters to an odom-frame tracker; a body-frame
+    // tracker never reads it, so its absence changes nothing.
+    odometry_sub_ = create_subscription<nav_msgs::msg::Odometry>(
+      "/odometry/filtered", 10,
+      [this](nav_msgs::msg::Odometry::ConstSharedPtr message) {odometry_ = message;});
     lane_sub_ = create_subscription<Lane>("/perception/lane", 5, [this](Lane::ConstSharedPtr message) {
       lane_.update(message, message->path.header.stamp);
       if (basic_course_ && lane_.value == message) {
@@ -367,12 +392,17 @@ private:
     if (lane_.current(now_ns, timeout_)) {
       const auto & lane = **lane_.value;
       if (lane.valid && lane.path.header.frame_id == "base_link") {
-        const auto tracked = tracker_->track(
-          body_reference(lane.path.poses, stamp_ns(lane_.stamp),
-            [](const auto & point) -> const auto & {return point.pose.position;}),
-          qualification_limits_.cruise_speed_mps, body_state(now_ns));
+        const auto tracked = track_lane(lane, stamp_ns(lane_.stamp), now_ns);
         if (tracked.steering) {
           desired = tracked.steering->steering_rad;
+          if (!cannot_track_reason_.empty() && state_.reason == cannot_track_reason_) {
+            state_.reason = "Tracking camera lane";
+          }
+          cannot_track_reason_.clear();
+        } else if (tracker_->reference_frame() == ReferenceFrame::Odom && tracked.failure) {
+          // Body-frame trackers keep today's status texts.
+          cannot_track_reason_ = "Cannot track: " + tracked.failure->reason;
+          state_.reason = cannot_track_reason_;
         }
       }
     }
@@ -491,6 +521,52 @@ private:
     requests_->publish(request);
   }
 
+  // Adapts the lane path for the tracker's frame and tracks it. The tracker
+  // is stateful and not thread-safe: this runs from the lane subscription and
+  // the timer, which share the node's default (mutually exclusive) callback
+  // group, so the executor never runs them concurrently.
+  TrackResult track_lane(const Lane & lane, std::int64_t lane_stamp_ns, std::int64_t now_ns)
+  {
+    std::vector<BodyPoint> points;
+    points.reserve(lane.path.poses.size());
+    for (const auto & pose : lane.path.poses) {
+      points.push_back({pose.pose.position.x, pose.pose.position.y});
+    }
+    const auto adapted = adapter_->adapt(points, lane_stamp_ns, now_ns);
+    if (!adapted.path) {
+      return {std::nullopt, adapted.failure};
+    }
+    TrackerState state = body_state(now_ns);
+    if (tracker_->reference_frame() == ReferenceFrame::Odom) {
+      if (!odometry_) {
+        return {std::nullopt, CannotTrack{TrackFailure::PoseUnavailable, "no odometry received"}};
+      }
+      const auto & pose = odometry_->pose.pose;
+      const auto & q = pose.orientation;
+      state.x = pose.position.x;
+      state.y = pose.position.y;
+      state.yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+      state.speed_mps = odometry_->twist.twist.linear.x;
+      state.yaw_rate_rps = odometry_->twist.twist.angular.z;
+      state.odometry_trusted = current_stamp(odometry_->header.stamp, now_ns, timeout_);
+    }
+    return tracker_->track(*adapted.path, qualification_limits_.cruise_speed_mps, state);
+  }
+
+  std::optional<OdomFromBody> odom_from_body(std::int64_t stamp_ns)
+  {
+    try {
+      const auto transform = transforms_->lookupTransform(
+        "odom", "base_link", tf2::TimePoint(std::chrono::nanoseconds(stamp_ns)));
+      const auto & q = transform.transform.rotation;
+      return OdomFromBody{
+        transform.transform.translation.x, transform.transform.translation.y,
+        std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))};
+    } catch (const tf2::TransformException &) {
+      return std::nullopt;
+    }
+  }
+
   void finish_authoritative()
   {
     state_.outcome = authority_->revoked_outcome;
@@ -535,12 +611,18 @@ private:
 
   TrackerConfig tracking_config_{};
   std::shared_ptr<Tracker> tracker_;
+  std::optional<ReferenceAdapter> adapter_;
+  std::unique_ptr<tf2_ros::Buffer> transforms_;
+  std::unique_ptr<tf2_ros::TransformListener> listener_;
+  nav_msgs::msg::Odometry::ConstSharedPtr odometry_;
+  std::string cannot_track_reason_;
   QualificationLimits qualification_limits_{};
   std::optional<QualificationPolicy> qualification_;
   std::unique_ptr<BasicCourse> basic_course_;
   double timeout_{};
 
   rclcpp::Subscription<Lane>::SharedPtr lane_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_sub_;
   rclcpp::Subscription<Assessment>::SharedPtr assessment_sub_;
   rclcpp::Subscription<Motion>::SharedPtr motion_sub_;
   rclcpp::Subscription<Authority>::SharedPtr authority_sub_;

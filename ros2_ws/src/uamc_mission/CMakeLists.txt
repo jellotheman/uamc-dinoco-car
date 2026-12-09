@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(uamc_mission LANGUAGES CXX)
 
 find_package(ament_cmake REQUIRED)
+find_package(nav_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(sensor_msgs REQUIRED)
@@ -16,17 +17,19 @@ add_library(practice_driving STATIC
   src/basic_bypass.cpp
   src/basic_policy.cpp
   src/qualification_policy.cpp
+  src/reference_adapter.cpp
   src/task_policy.cpp
   src/terminal_driver.cpp)
 target_compile_features(practice_driving PUBLIC cxx_std_17)
 target_include_directories(practice_driving PUBLIC include)
-target_link_libraries(practice_driving PUBLIC uamc_assessment::uamc_assessment)
+target_link_libraries(practice_driving PUBLIC uamc_assessment::uamc_assessment
+  uamc_tracking::tracker_loader)
 
 add_library(practice_mission_node STATIC src/basic_course.cpp src/practice_mission.cpp)
 target_compile_features(practice_mission_node PUBLIC cxx_std_17)
 target_include_directories(practice_mission_node PUBLIC include PRIVATE src)
 ament_target_dependencies(practice_mission_node
-  rclcpp rclcpp_action sensor_msgs tf2_geometry_msgs tf2_ros uamc_interfaces)
+  nav_msgs rclcpp rclcpp_action sensor_msgs tf2_geometry_msgs tf2_ros uamc_interfaces)
 target_link_libraries(practice_mission_node
   practice_driving uamc_perception::sample uamc_tracking::tracker_loader)
 
@@ -41,6 +44,8 @@ if(BUILD_TESTING)
   target_link_libraries(basic_policy_test practice_driving)
   ament_add_gtest(qualification_policy_test test/test_qualification_policy.cpp)
   target_link_libraries(qualification_policy_test practice_driving)
+  ament_add_gtest(reference_adapter_test test/test_reference_adapter.cpp)
+  target_link_libraries(reference_adapter_test practice_driving)
   ament_add_gtest(task_policy_test test/test_task_policy.cpp)
   target_link_libraries(task_policy_test practice_driving)
   ament_add_gtest(terminal_driver_test test/test_terminal_driver.cpp)

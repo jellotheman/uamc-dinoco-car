@@ -104,9 +104,9 @@ CourseCondition condition(Coverage coverage)
 }  // namespace
 
 BasicCourse::BasicCourse(
-  rclcpp::Node & node, TrackerConfig tracking, std::shared_ptr<Tracker> lane_tracker,
+  rclcpp::Node & node, TrackerConfig tracking, LaneTracking lane_tracking,
   QualificationLimits qualification, double sensor_timeout)
-: tracking_(tracking), lane_tracker_(std::move(lane_tracker)), sensor_timeout_(sensor_timeout),
+: tracking_(tracking), lane_tracking_(std::move(lane_tracking)), sensor_timeout_(sensor_timeout),
   transforms_(node.get_clock()), listener_(transforms_)
 {
   const auto parameter = [&](const char * name, double value) {
@@ -220,11 +220,7 @@ void BasicCourse::observe_lane(const Lane::ConstSharedPtr & message)
   {
     return;
   }
-  if (!lane_tracker_->track(
-      body_reference(message->path.poses, stamp_ns(stamp),
-        [](const auto & point) -> const auto & {return point.pose.position;}),
-      limits_.cruise_speed_mps, body_state(stamp_ns(stamp))).steering)
-  {
+  if (!lane_tracking_(message).steering) {
     return;
   }
   const auto alignment = fit_straight_lane(message->path.poses);

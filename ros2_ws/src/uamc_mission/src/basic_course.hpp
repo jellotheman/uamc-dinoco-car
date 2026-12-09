@@ -2,6 +2,7 @@
 #define UAMC_MISSION__BASIC_COURSE_HPP_
 
 #include <deque>
+#include <functional>
 #include <string>
 
 #include "rclcpp/rclcpp.hpp"
@@ -29,6 +30,10 @@ public:
   using Assessment = uamc_interfaces::msg::StoppingAssessmentV2;
   using Status = uamc_interfaces::msg::MissionStatusV2;
 
+  // Tracks a lane observation through the mission's reference adapter and
+  // lane tracker; the course only needs to know whether it can be tracked.
+  using LaneTracking = std::function<TrackResult(const Lane::ConstSharedPtr &)>;
+
   struct Command
   {
     BasicDecision decision;
@@ -36,7 +41,7 @@ public:
   };
 
   BasicCourse(
-    rclcpp::Node & node, TrackerConfig tracking, std::shared_ptr<Tracker> lane_tracker,
+    rclcpp::Node & node, TrackerConfig tracking, LaneTracking lane_tracking,
     QualificationLimits qualification, double sensor_timeout);
   void start();
   void end();
@@ -87,7 +92,7 @@ private:
     const std::vector<BypassTrackingPoint> & points, std::int64_t now_ns);
 
   TrackerConfig tracking_;
-  std::shared_ptr<Tracker> lane_tracker_;
+  LaneTracking lane_tracking_;
   std::shared_ptr<Tracker> bypass_tracker_;
   BasicLimits limits_;
   BasicBypassGeometry geometry_;
