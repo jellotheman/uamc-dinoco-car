@@ -352,6 +352,33 @@ file or a launch argument.
 - **Advisory only.** Nothing in motion authority or the stopping assessment reads the
   costmap; both read `/scan` directly.
 
+### Simulation costmap and odometry relay
+
+`practice.launch.py` runs the same costmap in the practice graph, with `use_sim_time`
+true, and the `sim_odom_relay` node that gives it `odom` to `base_link`. The relay
+subscribes to `/sim/odometry` (Gazebo's measured odometry; pose in
+`simulation_motion_reference`) and publishes `odom` to `base_link` on `/tf` and
+`nav_msgs/Odometry` on `/odometry/filtered`, the physical EKF's output topic, so A6 can
+consume either unchanged. The pose is relative to the first sample (odom starts at the
+identity), planar (x, y, yaw; z, roll and pitch are dropped), and stamped with the sample's
+sim time. Twist, in `base_link`, and the covariances pass through unchanged (the simulator
+reports none). It never reads `/sim/truth`. The relay lives here beside `sim_adapter`,
+the other node that turns simulator topics into the operational graph; `uamc_sim` has no
+ROS node. Its core is `OdomRebaser` (`test_odom_rebaser`, ROS-free) and a ROS-level
+`test_sim_odom_relay` runs on domain 88.
+
+The costmap's layer and window tunables are the physical profile's `local_costmap` group,
+read from `config/physical_vehicle.yaml` and validated by its rules, so the simulator and
+the car run one set; only the footprint differs: the simulation profile's
+`footprint_front`, `footprint_rear` and `footprint_half_width` (read-only for this
+purpose). Both are recorded in `session.json` as `local_costmap`, `local_costmap_source`
+(the physical profile revision) and `costmap_footprint`. The costmap is not started with
+`lidar:=false`. Neither node's topics are in `RECORD_TOPICS`, so `session_monitor` does not
+require them, and the recording only gains the `/tf` odom edge. The nominal Qualification
+smoke checks that `/local_costmap/costmap` arrives in `odom` with a lethal cell for the
+in-path obstacle. The simulated scan plane is 0.215 m above `base_link`, inside the
+-0.1 to 2.0 m height window.
+
 ## Physical sensors launch
 
 `physical_sensors.launch.py` runs the car's sensors with no drive path: the

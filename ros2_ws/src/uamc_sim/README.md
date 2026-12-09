@@ -80,7 +80,11 @@ need commissioning before any corresponding vehicle claims.
 | `/sim/cmd_vel` | ROS-to-Gazebo bridge to the stock Ackermann system. Full bringup uses the session's authorized adapter as the writer; standalone simulation does not start that adapter. |
 
 No wheel encoder or tracking odometry is bridged. No pose data crosses into
-the motion path. The command bridge, Gazebo and spawn failure are supervised
+the motion path. Combined bringup runs an advisory `sim_odom_relay` that turns
+`/sim/odometry` into `odom` to `base_link` and `/odometry/filtered`, and a rolling local
+costmap on `/scan`; nothing in the motion path reads either (see
+[bringup](../uamc_bringup/README.md#simulation-costmap-and-odometry-relay)). The
+standalone simulation does not start them. The command bridge, Gazebo and spawn failure are supervised
 by launch. Loss of the command bridge ends the simulation because the
 stock Gazebo Ackermann system retains its last setpoint.
 

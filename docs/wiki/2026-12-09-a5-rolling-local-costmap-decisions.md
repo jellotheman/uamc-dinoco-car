@@ -170,3 +170,44 @@ placed the rectangle from the earlier measurements:
     supervisor widened it to 1.5 cells in `2283832`.
 - Not added: a stale-scan case; it isn't cheap to make deterministic.
 - `./scripts/test-ros.sh`: 774 tests, 0 failures.
+
+## T3 findings on 2026-12-09
+
+- **Relay package: `uamc_bringup`.** `sim_odom_relay` sits beside
+  `sim_adapter`, the other node that turns simulator topics into the
+  operational graph. `uamc_sim` has no ROS node, no `rclcpp` dependency and
+  a README promise that no pose crosses into the motion path. Core
+  `OdomRebaser` is ROS-free; the node is thin.
+- **Output topic: `/odometry/filtered`.** It is the physical EKF's output
+  topic (`localization.odometry_topic`), so A6 consumes the same topic and
+  frames in the simulator and on the car. Nothing in the sim publishes it
+  otherwise.
+- **Relay behaviour.** Pose is x, y, yaw relative to the first sample
+  (z, roll and pitch dropped, odom is planar like the EKF's 2D mode). The
+  stamp is the sample's. Twist and covariances pass through; the simulator
+  reports zero covariance, so no rotation is done. Non-finite poses are
+  dropped. It subscribes to `/sim/odometry` only; a gtest asserts nothing
+  subscribes to `/sim/truth`.
+- **Tunables: the physical profile's `local_costmap` group.** The launch
+  reads `config/physical_vehicle.yaml` with the physical loader (so the
+  same validation) and records the group, its profile revision and the
+  sim footprint in `session.json` (`local_costmap`, `local_costmap_source`,
+  `costmap_footprint`). One set of tunables for the sim and the car, no
+  second schema. A copy in the sim profile was rejected: its whole dict is
+  passed to five nodes as parameters, which cannot hold a nested group, and
+  a second copy could drift. The cost: the sim launch now loads the
+  physical profile, so an invalid physical profile fails the practice
+  launch too.
+- **Height window.** The sim scan plane is 0.215 m above `base_link`, inside
+  -0.1 to 2.0 m. The nominal smoke saw 9 lethal cells for the in-path
+  post.
+- **Graph.** Relay and costmap are in `practice.launch.py` after the adapter;
+  the costmap only with `lidar:=true`. Neither topic is in `RECORD_TOPICS`.
+  Recordings gain the `odom` edge on `/tf` (already optional).
+- **Smoke.** `practice_smoke.py` nominal asserts `/local_costmap/costmap`
+  (transient-local, reliable) arrives in `odom` with a lethal cell. No extra
+  time.
+- **Friction.** The costmap logs INFO "waiting for transform" at 2 Hz until
+  the first `/sim/odometry` arrives (about 2.5 s). On SIGINT at the end of
+  a run the `nav2_costmap_2d` node exits with SIGSEGV (-11) in its
+  deactivate step. The launch still exits 0 and the gate passes.

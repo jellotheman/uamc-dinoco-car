@@ -255,9 +255,9 @@ scans, registered in the bringup tests.
 The relay node, the costmap in `practice.launch.py` with `use_sim_time`, the
 relay test, and README updates.
 
-- [ ] Relay test passes; `/sim/truth` is never read.
-- [ ] `./scripts/test-sim.sh quick` passes both cases.
-- [ ] Recorded topics and `session_monitor` requirements unchanged.
+- [x] Relay test passes; `/sim/truth` is never read.
+- [x] `./scripts/test-sim.sh quick` passes both cases.
+- [x] Recorded topics and `session_monitor` requirements unchanged.
 
 ### T4: Design text and carried-forward items
 
