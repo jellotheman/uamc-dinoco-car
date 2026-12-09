@@ -213,8 +213,9 @@ user can do at any time before T2 sets the profile values.
 > geometry instead of the full guide below (see the
 > [decisions page](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)):
 > front 0.281 m, rear 0.049 m, left and right 0.1025 m from the rear-axle
-> centre, about ±8 mm along the car. The LiDAR x offset is checked in T5
-> with a box at a taped distance instead. The guide stays as a fallback.
+> centre, with about 1.5 cm error, so `footprint_padding` is 0.02 m. The
+> LiDAR x offset is checked in T5 with a flat box measured from the puck and
+> the bumper. The guide stays as a fallback.
 
 - [x] Outline front, rear, left and right from the rear-axle centre (330 ×
       205 mm rectangle, placed from the wheelbase and tyre size).
@@ -280,10 +281,11 @@ Push `A5` to GitHub (only with the user's go-ahead). Then:
 
 - [ ] `/local_costmap/costmap` at about 2 Hz in `odom`; node active; CPU
       load on the Pi recorded.
-- [ ] Box ahead at a taped distance from the front bumper marks lethal
-      cells at the right place; removing it clears them within a few scans.
-      The range error against the tape corrects the `laser_link` x
-      estimate.
+- [ ] A flat box ahead, measured from the LiDAR puck and from the front
+      bumper, marks lethal cells at the right place; removing it clears them
+      within a few scans. The puck distance checks the range; the bumper
+      distance corrects the `laser_link` x estimate if they disagree by more
+      than about 2 cm.
 - [ ] Box to the side marks on the correct side.
 - [ ] The car's own body is never marked.
 - [ ] The C1's convention for a ray with no return (inf, 0 or `range_max`)

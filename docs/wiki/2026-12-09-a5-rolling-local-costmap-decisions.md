@@ -99,7 +99,8 @@ rig is a supervisor note in the session scratchpad and isn't committed.
 The user measured the outline from above as a **330 × 205 mm** rectangle.
 They noted that nothing sticks out past the tyres' outer faces (the
 vertical tangent to each tyre's curved side), except the bumpers slightly.
-The user and supervisor dropped the full measuring guide; the supervisor
+The user and supervisor dropped the full measuring guide, since later box
+checks can catch errors; the supervisor
 placed the rectangle from the earlier measurements:
 
 - **Left and right:** 205 / 2 = **0.1025 m** each side, assuming the car is
@@ -108,12 +109,17 @@ placed the rectangle from the earlier measurements:
 - **Along the car.** The 232 mm wheelbase and 90 mm tyres (radius 45 mm)
   put the tyres' extremes at +0.277 m and −0.045 m from the rear axle, a
   0.322 m span. The 8 mm left over in the 330 mm length is split evenly
-  between the bumpers: **front 0.281 m, rear 0.049 m**. The error is about
-  ±8 mm along the car. The costmap's `footprint_padding` covers it.
+  between the bumpers: **front 0.281 m, rear 0.049 m**.
+- **Accuracy.** The user measured quickly with a 30 cm scale aligned to the
+  tile grid, and put the error at about 1.5 cm. So `footprint_padding` is
+  0.02 m, not the 0.01 m default.
 - **LiDAR x is still an estimate (0.210 m).** The A3 box test fits a LiDAR
-  about 3 cm further forward with this outline (bag "about 30 cm" past the
-  bumper, seen at x 0.61–0.62 m), but that distance was eyeballed. T5
-  places a box at a taped distance from the front bumper and corrects x
-  from the range error.
+  about 3 cm further forward with this outline (bag about 30 cm past the
+  bumper, measured with a 15 cm scale flipped end over end; seen at x
+  0.61–0.62 m). That is within the combined error of the outline, the
+  flipped scale and a soft bag's surface, so x is left at 0.210 m. In T5 the
+  user places a flat box and measures its distance from the LiDAR puck and
+  from the front bumper. The first checks the scan range; the second
+  corrects x if the difference is beyond about 2 cm.
 - **IMU position** stays the A3 hand estimate. The EKF uses only yaw rate,
   which doesn't depend on the IMU's position.
