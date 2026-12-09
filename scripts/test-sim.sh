@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-sim.sh [quick|basic|qual|all] [--install-base DIR] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-sim.sh [quick|basic|qual|all] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run live Gazebo simulation smoke scenarios sequentially and immediately score
 each fresh recording against ground truth.
@@ -16,6 +16,10 @@ Modes (default: quick):
 
 Options:
   --install-base DIR   Prebuilt colcon install directory (default: clean temp build)
+  --incremental [DIR]  Development shortcut: bring the persistent test-ros.sh
+                       --incremental workspace up to date (default
+                       ~/.cache/uamc-ros-ws/<checkout hash>) and use its
+                       install. Not a substitute for the clean gate.
   --domain ID          Unused localhost ROS_DOMAIN_ID, never 97 (default: auto >= 108)
   --evidence-dir DIR   Directory to retain recordings, logs, and scores
   -h, --help           Show this help text and exit
@@ -24,6 +28,8 @@ EOF
 
 mode=''
 install_base=''
+incremental=0
+incremental_dir=''
 domain=''
 evidence_dir=''
 
@@ -41,6 +47,14 @@ while (( $# > 0 )); do
       [[ $# -ge 2 ]] || { echo '--install-base requires a directory.' >&2; exit 2; }
       install_base=$2
       shift 2
+      ;;
+    --incremental)
+      incremental=1
+      shift
+      if (( $# > 0 )) && [[ "$1" != -* ]] && [[ ! "$1" =~ ^(quick|basic|qual|all)$ ]]; then
+        incremental_dir=$1
+        shift
+      fi
       ;;
     --domain)
       [[ $# -ge 2 ]] || { echo '--domain requires a domain ID.' >&2; exit 2; }
@@ -66,6 +80,21 @@ done
 
 mode=${mode:-quick}
 repo_root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+
+if (( incremental )); then
+  if [[ -n "$install_base" ]]; then
+    echo 'Use either --install-base or --incremental, not both.' >&2
+    exit 2
+  fi
+  if [[ -z "$incremental_dir" ]]; then
+    # shellcheck source=lib/incremental.sh
+    source "$repo_root/scripts/lib/incremental.sh"
+    incremental_dir=$(uamc_default_incremental_dir "$repo_root/ros2_ws")
+  fi
+  echo "==> Updating incremental workspace $incremental_dir"
+  "$repo_root/scripts/test-ros.sh" --incremental "$incremental_dir" --build-only
+  install_base="$incremental_dir/install"
+fi
 
 validate_domain() {
   local value=$1
