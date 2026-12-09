@@ -24,6 +24,9 @@ _MAX_QUEUE = 1000
 _MAX_STANDSTILL_DELTA = 10
 _MAX_STANDSTILL_NET = 100
 _MAX_WHEEL_GAP_S = 1.0
+# A gyro scale factor outside this range is a typo, not a calibration (the same range the
+# sensor_bridge node enforces).
+_GYRO_SCALE_RANGE = (0.8, 1.25)
 
 # The topics sensor_bridge publishes. The EKF reads exactly these, so they are constants rather
 # than profile fields: a profile edit could otherwise point the filter at a topic nobody
@@ -93,6 +96,17 @@ def _vector(values, field, *, positive=False):
             for index, item in enumerate(values)]
 
 
+def _scale_vector(values, field):
+    """Three finite scale factors, each within _GYRO_SCALE_RANGE."""
+    low, high = _GYRO_SCALE_RANGE
+    scale = _vector(values, field)
+    for index, item in enumerate(scale):
+        if not low <= item <= high:
+            raise ValueError(f'{field}[{index}]: expected a number in [{low:g}, {high:g}], '
+                             f'got {values[index]!r}')
+    return scale
+
+
 def _flag(value, field):
     if type(value) is not bool:
         raise ValueError(f'{field}: expected true or false, got {value!r}')
@@ -143,7 +157,7 @@ def _device(value, field):
 
 def validate(data):
     """Return a normalized copy of a parsed profile, or raise ValueError."""
-    _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'imu_bias', 'localization', 'serial',
+    _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'imu_calibration', 'imu_bias', 'localization', 'serial',
                  'bridge', 'lidar', 'scan_stale_timeout_s'}, 'physical profile')
     result = {'profile_revision': _text(data['profile_revision'], 'profile_revision')}
 
@@ -184,6 +198,13 @@ def validate(data):
         'accel_sigma_m_s2': _vector(
             noise['accel_sigma_m_s2'], 'imu_noise.accel_sigma_m_s2', positive=True),
         'provenance': _provenance(noise['provenance'], 'imu_noise.provenance'),
+    }
+
+    calibration = data['imu_calibration']
+    _keys(calibration, {'gyro_scale', 'provenance'}, 'imu_calibration')
+    result['imu_calibration'] = {
+        'gyro_scale': _scale_vector(calibration['gyro_scale'], 'imu_calibration.gyro_scale'),
+        'provenance': _provenance(calibration['provenance'], 'imu_calibration.provenance'),
     }
 
     bias = data['imu_bias']

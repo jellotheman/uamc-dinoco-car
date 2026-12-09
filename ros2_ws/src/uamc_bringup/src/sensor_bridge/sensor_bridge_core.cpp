@@ -15,6 +15,9 @@ constexpr int64_t kNsPerMs = 1'000'000;
 constexpr double kCountsPerTurn = 4096.0;
 /// Sanity caps for the bias learner's settings; a guard this large would disable it.
 constexpr double kMaxBiasSeconds = 600.0;
+/// Sanity range for the gyro scale factor; a value outside it is a typo, not a calibration.
+constexpr double kMinGyroScale = 0.8;
+constexpr double kMaxGyroScale = 1.25;
 constexpr double kMaxRotationGuard = 1.0;
 /// Standstill tolerance caps: more counts than this per frame or per window is rolling.
 constexpr int64_t kMaxStandstillDeltaCounts = 10;
@@ -64,6 +67,11 @@ void SensorBridgeConfig::validate() const
   for (double s : gyro_noise_sigma_rad_s) {
     if (!positive_finite(s)) {
       fail("gyro noise sigmas must be finite and positive");
+    }
+  }
+  for (double s : gyro_scale) {
+    if (!std::isfinite(s) || s < kMinGyroScale || s > kMaxGyroScale) {
+      fail("gyro_scale entries must be finite and in [0.8, 1.25]");
     }
   }
   for (double s : accel_noise_sigma_m_s2) {
@@ -295,6 +303,10 @@ void SensorBridgeCore::handle_imu(const ImuSample & s, int64_t receipt_ns, Bridg
     // mapper is ready.
     gyro = *s.gyro_rad_s;
     update_gyro_bias(s.esp32_us, gyro);
+    // Scale last: bias is learned and subtracted in raw sensor units.
+    for (size_t i = 0; i < 3; ++i) {
+      gyro[i] *= config_.gyro_scale[i];
+    }
   }
   const auto stamp = mapper_.map(s.esp32_us);
   if (!stamp || !usable) {

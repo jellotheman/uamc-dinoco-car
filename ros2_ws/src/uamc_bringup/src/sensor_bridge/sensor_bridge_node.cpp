@@ -91,6 +91,7 @@ SensorBridgeNode::SensorBridgeNode(const rclcpp::NodeOptions & options)
   config_.wheel_m_per_count = require<double>("wheel_m_per_count");
   config_.gyro_noise_sigma_rad_s =
     triple(require<std::vector<double>>("gyro_noise_sigma_rad_s"), "gyro_noise_sigma_rad_s");
+  config_.gyro_scale = triple(require<std::vector<double>>("gyro_scale"), "gyro_scale");
   config_.accel_noise_sigma_m_s2 =
     triple(require<std::vector<double>>("accel_noise_sigma_m_s2"), "accel_noise_sigma_m_s2");
   config_.wheel_speed_sigma_mps = require<double>("wheel_speed_sigma_mps");
@@ -294,7 +295,7 @@ void SensorBridgeNode::publish(const BridgeOutput & out)
     msg.linear_acceleration.z = s.accel_m_s2[2];
     for (size_t i = 0; i < 3; ++i) {
       msg.angular_velocity_covariance[i * 4] =
-        config_.gyro_noise_sigma_rad_s[i] * config_.gyro_noise_sigma_rad_s[i];
+        std::pow(config_.gyro_scale[i] * config_.gyro_noise_sigma_rad_s[i], 2);
       msg.linear_acceleration_covariance[i * 4] =
         config_.accel_noise_sigma_m_s2[i] * config_.accel_noise_sigma_m_s2[i];
     }
@@ -407,7 +408,8 @@ void SensorBridgeNode::report_gyro_bias(diagnostic_updater::DiagnosticStatusWrap
   } else {
     stat.summary(DiagnosticStatus::OK, "gyro bias learned and subtracted");
   }
-  // Sensor axes: raw = published angular velocity + bias.
+  // Sensor axes, raw sensor units (before the gyro scale):
+  // raw = published angular velocity / gyro_scale + bias.
   const auto fixed = [](double v) {
       char text[32];
       std::snprintf(text, sizeof(text), "%.7f", v);

@@ -40,6 +40,7 @@ SensorBridgeConfig config()
   c.wheel_forward_sign = -1;
   c.wheel_m_per_count = 1.4551e-5;
   c.gyro_noise_sigma_rad_s = {0.0013, 0.0015, 0.0011};
+  c.gyro_scale = {1.0, 1.0, 1.0};
   c.accel_noise_sigma_m_s2 = {0.014, 0.020, 0.023};
   c.wheel_speed_sigma_mps = 0.01;
   c.wheel_speed_relative_sigma = 0.03;
@@ -92,6 +93,11 @@ TEST(SensorBridgeConfig, RejectsBadValues)
   bad([](auto & c) {c.wheel_m_per_count = std::nan("");});
   bad([](auto & c) {c.gyro_noise_sigma_rad_s[1] = 0.0;});
   bad([](auto & c) {c.accel_noise_sigma_m_s2[2] = -1.0;});
+  bad([](auto & c) {c.gyro_scale = {};});  // unset
+  bad([](auto & c) {c.gyro_scale[0] = 0.79;});
+  bad([](auto & c) {c.gyro_scale[1] = 1.26;});
+  bad([](auto & c) {c.gyro_scale[2] = std::nan("");});
+  bad([](auto & c) {c.gyro_scale[2] = std::numeric_limits<double>::infinity();});
   bad([](auto & c) {c.wheel_speed_sigma_mps = -0.1;});
   bad([](auto & c) {c.wheel_speed_relative_sigma = std::nan("");});
   bad([](auto & c) {c.stale_timeout_ms = 0;});
@@ -684,6 +690,47 @@ TEST(GyroBias, ConstantBiasIsLearnedAfterDwellAndWindowAndRemoved)
   for (const auto & s : later) {
     expect_gyro(s, 0.0, 0.0, 0.0);
   }
+}
+
+TEST(GyroScale, IsAppliedAfterBiasSubtractionPerAxis)
+{
+  auto c = config();
+  c.gyro_scale = {1.05, 0.9, 1.07};
+  auto core = make_core(c);
+  Rig rig(core);
+  const Lsb bias{1, -2, 1};
+
+  // Before the bias is learned: scale * raw.
+  for (const auto & s : rig.run(500, bias)) {
+    expect_gyro(s, 1.05 * rad(1), 0.9 * rad(-2), 1.07 * rad(1));
+  }
+  rig.run(3'000, bias);
+  ASSERT_TRUE(core.snapshot().gyro_bias.learned);
+  // The bias is learned in raw units, not scaled ones.
+  expect_bias(core, bias);
+  // A real rotation of raw (bias + 30 LSB) on z is scale * (raw - bias), not scale * raw - bias.
+  // It is above the guard, so it is not learned either.
+  const auto turning = rig.run(200, {1, -2, 31});
+  ASSERT_FALSE(turning.empty());
+  for (const auto & s : turning) {
+    expect_gyro(s, 0.0, 0.0, 1.07 * rad(30));
+  }
+  expect_bias(core, bias);
+}
+
+TEST(GyroScale, IsAppliedWithLearningDisabled)
+{
+  auto c = config();
+  c.gyro_bias_enabled = false;
+  c.gyro_scale = {1.0, 1.0, 1.07};
+  auto core = make_core(c);
+  Rig rig(core);
+  const auto samples = rig.run(4'000, {1, -2, 10});
+  ASSERT_FALSE(samples.empty());
+  for (const auto & s : samples) {
+    expect_gyro(s, rad(1), rad(-2), 1.07 * rad(10));
+  }
+  EXPECT_FALSE(core.snapshot().gyro_bias.learned);
 }
 
 TEST(GyroBias, EstimateIsTheWindowMean)

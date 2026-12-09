@@ -134,7 +134,7 @@ publishes it as ROS topics. It needs the sensors-only firmware (banner
 
 | Topic | Message | Contents |
 | --- | --- | --- |
-| `/imu/data_raw` | `sensor_msgs/Imu` | Frame `imu_link`. Gyro and accel only; `orientation_covariance[0]` is -1. Diagonal covariances are the squared noise sigmas. Invalid samples are skipped, never sent as zeros. `angular_velocity` is bias-corrected once the [standstill gyro bias](#gyro-bias-learning) is learned (raw until then, or always when learning is disabled); acceleration is never corrected. |
+| `/imu/data_raw` | `sensor_msgs/Imu` | Frame `imu_link`. Gyro and accel only; `orientation_covariance[0]` is -1. Diagonal covariances are the squared noise sigmas. Invalid samples are skipped, never sent as zeros. `angular_velocity` is `gyro_scale * (raw - bias)` per sensor axis: the [standstill gyro bias](#gyro-bias-learning) is subtracted once learned (raw until then, or always when learning is disabled), then the [gyro scale](#gyro-scale) is applied; the diagonal `angular_velocity_covariance` is `(gyro_scale * sigma)` squared; acceleration is never corrected. |
 | `/wheel/twist` | `geometry_msgs/TwistWithCovarianceStamped` | Frame `base_link`. `linear.x` is forward speed in m/s, only for continuous wheel rates. Every such sample also carries `linear.y = 0` with variance `wheel.lateral_sigma_mps` squared: a rolling axle has no sideways speed (the car's non-holonomic constraint, which the [EKF](#wheel-plus-imu-ekf) fuses). The other axes have variance 1e6. |
 | `/wheel/encoder` | `uamc_interfaces/WheelEncoder` | Every wheel frame that could be stamped: `STATE_*` constant, magnet status, raw counts, delta and shaft rate, each optional value with its own `*_valid` flag (0 means not measured when the flag is false). Sequence gaps are in diagnostics only. |
 | `/diagnostics` | `diagnostic_msgs/DiagnosticArray` | Published by `diagnostic_updater` at 1 Hz as four statuses, `sensor_bridge: link`, `sensor_bridge: imu topic status`, `sensor_bridge: wheel topic status` and `sensor_bridge: gyro bias` (see [Gyro bias learning](#gyro-bias-learning)). `link`: serial connection, firmware banner, mapper readiness, CRC and other rejects, overlong lines, banners, refused frames, `settle_discarded`, `resyncs`, unstamped samples; ERROR when the port is down, nothing was published within `stale_timeout_ms` or the firmware was refused. Each stream status merges a `FrequencyStatus` (floor `1000 / stale_timeout_ms` Hz) with `<stream>_receipt_age_s` (host steady-clock age of the newest *published* sample's receipt, or `never`), `<stream>_stale`, accepted and published counts, sequence gaps and missing frames; ERROR when stale. Freshness and rates count published samples only, so a stream of invalid IMU frames reads as stale. |
@@ -168,6 +168,7 @@ node declares.
 | `imu_frame_id`, `base_frame_id` | | Optional; defaults `imu_link`, `base_link`. |
 | `wheel_forward_sign` | `wheel.forward_sign` | +1 or -1. Measured: counts fall when the car rolls forward. |
 | `wheel_m_per_count` | `wheel.m_per_count` | Measured, runs 1-4 of the [commissioning](../../../docs/wiki/2026-12-08-sensor-commissioning.md). |
+| `gyro_scale` | `imu_calibration.gyro_scale` | Per-axis gyro scale (true / measured), 3 values in sensor axes, each finite in [0.8, 1.25]. See [Gyro scale](#gyro-scale). |
 | `gyro_noise_sigma_rad_s`, `accel_noise_sigma_m_s2` | `imu_noise.*` | Measured 1-sigma, 3 values each, sensor axes; squared into the covariance diagonals. |
 | `wheel_speed_sigma_mps`, `wheel_speed_relative_sigma` | `wheel.speed_sigma_mps`, `wheel.speed_relative_sigma` | Wheel sigma = absolute + relative x \|v\|. Chosen, not measured; the relative term covers the 0.8 to 2.9 % calibration spread. |
 | `wheel_lateral_sigma_mps` | `wheel.lateral_sigma_mps` | Chosen, not measured. 1-sigma of the `vy = 0` measurement on `/wheel/twist`. 0.05 m/s is about 3 degrees of tyre slip at 1 m/s. Must be positive. |
@@ -193,12 +194,26 @@ an exclusive lock). The A2 `physical_adapter` needs the legacy-PWM firmware
 and this bridge needs the sensors-only firmware, so they are mutually
 exclusive until A6-phys merges them into one serial owner.
 
+### Gyro scale
+
+The BNO055 gyro reads about 6.5% low about its z axis. On the car (2026-12-09) four clean
+hand-measured full turns gave true/measured factors 1.066, 1.071, 1.074 and 1.071; the profile
+uses `imu_calibration.gyro_scale` z = 1.07. Replaying two full-lock circles with it closed
+heading to within 0.4 to 1.5 degrees and position to about 2 to 3 cm of tape measurements. x
+and y are 1.0 by choice: they were not measured (the EKF fuses only yaw rate).
+
+The bridge publishes `angular_velocity = gyro_scale * (raw - bias)` per sensor axis, so the
+scale acts after the bias subtraction and also when learning is disabled. The bias learner
+works in raw sensor units, and the `sensor_bridge: gyro bias` diagnostics report that raw
+bias (not multiplied by the scale). The angular-velocity covariance diagonal is
+`(gyro_scale * sigma)` squared. The node parameter `gyro_scale` is required, with no default.
+
 ### Gyro bias learning
 
 The BNO055 gyro has a rest bias of about 0.07 °/s (about 0.001 rad/s per axis), which
 the EKF in A4 would integrate into heading drift. The bridge core learns it on all three
 sensor axes while the car stands still and subtracts it from `angular_velocity` on
-`/imu/data_raw`. Covariances and acceleration are untouched.
+`/imu/data_raw`. Acceleration is untouched; the [gyro scale](#gyro-scale) is applied after the bias, and only it changes the covariance.
 
 - **Standstill** is judged on ESP32 sample times (never the host clock), so IMU and wheel
   frames interleave as they were sampled. It needs wheel frames in state `V` with a count
@@ -220,7 +235,7 @@ sensor axes while the car stands still and subtracts it from `angular_velocity` 
   say WARN. A boot banner, link loss or ESP32 clock resync keeps the learned bias (a
   sensor property) but discards the window and the dwell. The bias is not saved across
   restarts.
-- Raw values stay recoverable: raw = published value + the bias in diagnostics (sensor
+- Raw values stay recoverable: raw = published value / `gyro_scale` + the bias in diagnostics (sensor
   axes).
 
 `sensor_bridge: gyro bias` (diagnostic_updater, 1 Hz) reports: `gyro_bias_enabled`,
@@ -317,6 +332,7 @@ or duplicate keys, wrong types, non-finite numbers and empty or placeholder
 | `mounts.imu_link`, `mounts.laser_link` | `xyz`, `rpy` of `base_link` to the frame, plus provenance. IMU rpy 0, 0, -pi/2 is measured; IMU xyz (0.150, 0, 0.083) is a rough hand measurement. LiDAR xyz is the inspection estimate; its yaw (pi) is provisional and unverified until the T4 box test. |
 | `wheel` | `forward_sign` (-1), `m_per_count` (1.4551e-5) and the chosen `speed_sigma_mps`, `speed_relative_sigma` and `lateral_sigma_mps` (0.05, the `vy = 0` measurement). |
 | `imu_noise` | Measured 1-sigma gyro and accel, sensor axes. |
+| `imu_calibration` | `gyro_scale`: per-axis gyro scale factor in sensor axes, `[1.0, 1.0, 1.07]`, each in [0.8, 1.25], with provenance (z measured on the car 2026-12-09, x and y chosen). See [Gyro scale](#gyro-scale). |
 | `imu_bias` | Standstill gyro bias learning, all chosen: `enabled`, `dwell_s` (1.0), `window_s` (2.0), `rotation_guard_rad_s` (0.02, about 1.1 °/s), `blend` (0.2), `standstill_max_delta_counts` (1), `standstill_max_net_counts` (2), `max_wheel_gap_s` (0.05). See [Gyro bias learning](#gyro-bias-learning); the provenance gives the reasoning. |
 | `localization` | EKF tunables, all chosen starting values tuned on the car in A4 T4: `frequency` (50), `sensor_timeout` (0.1), `two_d_mode`, `predict_to_current_time`, `dynamic_process_noise_covariance`, `print_diagnostics`, the output `odometry_topic` (`/odometry/filtered`; the input topics are fixed in code), `wheel_queue_size`, `imu_queue_size`, and the 15-value diagonals `process_noise_covariance` and `initial_estimate_covariance` (finite, non-negative; state order x y z roll pitch yaw vx vy vz vroll vpitch vyaw ax ay az). The topic must be absolute, valid for ROS and not an input topic. See [Wheel-plus-IMU EKF](#wheel-plus-imu-ekf). |
 | `serial` | `esp32`, `lidar` as `/dev/serial/by-id/` paths and `esp32_baud`. |
@@ -433,7 +449,7 @@ behavior with scripted backpressure, a short write, and controller reset.
 saved settings and simulator artifacts for conflicting include inputs, and read-only
 replay action assembly and rejection paths using synthetic metadata.
 `basic_effective_session_test` checks Basic variant rendering and validation;
-`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `localization` group) and launch assembly (snapshot first, TF, EKF parameters and remap, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner; `archive_test` checks type/hash validation and in-memory CDR decoding.
+`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `localization` group) and launch assembly (snapshot first, TF, EKF parameters and remap, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner and the gyro scale; `archive_test` checks type/hash validation and in-memory CDR decoding.
 `basic_score_test` exercises offline scorer checks, and
 `scorer_regression_test` checks the regression runner with synthetic inputs.
 `replay_launch_test` runs independent launch subprocesses with a test-local lock,

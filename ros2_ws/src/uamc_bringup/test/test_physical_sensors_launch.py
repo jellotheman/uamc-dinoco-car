@@ -64,7 +64,7 @@ def test_snapshot_is_written_before_any_child(launch, tmp_path):
     assert snapshot['environment'] == 'PhysicalSensors'
     assert snapshot['ros_domain_id'] == '78'
     assert snapshot['session_id'] and snapshot['revision']
-    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-09-3'
+    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-09-4'
     assert [child['name'] for child in recorder.children] == [
         'sensor_bridge', 'static_tf', 'ekf_filter_node', 'scan_watchdog', 'rplidar_node']
     assert all(child['snapshot_present'] for child in recorder.children)
@@ -95,6 +95,7 @@ def test_children_take_settings_only_from_the_snapshot(launch, tmp_path):
         'wheel_speed_sigma_mps': 0.01, 'wheel_speed_relative_sigma': 0.03,
         'wheel_lateral_sigma_mps': 0.05,
         'gyro_noise_sigma_rad_s': [0.0013, 0.0015, 0.0011],
+        'gyro_scale': [1.0, 1.0, 1.07],
         'accel_noise_sigma_m_s2': [0.014, 0.020, 0.023],
         'stale_timeout_ms': 500, 'max_line_bytes': 128, 'reopen_interval_ms': 1000,
         'settle_ms': 200,
@@ -215,6 +216,7 @@ def test_ekf_is_listed_with_the_static_tf_and_works_with_or_without_the_lidar(la
 def test_bridge_settings_in_the_snapshot_come_from_the_profile_file(launch, tmp_path):
     raw = yaml.safe_load(PROFILE.read_text())
     raw['bridge']['stale_timeout_ms'] = 750
+    raw['imu_calibration']['gyro_scale'] = [1.01, 0.95, 1.1]
     raw['wheel']['speed_sigma_mps'] = 0.02
     raw['wheel']['lateral_sigma_mps'] = 0.08
     raw['serial']['esp32_baud'] = 230400
@@ -230,6 +232,7 @@ def test_bridge_settings_in_the_snapshot_come_from_the_profile_file(launch, tmp_
     assert (bridge['stale_timeout_ms'], bridge['wheel_speed_sigma_mps'],
             bridge['serial_baud']) == (750, 0.02, 230400)
     assert bridge['wheel_lateral_sigma_mps'] == 0.08
+    assert bridge['gyro_scale'] == [1.01, 0.95, 1.1]
     assert (bridge['gyro_bias_enabled'], bridge['gyro_bias_dwell_s'], bridge['gyro_bias_window_s'],
             bridge['gyro_bias_rotation_guard_rad_s'], bridge['gyro_bias_blend'],
             bridge['gyro_bias_standstill_max_delta_counts'],

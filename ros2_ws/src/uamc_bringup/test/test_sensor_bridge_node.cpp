@@ -130,6 +130,7 @@ protected:
       rclcpp::Parameter("wheel_speed_relative_sigma", 0.03),
       rclcpp::Parameter("wheel_lateral_sigma_mps", 0.05),
       rclcpp::Parameter("gyro_noise_sigma_rad_s", std::vector<double>{0.0013, 0.0015, 0.0011}),
+      rclcpp::Parameter("gyro_scale", std::vector<double>{1.0, 1.0, 1.0}),
       rclcpp::Parameter("accel_noise_sigma_m_s2", std::vector<double>{0.014, 0.020, 0.023}),
       rclcpp::Parameter("stale_timeout_ms", 500),
       rclcpp::Parameter("max_line_bytes", 128),
@@ -298,7 +299,7 @@ TEST_F(SensorBridgeNodeTest, RejectsBadOrMissingParametersAtConstruction)
   for (const char * required :
     {"serial_baud", "wheel_forward_sign", "wheel_m_per_count", "wheel_speed_sigma_mps",
       "wheel_speed_relative_sigma", "wheel_lateral_sigma_mps", "gyro_noise_sigma_rad_s",
-      "accel_noise_sigma_m_s2",
+      "accel_noise_sigma_m_s2", "gyro_scale",
       "stale_timeout_ms", "max_line_bytes", "reopen_interval_ms", "settle_ms",
       "gyro_bias_enabled", "gyro_bias_dwell_s", "gyro_bias_window_s",
       "gyro_bias_rotation_guard_rad_s", "gyro_bias_blend", "gyro_bias_standstill_max_delta_counts",
@@ -306,6 +307,12 @@ TEST_F(SensorBridgeNodeTest, RejectsBadOrMissingParametersAtConstruction)
   {
     EXPECT_THROW(make({device}, required), std::invalid_argument) << required;
   }
+  EXPECT_THROW(
+    make({device, rclcpp::Parameter("gyro_scale", std::vector<double>{1.0, 1.0})}),
+    std::invalid_argument);
+  EXPECT_THROW(
+    make({device, rclcpp::Parameter("gyro_scale", std::vector<double>{1.0, 1.0, 1.3})}),
+    std::invalid_argument);
   EXPECT_THROW(make({device, rclcpp::Parameter("reopen_interval_ms", 0)}), std::invalid_argument);
   EXPECT_THROW(make({device, rclcpp::Parameter("gyro_bias_blend", 0.0)}), std::invalid_argument);
   EXPECT_THROW(
@@ -488,6 +495,51 @@ TEST_F(SensorBridgeNodeTest, StandstillBiasIsLearnedPublishedCorrectedAndReporte
   // Only the rate is corrected: covariance and accelerometer are as measured.
   EXPECT_NEAR(last.angular_velocity_covariance[0], 0.0013 * 0.0013, 1e-12);
   EXPECT_NEAR(last.linear_acceleration.z, 9.81, 1e-12);
+}
+
+TEST_F(SensorBridgeNodeTest, GyroScaleIsAppliedAfterBiasAndScalesTheCovariance)
+{
+  PtyPair pty;
+  auto params = base_params(pty);
+  params.emplace_back("gyro_bias_dwell_s", 0.2);
+  params.emplace_back("gyro_bias_window_s", 0.4);
+  params.emplace_back("gyro_scale", std::vector<double>{1.05, 0.9, 1.07});
+  start(params);
+  std::this_thread::sleep_for(300ms);
+  pty.write_all("READY,UAMC,1,SENSORS\n");
+
+  // Before any bias is learned the rate is scale * raw.
+  stand_still(pty, 150, {2, -3, 1});
+  ASSERT_TRUE(wait_diag([&](const DiagMap & d) {return value(d, "gyro_bias_learned") == "false";}));
+  {
+    std::lock_guard<std::mutex> l(mutex_);
+    ASSERT_FALSE(imu_.empty());
+    EXPECT_NEAR(imu_.front().angular_velocity.x, 1.05 * 2.0 / 900.0, 1e-12);
+    EXPECT_NEAR(imu_.front().angular_velocity.y, 0.9 * -3.0 / 900.0, 1e-12);
+    EXPECT_NEAR(imu_.front().angular_velocity.z, 1.07 * 1.0 / 900.0, 1e-12);
+  }
+  // Once learned, a rate of raw 2, -3, 1 LSB is pure bias: zero stays zero whatever the scale,
+  // and the diagnostics keep the bias in raw sensor units.
+  std::thread feeder([&]() {stand_still(pty, 3'000, {2, -3, 1}, 15);});
+  const bool reported = wait_diag([&](const DiagMap & d) {
+      return value(d, "gyro_bias_learned") == "true" && value(d, "standstill") == "true";
+    });
+  struct Join
+  {
+    std::thread & t;
+    ~Join() {t.join();}
+  } join{feeder};
+  std::lock_guard<std::mutex> l(mutex_);
+  ASSERT_TRUE(reported);
+  EXPECT_NEAR(std::stod(value(diag_, "gyro_bias_z_rad_s")), 1.0 / 900.0, 1e-6);
+  EXPECT_NEAR(std::stod(value(diag_, "gyro_bias_x_rad_s")), 2.0 / 900.0, 1e-6);
+  const auto & last = imu_.back();
+  EXPECT_NEAR(last.angular_velocity.x, 0.0, 1e-9);
+  EXPECT_NEAR(last.angular_velocity.z, 0.0, 1e-9);
+  EXPECT_NEAR(last.angular_velocity_covariance[0], std::pow(1.05 * 0.0013, 2), 1e-12);
+  EXPECT_NEAR(last.angular_velocity_covariance[4], std::pow(0.9 * 0.0015, 2), 1e-12);
+  EXPECT_NEAR(last.angular_velocity_covariance[8], std::pow(1.07 * 0.0011, 2), 1e-12);
+  EXPECT_NEAR(last.linear_acceleration_covariance[0], 0.014 * 0.014, 1e-12);
 }
 
 TEST_F(SensorBridgeNodeTest, StandstillIsNotReportedOnceTheImuGoesQuiet)

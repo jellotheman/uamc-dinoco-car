@@ -115,8 +115,8 @@ def plan(profile_path, record_root, environment, *, find_package, make_node):
 
     # Everything below reads the snapshot, never the arguments.
     settings = json.loads(snapshot_path.read_text())['profile']
-    noise, bias, wheel, serial, bridge, lidar, localization = (
-        settings['imu_noise'], settings['imu_bias'], settings['wheel'], settings['serial'],
+    noise, calibration, bias, wheel, serial, bridge, lidar, localization = (
+        settings['imu_noise'], settings['imu_calibration'], settings['imu_bias'], settings['wheel'], settings['serial'],
         settings['bridge'], settings['lidar'], settings['localization'])
     common = {'output': 'screen'}
     nodes = [
@@ -131,6 +131,7 @@ def plan(profile_path, record_root, environment, *, find_package, make_node):
                 'wheel_speed_relative_sigma': wheel['speed_relative_sigma'],
                 'wheel_lateral_sigma_mps': wheel['lateral_sigma_mps'],
                 'gyro_noise_sigma_rad_s': noise['gyro_sigma_rad_s'],
+                'gyro_scale': calibration['gyro_scale'],
                 'accel_noise_sigma_m_s2': noise['accel_sigma_m_s2'],
                 'stale_timeout_ms': bridge['stale_timeout_ms'],
                 'max_line_bytes': bridge['max_line_bytes'],

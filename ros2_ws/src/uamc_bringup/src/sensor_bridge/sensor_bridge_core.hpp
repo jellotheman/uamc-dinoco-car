@@ -27,6 +27,9 @@ struct SensorBridgeConfig
   /// 1-sigma white noise in sensor axes.
   std::array<double, 3> gyro_noise_sigma_rad_s{};
   std::array<double, 3> accel_noise_sigma_m_s2{};
+  /// Per-axis gyro scale factor (true / measured) in sensor axes, applied after the bias is
+  /// subtracted. No usable default: validate() rejects the unset zeros.
+  std::array<double, 3> gyro_scale{};
   /// Wheel speed sigma = absolute + relative * |v|.
   double wheel_speed_sigma_mps{0.0};
   double wheel_speed_relative_sigma{-1.0};
@@ -121,7 +124,8 @@ struct StreamStats
 };
 
 /// State of the standstill gyro bias learner. `bias_rad_s` is in sensor axes and is
-/// subtracted from every published gyro sample once `learned` is true.
+/// subtracted from every published gyro sample once `learned` is true. It is in raw sensor
+/// units: the gyro scale is applied after the subtraction.
 struct GyroBiasStatus
 {
   bool enabled{false};
@@ -158,8 +162,8 @@ struct BridgeSnapshot
 /// Receipt times are host steady-clock nanoseconds.
 ///
 /// Gyro bias: while the car stands still the core averages the gyro over a window and
-/// subtracts the learned bias from every published angular velocity (all three sensor axes;
-/// covariances are unchanged). Standstill is judged on ESP32 sample times, never on the
+/// subtracts the learned bias from every published angular velocity (all three sensor axes),
+/// then multiplies each axis by `gyro_scale` (the bias is learned in raw sensor units). Standstill is judged on ESP32 sample times, never on the
 /// host clock, so IMU and wheel frames interleave as they were sampled. It needs
 ///  - wheel frames in state V, each the next sequence number, with |count delta| at most
 ///    `gyro_bias_standstill_max_delta_counts`, for at least `gyro_bias_dwell_s`, with the

@@ -1,7 +1,7 @@
 # Physical Dinoco sensor profile. Loaded strictly by uamc_bringup.physical_profile
 # and copied into session.json by physical_sensors.launch.py. Every group needs a
 # real provenance string. The simulator profile (uamc_sim/config/profile.yaml) is separate.
-profile_revision: physical-2026-12-09-3
+profile_revision: physical-2026-12-09-4
 
 mounts:
   # Transform base_link -> frame, metres and radians (REP 103: x forward, y left, z up).
@@ -53,6 +53,17 @@ imu_noise:
   provenance: >-
     Measured at rest during IMU Recording A, 2026-12-08
     (docs/wiki/2026-12-08-sensor-commissioning.md).
+
+imu_calibration:
+  # Per-axis gyro scale factor (true / measured) in sensor axes. sensor_bridge publishes
+  # angular_velocity = gyro_scale * (raw - learned bias), so the scale acts after the bias.
+  gyro_scale: [1.0, 1.0, 1.07]
+  provenance: >-
+    z MEASURED on the car, 2026-12-09: four clean hand-measured full turns gave true/measured
+    factors 1.066, 1.071, 1.074 and 1.071 (mean about 1.07, so the BNO055 gyro reads about
+    6.5% low about z). Replaying two full-lock circles with z x 1.07 closed heading to within
+    0.4 to 1.5 degrees and position to about 2 to 3 cm of tape measurements. x and y are
+    CHOSEN as 1.0, not measured: only the yaw rate is fused by the EKF.
 
 imu_bias:
   # Standstill gyro bias learning in sensor_bridge (docs/wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md).

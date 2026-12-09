@@ -22,7 +22,7 @@ def test_shipped_profile_carries_measured_values(raw):
     # Literals come from the commissioning and inspection records, not the YAML.
     assert profile['mounts']['imu_link']['rpy'] == [0.0, 0.0, -1.5707963267948966]
     assert profile['mounts']['laser_link']['xyz'] == [0.210, 0.0, 0.133]
-    assert profile['profile_revision'] == 'physical-2026-12-09-3'
+    assert profile['profile_revision'] == 'physical-2026-12-09-4'
     assert profile['wheel']['forward_sign'] == -1
     assert profile['wheel']['m_per_count'] == 1.4551e-5
     assert profile['wheel']['speed_sigma_mps'] == 0.01
@@ -38,6 +38,8 @@ def test_shipped_profile_carries_measured_values(raw):
         'blend': 0.2, 'standstill_max_delta_counts': 1, 'standstill_max_net_counts': 2,
         'max_wheel_gap_s': 0.05, 'provenance': profile['imu_bias']['provenance']}
     assert 'CHOSEN' in profile['imu_bias']['provenance']
+    assert profile['imu_calibration']['gyro_scale'] == [1.0, 1.0, 1.07]
+    assert 'MEASURED' in profile['imu_calibration']['provenance']
     ekf = profile['localization']
     assert (ekf['frequency'], ekf['sensor_timeout'], ekf['two_d_mode']) == (50.0, 0.1, True)
     assert ekf['odometry_topic'] == '/odometry/filtered'
@@ -67,6 +69,12 @@ def test_bias_numbers_become_doubles_and_blend_of_one_is_allowed(raw):
     assert bias['blend'] == 1.0
     assert all(type(bias[key]) is float for key in
                ('dwell_s', 'window_s', 'rotation_guard_rad_s', 'blend', 'max_wheel_gap_s'))
+
+
+def test_gyro_scale_bounds_are_inclusive_and_integers_become_doubles(raw):
+    raw['imu_calibration']['gyro_scale'] = [1, 0.8, 1.25]
+    scale = validate(raw)['imu_calibration']['gyro_scale']
+    assert scale == [1.0, 0.8, 1.25] and all(type(v) is float for v in scale)
 
 
 def test_strict_standstill_tolerance_of_zero_counts_is_allowed(raw):
@@ -114,6 +122,7 @@ def test_rejects_unknown_top_level_key(raw):
     ('mounts', 'laser_link', 'xyz'), ('wheel', 'm_per_count'), ('wheel', 'speed_sigma_mps'),
     ('wheel', 'speed_relative_sigma'), ('wheel', 'lateral_sigma_mps'), ('bridge',), ('bridge', 'stale_timeout_ms'),
     ('bridge', 'max_line_bytes'), ('bridge', 'reopen_interval_ms'), ('bridge', 'settle_ms'),
+    ('imu_calibration',), ('imu_calibration', 'gyro_scale'), ('imu_calibration', 'provenance'),
     ('imu_bias',), ('imu_bias', 'enabled'), ('imu_bias', 'dwell_s'), ('imu_bias', 'window_s'),
     ('imu_bias', 'rotation_guard_rad_s'), ('imu_bias', 'blend'), ('imu_bias', 'provenance'),
     ('imu_bias', 'standstill_max_delta_counts'), ('imu_bias', 'standstill_max_net_counts'),
@@ -147,7 +156,7 @@ def test_rejects_duplicate_nested_key():
 
 @pytest.mark.parametrize('group', [
     ('mounts', 'imu_link'), ('mounts', 'laser_link'), ('wheel',), ('imu_noise',),
-    ('serial',), ('lidar',), ('bridge',), ('imu_bias',),
+    ('imu_calibration',), ('serial',), ('lidar',), ('bridge',), ('imu_bias',),
     ('localization',),
 ])
 @pytest.mark.parametrize('text', [
@@ -197,6 +206,15 @@ def test_rejects_non_finite_in_yaml_text():
     (lambda r: r['bridge'].update(reopen_interval_ms=1.5), 'reopen_interval_ms'),
     (lambda r: r['imu_noise'].update(gyro_sigma_rad_s=[0.001, 0.001]), 'gyro_sigma_rad_s'),
     (lambda r: r['imu_noise'].update(accel_sigma_m_s2=[0.0, 0.1, 0.1]), 'accel_sigma_m_s2'),
+    (lambda r: r['imu_calibration'].update(gyro_scale=[1.0, 1.07]), 'gyro_scale'),
+    (lambda r: r['imu_calibration'].update(gyro_scale=[1.0, 1.0, 1.0, 1.0]), 'gyro_scale'),
+    (lambda r: r['imu_calibration'].update(gyro_scale=[1.0, 1.0, 0.79]), 'gyro_scale'),
+    (lambda r: r['imu_calibration'].update(gyro_scale=[1.0, 1.26, 1.0]), 'gyro_scale'),
+    (lambda r: r['imu_calibration'].update(gyro_scale=[0.0, 1.0, 1.0]), 'gyro_scale'),
+    (lambda r: r['imu_calibration'].update(gyro_scale=[1.0, 1.0, float('nan')]), 'gyro_scale'),
+    (lambda r: r['imu_calibration'].update(gyro_scale=[1.0, float('inf'), 1.0]), 'gyro_scale'),
+    (lambda r: r['imu_calibration'].update(gyro_scale=[1.0, 1.0, '1.07']), 'gyro_scale'),
+    (lambda r: r['imu_calibration'].update(gyro_scale=[1.0, 1.0, True]), 'gyro_scale'),
     (lambda r: r['imu_bias'].update(enabled='yes'), 'imu_bias.enabled'),
     (lambda r: r['imu_bias'].update(enabled=1), 'imu_bias.enabled'),
     (lambda r: r['imu_bias'].update(dwell_s=0.0), 'dwell_s'),
