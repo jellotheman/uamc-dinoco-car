@@ -146,3 +146,27 @@ placed the rectangle from the earlier measurements:
   - caps on the footprint (1 m a side), window (50 m) and padding (0.5 m).
 - `./scripts/test-ros.sh`: 764 tests, 0 failures. `ekf_synthetic_test`
   flaked once under `--ctest-jobs 4` in an incremental run, as recorded.
+
+## T2 findings on 2026-12-09 (`dcbb113`, `2283832`)
+
+- As of `dcbb113`, `costmap_synthetic_test` (domain 87, about 12 s) runs
+  the installed `nav2_costmap_2d` 1.3.14 with the `plan()`-built
+  parameters and static TF, against a 50 Hz `odom` TF and C1-shaped scans
+  stamped 0.1 s old.
+- Measured, synthetic:
+  - before any scan, everything outside the footprint reads -1;
+  - a return at 0.6 m marks lethal cells, the nearest centre 3.5 cm from
+    the target;
+  - a 5 m return and an `inf` return each clear it (`inf_is_valid` works);
+  - cells under the footprint are free (0) from the first grid;
+  - the published footprint equals the profile rectangle plus 0.02 m;
+  - after a 1 m move with scans off, the obstacle stays lethal at its
+    `odom` position and newly reached space reads -1.
+- nav2 facts this settled:
+  - `published_footprint` is in `odom` at the current pose, not
+    `base_link`;
+  - the rolling origin lands one cell (0.05 m) short of a whole-metre move.
+    The implementer's one-cell tolerance sat exactly on that, so the
+    supervisor widened it to 1.5 cells in `2283832`.
+- Not added: a stale-scan case; it isn't cheap to make deterministic.
+- `./scripts/test-ros.sh`: 774 tests, 0 failures.

@@ -245,10 +245,10 @@ the costmap child in `physical_sensors.launch.py`, and the
 Real `nav2_costmap_2d` with launch-built parameters against synthetic TF and
 scans, registered in the bringup tests.
 
-- [ ] Marking, clearing, footprint-free, unknown -1, window following and
+- [x] Marking, clearing, footprint-free, unknown -1, window following and
       the 100 ms scan age all pass.
-- [ ] Fails, not skips, when `nav2_costmap_2d` is missing.
-- [ ] Full `./scripts/test-ros.sh` passes.
+- [x] Fails, not skips, when `nav2_costmap_2d` is missing.
+- [x] Full `./scripts/test-ros.sh` passes.
 
 ### T3: Sim odometry relay and costmap in the practice graph
 
