@@ -16,6 +16,8 @@ import pytest
 import yaml
 
 from uamc_bringup.effective_session import load
+from uamc_bringup.local_costmap import local_costmap_parameters
+from uamc_bringup.physical_profile import load_path as load_physical_profile
 
 
 BRINGUP = Path(__file__).resolve().parents[1]
@@ -189,6 +191,7 @@ def test_nominal_returns_compatible_flat_parameters(inputs):
 
 def test_practice_passes_resolved_values_and_keeps_recorded_fields(practice, inputs):
     launch, context, directory = practice
+    physical = load_physical_profile(BRINGUP / 'config/physical_vehicle.yaml')
     inputs['profile']['max_speed'] = 0.21
     inputs['limits'].update(cruise_speed_mps=0.13, lookahead_m=0.72)
     inputs['scene']['clear_lane_width_m'] = 0.36
@@ -208,8 +211,17 @@ def test_practice_passes_resolved_values_and_keeps_recorded_fields(practice, inp
         'obstacle': 'absent', 'camera': False, 'lidar': False,
         'session_id': settings['session_id'], 'backend_session_id': settings['backend_session_id'],
         'gz_partition': 'uamc-' + settings['session_id'], 'revision': launch.source_revision(),
+        'local_costmap': physical['local_costmap'], 'local_costmap_source': physical['profile_revision'],
+        'costmap_footprint': {
+            'front': inputs['profile']['footprint_front'], 'rear': inputs['profile']['footprint_rear'],
+            'left': inputs['profile']['footprint_half_width'],
+            'right': inputs['profile']['footprint_half_width'],
+        },
     }
     assert settings == expected
+    # No LiDAR, so no costmap; the odometry relay stays.
+    assert 'nav2_costmap_2d' not in {node.kwargs['package'] for node in nodes.call_args_list}
+    assert 'sim_odom_relay' in {node.kwargs['executable'] for node in nodes.call_args_list}
     assert settings['scene']['obstacles']['absent'] is None
     parameters = {node.kwargs['executable']: node.kwargs['parameters'][0] for node in nodes.call_args_list}
     for name in ('lane_perception', 'stopping_assessment', 'motion_authority', 'practice_mission'):
@@ -224,6 +236,31 @@ def test_practice_passes_resolved_values_and_keeps_recorded_fields(practice, inp
     assert parameters['session_monitor']['settings_path'] == str(settings_path)
     simulation, = (action for action in actions if isinstance(action, IncludeLaunchDescription))
     assert dict(simulation.launch_arguments)['_practice_session_settings'] == str(settings_path)
+
+
+def test_practice_runs_the_sim_odometry_relay_and_the_shared_costmap_from_the_snapshot(practice):
+    launch, context, directory = practice
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    settings, = (json.loads(path.read_text()) for path in (directory / 'recordings').glob('*/session.json'))
+    by_package = {call.kwargs['package'] + '/' + call.kwargs['executable']: call.kwargs
+                  for call in nodes.call_args_list}
+    relay = by_package['uamc_bringup/sim_odom_relay']
+    assert relay['parameters'] == [{'use_sim_time': True}]
+    costmap = by_package['nav2_costmap_2d/nav2_costmap_2d']
+    assert (costmap['name'], costmap['namespace']) == ('local_costmap', '/local_costmap')
+    expected = local_costmap_parameters(
+        settings['costmap_footprint'], settings['local_costmap'], use_sim_time=True)
+    assert costmap['parameters'] == [expected]
+    assert expected['use_sim_time'] is True
+    # The sim footprint is the sim profile's, and the tunables are the car's.
+    assert settings['costmap_footprint']['front'] == settings['profile']['footprint_front']
+    assert settings['local_costmap'] == load_physical_profile(
+        BRINGUP / 'config/physical_vehicle.yaml')['local_costmap']
+    # Nothing new is recorded or required by the session monitor.
+    assert not any('costmap' in topic or topic == '/odometry/filtered' for topic in launch.RECORD_TOPICS)
+    required = by_package['uamc_bringup/session_monitor']['parameters'][0]['required_topics']
+    assert set(required) == set(launch.RECORD_TOPICS) - set(launch.OPTIONAL_RECORD_TOPICS)
 
 
 @pytest.mark.parametrize(('task', 'variant'), [

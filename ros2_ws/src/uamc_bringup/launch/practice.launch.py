@@ -24,6 +24,8 @@ from launch_ros.actions import Node
 import yaml
 
 from uamc_bringup.effective_session import load
+from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_parameters
+from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_sim.domain import live_domain
 
 
@@ -123,6 +125,15 @@ def assemble(context):
         selections,
         basic_scene=scene if basic else None,
     )
+    # The sim costmap runs the car's layer and window tunables (one shared set, validated by the
+    # physical profile's rules); only the footprint is the simulator's. Both are recorded in the
+    # session snapshot, which is the evidence of what ran.
+    physical = load_physical_profile(own_share / 'config/physical_vehicle.yaml')
+    costmap_footprint = {
+        'front': effective.profile['footprint_front'], 'rear': effective.profile['footprint_rear'],
+        'left': effective.profile['footprint_half_width'],
+        'right': effective.profile['footprint_half_width'],
+    }
     validate_simulation_world(effective.scene['world'], sim_share, scene_name)
     record_topics = (*RECORD_TOPICS, *BASIC_DIAGNOSTICS) if basic else RECORD_TOPICS
 
@@ -151,6 +162,8 @@ def assemble(context):
         'ros_domain_id': domain, 'gz_partition': partition, 'profile': effective.profile,
         'scene': effective.scene, 'obstacle': effective.obstacle, 'limits': effective.limits,
         'camera': effective.camera, 'lidar': effective.lidar,
+        'local_costmap': physical['local_costmap'], 'costmap_footprint': costmap_footprint,
+        'local_costmap_source': physical['profile_revision'],
     }
     if basic:
         standard_parameters['task'] = effective.task
@@ -241,7 +254,19 @@ def assemble(context):
             ('uamc_mission', 'practice_mission'),
         )
     ]
-    children = [simulation, recorder, monitor, adapter, *drive]
+    # Sim odom -> base_link and an advisory rolling local costmap (A5). Nothing in motion
+    # authority, stopping assessment or perception reads either, and their topics are not recorded.
+    odometry = Node(
+        package='uamc_bringup', executable='sim_odom_relay', exec_name='sim_odom_relay',
+        prefix=owner_prefix, output='screen', parameters=[{'use_sim_time': True}],
+    )
+    costmaps = [Node(
+        package='nav2_costmap_2d', executable='nav2_costmap_2d', name=NODE_NAME,
+        namespace=NAMESPACE, exec_name='local_costmap', prefix=owner_prefix, output='screen',
+        parameters=[local_costmap_parameters(
+            settings['costmap_footprint'], settings['local_costmap'], use_sim_time=True)],
+    )] if effective.lidar else []
+    children = [simulation, recorder, monitor, adapter, odometry, *costmaps, *drive]
     if value('headless') != 'true':
         children.append(Node(
             package='uamc_operator', executable='practice_view', exec_name='practice_view',
