@@ -235,3 +235,25 @@ other. `profile_revision` is `physical-2026-12-09-3`.
   one gyro LSB, so T4 checks whether the correction measurably helps.
 - Gates: `./scripts/test-ros.sh` 658 tests, 0 failures;
   `./scripts/test-sim.sh quick` passed both cases.
+
+## On-car results on 2026-12-09 (`c255e4d` → `d49cf42`)
+
+See [A4 EKF on the car](2026-12-09-a4-ekf-on-car.md).
+
+- The gyro-bias decision above is confirmed: a 5 min standstill drifted
+  0.05° instead of about 5.2°. The review's one-LSB concern (P11) didn't
+  bite; the corrected mean yaw rate was 2.6e-6 rad/s.
+- The encoder-shaft risk above is resolved: the AS5600 reads the rear
+  differential input (axle average), as `/wheel/twist` assumes.
+- New finding: the BNO055 gyro reads about 6.5 % low about z. On
+  2026-12-09 the user agreed to the supervisor's proposal of a measured
+  scale. As of `efcfc71`, `imu_calibration.gyro_scale` is [1.0, 1.0, 1.07],
+  applied after the bias. After a Pi rebuild at `d49cf42` (34 s), the bridge
+  ran with that scale, odometry published at about 50 Hz, and every
+  diagnostic was OK.
+- The user and supervisor dropped the separate loop run: the full-lock
+  circles closed within about 2–3 cm with the scale applied (offline replay).
+- Open: the encoder reads about 13 % short in tight hand-pushed turns
+  (recheck under motor drive, A6-phys). `ekf_synthetic_test` failed once in
+  10 runs under `--ctest-jobs` on 2026-12-09 (wall-clock paced); it passes
+  alone, which is how the clean gate runs it.
