@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -133,6 +134,11 @@ protected:
       rclcpp::Parameter("max_line_bytes", 128),
       rclcpp::Parameter("reopen_interval_ms", 1000),
       rclcpp::Parameter("settle_ms", 200),
+      rclcpp::Parameter("gyro_bias_enabled", true),
+      rclcpp::Parameter("gyro_bias_dwell_s", 1.0),
+      rclcpp::Parameter("gyro_bias_window_s", 2.0),
+      rclcpp::Parameter("gyro_bias_rotation_guard_rad_s", 0.02),
+      rclcpp::Parameter("gyro_bias_blend", 0.2),
     };
     for (auto & override : overrides) {
       bool replaced = false;
@@ -226,6 +232,27 @@ protected:
     }
   }
 
+  // A car standing still: a wheel frame every 10 ms (zero delta) and an IMU frame every 20 ms
+  // carrying the raw gyro `gyro_lsb` (1/900 rad/s), paced in real time.
+  void stand_still(PtyPair & pty, int ms, std::array<int, 3> gyro_lsb, int first_tick = 0)
+  {
+    for (int i = first_tick; i < first_tick + ms / 10; ++i) {
+      const int64_t us = 1'000'000 + 10'000 * static_cast<int64_t>(i);
+      pty.write_all(
+        frame(
+          "W1," + std::to_string(i) + "," + std::to_string(us) + (i == 0 ? ",B,32," : ",V,32,") +
+          "1000,0"));
+      if (i % 2 == 0) {
+        pty.write_all(
+          frame(
+            "I1," + std::to_string(i / 2) + "," + std::to_string(us) + ",1,0,0,981," +
+            std::to_string(gyro_lsb[0]) + "," + std::to_string(gyro_lsb[1]) + "," +
+            std::to_string(gyro_lsb[2])));
+      }
+      std::this_thread::sleep_for(10ms);
+    }
+  }
+
   std::shared_ptr<SensorBridgeNode> node_;
   std::shared_ptr<rclcpp::Node> probe_;
   rclcpp::executors::MultiThreadedExecutor executor_{rclcpp::ExecutorOptions(), 2};
@@ -267,11 +294,18 @@ TEST_F(SensorBridgeNodeTest, RejectsBadOrMissingParametersAtConstruction)
   for (const char * required :
     {"serial_baud", "wheel_forward_sign", "wheel_m_per_count", "wheel_speed_sigma_mps",
       "wheel_speed_relative_sigma", "gyro_noise_sigma_rad_s", "accel_noise_sigma_m_s2",
-      "stale_timeout_ms", "max_line_bytes", "reopen_interval_ms", "settle_ms"})
+      "stale_timeout_ms", "max_line_bytes", "reopen_interval_ms", "settle_ms",
+      "gyro_bias_enabled", "gyro_bias_dwell_s", "gyro_bias_window_s",
+      "gyro_bias_rotation_guard_rad_s", "gyro_bias_blend"})
   {
     EXPECT_THROW(make({device}, required), std::invalid_argument) << required;
   }
   EXPECT_THROW(make({device, rclcpp::Parameter("reopen_interval_ms", 0)}), std::invalid_argument);
+  EXPECT_THROW(make({device, rclcpp::Parameter("gyro_bias_blend", 0.0)}), std::invalid_argument);
+  EXPECT_THROW(make({device, rclcpp::Parameter("gyro_bias_window_s", 0.0)}), std::invalid_argument);
+  EXPECT_THROW(
+    make({device, rclcpp::Parameter("gyro_bias_rotation_guard_rad_s", -0.1)}),
+    std::invalid_argument);
   // wheel_counts_per_turn no longer exists (only 4096 was ever legal).
   rclcpp::NodeOptions options;
   options.parameter_overrides(profile_params({device}));
@@ -382,6 +416,98 @@ TEST_F(SensorBridgeNodeTest, FramesInProduceCorrectlyStampedMessages)
 
   // The bridge never publishes motion feedback.
   EXPECT_EQ(probe_->count_publishers("/feedback/motion"), 0u);
+}
+
+TEST_F(SensorBridgeNodeTest, StandstillBiasIsLearnedPublishedCorrectedAndReported)
+{
+  PtyPair pty;
+  auto params = base_params(pty);
+  params.emplace_back("gyro_bias_dwell_s", 0.2);
+  params.emplace_back("gyro_bias_window_s", 0.4);
+  start(params);
+  std::this_thread::sleep_for(300ms);
+  pty.write_all("READY,UAMC,1,SENSORS\n");
+
+  // Before any estimate the bridge says so, and publishes the raw rate.
+  stand_still(pty, 150, {2, -3, 1});
+  ASSERT_TRUE(wait_diag([&](const DiagMap & d) {
+      return value(d, "gyro_bias_learned") == "false" &&
+      status(d, "gyro bias").level == DiagnosticStatus::WARN;
+    }));
+  {
+    std::lock_guard<std::mutex> l(mutex_);
+    EXPECT_NE(status(diag_, "gyro bias").message.find("not learned"), std::string::npos);
+    EXPECT_EQ(value(diag_, "gyro_bias_enabled"), "true");
+    ASSERT_FALSE(imu_.empty());
+    EXPECT_NEAR(imu_.front().angular_velocity.x, 2.0 / 900.0, 1e-12);
+    EXPECT_NEAR(imu_.front().angular_velocity.y, -3.0 / 900.0, 1e-12);
+    EXPECT_NEAR(imu_.front().angular_velocity.z, 1.0 / 900.0, 1e-12);
+  }
+
+  // dwell 0.2 s + window 0.4 s of standstill, then corrected samples.
+  stand_still(pty, 1'200, {2, -3, 1}, 15);
+  ASSERT_TRUE(wait_diag([&](const DiagMap & d) {
+      return value(d, "gyro_bias_learned") == "true";
+    }));
+  std::lock_guard<std::mutex> l(mutex_);
+  const auto & gyro_status = status(diag_, "gyro bias");
+  EXPECT_EQ(gyro_status.level, DiagnosticStatus::OK);
+  EXPECT_NEAR(std::stod(value(diag_, "gyro_bias_x_rad_s")), 2.0 / 900.0, 1e-6);
+  EXPECT_NEAR(std::stod(value(diag_, "gyro_bias_y_rad_s")), -3.0 / 900.0, 1e-6);
+  EXPECT_NEAR(std::stod(value(diag_, "gyro_bias_z_rad_s")), 1.0 / 900.0, 1e-6);
+  EXPECT_EQ(value(diag_, "standstill"), "true");
+  EXPECT_NE(value(diag_, "gyro_bias_windows_learned"), "0");
+  EXPECT_EQ(value(diag_, "gyro_bias_guard_rejections"), "0");
+  const auto & last = imu_.back();
+  EXPECT_NEAR(last.angular_velocity.x, 0.0, 1e-9);
+  EXPECT_NEAR(last.angular_velocity.y, 0.0, 1e-9);
+  EXPECT_NEAR(last.angular_velocity.z, 0.0, 1e-9);
+  // Only the rate is corrected: covariance and accelerometer are as measured.
+  EXPECT_NEAR(last.angular_velocity_covariance[0], 0.0013 * 0.0013, 1e-12);
+  EXPECT_NEAR(last.linear_acceleration.z, 9.81, 1e-12);
+}
+
+TEST_F(SensorBridgeNodeTest, RotationAboveTheGuardIsReportedAndNeverLearned)
+{
+  PtyPair pty;
+  auto params = base_params(pty);
+  params.emplace_back("gyro_bias_dwell_s", 0.2);
+  params.emplace_back("gyro_bias_window_s", 0.4);
+  start(params);
+  std::this_thread::sleep_for(300ms);
+  pty.write_all("READY,UAMC,1,SENSORS\n");
+  stand_still(pty, 1'200, {1, 0, 30});  // 0.033 rad/s about z with the encoder at zero
+  ASSERT_TRUE(wait_diag([&](const DiagMap & d) {
+      return value(d, "gyro_bias_guard_rejections") != "0" &&
+      value(d, "gyro_bias_guard_rejections") != "<missing>";
+    }));
+  std::lock_guard<std::mutex> l(mutex_);
+  EXPECT_EQ(value(diag_, "gyro_bias_learned"), "false");
+  EXPECT_EQ(value(diag_, "gyro_bias_windows_learned"), "0");
+  EXPECT_NEAR(imu_.back().angular_velocity.z, 30.0 / 900.0, 1e-12);
+}
+
+TEST_F(SensorBridgeNodeTest, DisabledLearningPublishesRawAndReportsOk)
+{
+  PtyPair pty;
+  auto params = base_params(pty);
+  params.emplace_back("gyro_bias_enabled", false);
+  params.emplace_back("gyro_bias_dwell_s", 0.2);
+  params.emplace_back("gyro_bias_window_s", 0.4);
+  start(params);
+  std::this_thread::sleep_for(300ms);
+  pty.write_all("READY,UAMC,1,SENSORS\n");
+  stand_still(pty, 1'500, {2, -3, 1});
+  ASSERT_TRUE(wait_diag([&](const DiagMap & d) {
+      return value(d, "gyro_bias_enabled") == "false";
+    }));
+  std::lock_guard<std::mutex> l(mutex_);
+  EXPECT_EQ(status(diag_, "gyro bias").level, DiagnosticStatus::OK);
+  EXPECT_NE(status(diag_, "gyro bias").message.find("disabled"), std::string::npos);
+  EXPECT_EQ(value(diag_, "gyro_bias_learned"), "false");
+  ASSERT_FALSE(imu_.empty());
+  EXPECT_NEAR(imu_.back().angular_velocity.x, 2.0 / 900.0, 1e-12);
+  EXPECT_NEAR(imu_.back().angular_velocity.y, -3.0 / 900.0, 1e-12);
 }
 
 TEST_F(SensorBridgeNodeTest, LegacyPwmBannerIsRefusedAndReported)

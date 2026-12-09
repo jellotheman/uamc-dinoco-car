@@ -12,6 +12,9 @@ constexpr double kTau = 6.283185307179586476925286766559;
 constexpr int64_t kNsPerMs = 1'000'000;
 /// The AS5600 resolves 12 bits; the decoder's shaft rate assumes the same.
 constexpr double kCountsPerTurn = 4096.0;
+/// Sanity caps for the bias learner's settings; a guard this large would disable it.
+constexpr double kMaxBiasSeconds = 600.0;
+constexpr double kMaxRotationGuard = 1.0;
 
 bool positive_finite(double v)
 {
@@ -78,12 +81,30 @@ void SensorBridgeConfig::validate() const
   if (max_line_bytes < 32 || max_line_bytes > 4096) {
     fail("max_line_bytes must be in [32, 4096]");
   }
+  if (!positive_finite(gyro_bias_dwell_s) || gyro_bias_dwell_s > kMaxBiasSeconds) {
+    fail("gyro_bias_dwell_s must be in (0, 600]");
+  }
+  if (!positive_finite(gyro_bias_window_s) || gyro_bias_window_s > kMaxBiasSeconds) {
+    fail("gyro_bias_window_s must be in (0, 600]");
+  }
+  if (!positive_finite(gyro_bias_rotation_guard_rad_s) ||
+    gyro_bias_rotation_guard_rad_s > kMaxRotationGuard)
+  {
+    fail("gyro_bias_rotation_guard_rad_s must be in (0, 1]");
+  }
+  if (!positive_finite(gyro_bias_blend) || gyro_bias_blend > 1.0) {
+    fail("gyro_bias_blend must be in (0, 1]");
+  }
 }
 
 SensorBridgeCore::SensorBridgeCore(SensorBridgeConfig config, ClockMapperConfig clock)
 : config_(std::move(config)), mapper_(clock), resync_threshold_ns_(clock.silence_reset_ns)
 {
   config_.validate();
+  bias_dwell_us_ = std::llround(config_.gyro_bias_dwell_s * 1e6);
+  bias_window_us_ = std::llround(config_.gyro_bias_window_s * 1e6);
+  wheel_stale_us_ = config_.stale_timeout_ms * 1000;
+  snapshot_.gyro_bias.enabled = config_.gyro_bias_enabled;
 }
 
 void SensorBridgeCore::on_link_up(int64_t host_now_ns)
@@ -106,6 +127,7 @@ void SensorBridgeCore::on_link_down()
   have_wheel_seq_ = false;
   decoder_.reset_baseline();
   mapper_.reset();
+  reset_standstill();
 }
 
 bool SensorBridgeCore::stream_stale(const StreamStats & stream, int64_t now_ns) const
@@ -160,6 +182,7 @@ void SensorBridgeCore::handle_line(std::string_view line, int64_t receipt_ns, Br
     decoder_.reset_baseline();
     mapper_.reset();
     snapshot_.mapper_ready = false;
+    reset_standstill();
     switch (banner->kind) {
       case BannerEvent::Kind::Sensors:
         snapshot_.firmware = FirmwareKind::Sensors;
@@ -225,6 +248,7 @@ void SensorBridgeCore::check_resync(int64_t esp32_us)
     decoder_.reset_baseline();
     mapper_.reset();
     snapshot_.mapper_ready = false;
+    reset_standstill();
   }
   have_esp32_us_ = true;
   last_esp32_us_ = esp32_us;
@@ -241,14 +265,22 @@ void SensorBridgeCore::handle_imu(const ImuSample & s, int64_t receipt_ns, Bridg
   snapshot_.mapper_ready = mapper_.ready();
   ++snapshot_.imu.accepted;
   count_sequence(snapshot_.imu, s.sequence, have_imu_seq_, imu_seq_);
+  const bool usable = s.valid && s.accel_m_s2 && s.gyro_rad_s;
+  std::array<double, 3> gyro{};
+  if (usable) {
+    // Learning needs sample times only, not the host clock mapping, so it runs before the
+    // mapper is ready.
+    gyro = *s.gyro_rad_s;
+    update_gyro_bias(s.esp32_us, gyro);
+  }
   const auto stamp = mapper_.map(s.esp32_us);
-  if (!stamp || !s.valid || !s.accel_m_s2 || !s.gyro_rad_s) {
+  if (!stamp || !usable) {
     return;
   }
   ImuOutput o;
   o.stamp_steady_ns = *stamp;
   o.accel_m_s2 = *s.accel_m_s2;
-  o.gyro_rad_s = *s.gyro_rad_s;
+  o.gyro_rad_s = gyro;
   out.imu.push_back(o);
   ++snapshot_.imu.published;
   snapshot_.imu.last_published_receipt_ns = receipt_ns;
@@ -264,7 +296,9 @@ void SensorBridgeCore::handle_wheel(const WheelSample & s, int64_t receipt_ns, B
   mapper_.observe(s.esp32_us, receipt_ns);
   snapshot_.mapper_ready = mapper_.ready();
   ++snapshot_.wheel.accepted;
+  const bool contiguous = have_wheel_seq_ && s.sequence == wheel_seq_ + 1u;
   count_sequence(snapshot_.wheel, s.sequence, have_wheel_seq_, wheel_seq_);
+  note_wheel_for_bias(s, contiguous);
   const auto stamp = mapper_.map(s.esp32_us);
   if (!stamp) {
     return;
@@ -296,6 +330,89 @@ void SensorBridgeCore::handle_wheel(const WheelSample & s, int64_t receipt_ns, B
       config_.wheel_speed_sigma_mps + config_.wheel_speed_relative_sigma * std::fabs(t.linear_x_mps);
     t.variance_x = sigma * sigma;
     out.twist.push_back(t);
+  }
+}
+
+void SensorBridgeCore::discard_bias_window()
+{
+  window_samples_ = 0;
+  window_sum_ = {};
+}
+
+void SensorBridgeCore::reset_standstill()
+{
+  discard_bias_window();
+  still_run_ = false;
+  guard_episode_ = false;
+  snapshot_.gyro_bias.standstill = false;
+}
+
+void SensorBridgeCore::note_wheel_for_bias(const WheelSample & s, bool contiguous)
+{
+  if (!config_.gyro_bias_enabled) {
+    return;
+  }
+  const bool still = s.state == 'V' && s.delta_counts && *s.delta_counts == 0;
+  if (!still) {
+    reset_standstill();
+    return;
+  }
+  if (!still_run_ || !contiguous) {
+    // First still frame of a run, or frames went missing in between: start the dwell again.
+    discard_bias_window();
+    still_run_ = true;
+    still_since_us_ = s.esp32_us;
+  }
+  last_wheel_us_ = s.esp32_us;
+}
+
+void SensorBridgeCore::update_gyro_bias(int64_t esp32_us, std::array<double, 3> & gyro)
+{
+  if (!config_.gyro_bias_enabled) {
+    return;
+  }
+  GyroBiasStatus & status = snapshot_.gyro_bias;
+  const bool wheel_still = still_run_ && esp32_us - last_wheel_us_ <= wheel_stale_us_ &&
+    esp32_us - still_since_us_ >= bias_dwell_us_;
+  bool in_guard = true;
+  for (const double g : gyro) {
+    in_guard = in_guard && std::fabs(g) < config_.gyro_bias_rotation_guard_rad_s;
+  }
+  status.standstill = wheel_still && in_guard;
+  if (!wheel_still) {
+    discard_bias_window();
+    guard_episode_ = false;
+  } else if (!in_guard) {
+    if (!guard_episode_) {
+      ++status.guard_rejections;
+    }
+    guard_episode_ = true;
+    discard_bias_window();
+  } else {
+    guard_episode_ = false;
+    if (window_samples_ == 0) {
+      window_start_us_ = esp32_us;
+    }
+    for (size_t i = 0; i < 3; ++i) {
+      window_sum_[i] += gyro[i];
+    }
+    ++window_samples_;
+    if (esp32_us - window_start_us_ >= bias_window_us_) {
+      for (size_t i = 0; i < 3; ++i) {
+        const double mean = window_sum_[i] / static_cast<double>(window_samples_);
+        status.bias_rad_s[i] = status.learned ?
+          status.bias_rad_s[i] + config_.gyro_bias_blend * (mean - status.bias_rad_s[i]) :
+          mean;
+      }
+      status.learned = true;
+      ++status.windows_learned;
+      discard_bias_window();
+    }
+  }
+  if (status.learned) {
+    for (size_t i = 0; i < 3; ++i) {
+      gyro[i] -= status.bias_rad_s[i];
+    }
   }
 }
 

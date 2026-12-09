@@ -11,6 +11,10 @@ import yaml
 _PLACEHOLDER = re.compile(r'\b(todo|tbd|fixme|placeholder|xxx|unknown|n/a)\b', re.IGNORECASE)
 _MIN_PROVENANCE = 12
 _BY_ID = '/dev/serial/by-id/'
+# Sanity caps for the bias learner (the same ones the sensor_bridge node enforces): a longer
+# dwell or window is a typo, and a larger guard would no longer detect rotation.
+_MAX_BIAS_SECONDS = 600.0
+_MAX_ROTATION_GUARD = 1.0
 
 
 class _StrictLoader(yaml.SafeLoader):
@@ -59,6 +63,14 @@ def _number(value, field, *, positive=False, nonnegative=False):
     return float(value)
 
 
+def _bounded_number(value, field, upper):
+    """A finite number in (0, upper]; returns it as a float."""
+    number = _number(value, field, positive=True)
+    if number > upper:
+        raise ValueError(f'{field}: expected a number in (0, {upper:g}], got {value!r}')
+    return number
+
+
 def _vector(values, field, *, positive=False):
     if not isinstance(values, list) or len(values) != 3:
         raise ValueError(f'{field}: expected three numbers, got {values!r}')
@@ -94,8 +106,8 @@ def _device(value, field):
 
 def validate(data):
     """Return a normalized copy of a parsed profile, or raise ValueError."""
-    _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'serial', 'bridge', 'lidar',
-                 'scan_stale_timeout_s'}, 'physical profile')
+    _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'imu_bias', 'serial', 'bridge',
+                 'lidar', 'scan_stale_timeout_s'}, 'physical profile')
     result = {'profile_revision': _text(data['profile_revision'], 'profile_revision')}
 
     mounts = data['mounts']
@@ -133,6 +145,19 @@ def validate(data):
         'accel_sigma_m_s2': _vector(
             noise['accel_sigma_m_s2'], 'imu_noise.accel_sigma_m_s2', positive=True),
         'provenance': _provenance(noise['provenance'], 'imu_noise.provenance'),
+    }
+
+    bias = data['imu_bias']
+    _keys(bias, {'enabled', 'dwell_s', 'window_s', 'rotation_guard_rad_s', 'blend', 'provenance'},
+          'imu_bias')
+    result['imu_bias'] = {
+        'enabled': _flag(bias['enabled'], 'imu_bias.enabled'),
+        'dwell_s': _bounded_number(bias['dwell_s'], 'imu_bias.dwell_s', _MAX_BIAS_SECONDS),
+        'window_s': _bounded_number(bias['window_s'], 'imu_bias.window_s', _MAX_BIAS_SECONDS),
+        'rotation_guard_rad_s': _bounded_number(
+            bias['rotation_guard_rad_s'], 'imu_bias.rotation_guard_rad_s', _MAX_ROTATION_GUARD),
+        'blend': _bounded_number(bias['blend'], 'imu_bias.blend', 1.0),
+        'provenance': _provenance(bias['provenance'], 'imu_bias.provenance'),
     }
 
     serial = data['serial']

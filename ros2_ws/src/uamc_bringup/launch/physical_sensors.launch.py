@@ -67,9 +67,9 @@ def plan(profile_path, record_root, environment, *, find_package, make_node):
 
     # Everything below reads the snapshot, never the arguments.
     settings = json.loads(snapshot_path.read_text())['profile']
-    noise, wheel, serial, bridge, lidar = (
-        settings['imu_noise'], settings['wheel'], settings['serial'], settings['bridge'],
-        settings['lidar'])
+    noise, bias, wheel, serial, bridge, lidar = (
+        settings['imu_noise'], settings['imu_bias'], settings['wheel'], settings['serial'],
+        settings['bridge'], settings['lidar'])
     common = {'output': 'screen'}
     nodes = [
         make_node(
@@ -87,6 +87,11 @@ def plan(profile_path, record_root, environment, *, find_package, make_node):
                 'max_line_bytes': bridge['max_line_bytes'],
                 'reopen_interval_ms': bridge['reopen_interval_ms'],
                 'settle_ms': bridge['settle_ms'],
+                'gyro_bias_enabled': bias['enabled'],
+                'gyro_bias_dwell_s': bias['dwell_s'],
+                'gyro_bias_window_s': bias['window_s'],
+                'gyro_bias_rotation_guard_rad_s': bias['rotation_guard_rad_s'],
+                'gyro_bias_blend': bias['blend'],
             }], **common),
         make_node(
             package='robot_state_publisher', executable='robot_state_publisher',

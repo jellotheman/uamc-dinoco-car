@@ -30,6 +30,10 @@ def test_shipped_profile_carries_measured_values(raw):
         'stale_timeout_ms': 500, 'max_line_bytes': 128, 'reopen_interval_ms': 1000,
         'settle_ms': 200,
         'provenance': profile['bridge']['provenance']}
+    assert profile['imu_bias'] == {
+        'enabled': True, 'dwell_s': 1.0, 'window_s': 2.0, 'rotation_guard_rad_s': 0.02,
+        'blend': 0.2, 'provenance': profile['imu_bias']['provenance']}
+    assert 'CHOSEN' in profile['imu_bias']['provenance']
     assert profile['imu_noise']['gyro_sigma_rad_s'] == [0.0013, 0.0015, 0.0011]
     assert profile['imu_noise']['accel_sigma_m_s2'] == [0.014, 0.020, 0.023]
     assert profile['serial']['esp32'].startswith('/dev/serial/by-id/usb-1a86_')
@@ -40,6 +44,14 @@ def test_shipped_profile_carries_measured_values(raw):
         'provenance': profile['lidar']['provenance'],
     }
     assert profile == validate(raw)
+
+
+def test_bias_numbers_become_doubles_and_blend_of_one_is_allowed(raw):
+    raw['imu_bias'].update(dwell_s=1, window_s=2, rotation_guard_rad_s=1, blend=1)
+    bias = validate(raw)['imu_bias']
+    assert bias['blend'] == 1.0
+    assert all(type(bias[key]) is float for key in
+               ('dwell_s', 'window_s', 'rotation_guard_rad_s', 'blend'))
 
 
 def test_integers_become_doubles(raw):
@@ -64,7 +76,10 @@ def test_rejects_unknown_top_level_key(raw):
     ('profile_revision',), ('mounts',), ('mounts', 'laser_link'),
     ('mounts', 'laser_link', 'xyz'), ('wheel', 'm_per_count'), ('wheel', 'speed_sigma_mps'),
     ('wheel', 'speed_relative_sigma'), ('bridge',), ('bridge', 'stale_timeout_ms'),
-    ('bridge', 'max_line_bytes'), ('bridge', 'reopen_interval_ms'), ('bridge', 'settle_ms'), ('serial', 'lidar'),
+    ('bridge', 'max_line_bytes'), ('bridge', 'reopen_interval_ms'), ('bridge', 'settle_ms'),
+    ('imu_bias',), ('imu_bias', 'enabled'), ('imu_bias', 'dwell_s'), ('imu_bias', 'window_s'),
+    ('imu_bias', 'rotation_guard_rad_s'), ('imu_bias', 'blend'), ('imu_bias', 'provenance'),
+    ('serial', 'lidar'),
     ('serial', 'esp32_baud'),
     ('lidar', 'enabled'), ('scan_stale_timeout_s',), ('imu_noise', 'provenance'),
 ])
@@ -93,7 +108,7 @@ def test_rejects_duplicate_nested_key():
 
 @pytest.mark.parametrize('group', [
     ('mounts', 'imu_link'), ('mounts', 'laser_link'), ('wheel',), ('imu_noise',),
-    ('serial',), ('lidar',), ('bridge',),
+    ('serial',), ('lidar',), ('bridge',), ('imu_bias',),
 ])
 @pytest.mark.parametrize('text', [
     '', '   ', 'TODO', 'tbd', 'Placeholder value', 'FIXME later', 'n/a', 'unknown', 'xxx', 7,
@@ -138,6 +153,22 @@ def test_rejects_non_finite_in_yaml_text():
     (lambda r: r['bridge'].update(reopen_interval_ms=1.5), 'reopen_interval_ms'),
     (lambda r: r['imu_noise'].update(gyro_sigma_rad_s=[0.001, 0.001]), 'gyro_sigma_rad_s'),
     (lambda r: r['imu_noise'].update(accel_sigma_m_s2=[0.0, 0.1, 0.1]), 'accel_sigma_m_s2'),
+    (lambda r: r['imu_bias'].update(enabled='yes'), 'imu_bias.enabled'),
+    (lambda r: r['imu_bias'].update(enabled=1), 'imu_bias.enabled'),
+    (lambda r: r['imu_bias'].update(dwell_s=0.0), 'dwell_s'),
+    (lambda r: r['imu_bias'].update(dwell_s=-1.0), 'dwell_s'),
+    (lambda r: r['imu_bias'].update(dwell_s=601.0), 'dwell_s'),
+    (lambda r: r['imu_bias'].update(dwell_s=float('nan')), 'dwell_s'),
+    (lambda r: r['imu_bias'].update(window_s=0.0), 'window_s'),
+    (lambda r: r['imu_bias'].update(window_s=float('inf')), 'window_s'),
+    (lambda r: r['imu_bias'].update(window_s='2'), 'window_s'),
+    (lambda r: r['imu_bias'].update(rotation_guard_rad_s=0.0), 'rotation_guard_rad_s'),
+    (lambda r: r['imu_bias'].update(rotation_guard_rad_s=-0.02), 'rotation_guard_rad_s'),
+    (lambda r: r['imu_bias'].update(rotation_guard_rad_s=1.5), 'rotation_guard_rad_s'),
+    (lambda r: r['imu_bias'].update(blend=0.0), 'blend'),
+    (lambda r: r['imu_bias'].update(blend=1.5), 'blend'),
+    (lambda r: r['imu_bias'].update(blend=True), 'blend'),
+    (lambda r: r['imu_bias'].update(extra=1), 'unknown keys'),
     (lambda r: r['serial'].update(esp32='/dev/ttyUSB0'), 'esp32'),
     (lambda r: r['serial'].update(lidar='/dev/serial/by-id/../../ttyUSB0'), 'lidar'),
     (lambda r: r['serial'].update(esp32=r['serial']['lidar']), 'distinct'),

@@ -64,7 +64,7 @@ def test_snapshot_is_written_before_any_child(launch, tmp_path):
     assert snapshot['environment'] == 'PhysicalSensors'
     assert snapshot['ros_domain_id'] == '78'
     assert snapshot['session_id'] and snapshot['revision']
-    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-08-2'
+    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-09-1'
     assert [child['name'] for child in recorder.children] == [
         'sensor_bridge', 'static_tf', 'scan_watchdog', 'rplidar_node']
     assert all(child['snapshot_present'] for child in recorder.children)
@@ -96,7 +96,9 @@ def test_children_take_settings_only_from_the_snapshot(launch, tmp_path):
         'gyro_noise_sigma_rad_s': [0.0013, 0.0015, 0.0011],
         'accel_noise_sigma_m_s2': [0.014, 0.020, 0.023],
         'stale_timeout_ms': 500, 'max_line_bytes': 128, 'reopen_interval_ms': 1000,
-        'settle_ms': 200}
+        'settle_ms': 200,
+        'gyro_bias_enabled': True, 'gyro_bias_dwell_s': 1.0, 'gyro_bias_window_s': 2.0,
+        'gyro_bias_rotation_guard_rad_s': 0.02, 'gyro_bias_blend': 0.2}
     lidar = recorder.named('rplidar_node')
     assert lidar['parameters'][0] == {
         'serial_port': profile['serial']['lidar'], 'serial_baudrate': 460800,
@@ -111,6 +113,8 @@ def test_bridge_settings_in_the_snapshot_come_from_the_profile_file(launch, tmp_
     raw['bridge']['stale_timeout_ms'] = 750
     raw['wheel']['speed_sigma_mps'] = 0.02
     raw['serial']['esp32_baud'] = 230400
+    raw['imu_bias'].update(enabled=False, dwell_s=1.5, window_s=3.0, rotation_guard_rad_s=0.03,
+                           blend=0.5)
     changed = tmp_path / 'changed.yaml'
     changed.write_text(yaml.safe_dump(raw))
     root = tmp_path / 'records'
@@ -119,6 +123,9 @@ def test_bridge_settings_in_the_snapshot_come_from_the_profile_file(launch, tmp_
     bridge = recorder.named('sensor_bridge')['parameters'][0]
     assert (bridge['stale_timeout_ms'], bridge['wheel_speed_sigma_mps'],
             bridge['serial_baud']) == (750, 0.02, 230400)
+    assert (bridge['gyro_bias_enabled'], bridge['gyro_bias_dwell_s'], bridge['gyro_bias_window_s'],
+            bridge['gyro_bias_rotation_guard_rad_s'], bridge['gyro_bias_blend']) == (
+        False, 1.5, 3.0, 0.03, 0.5)
 
 
 def test_arguments_cannot_override_the_snapshot(launch, tmp_path, monkeypatch):
