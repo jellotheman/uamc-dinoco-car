@@ -228,16 +228,16 @@ user can do at any time before T2 sets the profile values.
 the costmap child in `physical_sensors.launch.py`, and the
 `nav2_costmap_2d` exec dependency.
 
-- [ ] The loader rejects missing, unknown, duplicate and placeholder fields
+- [x] The loader rejects missing, unknown, duplicate and placeholder fields
       in both groups, and a footprint that doesn't enclose the rear-axle
       centre.
-- [ ] Launch test:
+- [x] Launch test:
       - the parameters equal the snapshot;
       - the polygon is right;
       - the plugin list is right;
       - the frames are `odom` and `base_link`;
       - the costmap starts only with the LiDAR enabled, after the EKF.
-- [ ] Bringup README: costmap section, topics, stale-data and coasting
+- [x] Bringup README: costmap section, topics, stale-data and coasting
       caveats.
 
 ### T2: Synthetic costmap test
