@@ -1,0 +1,83 @@
+"""nav2_costmap_2d parameters for the rolling local costmap (ROS-free).
+
+Shared by the physical and the practice launches, so the car and the simulator run the same
+layers and window settings; only the footprint differs. The tunables come from a profile's
+`local_costmap` group. The design decisions below are constants because changing one changes
+what the costmap means, and a wrong parameter-file key or default fails silently:
+
+- `plugins` is explicit: the default list loads a static (map) layer that does not exist.
+- The frames are `odom` and `base_link`, and the window rolls with the car.
+- Unseen space is unknown (-1), not free.
+- The obstacle source is `/scan`, marking and clearing, with `inf` returns as clearing rays.
+  The height window reaches below base_link because the scan plane is about 0.13 m above it
+  and the node defaults (max_obstacle_height 0) would drop every return.
+"""
+
+NODE_NAME = 'local_costmap'
+NAMESPACE = '/local_costmap'
+GLOBAL_FRAME = 'odom'
+ROBOT_BASE_FRAME = 'base_link'
+SCAN_TOPIC = '/scan'
+PLUGINS = ['obstacle_layer', 'inflation_layer']
+MIN_OBSTACLE_HEIGHT_M = -0.1
+MAX_OBSTACLE_HEIGHT_M = 2.0
+
+
+def footprint_polygon(front, rear, left, right):
+    """Counter-clockwise rectangle string like '[[x,y],...]', from base_link (x forward, y left)."""
+    corners = [(-rear, -right), (front, -right), (front, left), (-rear, left)]
+    return '[' + ','.join(f'[{x!r},{y!r}]' for x, y in corners) + ']'
+
+
+def local_costmap_parameters(footprint, costmap, *, use_sim_time):
+    """Full nav2_costmap_2d parameter dict.
+
+    footprint: mapping with front, rear, left and right distances (metres) from base_link.
+    costmap: a profile's `local_costmap` group.
+    """
+    return {
+        'use_sim_time': use_sim_time,
+        'autostart_node': True,
+        'global_frame': GLOBAL_FRAME,
+        'robot_base_frame': ROBOT_BASE_FRAME,
+        'rolling_window': True,
+        'track_unknown_space': True,
+        'always_send_full_costmap': True,
+        'width': costmap['width_m'],
+        'height': costmap['height_m'],
+        'resolution': costmap['resolution_m'],
+        'update_frequency': costmap['update_frequency_hz'],
+        'publish_frequency': costmap['publish_frequency_hz'],
+        'transform_tolerance': costmap['transform_tolerance_s'],
+        'footprint': footprint_polygon(
+            footprint['front'], footprint['rear'], footprint['left'], footprint['right']),
+        'footprint_padding': costmap['footprint_padding_m'],
+        'plugins': list(PLUGINS),
+        'obstacle_layer': {
+            'plugin': 'nav2_costmap_2d::ObstacleLayer',
+            'enabled': True,
+            'observation_sources': 'scan',
+            'min_obstacle_height': MIN_OBSTACLE_HEIGHT_M,
+            'max_obstacle_height': MAX_OBSTACLE_HEIGHT_M,
+            'scan': {
+                'topic': SCAN_TOPIC,
+                'data_type': 'LaserScan',
+                'marking': True,
+                'clearing': True,
+                'inf_is_valid': True,
+                'min_obstacle_height': MIN_OBSTACLE_HEIGHT_M,
+                'max_obstacle_height': MAX_OBSTACLE_HEIGHT_M,
+                'obstacle_max_range': costmap['obstacle_max_range_m'],
+                'obstacle_min_range': costmap['obstacle_min_range_m'],
+                'raytrace_max_range': costmap['raytrace_max_range_m'],
+                'raytrace_min_range': costmap['raytrace_min_range_m'],
+                'expected_update_rate': costmap['expected_update_rate_s'],
+                'observation_persistence': 0.0,
+            },
+        },
+        'inflation_layer': {
+            'plugin': 'nav2_costmap_2d::InflationLayer',
+            'inflation_radius': costmap['inflation_radius_m'],
+            'cost_scaling_factor': costmap['cost_scaling_factor'],
+        },
+    }
