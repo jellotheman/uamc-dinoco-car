@@ -499,7 +499,7 @@ def test_the_window_follows_odom_and_keeps_what_it_marked(session):
         lambda: rig.grid.info.origin.position.x - origin_before > 0.9 * MOVE_M and rig.grid,
         SETTLE_TIMEOUT_S, 'the window to move')
     shift = moved.info.origin.position.x - origin_before
-    assert abs(shift - MOVE_M) <= moved.info.resolution + 1e-6, shift
+    assert abs(shift - MOVE_M) <= 1.5 * moved.info.resolution, shift  # nav2 snaps the origin down a cell
     # The obstacle stays where it was marked in odom, and space the window has just reached
     # (beyond the old right edge at x = 1.45) is unobserved.
     assert rig.cell(OBSTACLE_X_M, 0.0, moved) == LETHAL
