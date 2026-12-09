@@ -13,7 +13,6 @@
   <depend>nav_msgs</depend>
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>
-  <depend>tf2_msgs</depend>
   <depend>tf2_ros</depend>
   <depend>uamc_interfaces</depend>
   <depend>yaml_cpp_vendor</depend>
@@ -35,5 +34,6 @@
   <exec_depend>uamc_operator</exec_depend>
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>tf2_msgs</test_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

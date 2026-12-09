@@ -255,7 +255,7 @@ def assemble(context):
         )
     ]
     # Sim odom -> base_link and an advisory rolling local costmap (A5). Nothing in motion
-    # authority, stopping assessment or perception reads either, and their topics are not recorded.
+    # authority, stopping assessment or perception reads either, and their topics are not in RECORD_TOPICS (the relay's odom edge does ride on recorded /tf).
     odometry = Node(
         package='uamc_bringup', executable='sim_odom_relay', exec_name='sim_odom_relay',
         prefix=owner_prefix, output='screen', parameters=[{'use_sim_time': True}],
