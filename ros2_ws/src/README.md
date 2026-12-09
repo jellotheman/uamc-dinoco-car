@@ -42,6 +42,11 @@ not run live Gazebo simulation (`./scripts/test-sim.sh`), isolated replay
 See the [testing guide][testing-guide] for which check to run after a change;
 passing CI does not commission the car.
 
+While iterating, `./scripts/test-ros.sh --incremental` reuses a persistent
+build directory and can limit tests to changed packages; see the testing
+guide's [fast development loop](../../docs/guides/testing.md#fast-development-loop-opt-in).
+It does not replace the clean check above.
+
 ## Build an overlay to run the system
 
 From a fresh shell at the repository root with dependencies installed:
