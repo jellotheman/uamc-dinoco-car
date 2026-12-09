@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from uamc_bringup.physical_profile import load_path, load_text, validate
+from uamc_bringup.physical_profile import IMU_TOPIC, WHEEL_TOPIC, load_path, load_text, validate
 
 
 PROFILE = Path(__file__).resolve().parents[1] / 'config/physical_vehicle.yaml'
@@ -22,22 +22,31 @@ def test_shipped_profile_carries_measured_values(raw):
     # Literals come from the commissioning and inspection records, not the YAML.
     assert profile['mounts']['imu_link']['rpy'] == [0.0, 0.0, -1.5707963267948966]
     assert profile['mounts']['laser_link']['xyz'] == [0.210, 0.0, 0.133]
+    assert profile['profile_revision'] == 'physical-2026-12-09-3'
     assert profile['wheel']['forward_sign'] == -1
     assert profile['wheel']['m_per_count'] == 1.4551e-5
     assert profile['wheel']['speed_sigma_mps'] == 0.01
     assert profile['wheel']['speed_relative_sigma'] == 0.03
+    assert profile['wheel']['lateral_sigma_mps'] == 0.05
+    assert 'CHOSEN' in profile['wheel']['provenance']
     assert profile['bridge'] == {
         'stale_timeout_ms': 500, 'max_line_bytes': 128, 'reopen_interval_ms': 1000,
         'settle_ms': 200,
         'provenance': profile['bridge']['provenance']}
     assert profile['imu_bias'] == {
         'enabled': True, 'dwell_s': 1.0, 'window_s': 2.0, 'rotation_guard_rad_s': 0.02,
-        'blend': 0.2, 'provenance': profile['imu_bias']['provenance']}
+        'blend': 0.2, 'standstill_max_delta_counts': 1, 'standstill_max_net_counts': 2,
+        'max_wheel_gap_s': 0.05, 'provenance': profile['imu_bias']['provenance']}
     assert 'CHOSEN' in profile['imu_bias']['provenance']
     ekf = profile['localization']
     assert (ekf['frequency'], ekf['sensor_timeout'], ekf['two_d_mode']) == (50.0, 0.1, True)
-    assert (ekf['wheel_topic'], ekf['imu_topic'], ekf['odometry_topic']) == (
-        '/wheel/twist', '/imu/data_raw', '/odometry/filtered')
+    assert ekf['odometry_topic'] == '/odometry/filtered'
+    # The input topics are the bridge's, fixed in code and not profile fields.
+    assert 'wheel_topic' not in ekf and 'imu_topic' not in ekf
+    assert (WHEEL_TOPIC, IMU_TOPIC) == ('/wheel/twist', '/imu/data_raw')
+    # Wheel noise (tuned from T4 data) and process noise: the unmeasured accelerations are
+    # pinned at zero so nothing unmeasured can diffuse.
+    assert ekf['process_noise_covariance'][12:] == [0.0, 0.0, 0.0]
     assert len(ekf['process_noise_covariance']) == len(ekf['initial_estimate_covariance']) == 15
     assert 'CHOSEN' in ekf['provenance']
     assert profile['imu_noise']['gyro_sigma_rad_s'] == [0.0013, 0.0015, 0.0011]
@@ -53,11 +62,17 @@ def test_shipped_profile_carries_measured_values(raw):
 
 
 def test_bias_numbers_become_doubles_and_blend_of_one_is_allowed(raw):
-    raw['imu_bias'].update(dwell_s=1, window_s=2, rotation_guard_rad_s=1, blend=1)
+    raw['imu_bias'].update(dwell_s=1, window_s=2, rotation_guard_rad_s=1, blend=1, max_wheel_gap_s=1)
     bias = validate(raw)['imu_bias']
     assert bias['blend'] == 1.0
     assert all(type(bias[key]) is float for key in
-               ('dwell_s', 'window_s', 'rotation_guard_rad_s', 'blend'))
+               ('dwell_s', 'window_s', 'rotation_guard_rad_s', 'blend', 'max_wheel_gap_s'))
+
+
+def test_strict_standstill_tolerance_of_zero_counts_is_allowed(raw):
+    raw['imu_bias'].update(standstill_max_delta_counts=0, standstill_max_net_counts=0)
+    bias = validate(raw)['imu_bias']
+    assert (bias['standstill_max_delta_counts'], bias['standstill_max_net_counts']) == (0, 0)
 
 
 def test_covariance_zeros_and_integers_are_accepted_as_doubles(raw):
@@ -97,10 +112,12 @@ def test_rejects_unknown_top_level_key(raw):
 @pytest.mark.parametrize('path', [
     ('profile_revision',), ('mounts',), ('mounts', 'laser_link'),
     ('mounts', 'laser_link', 'xyz'), ('wheel', 'm_per_count'), ('wheel', 'speed_sigma_mps'),
-    ('wheel', 'speed_relative_sigma'), ('bridge',), ('bridge', 'stale_timeout_ms'),
+    ('wheel', 'speed_relative_sigma'), ('wheel', 'lateral_sigma_mps'), ('bridge',), ('bridge', 'stale_timeout_ms'),
     ('bridge', 'max_line_bytes'), ('bridge', 'reopen_interval_ms'), ('bridge', 'settle_ms'),
     ('imu_bias',), ('imu_bias', 'enabled'), ('imu_bias', 'dwell_s'), ('imu_bias', 'window_s'),
     ('imu_bias', 'rotation_guard_rad_s'), ('imu_bias', 'blend'), ('imu_bias', 'provenance'),
+    ('imu_bias', 'standstill_max_delta_counts'), ('imu_bias', 'standstill_max_net_counts'),
+    ('imu_bias', 'max_wheel_gap_s'), ('localization', 'odometry_topic'),
     ('serial', 'lidar'),
     ('serial', 'esp32_baud'),
     ('lidar', 'enabled'), ('scan_stale_timeout_s',), ('imu_noise', 'provenance'),
@@ -166,6 +183,10 @@ def test_rejects_non_finite_in_yaml_text():
     (lambda r: r['wheel'].update(speed_sigma_mps=0.0), 'speed_sigma_mps'),
     (lambda r: r['wheel'].update(speed_relative_sigma=-0.1), 'speed_relative_sigma'),
     (lambda r: r['wheel'].update(speed_relative_sigma=float('nan')), 'speed_relative_sigma'),
+    (lambda r: r['wheel'].update(lateral_sigma_mps=0.0), 'lateral_sigma_mps'),
+    (lambda r: r['wheel'].update(lateral_sigma_mps=-0.05), 'lateral_sigma_mps'),
+    (lambda r: r['wheel'].update(lateral_sigma_mps=float('inf')), 'lateral_sigma_mps'),
+    (lambda r: r['wheel'].update(lateral_sigma_mps='0.05'), 'lateral_sigma_mps'),
     (lambda r: r['bridge'].update(stale_timeout_ms=0), 'stale_timeout_ms'),
     (lambda r: r['bridge'].update(stale_timeout_ms=60001), 'stale_timeout_ms'),
     (lambda r: r['bridge'].update(max_line_bytes=16), 'max_line_bytes'),
@@ -191,7 +212,24 @@ def test_rejects_non_finite_in_yaml_text():
     (lambda r: r['imu_bias'].update(blend=0.0), 'blend'),
     (lambda r: r['imu_bias'].update(blend=1.5), 'blend'),
     (lambda r: r['imu_bias'].update(blend=True), 'blend'),
+    (lambda r: r['imu_bias'].update(standstill_max_delta_counts=-1),
+     'standstill_max_delta_counts'),
+    (lambda r: r['imu_bias'].update(standstill_max_delta_counts=11),
+     'standstill_max_delta_counts'),
+    (lambda r: r['imu_bias'].update(standstill_max_delta_counts=1.0),
+     'standstill_max_delta_counts'),
+    (lambda r: r['imu_bias'].update(standstill_max_delta_counts=True),
+     'standstill_max_delta_counts'),
+    (lambda r: r['imu_bias'].update(standstill_max_net_counts=-1), 'standstill_max_net_counts'),
+    (lambda r: r['imu_bias'].update(standstill_max_net_counts=101), 'standstill_max_net_counts'),
+    (lambda r: r['imu_bias'].update(standstill_max_net_counts='2'), 'standstill_max_net_counts'),
+    (lambda r: r['imu_bias'].update(max_wheel_gap_s=0.0), 'max_wheel_gap_s'),
+    (lambda r: r['imu_bias'].update(max_wheel_gap_s=1.5), 'max_wheel_gap_s'),
+    (lambda r: r['imu_bias'].update(max_wheel_gap_s=float('nan')), 'max_wheel_gap_s'),
     (lambda r: r['imu_bias'].update(extra=1), 'unknown keys'),
+    # The input topics are fixed in code, so a profile may not name them.
+    (lambda r: r['localization'].update(wheel_topic='/wheel/twist'), 'unknown keys'),
+    (lambda r: r['localization'].update(imu_topic='/imu/data_raw'), 'unknown keys'),
     (lambda r: r['localization'].update(extra=1), 'unknown keys'),
     (lambda r: r['localization'].update(frequency=0.0), 'localization.frequency'),
     (lambda r: r['localization'].update(frequency=-50.0), 'localization.frequency'),
@@ -204,14 +242,15 @@ def test_rejects_non_finite_in_yaml_text():
     (lambda r: r['localization'].update(dynamic_process_noise_covariance=None),
      'dynamic_process_noise_covariance'),
     (lambda r: r['localization'].update(print_diagnostics='true'), 'print_diagnostics'),
-    (lambda r: r['localization'].update(wheel_topic='wheel/twist'), 'wheel_topic'),
-    (lambda r: r['localization'].update(imu_topic='imu/data_raw'), 'imu_topic'),
     (lambda r: r['localization'].update(odometry_topic='odometry/filtered'), 'odometry_topic'),
     (lambda r: r['localization'].update(odometry_topic='/odometry/'), 'odometry_topic'),
-    (lambda r: r['localization'].update(wheel_topic='/wheel twist'), 'wheel_topic'),
-    (lambda r: r['localization'].update(wheel_topic=7), 'wheel_topic'),
-    (lambda r: r['localization'].update(imu_topic=r['localization']['wheel_topic']), 'must differ'),
-    (lambda r: r['localization'].update(odometry_topic='/wheel/twist'), 'must differ'),
+    (lambda r: r['localization'].update(odometry_topic='/odom twist'), 'odometry_topic'),
+    (lambda r: r['localization'].update(odometry_topic=7), 'odometry_topic'),
+    # rcl rejects a token that starts with a digit; the loader says so at load time.
+    (lambda r: r['localization'].update(odometry_topic='/1odom'), 'odometry_topic'),
+    (lambda r: r['localization'].update(odometry_topic='/odom/2d'), 'odometry_topic'),
+    (lambda r: r['localization'].update(odometry_topic='/wheel/twist'), 'input topic'),
+    (lambda r: r['localization'].update(odometry_topic='/imu/data_raw'), 'input topic'),
     (lambda r: r['localization'].update(wheel_queue_size=0), 'wheel_queue_size'),
     (lambda r: r['localization'].update(imu_queue_size=-1), 'imu_queue_size'),
     (lambda r: r['localization'].update(imu_queue_size=10.0), 'imu_queue_size'),

@@ -64,7 +64,7 @@ def test_snapshot_is_written_before_any_child(launch, tmp_path):
     assert snapshot['environment'] == 'PhysicalSensors'
     assert snapshot['ros_domain_id'] == '78'
     assert snapshot['session_id'] and snapshot['revision']
-    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-09-2'
+    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-09-3'
     assert [child['name'] for child in recorder.children] == [
         'sensor_bridge', 'static_tf', 'ekf_filter_node', 'scan_watchdog', 'rplidar_node']
     assert all(child['snapshot_present'] for child in recorder.children)
@@ -93,12 +93,15 @@ def test_children_take_settings_only_from_the_snapshot(launch, tmp_path):
         'imu_frame_id': 'imu_link', 'base_frame_id': 'base_link',
         'wheel_forward_sign': -1, 'wheel_m_per_count': 1.4551e-5,
         'wheel_speed_sigma_mps': 0.01, 'wheel_speed_relative_sigma': 0.03,
+        'wheel_lateral_sigma_mps': 0.05,
         'gyro_noise_sigma_rad_s': [0.0013, 0.0015, 0.0011],
         'accel_noise_sigma_m_s2': [0.014, 0.020, 0.023],
         'stale_timeout_ms': 500, 'max_line_bytes': 128, 'reopen_interval_ms': 1000,
         'settle_ms': 200,
         'gyro_bias_enabled': True, 'gyro_bias_dwell_s': 1.0, 'gyro_bias_window_s': 2.0,
-        'gyro_bias_rotation_guard_rad_s': 0.02, 'gyro_bias_blend': 0.2}
+        'gyro_bias_rotation_guard_rad_s': 0.02, 'gyro_bias_blend': 0.2,
+        'gyro_bias_standstill_max_delta_counts': 1, 'gyro_bias_standstill_max_net_counts': 2,
+        'gyro_bias_max_wheel_gap_s': 0.05}
     lidar = recorder.named('rplidar_node')
     assert lidar['parameters'][0] == {
         'serial_port': profile['serial']['lidar'], 'serial_baudrate': 460800,
@@ -115,8 +118,8 @@ def fused_variables(config):
     return [name for name, used in zip(names, config) if used]
 
 
-EKF_NOISE = [1.0e-3, 1.0e-3, 1.0e-6, 1.0e-6, 1.0e-6, 1.0e-3, 0.05, 1.0e-4, 1.0e-6,
-             1.0e-6, 1.0e-6, 0.05, 1.0e-6, 1.0e-6, 1.0e-6]
+EKF_NOISE = [1.0e-3, 1.0e-3, 1.0e-6, 1.0e-6, 1.0e-6, 1.0e-3, 0.05, 1.0e-6, 1.0e-6,
+             1.0e-6, 1.0e-6, 0.05, 0.0, 0.0, 0.0]
 EKF_INITIAL = [1.0e-9] * 6 + [1.0e-3, 1.0e-3] + [1.0e-9] * 3 + [1.0e-3] + [1.0e-9] * 3
 
 
@@ -142,7 +145,8 @@ def test_ekf_parameters_equal_the_snapshot_and_fixed_decisions(launch, tmp_path)
         'imu0': '/imu/data_raw', 'imu0_config': parameters['imu0_config'],
         'imu0_differential': False, 'imu0_relative': False, 'imu0_queue_size': 10,
         'imu0_remove_gravitational_acceleration': False, 'use_sim_time': False}
-    assert fused_variables(parameters['twist0_config']) == ['vx']
+    # Forward speed and the bridge's vy = 0 (the non-holonomic constraint), yaw rate from the gyro.
+    assert fused_variables(parameters['twist0_config']) == ['vx', 'vy']
     assert fused_variables(parameters['imu0_config']) == ['vyaw']
     # Only one TF owner for odom -> base_link: this node, and nothing publishes map.
     assert parameters['world_frame'] == parameters['odom_frame'] != parameters['map_frame']
@@ -154,8 +158,7 @@ def test_ekf_follows_the_profile_file_and_the_snapshot_wins_over_arguments(
     raw['localization'].update(
         frequency=30.0, sensor_timeout=0.2, two_d_mode=True, predict_to_current_time=False,
         dynamic_process_noise_covariance=False, print_diagnostics=False,
-        wheel_topic='/car/wheel', imu_topic='/car/imu', odometry_topic='/car/odom',
-        wheel_queue_size=5, imu_queue_size=7)
+        odometry_topic='/car/odom', wheel_queue_size=5, imu_queue_size=7)
     raw['localization']['process_noise_covariance'] = [0.5] * 15
     raw['localization']['initial_estimate_covariance'] = [0.0] * 15
     changed = tmp_path / 'changed.yaml'
@@ -175,13 +178,22 @@ def test_ekf_follows_the_profile_file_and_the_snapshot_wins_over_arguments(
     assert (parameters['frequency'], parameters['sensor_timeout'],
             parameters['predict_to_current_time'], parameters['print_diagnostics'],
             parameters['dynamic_process_noise_covariance']) == (30.0, 0.2, False, False, False)
+    # The input topics are the bridge's, whatever the profile or the arguments say.
     assert (parameters['twist0'], parameters['imu0'], parameters['twist0_queue_size'],
-            parameters['imu0_queue_size']) == ('/car/wheel', '/car/imu', 5, 7)
+            parameters['imu0_queue_size']) == ('/wheel/twist', '/imu/data_raw', 5, 7)
     assert parameters['process_noise_covariance'] == [0.5] * 15
     assert parameters['world_frame'] == 'odom'
 
 
-def test_ekf_starts_after_the_static_tf_with_and_without_the_lidar(launch, tmp_path):
+def test_ekf_input_topics_are_the_ones_the_bridge_publishes(launch, tmp_path):
+    published = set(re.findall(
+        r'create_publisher<[^;]+?>\(\s*"(/[\w/]+)"', BRIDGE_SOURCE.read_text()))
+    _, recorder = assemble(launch, tmp_path)
+    parameters = recorder.named('ekf_filter_node')['parameters'][0]
+    assert {parameters['twist0'], parameters['imu0']} <= published, published
+
+
+def test_ekf_is_listed_with_the_static_tf_and_works_with_or_without_the_lidar(launch, tmp_path):
     for enabled in (True, False):
         raw = yaml.safe_load(PROFILE.read_text())
         raw['lidar']['enabled'] = enabled
@@ -192,6 +204,8 @@ def test_ekf_starts_after_the_static_tf_with_and_without_the_lidar(launch, tmp_p
         recorder = Recorder(root)
         _, actions = launch.plan(variant, root, {}, find_package=installed, make_node=recorder)
         names = [child['name'] for child in recorder.children]
+        # The list order is not a start order (launch starts children together); the filter
+        # waits for the static transform by itself.
         assert names.index('static_tf') < names.index('ekf_filter_node')
         assert names.count('ekf_filter_node') == 1
         # The action list the launch returns keeps the same order.
@@ -202,9 +216,11 @@ def test_bridge_settings_in_the_snapshot_come_from_the_profile_file(launch, tmp_
     raw = yaml.safe_load(PROFILE.read_text())
     raw['bridge']['stale_timeout_ms'] = 750
     raw['wheel']['speed_sigma_mps'] = 0.02
+    raw['wheel']['lateral_sigma_mps'] = 0.08
     raw['serial']['esp32_baud'] = 230400
     raw['imu_bias'].update(enabled=False, dwell_s=1.5, window_s=3.0, rotation_guard_rad_s=0.03,
-                           blend=0.5)
+                           blend=0.5, standstill_max_delta_counts=2, standstill_max_net_counts=5,
+                           max_wheel_gap_s=0.08)
     changed = tmp_path / 'changed.yaml'
     changed.write_text(yaml.safe_dump(raw))
     root = tmp_path / 'records'
@@ -213,9 +229,12 @@ def test_bridge_settings_in_the_snapshot_come_from_the_profile_file(launch, tmp_
     bridge = recorder.named('sensor_bridge')['parameters'][0]
     assert (bridge['stale_timeout_ms'], bridge['wheel_speed_sigma_mps'],
             bridge['serial_baud']) == (750, 0.02, 230400)
+    assert bridge['wheel_lateral_sigma_mps'] == 0.08
     assert (bridge['gyro_bias_enabled'], bridge['gyro_bias_dwell_s'], bridge['gyro_bias_window_s'],
-            bridge['gyro_bias_rotation_guard_rad_s'], bridge['gyro_bias_blend']) == (
-        False, 1.5, 3.0, 0.03, 0.5)
+            bridge['gyro_bias_rotation_guard_rad_s'], bridge['gyro_bias_blend'],
+            bridge['gyro_bias_standstill_max_delta_counts'],
+            bridge['gyro_bias_standstill_max_net_counts'],
+            bridge['gyro_bias_max_wheel_gap_s']) == (False, 1.5, 3.0, 0.03, 0.5, 2, 5, 0.08)
 
 
 def test_arguments_cannot_override_the_snapshot(launch, tmp_path, monkeypatch):

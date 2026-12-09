@@ -15,9 +15,21 @@ _BY_ID = '/dev/serial/by-id/'
 # dwell or window is a typo, and a larger guard would no longer detect rotation.
 _MAX_BIAS_SECONDS = 600.0
 _MAX_ROTATION_GUARD = 1.0
-_TOPIC = re.compile(r'/[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*')
+# Absolute ROS topic name: tokens start with a letter or underscore, as rcl requires.
+_TOPIC = re.compile(r'/[A-Za-z_][A-Za-z0-9_]*(/[A-Za-z_][A-Za-z0-9_]*)*')
 _STATE_SIZE = 15
 _MAX_QUEUE = 1000
+# Sanity caps for the standstill tolerance: more counts per frame (10 counts in 10 ms is
+# 1.5 cm/s) or per window is the car rolling, not encoder noise.
+_MAX_STANDSTILL_DELTA = 10
+_MAX_STANDSTILL_NET = 100
+_MAX_WHEEL_GAP_S = 1.0
+
+# The topics sensor_bridge publishes. The EKF reads exactly these, so they are constants rather
+# than profile fields: a profile edit could otherwise point the filter at a topic nobody
+# publishes. test_physical_sensors_launch.py checks them against the bridge source.
+WHEEL_TOPIC = '/wheel/twist'
+IMU_TOPIC = '/imu/data_raw'
 
 
 class _StrictLoader(yaml.SafeLoader):
@@ -93,6 +105,13 @@ def _count(value, field):
     return value
 
 
+def _small_count(value, field, upper):
+    """An integer in [0, upper]: zero is a legal (strict) tolerance."""
+    if type(value) is not int or not 0 <= value <= upper:
+        raise ValueError(f'{field}: expected an integer in [0, {upper}], got {value!r}')
+    return value
+
+
 def _bounded_count(value, field, upper):
     if type(value) is not int or not 0 < value <= upper:
         raise ValueError(f'{field}: expected an integer in (0, {upper}], got {value!r}')
@@ -142,7 +161,7 @@ def validate(data):
 
     wheel = data['wheel']
     _keys(wheel, {'forward_sign', 'm_per_count', 'speed_sigma_mps', 'speed_relative_sigma',
-                  'provenance'}, 'wheel')
+                  'lateral_sigma_mps', 'provenance'}, 'wheel')
     if type(wheel['forward_sign']) is not int or wheel['forward_sign'] not in (-1, 1):
         raise ValueError(f'wheel.forward_sign: expected 1 or -1, got {wheel["forward_sign"]!r}')
     result['wheel'] = {
@@ -152,6 +171,8 @@ def validate(data):
             wheel['speed_sigma_mps'], 'wheel.speed_sigma_mps', positive=True),
         'speed_relative_sigma': _number(
             wheel['speed_relative_sigma'], 'wheel.speed_relative_sigma', nonnegative=True),
+        'lateral_sigma_mps': _number(
+            wheel['lateral_sigma_mps'], 'wheel.lateral_sigma_mps', positive=True),
         'provenance': _provenance(wheel['provenance'], 'wheel.provenance'),
     }
 
@@ -166,8 +187,9 @@ def validate(data):
     }
 
     bias = data['imu_bias']
-    _keys(bias, {'enabled', 'dwell_s', 'window_s', 'rotation_guard_rad_s', 'blend', 'provenance'},
-          'imu_bias')
+    _keys(bias, {'enabled', 'dwell_s', 'window_s', 'rotation_guard_rad_s', 'blend',
+                 'standstill_max_delta_counts', 'standstill_max_net_counts', 'max_wheel_gap_s',
+                 'provenance'}, 'imu_bias')
     result['imu_bias'] = {
         'enabled': _flag(bias['enabled'], 'imu_bias.enabled'),
         'dwell_s': _bounded_number(bias['dwell_s'], 'imu_bias.dwell_s', _MAX_BIAS_SECONDS),
@@ -175,41 +197,52 @@ def validate(data):
         'rotation_guard_rad_s': _bounded_number(
             bias['rotation_guard_rad_s'], 'imu_bias.rotation_guard_rad_s', _MAX_ROTATION_GUARD),
         'blend': _bounded_number(bias['blend'], 'imu_bias.blend', 1.0),
+        'standstill_max_delta_counts': _small_count(
+            bias['standstill_max_delta_counts'], 'imu_bias.standstill_max_delta_counts',
+            _MAX_STANDSTILL_DELTA),
+        'standstill_max_net_counts': _small_count(
+            bias['standstill_max_net_counts'], 'imu_bias.standstill_max_net_counts',
+            _MAX_STANDSTILL_NET),
+        'max_wheel_gap_s': _bounded_number(
+            bias['max_wheel_gap_s'], 'imu_bias.max_wheel_gap_s', _MAX_WHEEL_GAP_S),
         'provenance': _provenance(bias['provenance'], 'imu_bias.provenance'),
     }
 
-    ekf = data['localization']
-    _keys(ekf, {'frequency', 'sensor_timeout', 'two_d_mode', 'predict_to_current_time',
-                'dynamic_process_noise_covariance', 'print_diagnostics', 'wheel_topic',
-                'imu_topic', 'odometry_topic', 'wheel_queue_size', 'imu_queue_size',
-                'process_noise_covariance', 'initial_estimate_covariance', 'provenance'},
-          'localization')
+    localization = data['localization']
+    _keys(localization, {
+        'frequency', 'sensor_timeout', 'two_d_mode', 'predict_to_current_time',
+        'dynamic_process_noise_covariance', 'print_diagnostics', 'odometry_topic',
+        'wheel_queue_size', 'imu_queue_size', 'process_noise_covariance',
+        'initial_estimate_covariance', 'provenance'}, 'localization')
     result['localization'] = {
-        'frequency': _number(ekf['frequency'], 'localization.frequency', positive=True),
+        'frequency': _number(
+            localization['frequency'], 'localization.frequency', positive=True),
         'sensor_timeout': _number(
-            ekf['sensor_timeout'], 'localization.sensor_timeout', positive=True),
-        'two_d_mode': _flag(ekf['two_d_mode'], 'localization.two_d_mode'),
+            localization['sensor_timeout'], 'localization.sensor_timeout', positive=True),
+        'two_d_mode': _flag(localization['two_d_mode'], 'localization.two_d_mode'),
         'predict_to_current_time': _flag(
-            ekf['predict_to_current_time'], 'localization.predict_to_current_time'),
+            localization['predict_to_current_time'], 'localization.predict_to_current_time'),
         'dynamic_process_noise_covariance': _flag(
-            ekf['dynamic_process_noise_covariance'],
+            localization['dynamic_process_noise_covariance'],
             'localization.dynamic_process_noise_covariance'),
-        'print_diagnostics': _flag(ekf['print_diagnostics'], 'localization.print_diagnostics'),
-        'wheel_topic': _topic(ekf['wheel_topic'], 'localization.wheel_topic'),
-        'imu_topic': _topic(ekf['imu_topic'], 'localization.imu_topic'),
-        'odometry_topic': _topic(ekf['odometry_topic'], 'localization.odometry_topic'),
+        'print_diagnostics': _flag(
+            localization['print_diagnostics'], 'localization.print_diagnostics'),
+        'odometry_topic': _topic(
+            localization['odometry_topic'], 'localization.odometry_topic'),
         'wheel_queue_size': _bounded_count(
-            ekf['wheel_queue_size'], 'localization.wheel_queue_size', _MAX_QUEUE),
+            localization['wheel_queue_size'], 'localization.wheel_queue_size', _MAX_QUEUE),
         'imu_queue_size': _bounded_count(
-            ekf['imu_queue_size'], 'localization.imu_queue_size', _MAX_QUEUE),
+            localization['imu_queue_size'], 'localization.imu_queue_size', _MAX_QUEUE),
         'process_noise_covariance': _covariance(
-            ekf['process_noise_covariance'], 'localization.process_noise_covariance'),
+            localization['process_noise_covariance'], 'localization.process_noise_covariance'),
         'initial_estimate_covariance': _covariance(
-            ekf['initial_estimate_covariance'], 'localization.initial_estimate_covariance'),
-        'provenance': _provenance(ekf['provenance'], 'localization.provenance'),
+            localization['initial_estimate_covariance'],
+            'localization.initial_estimate_covariance'),
+        'provenance': _provenance(localization['provenance'], 'localization.provenance'),
     }
-    if len({ekf['wheel_topic'], ekf['imu_topic'], ekf['odometry_topic']}) != 3:
-        raise ValueError('localization: wheel_topic, imu_topic and odometry_topic must differ')
+    if result['localization']['odometry_topic'] in (WHEEL_TOPIC, IMU_TOPIC):
+        raise ValueError(
+            f'localization.odometry_topic: must not be an input topic ({WHEEL_TOPIC}, {IMU_TOPIC})')
 
     serial = data['serial']
     _keys(serial, {'esp32', 'esp32_baud', 'lidar', 'provenance'}, 'serial')

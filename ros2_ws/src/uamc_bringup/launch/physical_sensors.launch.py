@@ -22,7 +22,7 @@ from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction, SetEn
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-from uamc_bringup.physical_profile import load_path, static_tf_urdf
+from uamc_bringup.physical_profile import IMU_TOPIC, WHEEL_TOPIC, load_path, static_tf_urdf
 from uamc_sim.domain import live_domain
 
 
@@ -44,11 +44,20 @@ def source_revision():
 
 # EKF design decisions, fixed here rather than in the profile because changing one changes what
 # the filter means. State order: x y z roll pitch yaw vx vy vz vroll vpitch vyaw ax ay az.
-# The wheel twist fuses forward speed only and the IMU fuses yaw rate only: no accelerometer
-# (not calibrated, gravity leaks into ax), no orientation (the BNO055 runs in raw mode), and
-# no vy = 0 measurement (non-holonomy comes from a tiny vy process noise).
-EKF_WHEEL_CONFIG = [False] * 6 + [True, False, False] + [False] * 6
-EKF_IMU_CONFIG = [False] * 11 + [True] + [False] * 3
+# The wheel twist fuses forward speed and the sideways speed of 0 that the bridge adds (the
+# non-holonomic constraint of a car: nothing else measures vy, and without it the sideways
+# state and pose y diffuse without bound). The IMU fuses yaw rate only: no accelerometer (not
+# calibrated, gravity leaks into ax), no orientation (the BNO055 runs in raw mode).
+EKF_STATE = ('x', 'y', 'z', 'roll', 'pitch', 'yaw', 'vx', 'vy', 'vz', 'vroll', 'vpitch', 'vyaw',
+             'ax', 'ay', 'az')
+
+
+def fuse(*names):
+    return [name in names for name in EKF_STATE]
+
+
+EKF_WHEEL_CONFIG = fuse('vx', 'vy')
+EKF_IMU_CONFIG = fuse('vyaw')
 
 
 def ekf_parameters(localization):
@@ -68,10 +77,10 @@ def ekf_parameters(localization):
         'odom_frame': 'odom',
         'base_link_frame': 'base_link',
         'world_frame': 'odom',
-        'twist0': localization['wheel_topic'],
+        'twist0': WHEEL_TOPIC,
         'twist0_config': EKF_WHEEL_CONFIG,
         'twist0_queue_size': localization['wheel_queue_size'],
-        'imu0': localization['imu_topic'],
+        'imu0': IMU_TOPIC,
         'imu0_config': EKF_IMU_CONFIG,
         'imu0_differential': False,
         'imu0_relative': False,
@@ -120,6 +129,7 @@ def plan(profile_path, record_root, environment, *, find_package, make_node):
                 'wheel_m_per_count': wheel['m_per_count'],
                 'wheel_speed_sigma_mps': wheel['speed_sigma_mps'],
                 'wheel_speed_relative_sigma': wheel['speed_relative_sigma'],
+                'wheel_lateral_sigma_mps': wheel['lateral_sigma_mps'],
                 'gyro_noise_sigma_rad_s': noise['gyro_sigma_rad_s'],
                 'accel_noise_sigma_m_s2': noise['accel_sigma_m_s2'],
                 'stale_timeout_ms': bridge['stale_timeout_ms'],
@@ -131,13 +141,17 @@ def plan(profile_path, record_root, environment, *, find_package, make_node):
                 'gyro_bias_window_s': bias['window_s'],
                 'gyro_bias_rotation_guard_rad_s': bias['rotation_guard_rad_s'],
                 'gyro_bias_blend': bias['blend'],
+                'gyro_bias_standstill_max_delta_counts': bias['standstill_max_delta_counts'],
+                'gyro_bias_standstill_max_net_counts': bias['standstill_max_net_counts'],
+                'gyro_bias_max_wheel_gap_s': bias['max_wheel_gap_s'],
             }], **common),
         make_node(
             package='robot_state_publisher', executable='robot_state_publisher',
             name='static_tf',
             parameters=[{'robot_description': static_tf_urdf(settings)}], **common),
-        # After static_tf: the filter needs base_link -> imu_link to rotate the gyro. It runs
-        # with or without the LiDAR.
+        # Listed after static_tf, but launch starts the children concurrently, so this is not
+        # a start order. The filter drops IMU samples until base_link -> imu_link arrives, which
+        # only delays its first fused yaw rate. It runs with or without the LiDAR.
         make_node(
             package='robot_localization', executable='ekf_node', name='ekf_filter_node',
             parameters=[ekf_parameters(localization)],

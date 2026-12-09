@@ -1,7 +1,7 @@
 # Physical Dinoco sensor profile. Loaded strictly by uamc_bringup.physical_profile
 # and copied into session.json by physical_sensors.launch.py. Every group needs a
 # real provenance string. The simulator profile (uamc_sim/config/profile.yaml) is separate.
-profile_revision: physical-2026-12-09-2
+profile_revision: physical-2026-12-09-3
 
 mounts:
   # Transform base_link -> frame, metres and radians (REP 103: x forward, y left, z up).
@@ -29,13 +29,22 @@ wheel:
   # Wheel speed 1-sigma = speed_sigma_mps + speed_relative_sigma * |v|.
   speed_sigma_mps: 0.01
   speed_relative_sigma: 0.03
+  # Sideways speed 1-sigma of the "no sideways motion" measurement the bridge adds to every
+  # wheel twist (vy = 0 at base_link, the rear axle centre).
+  lateral_sigma_mps: 0.05
   provenance: >-
     forward_sign and m_per_count: measured 2026-12-08, runs 1-4 of the commissioning record:
     AS5600 counts fall when the car rolls forward; 68,722 counts per metre
     (docs/wiki/2026-12-08-sensor-commissioning.md). speed_sigma_mps and
     speed_relative_sigma: CHOSEN, not measured. The 3 % term covers the 0.76 % to 2.9 %
     calibration spread between pushes with margin; the 0.01 m/s floor is an engineering
-    estimate. A4 should revisit both once the EKF residuals exist.
+    estimate. A4 should revisit both once the EKF residuals exist. lateral_sigma_mps: CHOSEN,
+    not measured (A4 code review, 2026-12-09). A rolling rear axle has no sideways speed, but
+    real tyres slip: 0.05 m/s is about 3 degrees of slip angle at 1 m/s, so a hard turn is not
+    forced to zero sideways speed. The price is pose uncertainty: the y variance grows each
+    second by about sigma squared times 0.01 (the 10 ms wheel period; sigma about 4 cm after a
+    minute standing still, measured with the installed ekf_node). Tighten it only if the T4
+    circles show less slip than this allows.
 
 imu_noise:
   # Measured 1-sigma in sensor axes.
@@ -52,30 +61,44 @@ imu_bias:
   window_s: 2.0
   rotation_guard_rad_s: 0.02
   blend: 0.2
+  # Standstill tolerance on the wheel encoder: per wheel frame, and net over one window.
+  standstill_max_delta_counts: 1
+  standstill_max_net_counts: 2
+  # Longest silence of the wheel stream (ESP32 time) during which standstill still counts.
+  max_wheel_gap_s: 0.05
   provenance: >-
     CHOSEN, not measured, 2026-12-09. The learner treats the car as standing still after
-    dwell_s of consecutive zero-count wheel frames, then averages the gyro over window_s
+    dwell_s of consecutive wheel frames with at most standstill_max_delta_counts count change,
+    then averages the gyro over window_s
     (about 100 samples at 50 Hz, so the mean's noise is about 0.0015/10 = 0.00015 rad/s,
     well under the measured rest bias of about 0.0012 rad/s). rotation_guard_rad_s is
     0.02 rad/s (about 1.1 deg/s): about 17 times the measured bias and 13 times the 1-sigma
     noise (docs/wiki/2026-12-08-sensor-commissioning.md), so ordinary rest samples never
     trip it, while a car pivoted by hand with the encoder still at zero does. blend 0.2 lets
     a later window move the bias one fifth of the way, so a temperature drift is followed
-    within a few windows and one odd window cannot jump it. Revisit on the car (A4 T4).
+    within a few windows and one odd window cannot jump it. standstill_max_delta_counts 1:
+    the A3 on-car run saw a single-count flicker at rest with nobody touching the car
+    (docs/wiki/2026-12-08-a3-sensor-bridge-on-car.md), so a strict zero would starve the
+    learner (user decision in the A4 code review). standstill_max_net_counts 2: the flicker
+    returns to its value, so the net count over a window stays at 0 or 1; 2 counts is
+    0.03 mm, while slow rolling at even 3 counts per second reaches 6 in a window and is
+    rejected. max_wheel_gap_s 0.05 is five wheel periods (10 ms at 100 Hz), tight enough that
+    a stalled wheel stream cannot hide motion, loose enough for one late frame; it replaces
+    the 500 ms stale_timeout_ms for learning. A guard breach or a net-count breach restarts
+    the dwell. Revisit on the car (A4 T4).
 
 localization:
   # robot_localization ekf_node fed by sensor_bridge (docs/wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md).
-  # Only these tunables live here. The fused variables (wheel vx, IMU yaw rate), the frames
-  # (odom, base_link, world_frame odom), publish_tf and the remaining filter switches are
-  # design decisions fixed in launch/physical_sensors.launch.py.
+  # Only these tunables live here. The fused variables (wheel vx and vy = 0, IMU yaw rate),
+  # the input topics (the bridge's /wheel/twist and /imu/data_raw), the frames (odom,
+  # base_link, world_frame odom), publish_tf and the remaining filter switches are design
+  # decisions fixed in launch/physical_sensors.launch.py.
   frequency: 50.0
   sensor_timeout: 0.1
   two_d_mode: true
   predict_to_current_time: true
   dynamic_process_noise_covariance: true
   print_diagnostics: true
-  wheel_topic: /wheel/twist
-  imu_topic: /imu/data_raw
   odometry_topic: /odometry/filtered
   wheel_queue_size: 10
   imu_queue_size: 10
@@ -83,9 +106,9 @@ localization:
   process_noise_covariance: [
     1.0e-3, 1.0e-3, 1.0e-6,
     1.0e-6, 1.0e-6, 1.0e-3,
-    0.05, 1.0e-4, 1.0e-6,
+    0.05, 1.0e-6, 1.0e-6,
     1.0e-6, 1.0e-6, 0.05,
-    1.0e-6, 1.0e-6, 1.0e-6]
+    0.0, 0.0, 0.0]
   initial_estimate_covariance: [
     1.0e-9, 1.0e-9, 1.0e-9,
     1.0e-9, 1.0e-9, 1.0e-9,
@@ -96,11 +119,17 @@ localization:
     CHOSEN starting values from the A4 robot_localization research (2026-12-09), not
     measured; tuned on the car in A4 T4. frequency 50 Hz matches the IMU rate. sensor_timeout
     0.1 s is 5 IMU or 10 wheel samples. predict_to_current_time stamps the output at now.
-    dynamic_process_noise_covariance stops pose uncertainty growing at standstill. Process
-    noise: x, y, yaw 1e-3 (scaled by speed squared when dynamic); vx and vyaw 0.05 so the
-    filter follows the wheel and the gyro without lag; vy 1e-4 encodes no sideways velocity;
-    z, roll, pitch, their rates and accelerations about 0 (planar, not measured). Initial
-    covariance is tiny except vx, vy and vyaw at 1e-3, which the first measurements replace.
+    dynamic_process_noise_covariance scales the pose process noise by speed squared, so
+    standing still adds none. Process noise: x, y, yaw 1e-3 (scaled by speed squared when
+    dynamic); vx and vyaw 0.05 so the filter follows the wheel and the gyro without lag; vy
+    1e-6 because the bridge measures vy = 0 on every wheel twist, so it is pinned by that
+    measurement; z, roll, pitch and their rates about 0 (planar mode fuses them as zero).
+    ax, ay and az are exactly 0: nothing measures acceleration (A4 code review, 2026-12-09:
+    with ay free and vy unmeasured, the pose y variance grew to 49 m2 in 60 s at standstill;
+    with vy measured and ay pinned it is 1.5e-3 m2). The pose still gains variance
+    slowly, linearly in time, because heading, forward and sideways speed are integrated
+    from noisy measurements and nothing observes position. Initial covariance is tiny except
+    vx, vy and vyaw at 1e-3, which the first measurements replace.
 
 serial:
   esp32: /dev/serial/by-id/usb-1a86_USB_Single_Serial_5B15011164-if00
