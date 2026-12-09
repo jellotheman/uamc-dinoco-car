@@ -1,0 +1,69 @@
+# A4 wheel-plus-IMU EKF decisions
+
+2026-12-09 · `v2` at `d092351` · Task **A4** of the
+[pre-Increment 3 plan](../development/plans/2026-12-06-pre-increment-03-physical-navigation.md).
+Implementation plan and tickets:
+[A4 wheel-plus-IMU EKF plan](../development/plans/2026-12-09-a4-wheel-imu-ekf.md).
+This page is the Chief of Staff record for A4. Later findings are added as
+new dated entries. Earlier entries are marked superseded, not rewritten.
+Inputs come from [A3 on the car](2026-12-08-a3-sensor-bridge-on-car.md) and
+[sensor commissioning](2026-12-08-sensor-commissioning.md).
+
+## Decisions on 2026-12-09
+
+**Learn the gyro bias at standstill.** `robot_localization`'s EKF has no
+gyro-bias state, so the BNO055's rest bias (about 0.07 °/s total, 0.02 °/s
+on the vertical axis, per commissioning) would turn into about 1–4°/min of
+heading drift. The user chose (the recommended option) to have the sensor
+bridge estimate the bias while the wheel encoder reads zero and the gyro
+shows no real rotation, and subtract it. Rejected: a fixed bias in the
+profile (it wanders with temperature) and accepting the drift (A5 and A6
+would inherit it).
+
+**EKF in the physical sensors launch.** The user chose (the recommended
+option) to start `ekf_node` as a child of `physical_sensors.launch.py`, with
+a `localization` group in the strict physical profile, so the
+[snapshot-over-arguments rule](2026-12-06-review-fix-round-4-launch.md)
+covers the filter settings too. Rejected: a separate localization launch.
+
+**Synthetic test, no sim EKF.** As of `d092351`, the sim publishes
+`/imu/data` (noiseless) and `/sim/odometry` (no drift) but not A3-shaped
+`/imu/data_raw` or `/wheel/twist`, and it has no `odom → base_link`. The
+user chose (the recommended option) a test that runs the real `ekf_node`
+against synthetic straight, circle and standstill inputs, with
+`./scripts/test-sim.sh quick` as a regression check only. Sim odometry
+wiring is deferred to A5/A6-sim. Rejected: a sim relay now, which would
+touch `practice.launch.py` without measuring drift.
+
+**Agent defaults, not contested by the user:**
+
+- Fuse wheel vx and IMU yaw rate only, in planar mode. This matches the
+  Nav2 `robot_localization` setup guide and v1's `ekf.yaml`. The
+  accelerometer stays out: about 4° of suspension tilt fakes about
+  0.7 m/s² forward acceleration, and the scale is 2.7 % low.
+- Output on `/odometry/filtered` and `odom → base_link`, no `map` frame, no
+  `/feedback/motion` (IF-FEEDBACK).
+- Settings live in `uamc_bringup`'s physical profile. No new
+  `uamc_localization` package, because the profile, launch and snapshot
+  convention already live there.
+
+## Facts on 2026-12-09 (research notes, not yet verified on the car)
+
+Sources: the installed `robot_localization` 3.8.3 package and upstream
+`jazzy-devel` source (newer than 3.8.3; line numbers may differ).
+
+- `ekf_node` subscribes to every sensor with `SensorDataQoS` (best effort),
+  so the A3 best-effort publishers connect. T3 proves it on the installed
+  version.
+- `print_diagnostics` defaults to false in the code, despite the docs.
+- The EKF has **no input-timeout diagnostic**. After `sensor_timeout` it
+  keeps predicting at the last velocity. The A3 bridge's stale-stream
+  diagnostics stay the fault source. A5 decides how consumers gate on them.
+- The IMU is rotated into `base_link` with the `/tf_static` mount. If that
+  transform is missing, IMU measurements are dropped silently.
+- With `predict_to_current_time` false, the output is stamped at the last
+  measurement (10–30 ms old). The plan sets it true.
+- **Risk:** which differential shaft the encoder reads is still unknown. One
+  output shaft gives about ±8 % speed error at a 1 m radius (sign flips with
+  turn direction). A front differential reads up to about 15 % high at full
+  lock. T4 settles it with circles in both directions.

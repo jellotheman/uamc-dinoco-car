@@ -9,6 +9,7 @@ to the [archive](../../archive/README.md).
 | --- | --- |
 | [2026-12-06-pre-increment-03-physical-navigation.md](2026-12-06-pre-increment-03-physical-navigation.md) | Common checklist and task briefs (`U1–U4`, `A1–A6`) for pre-Increment 3 physical navigation. Currently active. |
 | [2026-12-08-a3-sensor-bridge.md](2026-12-08-a3-sensor-bridge.md) | Task A3: Pi sensor bridge, physical sensors launch and `/tf_static`, as four tickets. |
+| [2026-12-09-a4-wheel-imu-ekf.md](2026-12-09-a4-wheel-imu-ekf.md) | Task A4: standstill gyro bias, `robot_localization` EKF in the sensors launch, synthetic test and on-car drift check. |
 | [2026-12-06-a2-physical-actuator-adapter.md](2026-12-06-a2-physical-actuator-adapter.md) | Task A2: the v2 physical actuator serial adapter and its offline verification. |
 | [2026-12-06-basic-bypass-live-evidence.md](2026-12-06-basic-bypass-live-evidence.md) | Restore Basic bypass live evidence without losing departure proof. |
 | [2026-12-05-thermo-nuclear-review-fixes.md](2026-12-05-thermo-nuclear-review-fixes.md) | Order the nine 2026-12-05 review findings into Chief of Staff delegation rounds. |

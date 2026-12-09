@@ -157,6 +157,10 @@ v2 @ ec54f18 (Checkpoint)
   extrinsics), [IF-feedback](../../design/interface-control.md#if-feedback),
   [practice.launch.py](../../../ros2_ws/src/uamc_bringup/launch/practice.launch.py).
 - **A4 · Wheel-plus-IMU EKF:**
+  [A4 plan](2026-12-09-a4-wheel-imu-ekf.md) and
+  [decisions](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md)
+  (standstill gyro bias in the bridge, EKF in the physical sensors launch,
+  synthetic test instead of a sim EKF);
   [A3] bridge outputs, [U2] wheel conversion & standstill noise,
   [Increment 2 Q&A §3](../../archive/increment-2-qa.md#3-localization-and-the-ekf--decided-with-a-research-caveat).
 - **A5 · Rolling local costmap:**
