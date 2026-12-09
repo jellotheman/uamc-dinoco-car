@@ -269,12 +269,21 @@ the closing commit or wiki page.
 
 - ☐ **Low obstacles are invisible to the LiDAR.** The RPLIDAR C1 scans a
   single flat plane about 175 mm above the floor (A3 mount estimate). Anything
-  lower — possibly the organiser's model obstacle cars, whose size the
-  [racetrack reference](../../reference/techfest-racetrack.md) doesn't give —
-  never reaches `/scan`, so neither the costmap nor `uamc_assessment` sees it.
-  Before the trial, get the obstacle sizes and decide: lower or tilt the
-  LiDAR, or add a camera-based obstacle source (raised by the user on
-  2026-12-09 during A5).
+  lower never reaches `/scan`, so neither the costmap nor `uamc_assessment`
+  sees it. The organiser's
+  [other elements page](https://avishkar-13.github.io/techfest-racetrack-docs/data/racetrack/otherelements.html)
+  (read 2026-12-09) gives no heights. It says:
+  - obstacle vehicles are "cars similar to the one provided to each team, but
+    with different casings". The stock Dinoco body is 160 mm tall, under the
+    scan plane.
+  - pedestrians are "human-like pedestrian dolls", linked to a Simba "Evi
+    Love" doll-and-bike toy (Evi dolls are small, roughly 12 cm; not
+    confirmed).
+  - fixed traffic lights are 24 cm tall.
+
+  Before the trial, measure or obtain the real obstacle heights and decide:
+  lower or tilt the LiDAR, or add a camera-based obstacle source. Raised by
+  the user on 2026-12-09 during A5.
 
 ### U3 · footprint
 
