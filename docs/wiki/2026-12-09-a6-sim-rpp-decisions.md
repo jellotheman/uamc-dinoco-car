@@ -1,0 +1,421 @@
+# A6-sim Nav2 Regulated Pure Pursuit decisions
+
+2026-12-09 · `v2` at `33a89b8` · Task **A6-sim** of the
+[pre-Increment 3 plan](../development/plans/2026-12-06-pre-increment-03-physical-navigation.md).
+Implementation plan and tickets:
+[A6-sim Nav2 Regulated Pure Pursuit plan](../development/plans/2026-12-09-a6-sim-rpp.md).
+This page is the Chief of Staff record for A6-sim. Later findings are added as
+new dated entries. Earlier entries are marked superseded, not rewritten.
+Inputs come from [A5 decisions](2026-12-09-a5-rolling-local-costmap-decisions.md),
+[A5 on the car](2026-12-09-a5-costmap-on-car.md) and
+[A4 on the car](2026-12-09-a4-ekf-on-car.md). Code claims cite `v2@33a89b8`;
+upstream claims cite Nav2 tag 1.3.14 (`ros-navigation/navigation2`).
+
+## History
+
+- **2026-12-09, session start.** A6-sim was started from the
+  [handoff](../development/handoffs/2026-12-09-a6-sim-rpp.md). `A6-sim` was
+  forked from `v2` at `33a89b8`, after A5 merged. The car isn't needed.
+  `ros-jazzy-nav2-controller` and
+  `ros-jazzy-nav2-regulated-pure-pursuit-controller` 1.3.14 were installed in
+  WSL from apt on the same day.
+- **2026-12-09, research.** A codebase researcher and a Nav2 researcher
+  (Sonnet) ran one after the other. Their findings are below.
+- **2026-12-09, user decisions.** The user asked that designs be judged on
+  *modularity* (swappable components behind clear seams) and on how they set
+  up later increments (Increment 3: GraphML routes, junction turns,
+  roundabout, parking possibly in reverse; Grand Finale: overtaking moving
+  obstacles), while keeping the code small. On that basis the user decided
+  D1 to D6 below. The first version of D1 was revised the same day to a
+  generic tracker seam; this page records only the revised decision.
+- **2026-12-09, plan written.** The plan and this page were written by a
+  planning subagent; no code has changed.
+
+## Decisions on 2026-12-09
+
+### D1. Tracker seam
+
+**Question.** Where does RPP sit relative to mission, `uamc_tracking` and
+`motion_authority`?
+
+**Options considered.**
+
+1. *`controller_server` with `FollowPath`.* The stock Nav2 route: an action
+   goal per path, velocity out on `cmd_vel`, a node that translates to
+   `/drive/request`.
+2. *A separate RPP request node* that publishes `/drive/request` while
+   mission is silenced.
+3. *A tracker interface in `uamc_tracking`, with mission selecting an
+   implementation from configuration.* Implementations: pure pursuit wrapping
+   `lane_steering` unchanged, and a generic in-process host that loads any
+   `nav2_core::Controller` plugin by name.
+
+**Choice: option 3.**
+
+- **Interface.**
+  - In: a reference path (stamp, frame, identity and direction), a speed
+    setpoint and the current odometry state.
+  - Out: steering (via curvature) or a "cannot track, because ..." status.
+- **Host.** It owns the Twist to Ackermann conversion
+  `delta = atan(L * omega / v)` and the `+-max_steering` clamp in exactly one
+  place, and its lost-odometry handling is written so A6-phys can gate it on
+  the bridge diagnostics.
+- **Mission.** It remains the **sole** `/drive/request` publisher.
+  `motion_authority` is unchanged: the source stays `lane_tracker`, and the
+  steering and assessment binding is unchanged.
+
+**Reasoning.**
+
+- Modularity: a new controller (MPPI, or one for reverse parking) is a
+  configuration entry, not a change to mission. The deletion test passes:
+  without the seam, the choice of controller reappears in two mission call
+  sites and every later one.
+- Two implementations from day one make it a real seam, not a hypothetical
+  one.
+- The architecture already allows it: "Mission and tracking may share one
+  process or library" (`docs/design/system-architecture.md`, responsibilities
+  table), and mission owns holds, completion and speed intent.
+- The safety binding is preserved. `motion_authority` accepts only
+  `source == "lane_tracker"` and requires the request's steering to equal the
+  assessment's exactly (`uamc_authority/src/motion_authority_checks.cpp`
+  `receive_request` and `matches_assessment`; the string is also hard-coded
+  in `uamc_perception/src/stopping_assessment.cpp:110` and
+  `uamc_bringup/test/test_mission_authority_contract.py:262`). Two publishers
+  would race on stamp monotonicity (the authority drops equal or older
+  command stamps).
+
+**Rejected.**
+
+- **`controller_server` with `FollowPath`.**
+  - Its embedded costmap is the node `/local_costmap/local_costmap`
+    (`nav2_controller/src/controller_server.cpp:71-73`), the same name as
+    A5's standalone costmap (`uamc_bringup/uamc_bringup/local_costmap.py`).
+  - It adds abort modes that would need configuring away: the progress
+    checker aborts a goal after 10 s without 0.5 m of movement
+    (`simple_progress_checker.cpp:55-70`), which an authority hold would
+    trigger; the goal checker succeeds when the path end is within 0.25 m
+    (`simple_goal_checker.cpp:55-93`); and the costmap age check aborts
+    (`controller_server.cpp:524-532`).
+  - It adds an action handshake per path, and publishes `cmd_vel` only with
+    a subscriber (`:771-777`).
+- **A separate RPP request node.** The authority's source check would have to
+  change or a second source name be allowed; two publishers; and the Basic
+  epoch logic in authority ties requests to mission phases
+  (`request_in_basic_epoch`), which a separate node would have to learn.
+
+### D2a. Costmap
+
+**Question.** Does RPP use A5's standalone costmap, an embedded one, or none?
+
+**Options.**
+
+1. *Embed A5's costmap in the host.*
+2. *Run a second, real costmap in the host* (obstacle layer on `/scan`).
+3. *Leave A5's node exactly as is, and give the host an empty in-process
+   costmap.*
+
+**Choice: option 3.** A5's costmap node and its on-car evidence stand
+untouched. The host owns a `Costmap2DROS` with `plugins: []` and a small
+rolling window in `odom`, because the plugin API requires one. RPP's
+collision detection and cost-regulated scaling are off. Obstacle stopping
+stays with the independent `uamc_assessment` and `motion_authority`.
+
+**Reasoning.**
+
+- RPP cannot run without a `Costmap2DROS`. It dereferences the pointer
+  unconditionally and `costAtPose()` throws a `ControllerException` when the
+  robot pose is outside the costmap even with collision detection off
+  (`nav2_regulated_pure_pursuit_controller/src/collision_checker.cpp:160-168`;
+  `regulated_pure_pursuit_controller.cpp:250`). The separate-process A5 node
+  can't be used: `nav2_costmap_2d_client` gives a `Costmap2D`, not a
+  `Costmap2DROS`.
+- Collision checking in RPP would duplicate the independent stopping check
+  with a weaker input (the costmap, advisory, with the G2 stale-obstacle
+  problem). The design keeps the costmap advisory (`interface-control.md`,
+  IF-OBSTACLE).
+- The window must be big enough: RPP drops path poses beyond half the larger
+  window dimension (`path_handler.cpp:48-129`), and the lane path reaches
+  1.0 m. 3 m gives a 1.5 m extent.
+
+**Rejected.** Moving A5's costmap into the host: it would change a node with
+on-car evidence, couple costmap and tracking lifetimes, and make the
+costmap's absence on a deployment without it the tracker's problem.
+
+### D3a. Path source
+
+**Question.** What does the tracker follow?
+
+**Options.** (1) the perception lane path converted into `odom`; (2) the
+known sim course geometry as an oracle path; (3) `/sim/truth`; (4) the bypass
+reference.
+
+**Choice: option 1**, via an adapter that converts
+`LaneObservation.path` (base frame, image-stamped, 0.35–1.0 m ahead,
+identity orientations) into a stamped path in `odom` using TF at the image
+stamp, with origin and tangent filling. Option 4 is taken up in D4b.
+`/sim/truth` is never used for tracking; the course-manifest oracle path is
+not built.
+
+**Reasoning.**
+
+- It is the only path that exists on the car, and the same input as the
+  baseline, so the comparison is like for like.
+- It is what `IF-LANE` asks for: "Reusing a rolling path after body motion
+  requires a time-aware transform or equivalent motion compensation.
+  Transforming or republishing the lane retains the original source stamp"
+  (`interface-control.md`, IF-LANE).
+- Truth is evaluator-only: "Keep evaluator truth out of perception, tracking
+  and authorization" (`system-architecture.md`, line 158 at `33a89b8`).
+- The adapter is needed regardless of Nav2 once a reference has an identity
+  and a frame, and Increment 3's routes arrive as a `ReferencePath` too.
+
+**Rejected.**
+
+- An oracle path from `practice.json` or `basic_practice.json`: it is
+  sim-only, bypasses perception noise and lane loss, and its realism
+  against the car is nil. It would only be a labelled ablation.
+- `/sim/truth`: forbidden by the design text above.
+
+### D4b. Bypass through the seam, and the rename
+
+**Question.** The Basic bypass calls `lane_steering` on its own re-anchored
+points with a 0.35 m lookahead. What happens to it?
+
+**Options.** (a) leave it on `lane_steering`; (b) send it through the seam
+to the selected tracker; (c) replace its generator with the tracker's own
+planning.
+
+**Choice: (b).** The bypass keeps generating and proving its own reference
+(it plans the swerve and proves footprint and lane containment, which no
+tracker can do) and hands its tracking points through the same adapter to
+whichever tracker is selected for the bypass state. That selection is
+separate from lane following, with its own lookahead and plugin instance,
+defaulting to the current pure pursuit at 0.35 m. `BasicBypassReference`,
+`basic_bypass.*` and its tests are renamed `Bypass...`: the geometry is
+lane-generic, while `basic_course` stays Basic-specific. Historical wiki
+pages keep the old names. It is the last implementation ticket, so
+lane-following results stand on their own.
+
+**Reasoning.** One seam for every steering source keeps mission small, and
+the rename removes a name that would mislead once Increment 3 reuses the
+generator. The user noted the Basic course is all straight bits, so the
+bypass is the only place the Basic course steers hard.
+
+**Carried forward.** Grand Finale overtaking of moving obstacles would
+extend this generator with a time-varying reference. Not done now.
+
+**Rejected.** (a) leaves a second steering path outside the seam; (c) would
+make the tracker responsible for a safety proof it cannot make.
+
+### D5a. Speed
+
+**Question.** Who chooses speed?
+
+**Choice.** Mission policy keeps choosing speed and holds (stop markers,
+crosswalk, bypass hold, return speed ramps). The tracker supplies steering
+only. RPP's own speed regulation must not change mission behaviour, so the
+host takes **curvature only**: RPP computes `angular = linear * curvature`
+(`regulated_pure_pursuit_controller.cpp:271`), so `omega / v` recovers the
+curvature whatever the regulation did to `v`. The host floors the setpoint
+at a small value before handing it to RPP, so `v` is never zero while mission
+holds at zero speed and still wants a steering angle.
+
+**Reasoning.** Speed choices in mission are tied to stopping and Basic
+phases (`qualification_policy.cpp:30-37`, `basic_policy.cpp`), and authority
+caps the speed independently (`motion_authority_checks.cpp`). The
+benchmark then compares steering only.
+
+**Rejected.** Letting RPP's regulated speed (curvature slowdown, approach
+scaling) drive the request: it would change mission timing and make the two
+trackers incomparable.
+
+### D6a. Sim odometry realism
+
+**Question.** Sim `odom` is ground truth (G5). How much does that matter?
+
+**Choice.** Add an **off-by-default** error-injection option to
+`sim_odom_relay`: a speed-scale error, a yaw-rate scale and a yaw-rate bias,
+using A4's measured figures (encoder about 13 % short in tight turns;
+`gyro_scale` z 1.07). Benchmark both clean and car-like. Sim-only.
+
+**Reasoning.** A comparison on perfect odometry would flatter RPP, which
+depends on `odom` for its path frame, while pure pursuit on the body frame
+doesn't. The error model is small (a few parameters in one node), and the
+relay is already the single place where sim odometry is made.
+
+**Rejected.** A sim EKF on A3-shaped sim topics (already rejected in A5);
+labelling the results optimistic without measuring the difference.
+
+**Limits.** The 13 % figure is from one hand-pushed tight-turn measurement;
+the Basic course is straight and the Qualification arc has a 1.5 m radius, so
+the speed error barely acts. The yaw error and bias do the work. The 0.935
+yaw scale is the uncorrected gyro, a deliberately pessimistic case, since the
+EKF already applies 1.07.
+
+### Defaults and installs
+
+- `lane_steering` stays the default tracker unless the benchmark justifies a
+  switch; that switch, if any, is a later user decision.
+- `ros-jazzy-nav2-controller` and
+  `ros-jazzy-nav2-regulated-pure-pursuit-controller` 1.3.14 were installed in
+  WSL on 2026-12-09. Dependencies are declared in `package.xml`, so `rosdep`
+  covers CI and the Pi. The host does not need `nav2_controller` (it uses its
+  own goal checker); `nav2_core` and the RPP plugin are what it loads.
+
+## Planner choices not in the user's decisions
+
+These were the planning subagent's calls and can be revisited.
+
+- **The host is a new package, `uamc_tracking_nav2`.** `uamc_tracking` is a
+  ROS-free header-only package with no dependencies
+  (`uamc_tracking/CMakeLists.txt`, `package.xml` at `33a89b8`); putting
+  Nav2 in it would make every consumer depend on Nav2.
+- **Plugins are loaded with pluginlib**, for both implementations, so mission
+  has no compile-time dependency on Nav2. A compile-time factory is the
+  fallback if pluginlib is awkward; the implementer records the call.
+- **The tracker declares the frame it wants** (body or `odom`). Pure pursuit
+  wants the body frame so the baseline is byte-for-byte unchanged; the Nav2
+  host wants `odom`.
+- **Tunables in a new `uamc_bringup/config/trackers.yaml`**, validated in
+  `effective_session.py` and recorded in `session.json`. The physical profile
+  is untouched (G5).
+- **The host's costmap is named `/tracker/tracker_costmap`**, avoiding A5's
+  name.
+- **`/odometry/filtered` is recorded as an optional topic** so the metrics
+  script can score the car-like arm; no new message types.
+
+## Research facts on 2026-12-09
+
+### Codebase (`v2@33a89b8`)
+
+- **`lane_steering`** is a header-only, ROS-free template
+  (`uamc_tracking/include/uamc_tracking/lane_steering.hpp:21-48`),
+  exported as an INTERFACE target. It picks the path point at forward
+  `x = lookahead` (interpolating), and returns
+  `clamp(atan2(2 * L * y, x^2 + y^2), +-max_steering)`. It returns nothing
+  on an empty or non-finite reference or `x <= 0`.
+- **Mission is the only caller.** `practice_mission.cpp:365` (lane
+  following) and `basic_course.cpp:444,509` (bypass, `BYPASS_LOOKAHEAD_M`
+  0.35, line 30), plus a usability gate at `basic_course.cpp:215`. Limits are
+  `wheelbase` 0.232, `lookahead_m` 0.60 and `max_steering` 0.5
+  (`practice_mission.cpp:60-64`), merged from the sim `profile.yaml` and
+  `practice_limits.yaml` by `effective_session.parameters()`.
+- **The lane path:** base frame, stamp = image acquisition time, x from 0.35
+  to 1.0 m, y from a quadratic fit, identity orientations on every pose
+  (`uamc_perception/src/lane_perception.cpp:31-32,64-65,201-233`).
+- **Mission publishes the request** at ~33 Hz with `source = "lane_tracker"`
+  (`practice_mission.cpp:466-481`) and the intent every tick. Authority
+  accepts only that source, the run identity, frame `base_link`, finite
+  values and a strictly increasing command stamp
+  (`motion_authority_checks.cpp:174-198`), and requires the steering to equal
+  the request-bound assessment's exactly (`:~352-356`). The assessment models
+  one constant-curvature arc per request from steering only
+  (`stopping_assessment.cpp:107-120`), so an RPP `(v, delta)` request is
+  compatible.
+- **The Twist to Ackermann inverse is not implemented anywhere.** Only the
+  forward conversion exists, in `sim_adapter.cpp:77-82`
+  (`omega = v * tan(delta) / L`). `interface-control.md` (Nav2 binding, about
+  line 416) specifies `delta = atan(L * omega / v)`, a measured near-zero
+  range, rejecting in-place or infeasible turns and proving which reference
+  produced a velocity.
+- **No tracker-select argument** exists in `practice.launch.py`; its launch
+  arguments are headless, task, obstacle, crossing, bypass and intersection
+  permissions, camera, lidar, `omit_record_topic` and `record_root`. A5's
+  `sim_odom_relay` and costmap are in the graph; neither topic is in
+  `RECORD_TOPICS` (`practice.launch.py:32-38`). `OPTIONAL_RECORD_TOPICS` is
+  `/imu/data` and `/tf`.
+- **`test-sim.sh` modes:** `quick` (qual nominal, basic nominal), `basic`
+  (six cases), `qual` (four), `all` (`scripts/test-sim.sh:228-240`). Runtimes:
+  about 26 s for Qualification nominal and 58 s for Basic nominal.
+- **Metrics already there.** `score_practice` reports the lane-margin lower
+  bound, obstacle and finish clearance and progress from `/sim/truth` via
+  `course_position`; `score_basic` is a pass/fail checker with many margin
+  checks. Neither reports completion time, cross-track error or steering
+  smoothness.
+- **Sim frames.** The relay rebases `/sim/odometry` to the first sample, and
+  the course spawns at the origin, so `odom` and the world frame coincide in
+  sim. The relay never reads `/sim/truth` (`sim_odom_relay_node.cpp`, with a
+  gtest asserting it).
+- **Sim steering limit and radius.** `max_steering` 0.50 rad, so the minimum
+  rear-axle radius is `0.232 / tan(0.50) = 0.425 m`. The car's hand-measured
+  full lock is 0.410 m right and 0.341 m left
+  ([A4 on the car](2026-12-09-a4-ekf-on-car.md)). The physical profile has no
+  wheelbase or steering limit (`physical_vehicle.yaml`,
+  `profile_revision` `physical-2026-12-09-5`).
+- **Test conventions.** Real-node tests use `PR_SET_PDEATHSIG`, force their
+  own domain and register it in CMake
+  (`test_costmap_synthetic.py:62-64`, domain 87; EKF 86). Domains: 78 live;
+  81, 83–88 tests; 97 replay; 108 and up the sim gate. Free: 82, 89–96.
+
+### Nav2 1.3.14 (upstream tag, and the installed packages)
+
+- **Parameters.** Defaults are at
+  `nav2_regulated_pure_pursuit_controller/src/parameter_handler.cpp:36-110`:
+  `desired_linear_vel` 0.5, `lookahead_dist` 0.6, `use_rotate_to_heading`
+  **true**, `use_collision_detection` **true**,
+  `use_cost_regulated_linear_velocity_scaling` **true**,
+  `regulated_linear_scaling_min_speed` 0.25, `approach_velocity_scaling_dist`
+  0.6, `min_approach_linear_velocity` 0.05. `min_distance_to_obstacle`,
+  `use_dynamic_window` and `max_linear_vel` exist only in rolling docs.
+- **No Ackermann awareness.** RPP has no minimum radius, steering limit or
+  wheelbase. The output is a Twist with `angular = linear * curvature`
+  (`regulated_pure_pursuit_controller.cpp:271`), and
+  `regulated_linear_scaling_min_radius` only slows the car
+  (`regulation_functions.hpp:42-51`). Nav2 1.3.14 has no Twist to Ackermann
+  adapter.
+- **Rotate to heading** commands zero speed and a spin when enabled
+  (`regulated_pure_pursuit_controller.cpp:305-340`); it must be off.
+- **Speed floor and approach slowdown.** Linear speed is floored at
+  `regulated_linear_scaling_min_speed` (`:472-474`), above the sim's
+  0.24 m/s cap by default. The approach slowdown acts on any path shorter
+  than `approach_velocity_scaling_dist`
+  (`regulation_functions.hpp:93-134`); the lane path can be 0.35 m.
+- **A costmap is mandatory.** `costmap_ros` is dereferenced without a null
+  check (`:51`), and `costAtPose` throws if the robot is outside the costmap
+  (`collision_checker.cpp:160-168`), called every cycle even with collision
+  detection off (`:250`).
+- **Hosting without `controller_server` is possible.** The plugin takes a
+  `LifecycleNode`, a TF buffer and a `Costmap2DROS`
+  (`nav2_core/include/nav2_core/controller.hpp:60-90`), is loaded with
+  `pluginlib::ClassLoader<nav2_core::Controller>` as
+  `controller_server.cpp:45,199-208` does, and needs a non-null
+  `GoalChecker` (`regulated_pure_pursuit_controller.cpp:177`). RPP also reads
+  `controller_frequency` from its parent node, silently keeping 20 Hz if
+  undeclared (`:72`).
+- **Path poses beyond the costmap extent** (half the larger window) are
+  dropped, and a path in the base frame is treated as fixed to the moving
+  base (`path_handler.cpp:48-139`): it ignores motion since capture.
+- **`controller_server` facts** (rejected route): the embedded costmap name
+  clashes with A5's; the progress, goal and costmap-age checks listed under
+  D1; `follow_path` preemption; default `cmd_vel` is `Twist`
+  (`enable_stamped_cmd_vel` false, `nav2_util/twist_publisher.hpp:62-66`).
+- **Lifecycle.** `nav2_util::LifecycleNode`'s `autostart_node` configures and
+  activates a node with no manager (`lifecycle_node.cpp:45-50,88-100`).
+- **Install.** The two apt packages add 7 packages including
+  `behaviortree-cpp` and `nav2_behavior_tree` (pulled by `nav2_core`). The
+  simulation needs no sudo beyond the install.
+- **Shutdown crash.** The host's `Costmap2DROS` runs the same
+  `~Costmap2DROS` path as A5's standalone costmap, which segfaults at exit
+  upstream (see the
+  [A5 decisions](2026-12-09-a5-rolling-local-costmap-decisions.md#shutdown-crash-on-2026-12-09-9903fa1)).
+  Whether the mission process crashes the same way is **untested**; T3
+  measures it.
+
+## Risks recorded at planning
+
+- **Mission process shutdown.** Hosting a `Costmap2DROS` in the mission
+  process may bring the upstream SIGSEGV into mission at exit. Mitigations:
+  core dumps off for that process, or leaking the costmap deliberately at
+  exit. Decided in T3 from a measurement.
+- **Threading.** The host spins its own executor thread inside the mission
+  process; the contract test must show a clean teardown.
+- **The two lookaheads differ in kind** (forward-x point against a circle
+  intersection), so some benchmark difference isn't the controller. The
+  optional third arm (pure pursuit on the odom path) separates it.
+- **Latency compensation.** The odom path compensates for the camera's
+  latency; the baseline doesn't. The same third arm shows how much that is
+  worth.
+
+## Findings log
+
+Entries are appended per ticket, dated, with commits and gate totals.

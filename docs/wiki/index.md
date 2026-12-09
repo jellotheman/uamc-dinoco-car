@@ -75,6 +75,10 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
   records the costmap launch, sim odometry relay, test-scope and `odom`
   freshness choices, and the `nav2_costmap_2d` 1.3.14 facts (silent
   defaults, stale-scan behaviour) to check on the car.
+- [2026-12-09 A6-sim Nav2 Regulated Pure Pursuit decisions](2026-12-09-a6-sim-rpp-decisions.md)
+  records the tracker-seam, in-process Nav2 host, empty-costmap, lane-path,
+  bypass, speed and sim-odometry-error choices, with Nav2 1.3.14 and codebase
+  facts and a findings log per ticket.
 - [2026-12-08 A3 sensor bridge decisions](2026-12-08-a3-sensor-bridge-decisions.md)
   records the serial-owner and launch-scope choices for the Pi sensor bridge
   and the RPLIDAR C1 driver facts to check on the car.
