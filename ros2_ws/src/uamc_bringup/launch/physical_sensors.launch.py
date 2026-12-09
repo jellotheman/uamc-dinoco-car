@@ -22,7 +22,8 @@ from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction, SetEn
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_parameters
+from uamc_bringup.local_costmap import (
+    NAMESPACE, NO_CORE_DUMP_PREFIX, NODE_NAME, local_costmap_parameters)
 from uamc_bringup.physical_profile import IMU_TOPIC, WHEEL_TOPIC, load_path, static_tf_urdf
 from uamc_sim.domain import live_domain
 
@@ -181,7 +182,7 @@ def plan(profile_path, record_root, environment, *, find_package, make_node):
             namespace=NAMESPACE,
             parameters=[local_costmap_parameters(
                 settings['footprint'], settings['local_costmap'], use_sim_time=False)],
-            **common))
+            prefix=NO_CORE_DUMP_PREFIX, **common))
     return record_dir, [SetEnvironmentVariable('ROS_DOMAIN_ID', domain),
                         LogInfo(msg=f'Physical sensors in ROS domain {domain}. Session at {record_dir}'),
                         *nodes]

@@ -30,6 +30,14 @@ MAX_OBSTACLE_HEIGHT_M = 2.0
 # ends a session where odom never arrives.
 INITIAL_TRANSFORM_TIMEOUT_S = 300.0
 
+# nav2_costmap_2d 1.3.14 (Jazzy, up to the 2026-12 releases) exits with SIGSEGV on every
+# SIGINT or SIGTERM once configured, after it logs "Destroying bond", in the destructor of its
+# callback group (~Costmap2DROS, after rclcpp::shutdown). It is upstream, harmless to the car,
+# and still logged. With ulimit -c unlimited and core_pattern `core` it would leave a core file
+# in the launch cwd at every session end, so this launch prefix starts the node with core dumps
+# disabled (the crash and its -11 exit stay visible). Drop it once upstream fixes the shutdown.
+NO_CORE_DUMP_PREFIX = "bash -c 'ulimit -c 0; exec \"$0\" \"$@\"'"
+
 
 def footprint_polygon(front, rear, left, right):
     """Counter-clockwise rectangle string like '[[x,y],...]', from base_link (x forward, y left)."""

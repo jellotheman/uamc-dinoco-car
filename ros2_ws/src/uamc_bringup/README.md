@@ -312,6 +312,22 @@ so there is no lifecycle manager and no bond. A6 (Nav2 Regulated Pure Pursuit) c
 | `/local_costmap/costmap` | out | `nav_msgs/OccupancyGrid` in `odom`: 0 free, 1 to 99 inflated cost, 100 lethal, -1 unknown. The full grid is published at `publish_frequency_hz` (`always_send_full_costmap`). Reliable, transient-local, depth 1. |
 | `/local_costmap/published_footprint` | out | The footprint polygon as `PolygonStamped` (also `/local_costmap/footprint`). |
 
+**Shutdown crash (upstream).** The installed `nav2_costmap_2d` 1.3.14 standalone node exits
+with SIGSEGV (-11) on every SIGINT or SIGTERM once it has configured (3 of 3 runs, also run
+directly, also with only the obstacle layer, also after `lifecycle set ... deactivate` or
+`cleanup`; an unconfigured node exits 0). The backtrace is `~Costmap2DROS` at
+`costmap_2d_ros.cpp:141`, in the destructor of its `callback_group_` member
+(`rclcpp::CallbackGroup::~CallbackGroup`), after the node has logged Deactivating, Cleaning up
+and Destroying bond, and after `rclcpp::shutdown()`. The Jazzy and main upstream sources have
+no fix and no newer Jazzy package exists (2026-12-09). The car is unaffected, because the
+crash happens only at the end of a session. A crashed process on the Pi (`ulimit -c unlimited`,
+core_pattern `core`) would drop a core file in the launch cwd every time, so the physical
+launch starts only this node with `NO_CORE_DUMP_PREFIX`
+(`bash -c 'ulimit -c 0; exec "$0" "$@"'`, in `uamc_bringup.local_costmap`). The crash and
+its -11 exit stay in the launch log. Remove the prefix when an upstream release fixes it; an
+explicit `lifecycle set shutdown` first is worse (it aborts instead). Pinned by
+`test_costmap_runs_with_core_dumps_disabled_so_its_shutdown_crash_leaves_no_core`.
+
 **Footprint.** The polygon is built from the profile's `footprint` group: distances in
 metres from `base_link` (the rear-axle centre) to the front, rear, left and right of the
 outline (0.281, 0.049, 0.1025, 0.1025). They are the 330 x 205 mm outline the user

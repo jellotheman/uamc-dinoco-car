@@ -3,6 +3,8 @@
 import importlib.util
 import json
 import re
+import shlex
+import subprocess
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -11,7 +13,8 @@ from launch import LaunchContext
 import pytest
 import yaml
 
-from uamc_bringup.local_costmap import footprint_polygon, local_costmap_parameters
+from uamc_bringup.local_costmap import (
+    footprint_polygon, local_costmap_parameters, NO_CORE_DUMP_PREFIX)
 
 
 BRINGUP = Path(__file__).resolve().parents[1]
@@ -239,6 +242,20 @@ def test_costmap_parameters_equal_the_builder_output_from_the_snapshot(launch, t
     assert (parameters['update_frequency'], parameters['publish_frequency'],
             parameters['transform_tolerance']) == (5.0, 2.0, 0.3)
     assert parameters['use_sim_time'] is False
+
+
+def test_costmap_runs_with_core_dumps_disabled_so_its_shutdown_crash_leaves_no_core(
+        launch, tmp_path):
+    # nav2_costmap_2d 1.3.14 segfaults at shutdown (upstream); see NO_CORE_DUMP_PREFIX.
+    _, recorder = assemble(launch, tmp_path)
+    node, _ = costmap_node(recorder)
+    assert node['prefix'] == NO_CORE_DUMP_PREFIX
+    # The prefix really lowers the limit for the command it wraps, even from an unlimited parent.
+    probe = shlex.split(NO_CORE_DUMP_PREFIX) + ['bash', '-c', 'ulimit -c']
+    result = subprocess.run(
+        ['bash', '-c', 'ulimit -c unlimited 2>/dev/null; exec "$@"', 'bash', *probe],
+        capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == '0'
 
 
 def test_costmap_layers_frames_and_scan_source(launch, tmp_path):

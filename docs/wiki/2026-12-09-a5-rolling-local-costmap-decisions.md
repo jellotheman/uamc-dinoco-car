@@ -213,6 +213,10 @@ placed the rectangle from the earlier measurements:
   (reproduced directly, no launch; upstream 1.3.14). The launch still exits 0
   and the gate passes. (The code
   review below places the crash after cleanup, upstream.)
+  Diagnosed later the same day: the fault is in `~Costmap2DROS` (its
+  `callback_group_` member) after `rclcpp::shutdown()`, upstream, unfixed on
+  Jazzy and main. The physical launch now starts that node with core dumps
+  disabled; see the bringup README, "Shutdown crash (upstream)".
 - **Gates at `5db9e91`.** `./scripts/test-ros.sh`: 786 tests, 0 failures.
   `./scripts/test-sim.sh quick`: qual nominal (clearance 0.209 m) and basic
   nominal passed. `./scripts/test-replay.sh`: passed, so a recording with the
