@@ -171,7 +171,7 @@ placed the rectangle from the earlier measurements:
 - Not added: a stale-scan case; it isn't cheap to make deterministic.
 - `./scripts/test-ros.sh`: 774 tests, 0 failures.
 
-## T3 findings on 2026-12-09
+## T3 findings on 2026-12-09 (`4e2d908`, `2d9b178`, `5db9e91`)
 
 - **Relay package: `uamc_bringup`.** `sim_odom_relay` sits beside
   `sim_adapter`, the other node that turns simulator topics into the
@@ -210,4 +210,61 @@ placed the rectangle from the earlier measurements:
 - **Friction.** The costmap logs INFO "waiting for transform" at 2 Hz until
   the first `/sim/odometry` arrives (about 2.5 s). On SIGINT at the end of
   a run the `nav2_costmap_2d` node exits with SIGSEGV (-11) in its
-  deactivate step. The launch still exits 0 and the gate passes.
+  deactivate step. The launch still exits 0 and the gate passes. (The code
+  review below places the crash after cleanup, upstream.)
+- **Gates at `5db9e91`.** `./scripts/test-ros.sh`: 786 tests, 0 failures.
+  `./scripts/test-sim.sh quick`: qual nominal (clearance 0.209 m) and basic
+  nominal passed. `./scripts/test-replay.sh`: passed, so a recording with the
+  new `odom` edge on `/tf` replays cleanly on domain 97.
+
+## Code review on 2026-12-09 (`13bf647`)
+
+An Opus reviewer ran the `code-review` skill against `v2..A5` at `13bf647`,
+with Opus sub-agents for the Standards and Spec axes run one after the
+other. The report is a supervisor note and isn't committed. **No P1
+bugs.** It confirmed:
+
+- every silent-default trap in the costmap parameters is handled, including
+  the height window on both the source and the layer;
+- the snapshot paths in both launches;
+- the relay's pose composition, stamps and sim time, and that it never reads
+  `/sim/truth`;
+- perception, authority and mission never read the costmap or
+  `/odometry/filtered`;
+- `RECORD_TOPICS` and `session_monitor` are unchanged;
+- test isolation on domains 87 and 88.
+
+Findings and decisions (supervisor; the user was away and had delegated
+these calls):
+
+- **P2, accepted:**
+  - the replay run wasn't recorded (it was run in T3; recorded above);
+  - the stale `/tf` and `/sim/odometry` rows in the `uamc_sim` README;
+  - design text overclaiming that the sim rehearses the car's encoder and
+    IMU, and that `odom` is "valid" without a freshness gate;
+  - this T3 entry lacked commits and gates (fixed above).
+- **P3, accepted:**
+  - the sim `odom` is effectively ground truth, because Gazebo's odometry
+    has no noise. A6-sim gets a carried-forward item: sim tracking results
+    are optimistic.
+  - the car's costmap stays inactive for the session if `odom` hasn't
+    arrived within the default 60 s `initial_transform_timeout`. It will be
+    set explicitly and longer, documented, and T5 checks activation.
+  - the shutdown SIGSEGV is upstream. The reviewer ran the installed node
+    directly, with no launch, on domain 91 and got exit -11 on SIGINT in 3
+    of 3 runs, after "Cleaning up" and "Destroying bond". That supersedes
+    "in its deactivate step" above. It only costs a red log line at the
+    end of a session.
+  - a wrong launch comment about recorded topics.
+- **P3, kept as is:**
+  - `practice.launch.py` depending on the whole physical profile; the item
+    is already carried forward;
+  - the smoke test's lethal-cell assertion (it passed and adds no time).
+- **S, accepted:**
+  - `tf2_msgs` moves to a test dependency if only tests use it;
+  - the bringup README test list;
+  - a car-specific figure in a docstring;
+  - the relay rejects a non-finite twist as it does a pose;
+  - the plan stops citing the session scratchpad.
+- **S, skipped:** deduplicating the process-cleanup helpers between the EKF
+  and costmap tests.
