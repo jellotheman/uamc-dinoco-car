@@ -522,3 +522,34 @@ tracker, behaviour is unchanged, including with `/odometry/filtered` absent.
   odometry relay and TF must be up) and uses `/odometry/filtered`.
   State speed is the measured `linear.x`. Basic bypass still uses the body
   `body_reference` (T7).
+
+### 2026-12-09: basic:nominal hold-boundary flake
+
+On 2026-12-09, the basic:nominal flake seen in T1 and T2 ("Unproven healthy
+same-run hold during stop_intersection") was diagnosed as a scorer boundary
+bug and fixed in `d9769d4`.
+
+- **Frequency.** A6-sim failed 2 of 8 evidence runs; baseline `33a89b8` failed
+  0 of 8. The difference is not statistically separable (Fisher exact
+  p about 0.23), and the cause below is independent of the tracker, so the
+  flake is not tracker-related.
+- **Root cause.** `check_hold` in `score_basic` takes the hold window as
+  [hold epoch, last stationary motion sample] and checked every record in it
+  inclusively at both ends. Motion feedback arrives every 34 ms and intents
+  every 30 ms, so the last standstill sample can carry the release stamp. The
+  inclusive end then admitted the first post-release intent (hold=False,
+  speed_cap 0.16) and the first permitted authority, post-hold status and
+  nonzero command. Over 16 re-scored bags every failure had release stamp ==
+  motion stamp (offset 0.000 s) and every pass had an offset of at least
+  0.002 s. It affects both the stop_intersection and wait_bypass holds.
+- **Fix.** Intent, authority, status and authorized-command records are now
+  required strictly before the release stamp; no other clause changed. New
+  tests in `test_score_basic.py`:
+  `test_hold_ignores_post_release_records_stamped_at_the_release_tick` and
+  `test_hold_still_rejects_a_non_hold_intent_inside_the_window`.
+- **Gates.** `./scripts/test-ros.sh --incremental --packages-above
+  uamc_bringup --ctest-jobs 4`: 653 tests, 0 failures.
+  `./scripts/test-scorer-compat.sh` against a baseline captured from the
+  pre-fix scorers (`33a89b8`): 13 of 13 archived cases matched. Re-scoring the
+  failing bags (`/tmp/uamc-sim.te7wnwiW`, `/tmp/a6ev-2`, `/tmp/a6ev-4`) and the
+  six passing ones: all 9 pass.
