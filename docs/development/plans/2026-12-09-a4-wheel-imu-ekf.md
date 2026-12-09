@@ -159,12 +159,12 @@ Run in order. Each is blocked by the one before it.
 Bridge core learns and subtracts the gyro bias at standstill. New
 `imu_bias` profile group, node parameters and diagnostics.
 
-- [ ] Core tests: constant bias learned and removed; rotation guard; motion
+- [x] Core tests: constant bias learned and removed; rotation guard; motion
       pauses learning; uncorrected-and-flagged before readiness; bias kept
       across a banner.
-- [ ] Node PTY test: corrected `/imu/data_raw` and bias keys on
+- [x] Node PTY test: corrected `/imu/data_raw` and bias keys on
       `/diagnostics`.
-- [ ] Profile group with provenance, required node parameters, README
+- [x] Profile group with provenance, required node parameters, README
       update.
 
 ### T2: EKF in the physical profile and sensors launch

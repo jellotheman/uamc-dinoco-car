@@ -134,10 +134,10 @@ publishes it as ROS topics. It needs the sensors-only firmware (banner
 
 | Topic | Message | Contents |
 | --- | --- | --- |
-| `/imu/data_raw` | `sensor_msgs/Imu` | Frame `imu_link`. Gyro and accel only; `orientation_covariance[0]` is -1. Diagonal covariances are the squared noise sigmas. Invalid samples are skipped, never sent as zeros. |
+| `/imu/data_raw` | `sensor_msgs/Imu` | Frame `imu_link`. Gyro and accel only; `orientation_covariance[0]` is -1. Diagonal covariances are the squared noise sigmas. Invalid samples are skipped, never sent as zeros. `angular_velocity` is bias-corrected once the [standstill gyro bias](#gyro-bias-learning) is learned (raw until then, or always when learning is disabled); acceleration is never corrected. |
 | `/wheel/twist` | `geometry_msgs/TwistWithCovarianceStamped` | Frame `base_link`. `linear.x` is forward speed in m/s, only for continuous wheel rates. Unused axes have variance 1e6. |
 | `/wheel/encoder` | `uamc_interfaces/WheelEncoder` | Every wheel frame that could be stamped: `STATE_*` constant, magnet status, raw counts, delta and shaft rate, each optional value with its own `*_valid` flag (0 means not measured when the flag is false). Sequence gaps are in diagnostics only. |
-| `/diagnostics` | `diagnostic_msgs/DiagnosticArray` | Published by `diagnostic_updater` at 1 Hz as three statuses, `sensor_bridge: link`, `sensor_bridge: imu topic status` and `sensor_bridge: wheel topic status`. `link`: serial connection, firmware banner, mapper readiness, CRC and other rejects, overlong lines, banners, refused frames, `settle_discarded`, `resyncs`, unstamped samples; ERROR when the port is down, nothing was published within `stale_timeout_ms` or the firmware was refused. Each stream status merges a `FrequencyStatus` (floor `1000 / stale_timeout_ms` Hz) with `<stream>_receipt_age_s` (host steady-clock age of the newest *published* sample's receipt, or `never`), `<stream>_stale`, accepted and published counts, sequence gaps and missing frames; ERROR when stale. Freshness and rates count published samples only, so a stream of invalid IMU frames reads as stale. |
+| `/diagnostics` | `diagnostic_msgs/DiagnosticArray` | Published by `diagnostic_updater` at 1 Hz as four statuses, `sensor_bridge: link`, `sensor_bridge: imu topic status`, `sensor_bridge: wheel topic status` and `sensor_bridge: gyro bias` (see [Gyro bias learning](#gyro-bias-learning)). `link`: serial connection, firmware banner, mapper readiness, CRC and other rejects, overlong lines, banners, refused frames, `settle_discarded`, `resyncs`, unstamped samples; ERROR when the port is down, nothing was published within `stale_timeout_ms` or the firmware was refused. Each stream status merges a `FrequencyStatus` (floor `1000 / stale_timeout_ms` Hz) with `<stream>_receipt_age_s` (host steady-clock age of the newest *published* sample's receipt, or `never`), `<stream>_stale`, accepted and published counts, sequence gaps and missing frames; ERROR when stale. Freshness and rates count published samples only, so a stream of invalid IMU frames reads as stale. |
 
 All data topics use sensor-data QoS (best effort). The bridge never publishes
 `/feedback/motion`.
@@ -173,6 +173,10 @@ node declares.
 | `stale_timeout_ms` | `bridge.stale_timeout_ms` | A stream with no published sample for this long is stale. |
 | `max_line_bytes` | `bridge.max_line_bytes` | Longer lines are discarded and the wheel baseline is dropped. |
 | `reopen_interval_ms` | `bridge.reopen_interval_ms` | Retry period after the port fails or is missing. |
+| `gyro_bias_enabled` | `imu_bias.enabled` | `false` turns learning and correction off: raw gyro is published and diagnostics say disabled. |
+| `gyro_bias_dwell_s`, `gyro_bias_window_s` | `imu_bias.dwell_s`, `imu_bias.window_s` | Seconds of standstill before a window starts, and the window length. Chosen. Must be in (0, 600]. |
+| `gyro_bias_rotation_guard_rad_s` | `imu_bias.rotation_guard_rad_s` | Chosen. A gyro sample with any \|component\| at or above this is real rotation. Must be in (0, 1]. |
+| `gyro_bias_blend` | `imu_bias.blend` | Chosen. Weight of a new window mean against the running bias, in (0, 1]. |
 | `settle_ms` | `bridge.settle_ms` | After opening the port the kernel input queue is flushed and every line is dropped for this long (counted as `settle_discarded`), except boot banners. Guards against stale bytes from an earlier session. |
 
 The decoder's shaft rate assumes the AS5600's 4096 counts per turn; that is a
@@ -185,6 +189,41 @@ nothing and report `refused` in diagnostics until a sensors banner arrives.
 an exclusive lock). The A2 `physical_adapter` needs the legacy-PWM firmware
 and this bridge needs the sensors-only firmware, so they are mutually
 exclusive until A6-phys merges them into one serial owner.
+
+### Gyro bias learning
+
+The BNO055 gyro has a rest bias of about 0.07 °/s (about 0.001 rad/s per axis), which
+the EKF in A4 would integrate into heading drift. The bridge core learns it on all three
+sensor axes while the car stands still and subtracts it from `angular_velocity` on
+`/imu/data_raw`. Covariances and acceleration are untouched.
+
+- **Standstill** is judged on ESP32 sample times (never the host clock), so IMU and wheel
+  frames interleave as they were sampled. It needs wheel frames in state `V` with zero
+  count delta, each the next sequence number, for at least `dwell_s`, with the newest wheel
+  frame no older than `stale_timeout_ms`; and **every gyro sample of the window**
+  below `rotation_guard_rad_s` on every axis. The guard covers a car pivoted by hand, which
+  can leave the encoder at zero.
+- Any wheel motion, non-`V` wheel frame, lost wheel frame, wheel staleness or guard breach
+  discards the window in progress. A wheel break also restarts the dwell; a guard breach
+  does not.
+- After a full `window_s` of standstill samples the window mean is the first estimate;
+  later windows move the bias by `blend` of the difference
+  (`bias += blend * (mean - bias)`), then a new window starts. Invalid IMU frames take no
+  part.
+- Before the first estimate samples are published **uncorrected** and the diagnostics
+  say WARN. A boot banner, link loss or ESP32 clock resync keeps the learned bias (a
+  sensor property) but discards the window and the dwell. The bias is not saved across
+  restarts.
+- Raw values stay recoverable: raw = published value + the bias in diagnostics (sensor
+  axes).
+
+`sensor_bridge: gyro bias` (diagnostic_updater, 1 Hz) reports: `gyro_bias_enabled`,
+`gyro_bias_learned`, `gyro_bias_x_rad_s`, `gyro_bias_y_rad_s`, `gyro_bias_z_rad_s`
+(sensor axes, rad/s), `standstill` (as of the newest IMU sample: dwell met and inside the
+guard), `gyro_bias_windows_learned` and `gyro_bias_guard_rejections` (a continuous
+rotation counts once). Level: OK when disabled (message says so), WARN while not learned,
+OK once learned. It does not turn the bridge red: a missing bias is a degraded
+correction, not a failed sensor.
 
 ## Physical sensors launch
 
@@ -222,6 +261,7 @@ or duplicate keys, wrong types, non-finite numbers and empty or placeholder
 | `mounts.imu_link`, `mounts.laser_link` | `xyz`, `rpy` of `base_link` to the frame, plus provenance. IMU rpy 0, 0, -pi/2 is measured; IMU xyz (0.150, 0, 0.083) is a rough hand measurement. LiDAR xyz is the inspection estimate; its yaw (pi) is provisional and unverified until the T4 box test. |
 | `wheel` | `forward_sign` (-1), `m_per_count` (1.4551e-5) and the chosen `speed_sigma_mps`, `speed_relative_sigma`. |
 | `imu_noise` | Measured 1-sigma gyro and accel, sensor axes. |
+| `imu_bias` | Standstill gyro bias learning, all chosen: `enabled`, `dwell_s` (1.0), `window_s` (2.0), `rotation_guard_rad_s` (0.02, about 1.1 °/s), `blend` (0.2). See [Gyro bias learning](#gyro-bias-learning); the provenance gives the reasoning. |
 | `serial` | `esp32`, `lidar` as `/dev/serial/by-id/` paths and `esp32_baud`. |
 | `bridge` | Chosen link settings: `stale_timeout_ms`, `max_line_bytes`, `reopen_interval_ms`, `settle_ms`. |
 | `lidar` | `enabled`, `baud`, `scan_mode`, `angle_compensate`, `frame_id` (`laser_link`). |
@@ -332,7 +372,7 @@ behavior with scripted backpressure, a short write, and controller reset.
 saved settings and simulator artifacts for conflicting include inputs, and read-only
 replay action assembly and rejection paths using synthetic metadata.
 `basic_effective_session_test` checks Basic variant rendering and validation;
-`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading and launch assembly (snapshot first, TF, domain, missing driver); `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`); `archive_test` checks type/hash validation and in-memory CDR decoding.
+`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading and launch assembly (snapshot first, TF, domain, missing driver); `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner; `archive_test` checks type/hash validation and in-memory CDR decoding.
 `basic_score_test` exercises offline scorer checks, and
 `scorer_regression_test` checks the regression runner with synthetic inputs.
 `replay_launch_test` runs independent launch subprocesses with a test-local lock,
