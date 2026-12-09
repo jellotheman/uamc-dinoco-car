@@ -267,6 +267,15 @@ the closing commit or wiki page.
   bridge's missing-frame and resync counters
   ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)).
 
+- ☐ **Low obstacles are invisible to the LiDAR.** The RPLIDAR C1 scans a
+  single flat plane about 175 mm above the floor (A3 mount estimate). Anything
+  lower — possibly the organiser's model obstacle cars, whose size the
+  [racetrack reference](../../reference/techfest-racetrack.md) doesn't give —
+  never reaches `/scan`, so neither the costmap nor `uamc_assessment` sees it.
+  Before the trial, get the obstacle sizes and decide: lower or tilt the
+  LiDAR, or add a camera-based obstacle source (raised by the user on
+  2026-12-09 during A5).
+
 ### U3 · footprint
 
 - ☑ Outline relative to the rear-axle centre: a 330 × 205 mm rectangle from
