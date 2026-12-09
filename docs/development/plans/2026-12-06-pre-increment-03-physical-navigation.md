@@ -322,8 +322,17 @@ the closing commit or wiki page.
   have completed, not during deactivate. It reproduces when the binary is run
   directly, with no launch (3 of 3). Harmless for a run, the launch still
   exits 0, but it logs a "process has died" line and may leave core files.
-  Check newer nav2 releases or file upstream
-  ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
+  On 2026-12-09 gdb placed it in `rclcpp::CallbackGroup::~CallbackGroup()`
+  from `~Costmap2DROS` after `rclcpp::shutdown()`. Any configured node does
+  it, and no shutdown order avoids it. There is no fix in the jazzy or main
+  branches, and 1.3.14 is the newest jazzy package.
+  - **Mitigated in A5 (`9903fa1`):** the physical launch runs the costmap
+    with core dumps off. The Pi container dumped `core` files with an
+    unlimited core limit.
+  - **Still open:** recheck when a newer `ros-jazzy-nav2-costmap-2d` ships,
+    or report it upstream. `practice.launch.py` (dev machine only) has no
+    prefix.
+  ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md))
 - ☐ **A6-sim: sim `odom` is ground truth.** `/sim/odometry` has no noise or
   drift and the relay only rebases it, so tracking results on sim `odom` are
   optimistic. Consider noise or drift injection (or a sim EKF) before
