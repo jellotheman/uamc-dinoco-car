@@ -23,6 +23,10 @@ only.
 class name (`uamc_tracking/PurePursuitTracker`) and throws a
 `std::runtime_error` that names the unknown class and the known ones. The
 mission parameters `tracker` and `bypass_tracker` carry the class names.
+`TrackerConfig::parameters_file` is a ROS parameters file for a tracker that is
+made of ROS nodes; mission passes its parameter `tracker_parameters_file`. Pure
+pursuit ignores it. The [Nav2 host](../uamc_tracking_nav2/README.md) is the
+second implementation.
 
 ## Pure pursuit
 
@@ -33,6 +37,10 @@ a bounded steering angle for the configured lookahead. It is the baseline
 
 The `lane_steering` template remains exported as the CMake target
 `uamc_tracking::lane_steering`; callers use `uamc_tracking::tracker_loader`.
+
+The contract suite lives in the header
+`uamc_tracking/testing/tracker_contract.hpp`; every implementation's tests
+include it and add a `TrackerCase` (a name and a factory).
 
 Run the deterministic fixtures (the contract suite, equivalence with direct
 `lane_steering` calls and the loader) from the built [workspace](../README.md)

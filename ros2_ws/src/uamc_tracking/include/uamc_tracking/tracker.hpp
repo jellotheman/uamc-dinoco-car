@@ -52,6 +52,9 @@ struct TrackerConfig
   double lookahead_m{};
   double max_steering_rad{};
   double max_reference_age_s{};
+  // ROS 2 parameters file for a tracker that is itself made of ROS nodes (the
+  // Nav2 host). Empty for trackers that need none.
+  std::string parameters_file;
 };
 
 enum class TrackFailure
