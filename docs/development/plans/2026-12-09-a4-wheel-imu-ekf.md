@@ -89,6 +89,16 @@ heading drift) and the unknown shaft the wheel encoder reads (up to about
   BNO055 runs in raw mode). Non-holonomic behaviour comes from a tiny vy
   process noise, not from fusing vy = 0 (the wheel twist carries 1e6
   variance on unused axes).
+
+  > **Changed by the code review (2026-12-09, see the
+  > [decisions page](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md)).**
+  > Nothing measured sideways speed, so its covariance grew without bound.
+  > The bridge now publishes `vy = 0` on `/wheel/twist` (variance from the
+  > new `wheel.lateral_sigma_mps`, 0.05 m/s) and `twist0` fuses vx and vy;
+  > the process noise of ax, ay and az is 0. The EKF input topics are
+  > constants in the launch, not profile fields. Standstill tolerates 1
+  > count per wheel frame and 2 net per window, a guard breach restarts the
+  > dwell, and learning uses its own 50 ms wheel-gap limit.
 - **EKF filter settings.** `two_d_mode`, `publish_tf`, `world_frame: odom`,
   frames `odom`/`base_link`, `frequency` 50, `sensor_timeout` 0.1,
   `print_diagnostics` true (the code default is false),
@@ -141,8 +151,9 @@ heading drift) and the unknown shaft the wheel encoder reads (up to about
   (x grows, y and yaw stay ~0), a constant-radius circle in each direction
   (yaw and position follow the analytic circle within tolerance). Check
   `/odometry/filtered` frames, `odom → base_link` on `/tf`, finite
-  covariances and that no `map` frame appears. Skip cleanly with a clear
-  message only if `robot_localization` isn't installed.
+  covariances and that no `map` frame appears. Fail with a clear
+  message if `robot_localization` isn't installed (the code review changed
+  this from a skip, which would hide the QoS evidence).
 - Prior art: `test_sensor_bridge_core.cpp`, `test_sensor_bridge_node.cpp`
   (`PtyPair`), `test_physical_profile.py`, `test_physical_sensors_launch.py`,
   and the domain-isolated gtest registrations in the bringup `CMakeLists`.
@@ -205,6 +216,10 @@ sensors launch with drive power isolated. The car is pushed by hand.
       stamps not in the future, EKF diagnostics OK.
 - [ ] Standstill: 5 minutes still. The bias is learned; heading drift with
       and without correction; x and y stay put.
+      Also record `gyro_bias_windows_learned` (the learner must not starve on
+      encoder jitter) and compare the learned bias with the commissioning
+      value: the rest bias on z (about 0.0004 rad/s) is below one gyro step
+      (1/900 rad/s), so it is resolved only through noise.
 - [ ] Gyro scale: one full turn by hand on a tile line, integrated yaw
       against 360°.
 - [ ] Encoder shaft: a full circle at steering lock each way, with the

@@ -57,7 +57,9 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
   that confirmed the LiDAR mount yaw.
 - [2026-12-09 A4 wheel-plus-IMU EKF decisions](2026-12-09-a4-wheel-imu-ekf-decisions.md)
   records the standstill gyro-bias, launch and test-scope choices for the
-  EKF and the `robot_localization` facts to check on the car.
+  EKF, the `robot_localization` facts to check on the car, the T1-T3
+  findings with commit IDs and the code review with its fixes (vy = 0
+  measurement, encoder jitter tolerance).
 - [2026-12-08 A3 sensor bridge decisions](2026-12-08-a3-sensor-bridge-decisions.md)
   records the serial-owner and launch-scope choices for the Pi sensor bridge
   and the RPLIDAR C1 driver facts to check on the car.

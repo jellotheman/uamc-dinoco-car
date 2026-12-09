@@ -151,3 +151,65 @@ order, snapshot-only EKF parameters and that nothing feeds
   gets its own tight wheel-gap limit instead of the 500 ms stale timeout
   (P5); the synthetic test forces its own domain (S1) and fails rather than
   skips when `robot_localization` is missing (S2).
+
+## Review fixes on 2026-12-09 (`b0f05f7`, `9ca683a`, `6322a6f`)
+
+A Sonnet implementer fixed the code review findings on `A4`.
+`profile_revision` is now `physical-2026-12-09-3`. The T1 to T3 entries above
+describe the code before these fixes; where they disagree, this entry wins.
+
+- **P1, vy = 0 measured.** As of `b0f05f7` the bridge adds `linear.y = 0` to
+  every `/wheel/twist` that carries a speed, with variance
+  `wheel.lateral_sigma_mps` squared. The value is 0.05 m/s (CHOSEN: about 3
+  degrees of tyre slip at 1 m/s, so a hard turn isn't forced to zero sideways
+  speed). As of `9ca683a` the EKF fuses vx and vy, the process noise of ax, ay
+  and az is exactly 0, and vy's is 1e-6. The earlier "tiny vy process noise"
+  entries are superseded.
+  - Probe of the installed `ekf_node` 3.8.3, 60 s standstill, pose y
+    variance: before 49.1 m2 (twist vy 0.0785), after 1.5e-3 m2 (twist vy
+    5.0e-6, a plateau). Pose x, y and yaw variance still grow linearly and
+    slowly (x 7.7e-5, yaw 7.5e-5 at 60 s) because nothing observes position;
+    that is dead-reckoning behaviour, not the earlier fourth-power growth.
+  - `6322a6f` adds a 20 s standstill case to `ekf_synthetic_test` with
+    absolute limits, a no-faster-than-linear check on the pose variances and
+    a plateau check on the twist variances. With the old settings put back,
+    it fails (y variance 0.53 m2 at 19.5 s against a limit of 5e-3).
+- **P3, encoder jitter.** A wheel frame counts as standstill with
+  |delta| of at most `imu_bias.standstill_max_delta_counts` (1), and the counts
+  summed over a window must stay within `standstill_max_net_counts` (2). Both
+  are required profile fields. A creep of one count every 0.4 s is rejected, one
+  count per second is accepted. The T4 standstill check still has to record
+  `gyro_bias_windows_learned`.
+- **P2 and P5.** Any guard breach, or a net-count breach, restarts the dwell
+  (the slow tail of a hand turn is waited out; a tail longer than the dwell
+  itself is still learned). Learning uses its own `imu_bias.max_wheel_gap_s`
+  (0.05 s, five wheel periods) instead of the 500 ms stale timeout, and a gap
+  also restarts the dwell. Mutation check: with the old behaviour put back, the
+  new guard, tail, gap and slow-roll tests fail.
+- **P4 and S3.** The EKF input topics are constants (`WHEEL_TOPIC`,
+  `IMU_TOPIC` in `physical_profile.py`), checked against the topics the
+  bridge publishes. The profile keeps only the output `odometry_topic`, which
+  can't equal an input and must be a valid ROS name (a token starting with a
+  digit is rejected at load time; the review's claim about double underscores
+  was wrong, rcl accepts them).
+- **S1, S2, P6, flipped-mount liveness.** The synthetic test forces domain 86
+  and localhost discovery for itself and its children, fails if
+  `robot_localization` is missing, and builds the EKF parameters, remapping and
+  static TF through `plan()` (the snapshot path). The flipped-mount case now
+  runs through `run_case`, so it checks the filter is alive and prints logs.
+- **Learner paths and diagnostics.** New core tests: clock resync, a
+  backward ESP32 clock jump with and without restarted sequences, link loss
+  without a banner, and a guard breach on each axis. The `standstill`
+  diagnostic reads false once the IMU stream is stale.
+- **Skipped.** The line-length and data-clump smells, the duplicated bias
+  caps and the "restart session" helper (S5) were left as they are: no
+  behaviour change and the reviewer called them optional. The gyro bias being
+  below one LSB (review P11) is a T4 note, added to the plan's standstill
+  item. The review's P7 (regular cases can't detect a wrong mount yaw) stays as
+  the test docstring says.
+- **Cost.** The synthetic test takes about 40 s (was about 18 s) and its CTest
+  timeout is 240 s.
+- **Gates at `6322a6f`.** `./scripts/test-ros.sh`: 658 tests, 0 failures
+  (620 before). `./scripts/test-sim.sh quick`: both cases passed.
+  `ekf_synthetic_test` passed three runs in a row. The sim doesn't run the
+  EKF, so it is only a regression check.
