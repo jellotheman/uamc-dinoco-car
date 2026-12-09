@@ -261,8 +261,8 @@ relay test, and README updates.
 
 ### T4: Design text and carried-forward items
 
-- [ ] Stale "no wheel odometry" lines updated in the design docs.
-- [ ] A5 carried-forward items ticked or reassigned in the
+- [x] Stale "no wheel odometry" lines updated in the design docs.
+- [x] A5 carried-forward items ticked or reassigned in the
       pre-Increment 3 plan.
 
 ### Review
