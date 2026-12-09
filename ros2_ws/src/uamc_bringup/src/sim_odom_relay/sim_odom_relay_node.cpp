@@ -24,9 +24,11 @@ void SimOdomRelay::relay(const nav_msgs::msg::Odometry & message)
   const auto & linear = message.twist.twist.linear;
   const auto & angular = message.twist.twist.angular;
   if (!std::isfinite(position.x) || !std::isfinite(position.y) ||
-    !std::isfinite(q.x + q.y + q.z + q.w))
+    !std::isfinite(q.x + q.y + q.z + q.w) ||
+    !std::isfinite(linear.x + linear.y + linear.z + angular.x + angular.y + angular.z))
   {
-    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "Ignoring a non-finite /sim/odometry pose");
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 5000, "Ignoring a non-finite /sim/odometry pose or twist");
     return;
   }
 

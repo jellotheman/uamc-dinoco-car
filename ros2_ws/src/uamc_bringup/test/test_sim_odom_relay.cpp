@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -110,6 +111,31 @@ TEST_F(SimOdomRelayTest, PublishesOdomFramesTwistAndTfFromTheFirstSample)
   EXPECT_NEAR(later.pose.pose.position.x, std::sin(0.5), 1e-6);
   EXPECT_NEAR(later.pose.pose.position.y, std::cos(0.5), 1e-6);
   EXPECT_NEAR(transforms_.back().transform.translation.x, std::sin(0.5), 1e-6);
+}
+
+TEST_F(SimOdomRelayTest, DropsASampleWithANonFiniteTwistOrPose)
+{
+  pending_ = sample(0.0, 0.0, 0.0, std::numeric_limits<double>::quiet_NaN());
+  auto end = std::chrono::steady_clock::now() + 500ms;
+  while (std::chrono::steady_clock::now() < end) {
+    pub_->publish(pending_);
+    executor_.spin_some(20ms);
+  }
+  EXPECT_TRUE(odoms_.empty());
+  EXPECT_TRUE(transforms_.empty());
+
+  pending_ = sample(std::numeric_limits<double>::infinity(), 0.0, 0.0, 0.0);
+  end = std::chrono::steady_clock::now() + 500ms;
+  while (std::chrono::steady_clock::now() < end) {
+    pub_->publish(pending_);
+    executor_.spin_some(20ms);
+  }
+  EXPECT_TRUE(odoms_.empty());
+
+  // A finite sample afterwards still relays, and the bad ones did not set the origin.
+  pending_ = sample(4.0, 1.0, 0.5, 0.2);
+  ASSERT_TRUE(wait_for(1));
+  EXPECT_NEAR(odoms_.front().pose.pose.position.x, 0.0, 1e-9);
 }
 
 TEST_F(SimOdomRelayTest, NeverSubscribesToTruth)
