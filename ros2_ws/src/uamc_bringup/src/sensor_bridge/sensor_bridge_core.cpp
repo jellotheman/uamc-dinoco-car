@@ -1,6 +1,7 @@
 #include "sensor_bridge_core.hpp"
 
 #include <cmath>
+#include <cstdlib>
 #include <stdexcept>
 
 namespace uamc::sensor_bridge
@@ -15,6 +16,10 @@ constexpr double kCountsPerTurn = 4096.0;
 /// Sanity caps for the bias learner's settings; a guard this large would disable it.
 constexpr double kMaxBiasSeconds = 600.0;
 constexpr double kMaxRotationGuard = 1.0;
+/// Standstill tolerance caps: more counts than this per frame or per window is rolling.
+constexpr int64_t kMaxStandstillDeltaCounts = 10;
+constexpr int64_t kMaxStandstillNetCounts = 100;
+constexpr double kMaxWheelGapSeconds = 1.0;
 
 bool positive_finite(double v)
 {
@@ -72,6 +77,9 @@ void SensorBridgeConfig::validate() const
   if (!std::isfinite(wheel_speed_relative_sigma) || wheel_speed_relative_sigma < 0.0) {
     fail("wheel_speed_relative_sigma must be finite and non-negative");
   }
+  if (!positive_finite(wheel_lateral_sigma_mps)) {
+    fail("wheel_lateral_sigma_mps must be finite and positive");
+  }
   if (stale_timeout_ms <= 0 || stale_timeout_ms > 60000) {
     fail("stale_timeout_ms must be in (0, 60000]");
   }
@@ -95,6 +103,21 @@ void SensorBridgeConfig::validate() const
   if (!positive_finite(gyro_bias_blend) || gyro_bias_blend > 1.0) {
     fail("gyro_bias_blend must be in (0, 1]");
   }
+  if (gyro_bias_standstill_max_delta_counts < 0 ||
+    gyro_bias_standstill_max_delta_counts > kMaxStandstillDeltaCounts)
+  {
+    fail("gyro_bias_standstill_max_delta_counts must be in [0, 10]");
+  }
+  if (gyro_bias_standstill_max_net_counts < 0 ||
+    gyro_bias_standstill_max_net_counts > kMaxStandstillNetCounts)
+  {
+    fail("gyro_bias_standstill_max_net_counts must be in [0, 100]");
+  }
+  if (!positive_finite(gyro_bias_max_wheel_gap_s) ||
+    gyro_bias_max_wheel_gap_s > kMaxWheelGapSeconds)
+  {
+    fail("gyro_bias_max_wheel_gap_s must be in (0, 1]");
+  }
 }
 
 SensorBridgeCore::SensorBridgeCore(SensorBridgeConfig config, ClockMapperConfig clock)
@@ -103,7 +126,7 @@ SensorBridgeCore::SensorBridgeCore(SensorBridgeConfig config, ClockMapperConfig 
   config_.validate();
   bias_dwell_us_ = std::llround(config_.gyro_bias_dwell_s * 1e6);
   bias_window_us_ = std::llround(config_.gyro_bias_window_s * 1e6);
-  wheel_stale_us_ = config_.stale_timeout_ms * 1000;
+  wheel_gap_us_ = std::llround(config_.gyro_bias_max_wheel_gap_s * 1e6);
   snapshot_.gyro_bias.enabled = config_.gyro_bias_enabled;
 }
 
@@ -329,6 +352,7 @@ void SensorBridgeCore::handle_wheel(const WheelSample & s, int64_t receipt_ns, B
     const double sigma =
       config_.wheel_speed_sigma_mps + config_.wheel_speed_relative_sigma * std::fabs(t.linear_x_mps);
     t.variance_x = sigma * sigma;
+    t.variance_y = config_.wheel_lateral_sigma_mps * config_.wheel_lateral_sigma_mps;
     out.twist.push_back(t);
   }
 }
@@ -337,6 +361,7 @@ void SensorBridgeCore::discard_bias_window()
 {
   window_samples_ = 0;
   window_sum_ = {};
+  window_net_counts_ = 0;
 }
 
 void SensorBridgeCore::reset_standstill()
@@ -347,21 +372,36 @@ void SensorBridgeCore::reset_standstill()
   snapshot_.gyro_bias.standstill = false;
 }
 
+void SensorBridgeCore::restart_dwell(int64_t esp32_us)
+{
+  discard_bias_window();
+  still_since_us_ = esp32_us;
+  snapshot_.gyro_bias.standstill = false;
+}
+
 void SensorBridgeCore::note_wheel_for_bias(const WheelSample & s, bool contiguous)
 {
   if (!config_.gyro_bias_enabled) {
     return;
   }
-  const bool still = s.state == 'V' && s.delta_counts && *s.delta_counts == 0;
-  if (!still) {
+  const bool quiet = s.state == 'V' && s.delta_counts &&
+    std::llabs(static_cast<int64_t>(*s.delta_counts)) <=
+    config_.gyro_bias_standstill_max_delta_counts;
+  if (!quiet) {
     reset_standstill();
     return;
   }
   if (!still_run_ || !contiguous) {
-    // First still frame of a run, or frames went missing in between: start the dwell again.
+    // First quiet frame of a run, or frames went missing in between: start the dwell again.
     discard_bias_window();
     still_run_ = true;
     still_since_us_ = s.esp32_us;
+  } else if (window_samples_ > 0) {
+    // Jitter that returns to its value nets out; a slow roll adds up and ends the window.
+    window_net_counts_ += *s.delta_counts;
+    if (std::llabs(window_net_counts_) > config_.gyro_bias_standstill_max_net_counts) {
+      restart_dwell(s.esp32_us);
+    }
   }
   last_wheel_us_ = s.esp32_us;
 }
@@ -372,24 +412,30 @@ void SensorBridgeCore::update_gyro_bias(int64_t esp32_us, std::array<double, 3> 
     return;
   }
   GyroBiasStatus & status = snapshot_.gyro_bias;
-  const bool wheel_still = still_run_ && esp32_us - last_wheel_us_ <= wheel_stale_us_ &&
-    esp32_us - still_since_us_ >= bias_dwell_us_;
+  if (still_run_ && esp32_us - last_wheel_us_ > wheel_gap_us_) {
+    // The wheel stream went quiet: standstill is no longer evidenced, whatever frames follow.
+    reset_standstill();
+  }
   bool in_guard = true;
   for (const double g : gyro) {
     in_guard = in_guard && std::fabs(g) < config_.gyro_bias_rotation_guard_rad_s;
   }
-  status.standstill = wheel_still && in_guard;
-  if (!wheel_still) {
-    discard_bias_window();
-    guard_episode_ = false;
-  } else if (!in_guard) {
+  if (still_run_ && !in_guard) {
+    // Real rotation, even with the encoder at zero. Its slow tail may fall below the guard
+    // again, so the dwell starts over. A continuous rotation counts once.
     if (!guard_episode_) {
       ++status.guard_rejections;
     }
     guard_episode_ = true;
+    restart_dwell(esp32_us);
+  } else if (in_guard || !still_run_) {
+    guard_episode_ = false;
+  }
+  const bool wheel_still = still_run_ && esp32_us - still_since_us_ >= bias_dwell_us_;
+  status.standstill = wheel_still && in_guard;
+  if (!status.standstill) {
     discard_bias_window();
   } else {
-    guard_episode_ = false;
     if (window_samples_ == 0) {
       window_start_us_ = esp32_us;
     }

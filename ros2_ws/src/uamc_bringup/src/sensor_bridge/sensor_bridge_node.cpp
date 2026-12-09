@@ -23,8 +23,8 @@ using physical_adapter::PosixSerialPort;
 using physical_adapter::ReadStatus;
 using physical_adapter::SerialPort;
 
-// Axes the wheel odometer cannot observe get a variance this large so a
-// fusion filter ignores them.
+// Axes the wheel odometer cannot observe (everything but forward and sideways speed) get a
+// variance this large so a fusion filter ignores them.
 constexpr double kUnusedVariance = 1.0e6;
 
 int64_t steady_now_ns()
@@ -95,6 +95,7 @@ SensorBridgeNode::SensorBridgeNode(const rclcpp::NodeOptions & options)
     triple(require<std::vector<double>>("accel_noise_sigma_m_s2"), "accel_noise_sigma_m_s2");
   config_.wheel_speed_sigma_mps = require<double>("wheel_speed_sigma_mps");
   config_.wheel_speed_relative_sigma = require<double>("wheel_speed_relative_sigma");
+  config_.wheel_lateral_sigma_mps = require<double>("wheel_lateral_sigma_mps");
   config_.stale_timeout_ms = require<int64_t>("stale_timeout_ms");
   config_.max_line_bytes = require<int64_t>("max_line_bytes");
   config_.settle_ms = require<int64_t>("settle_ms");
@@ -103,6 +104,11 @@ SensorBridgeNode::SensorBridgeNode(const rclcpp::NodeOptions & options)
   config_.gyro_bias_window_s = require<double>("gyro_bias_window_s");
   config_.gyro_bias_rotation_guard_rad_s = require<double>("gyro_bias_rotation_guard_rad_s");
   config_.gyro_bias_blend = require<double>("gyro_bias_blend");
+  config_.gyro_bias_standstill_max_delta_counts =
+    require<int64_t>("gyro_bias_standstill_max_delta_counts");
+  config_.gyro_bias_standstill_max_net_counts =
+    require<int64_t>("gyro_bias_standstill_max_net_counts");
+  config_.gyro_bias_max_wheel_gap_s = require<double>("gyro_bias_max_wheel_gap_s");
   const int64_t reopen_ms = require<int64_t>("reopen_interval_ms");
   if (reopen_ms <= 0 || reopen_ms > 60000) {
     throw std::invalid_argument("reopen_interval_ms must be in (0, 60000]");
@@ -331,6 +337,10 @@ void SensorBridgeNode::publish(const BridgeOutput & out)
       msg.twist.covariance[i * 7] = kUnusedVariance;
     }
     msg.twist.covariance[0] = s.variance_x;
+    // Rolling wheels have no sideways speed: vy = 0, the non-holonomic measurement that keeps
+    // the filter's sideways state (and with it pose y) from diffusing.
+    msg.twist.twist.linear.y = 0.0;
+    msg.twist.covariance[7] = s.variance_y;
     twist_pub_->publish(msg);
   }
 }
@@ -381,7 +391,13 @@ void SensorBridgeNode::report_gyro_bias(diagnostic_updater::DiagnosticStatusWrap
   GyroBiasStatus bias;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    bias = core_->snapshot().gyro_bias;
+    const BridgeSnapshot snap = core_->snapshot();
+    bias = snap.gyro_bias;
+    // The core updates standstill on IMU samples only: with the IMU silent it would keep its
+    // last value, so report it only while that stream is fresh.
+    if (core_->stream_stale(snap.imu, steady_now_ns())) {
+      bias.standstill = false;
+    }
   }
   if (!bias.enabled) {
     stat.summary(DiagnosticStatus::OK, "gyro bias learning disabled; angular velocity is raw");

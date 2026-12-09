@@ -43,11 +43,15 @@ SensorBridgeConfig config()
   c.accel_noise_sigma_m_s2 = {0.014, 0.020, 0.023};
   c.wheel_speed_sigma_mps = 0.01;
   c.wheel_speed_relative_sigma = 0.03;
+  c.wheel_lateral_sigma_mps = 0.05;
   c.gyro_bias_enabled = true;
   c.gyro_bias_dwell_s = 1.0;
   c.gyro_bias_window_s = 2.0;
   c.gyro_bias_rotation_guard_rad_s = 0.02;
   c.gyro_bias_blend = 0.2;
+  c.gyro_bias_standstill_max_delta_counts = 1;
+  c.gyro_bias_standstill_max_net_counts = 2;
+  c.gyro_bias_max_wheel_gap_s = 0.05;
   return c;
 }
 
@@ -104,6 +108,15 @@ TEST(SensorBridgeConfig, RejectsBadValues)
   bad([](auto & c) {c.gyro_bias_blend = 0.0;});
   bad([](auto & c) {c.gyro_bias_blend = 1.01;});
   bad([](auto & c) {c.gyro_bias_blend = std::nan("");});
+  bad([](auto & c) {c.wheel_lateral_sigma_mps = 0.0;});
+  bad([](auto & c) {c.wheel_lateral_sigma_mps = std::nan("");});
+  bad([](auto & c) {c.gyro_bias_standstill_max_delta_counts = -1;});
+  bad([](auto & c) {c.gyro_bias_standstill_max_delta_counts = 11;});
+  bad([](auto & c) {c.gyro_bias_standstill_max_net_counts = -1;});
+  bad([](auto & c) {c.gyro_bias_standstill_max_net_counts = 101;});
+  bad([](auto & c) {c.gyro_bias_max_wheel_gap_s = 0.0;});
+  bad([](auto & c) {c.gyro_bias_max_wheel_gap_s = 1.5;});
+  bad([](auto & c) {c.gyro_bias_max_wheel_gap_s = std::nan("");});
   // Disabled learning still needs complete settings: the profile always supplies them.
   bad([](auto & c) {c.gyro_bias_enabled = false; c.gyro_bias_blend = 0.0;});
 }
@@ -144,6 +157,8 @@ TEST(SensorBridgeCore, WheelSpeedUsesForwardSignAndUnits)
   // sigma = 0.01 + 0.03 * 0.014551
   const double sigma = 0.01 + 0.03 * 0.014551;
   EXPECT_NEAR(out.twist[0].variance_x, sigma * sigma, 1e-9);
+  // The vy = 0 measurement carries the profile's lateral sigma, whatever the speed.
+  EXPECT_NEAR(out.twist[0].variance_y, 0.05 * 0.05, 1e-12);
 
   auto c = config();
   c.wheel_forward_sign = 1;
@@ -523,10 +538,17 @@ public:
   /// `wheel_delta` is the count delta of every wheel frame.
   std::vector<ImuOutput> run(int ms, Lsb gyro, int wheel_delta = 0)
   {
+    return run_with(ms, gyro, [wheel_delta](int) {return wheel_delta;});
+  }
+
+  /// Like run(), with the count delta of each wheel frame chosen by `delta(frame_number)`,
+  /// numbered from the start of the rig.
+  std::vector<ImuOutput> run_with(int ms, Lsb gyro, const std::function<int(int)> & delta)
+  {
     std::vector<ImuOutput> samples;
     for (int i = 0; i < ms / 10; ++i) {
       us_ += 10'000;
-      wheel(wheel_delta);
+      wheel(delta(frame_++));
       if (tick_++ % 2 == 0) {
         append(samples, imu(gyro));
       }
@@ -567,6 +589,16 @@ public:
   /// Loses `count` wheel frames from the sequence.
   void drop_wheel_frames(int count) {wheel_seq_ += count;}
 
+  /// The ESP32 clock leaps by `us` (negative: backwards) with no banner.
+  void jump_clock(int64_t us) {us_ += us;}
+
+  /// The firmware restarts its sequence numbers without any banner reaching the host.
+  void restart_sequences()
+  {
+    wheel_seq_ = 0;
+    imu_seq_ = 0;
+  }
+
   /// Boot banner: the firmware restarts its sequence numbers and wheel baseline.
   void banner()
   {
@@ -598,6 +630,7 @@ private:
   SensorBridgeCore & core_;
   int64_t us_{100'000'000};
   int tick_{0};
+  int frame_{0};
   int wheel_seq_{0};
   int imu_seq_{0};
   int angle_{1000};
@@ -710,18 +743,54 @@ TEST(GyroBias, RotationAboveTheGuardIsNotLearnedWhileTheWheelReadsZero)
   EXPECT_FALSE(third.snapshot().gyro_bias.learned);
 }
 
-TEST(GyroBias, ALoneGuardBreachMidWindowDiscardsTheWindow)
+TEST(GyroBias, ALoneGuardBreachOnAnyAxisDiscardsTheWindowAndRestartsTheDwell)
+{
+  for (size_t axis = 0; axis < 3; ++axis) {
+    auto core = make_core();
+    Rig rig(core);
+    rig.run(2'500, {1, 1, 1});  // dwell, then 1.5 s of an unfinished window
+    EXPECT_FALSE(core.snapshot().gyro_bias.learned);
+    Lsb breach{1, 1, 1};
+    breach[axis] = (axis == 1 ? -40 : 40);  // one sample of real rotation, either direction
+    rig.run(20, breach);
+    EXPECT_EQ(core.snapshot().gyro_bias.guard_rejections, 1u) << axis;
+    EXPECT_FALSE(core.snapshot().gyro_bias.standstill) << axis;
+    // A fresh window of 5 LSB must give exactly 5: none of the earlier samples may remain.
+    // The dwell starts over as well, so it takes dwell + window = 3 s from the breach.
+    rig.run(2'800, {5, 5, 5});
+    EXPECT_FALSE(core.snapshot().gyro_bias.learned) << axis;
+    rig.run(400, {5, 5, 5});
+    ASSERT_TRUE(core.snapshot().gyro_bias.learned) << axis;
+    expect_bias(core, {5, 5, 5});
+    EXPECT_EQ(core.snapshot().gyro_bias.windows_learned, 1u);
+  }
+}
+
+TEST(GyroBias, TheSlowTailOfATurnBelowTheGuardIsWaitedOutNotLearned)
 {
   auto core = make_core();
   Rig rig(core);
-  rig.run(2'500, {1, 0, 0});  // dwell, then 1.5 s of an unfinished window
-  EXPECT_FALSE(core.snapshot().gyro_bias.learned);
-  rig.run(20, {40, 0, 0});  // one sample of real rotation
+  rig.run(1'500, {1, 0, 0});  // at rest: dwell done, a window under way
+  // Turned by hand on the spot with the encoder at zero: the rate decays through the guard
+  // (18 LSB = 0.02 rad/s) and its tail lingers below it for 0.6 s, less than the 1 s dwell.
+  for (const double z : {60.0, 45.0, 30.0, 22.0}) {
+    rig.run(200, {1, 0, z});
+  }
   EXPECT_EQ(core.snapshot().gyro_bias.guard_rejections, 1u);
-  // A fresh window of 5 LSB must give exactly 5: none of the earlier samples may remain.
-  rig.run(2'100, {5, 0, 0});
+  for (const double z : {15.0, 12.0, 9.0, 6.0}) {
+    rig.run(150, {1, 0, z});
+    EXPECT_FALSE(core.snapshot().gyro_bias.standstill) << z;
+  }
+  // Rest again. The dwell counts from the last breach, so the tail is waited out and the
+  // window opens only 1 s after it; the window then needs 2 s. 0.6 s of tail plus 2.2 s of
+  // rest is 2.8 s since the breach: too early (the window would have closed at 2.0 s if the
+  // tail had opened it).
+  rig.run(2'200, {1, 0, 0});
+  EXPECT_FALSE(core.snapshot().gyro_bias.learned);
+  rig.run(400, {1, 0, 0});
   ASSERT_TRUE(core.snapshot().gyro_bias.learned);
-  expect_bias(core, {5, 0, 0});
+  // Only rest samples: the tail (up to 15 LSB on z) is not in the estimate.
+  expect_bias(core, {1, 0, 0});
   EXPECT_EQ(core.snapshot().gyro_bias.windows_learned, 1u);
 }
 
@@ -730,7 +799,7 @@ TEST(GyroBias, WheelMotionMidWindowDiscardsItAndRestartsTheDwell)
   auto core = make_core();
   Rig rig(core);
   rig.run(2'500, {1, 0, 0});
-  rig.run(10, {5, 0, 0}, 1);  // one count of motion
+  rig.run(10, {5, 0, 0}, 2);  // two counts in one frame: motion
   EXPECT_FALSE(core.snapshot().gyro_bias.standstill);
   // Dwell 1 s + window 2 s must pass again.
   rig.run(2'800, {5, 0, 0});
@@ -768,15 +837,43 @@ TEST(GyroBias, LostWheelFramesBreakTheConsecutiveRun)
   expect_bias(core, {5, 0, 0});
 }
 
-TEST(GyroBias, StaleWheelDataDiscardsTheWindow)
+TEST(GyroBias, SilentWheelStreamDiscardsTheWindow)
 {
-  auto core = make_core();  // stale_timeout_ms is 500
+  auto core = make_core();  // stale_timeout_ms is 500, the learner's own wheel gap 50 ms
   Rig rig(core);
   rig.run(2'500, {1, 0, 0});
   // The wheel link goes silent while the IMU keeps streaming: standstill is unknown.
   rig.run_imu_only(6'000, {5, 0, 0});
   EXPECT_FALSE(core.snapshot().gyro_bias.learned);
   EXPECT_FALSE(core.snapshot().gyro_bias.standstill);
+}
+
+TEST(GyroBias, WheelGapFarBelowTheStaleTimeoutDiscardsAWindowUnderWay)
+{
+  auto core = make_core();
+  Rig rig(core);
+  rig.run(2'500, {1, 0, 0});  // 1.5 s into the window
+  // 200 ms with no wheel frames, then the same sequence continues: the stream is still "fresh"
+  // by the 500 ms stale timeout, but the car could have moved in between.
+  rig.run_imu_only(200, {5, 0, 0});
+  EXPECT_FALSE(core.snapshot().gyro_bias.standstill);
+  rig.run(2'800, {5, 0, 0});  // dwell + window restart when the frames return
+  EXPECT_FALSE(core.snapshot().gyro_bias.learned);
+  rig.run(400, {5, 0, 0});
+  ASSERT_TRUE(core.snapshot().gyro_bias.learned);
+  // The 1.5 s of the earlier window did not leak into the estimate.
+  expect_bias(core, {5, 0, 0});
+}
+
+TEST(GyroBias, ALateWheelFrameWithinTheGapLimitDoesNotBreakStandstill)
+{
+  auto core = make_core();
+  Rig rig(core);
+  rig.run(1'500, {1, 0, 0});
+  rig.run_imu_only(20, {1, 0, 0});  // 30 ms between wheel frames, limit 50 ms
+  rig.run(1'600, {1, 0, 0});
+  EXPECT_TRUE(core.snapshot().gyro_bias.learned);
+  EXPECT_EQ(core.snapshot().gyro_bias.windows_learned, 1u);
 }
 
 TEST(GyroBias, SecondWindowIsBlendedIntoTheRunningBias)
@@ -788,7 +885,7 @@ TEST(GyroBias, SecondWindowIsBlendedIntoTheRunningBias)
   expect_bias(core, {1, 0, -3});
   // A count of motion discards the window under way, so the next one holds only 6 / 0 / -3
   // samples: bias = old + 0.2 * (mean - old).
-  rig.run(10, {6, 0, -3}, 1);
+  rig.run(10, {6, 0, -3}, 2);
   rig.run(3'300, {6, 0, -3});
   ASSERT_EQ(core.snapshot().gyro_bias.windows_learned, 2u);
   expect_bias(core, {2, 0, -3});
@@ -835,6 +932,121 @@ TEST(GyroBias, LinkLossKeepsTheBiasButRestartsTheWindow)
   EXPECT_EQ(core.snapshot().gyro_bias.windows_learned, 1u);
   rig.run(500, {5, 0, 0});
   EXPECT_EQ(core.snapshot().gyro_bias.windows_learned, 2u);
+}
+
+TEST(GyroBias, OneCountOfJitterAtRestIsStillStandstill)
+{
+  auto core = make_core();  // at most 1 count per frame, at most 2 net over a window
+  Rig rig(core);
+  // The encoder flickers by a count and back, as seen on the car at rest.
+  const auto flicker = [](int frame) {return frame % 10 == 0 ? 1 : frame % 10 == 5 ? -1 : 0;};
+  rig.run_with(3'100, {1, 0, 0}, flicker);
+  ASSERT_TRUE(core.snapshot().gyro_bias.learned);
+  expect_bias(core, {1, 0, 0});
+  // Strict zero tolerance would never have learned it.
+  auto strict = config();
+  strict.gyro_bias_standstill_max_delta_counts = 0;
+  auto strict_core = make_core(strict);
+  Rig strict_rig(strict_core);
+  strict_rig.run_with(8'000, {1, 0, 0}, flicker);
+  EXPECT_FALSE(strict_core.snapshot().gyro_bias.learned);
+}
+
+TEST(GyroBias, MoreThanTheToleratedCountsInOneFrameIsMotion)
+{
+  auto core = make_core();
+  Rig rig(core);
+  rig.run(2'500, {1, 0, 0});
+  rig.run(10, {5, 0, 0}, 2);  // two counts in 10 ms
+  EXPECT_FALSE(core.snapshot().gyro_bias.standstill);
+  rig.run(2'800, {5, 0, 0});
+  EXPECT_FALSE(core.snapshot().gyro_bias.learned);
+  rig.run(400, {5, 0, 0});
+  ASSERT_TRUE(core.snapshot().gyro_bias.learned);
+  expect_bias(core, {5, 0, 0});
+}
+
+TEST(GyroBias, SlowRollingThatAddsUpOverTheWindowIsNeverLearned)
+{
+  auto core = make_core();
+  Rig rig(core);
+  // One count every 400 ms: each frame is within the per-frame limit, but a 2 s window nets
+  // 5 counts against the limit of 2.
+  rig.run_with(12'000, {1, 0, 0}, [](int frame) {return frame % 40 == 39 ? 1 : 0;});
+  EXPECT_FALSE(core.snapshot().gyro_bias.learned);
+  EXPECT_EQ(core.snapshot().gyro_bias.windows_learned, 0u);
+}
+
+TEST(GyroBias, ACreepWithinTheNetLimitIsStillStandstill)
+{
+  auto core = make_core();
+  Rig rig(core);
+  // One count per second: 2 counts in a 2 s window is at the limit, not above it.
+  rig.run_with(3'400, {1, 0, 0}, [](int frame) {return frame % 100 == 50 ? 1 : 0;});
+  EXPECT_TRUE(core.snapshot().gyro_bias.learned);
+}
+
+TEST(GyroBias, LinkLossWithoutABannerStartsOverEvenWithTheSequenceRunningOn)
+{
+  auto core = make_core();
+  core.on_link_up(0);
+  Rig rig(core);
+  rig.run(2'500, {1, 0, 0});  // dwell and 1.5 s of window
+  core.on_link_down();
+  core.on_link_up(0);  // reconnect; the firmware never rebooted, so no banner
+  EXPECT_FALSE(core.snapshot().gyro_bias.standstill);
+  rig.run(2'800, {5, 0, 0});
+  EXPECT_FALSE(core.snapshot().gyro_bias.learned);
+  rig.run(600, {5, 0, 0});
+  ASSERT_TRUE(core.snapshot().gyro_bias.learned);
+  expect_bias(core, {5, 0, 0});
+}
+
+TEST(GyroBias, ForwardClockResyncKeepsTheBiasButStartsTheWindowOver)
+{
+  auto core = make_core();
+  Rig rig(core);
+  rig.run(3'100, {1, 0, 0});
+  ASSERT_EQ(core.snapshot().gyro_bias.windows_learned, 1u);
+  rig.run(1'500, {9, 0, 0});  // a second window under way
+  rig.jump_clock(5'000'000);  // stale bytes then live ones: the ESP32 clock leaps 5 s ahead
+  rig.run(20, {5, 0, 0});
+  EXPECT_EQ(core.snapshot().resyncs, 1u);
+  EXPECT_FALSE(core.snapshot().gyro_bias.standstill);
+  expect_bias(core, {1, 0, 0});
+  rig.run(2'800, {5, 0, 0});
+  EXPECT_EQ(core.snapshot().gyro_bias.windows_learned, 1u);
+  rig.run(600, {5, 0, 0});
+  EXPECT_EQ(core.snapshot().gyro_bias.windows_learned, 2u);
+  // blend 0.2 of a pure 5 LSB window: the pre-jump samples are not in it.
+  expect_bias(core, {1.0 + 0.2 * (5.0 - 1.0), 0, 0}, 1e-9);
+}
+
+TEST(GyroBias, BackwardClockJumpWithRestartedSequencesStartsTheWindowOver)
+{
+  auto core = make_core();
+  Rig rig(core);
+  rig.run(2'500, {1, 0, 0});
+  rig.jump_clock(-50'000'000);  // the ESP32 rebooted and no banner was seen
+  rig.restart_sequences();
+  rig.run(2'800, {5, 0, 0});
+  EXPECT_FALSE(core.snapshot().gyro_bias.learned);
+  rig.run(600, {5, 0, 0});
+  ASSERT_TRUE(core.snapshot().gyro_bias.learned);
+  expect_bias(core, {5, 0, 0});
+}
+
+TEST(GyroBias, BackwardClockJumpWithTheSequenceRunningOnLearnsNothingMixed)
+{
+  auto core = make_core();
+  Rig rig(core);
+  rig.run(2'500, {1, 0, 0});
+  rig.jump_clock(-50'000'000);
+  // The dwell is measured from before the jump, so it reads negative and nothing is learned
+  // until the clock has caught up with it again.
+  rig.run(10'000, {5, 0, 0});
+  EXPECT_FALSE(core.snapshot().gyro_bias.learned);
+  EXPECT_FALSE(core.snapshot().gyro_bias.standstill);
 }
 
 TEST(GyroBias, DisabledPublishesRawAndNeverLearns)

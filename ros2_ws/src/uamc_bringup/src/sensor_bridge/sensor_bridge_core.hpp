@@ -30,6 +30,9 @@ struct SensorBridgeConfig
   /// Wheel speed sigma = absolute + relative * |v|.
   double wheel_speed_sigma_mps{0.0};
   double wheel_speed_relative_sigma{-1.0};
+  /// 1-sigma of the sideways speed measurement (vy = 0 at base_link) that accompanies every
+  /// wheel speed. A rolling axle has no sideways speed; real tyres slip a little.
+  double wheel_lateral_sigma_mps{0.0};
   int64_t stale_timeout_ms{0};
   int64_t max_line_bytes{0};
   /// Lines received this long after link-up are dropped (stale bytes from an earlier session).
@@ -38,7 +41,7 @@ struct SensorBridgeConfig
   /// profile's imu_bias group is the only source, and validate() rejects unset values even
   /// while learning is disabled.
   bool gyro_bias_enabled{false};
-  /// Consecutive zero-delta wheel frames needed before a window may start.
+  /// Consecutive standstill wheel frames needed before a window may start.
   double gyro_bias_dwell_s{0.0};
   /// Length of one standstill window; its mean is one bias estimate.
   double gyro_bias_window_s{0.0};
@@ -46,6 +49,15 @@ struct SensorBridgeConfig
   double gyro_bias_rotation_guard_rad_s{0.0};
   /// Weight of a new window mean against the running bias, in (0, 1].
   double gyro_bias_blend{0.0};
+  /// A wheel frame counts as standstill when |count delta| is at most this (encoder jitter at
+  /// rest is one count). Zero is strict.
+  int64_t gyro_bias_standstill_max_delta_counts{-1};
+  /// ...and the counts summed over a learning window stay within this in magnitude (a slow roll
+  /// under the per-frame limit adds up).
+  int64_t gyro_bias_standstill_max_net_counts{-1};
+  /// The newest wheel frame may be at most this old (ESP32 time) for an IMU sample to count as
+  /// standstill. Much tighter than stale_timeout_ms.
+  double gyro_bias_max_wheel_gap_s{0.0};
 
   /// Throws std::invalid_argument on any bad value.
   void validate() const;
@@ -63,6 +75,8 @@ struct WheelTwistOutput
   int64_t stamp_steady_ns{0};
   double linear_x_mps{0.0};
   double variance_x{0.0};
+  /// Variance of the vy = 0 measurement that goes with this speed.
+  double variance_y{0.0};
 };
 
 /// Values equal the WheelEncoder.msg STATE_* constants.
@@ -147,15 +161,18 @@ struct BridgeSnapshot
 /// subtracts the learned bias from every published angular velocity (all three sensor axes;
 /// covariances are unchanged). Standstill is judged on ESP32 sample times, never on the
 /// host clock, so IMU and wheel frames interleave as they were sampled. It needs
-///  - wheel frames in state V with zero count delta, each the next sequence number, for at
-///    least `gyro_bias_dwell_s`, with the newest wheel frame no older than `stale_timeout_ms`;
+///  - wheel frames in state V, each the next sequence number, with |count delta| at most
+///    `gyro_bias_standstill_max_delta_counts`, for at least `gyro_bias_dwell_s`, with the
+///    newest wheel frame no older than `gyro_bias_max_wheel_gap_s`;
+///  - the counts summed over the window within `gyro_bias_standstill_max_net_counts`;
 ///  - every gyro sample of the window below `gyro_bias_rotation_guard_rad_s` on every axis
 ///    (hand-pivoting the car can leave the encoder at zero).
-/// Any wheel motion, non-V frame, sequence gap, wheel staleness or guard breach discards the
-/// window in progress; a wheel break also restarts the dwell. A full window of
-/// `gyro_bias_window_s` gives bias = mean for the first estimate and
-/// bias += blend * (mean - bias) afterwards. A boot banner, link loss or clock resync keeps the
-/// bias (it is a sensor property) but discards the window and the dwell. Until the first
+/// Anything that breaks one of these restarts the dwell and discards the window in progress:
+/// wheel motion, a non-V frame, a sequence gap, a wheel stream gap, a net-count breach and a
+/// guard breach alike. So the slow tail of a turn that decays below the guard is waited out,
+/// not learned. A full window of `gyro_bias_window_s` gives bias = mean for the first estimate
+/// and bias += blend * (mean - bias) afterwards. A boot banner, link loss or clock resync keeps
+/// the bias (it is a sensor property) but discards the window and the dwell. Until the first
 /// estimate samples are published uncorrected.
 class SensorBridgeCore
 {
@@ -191,6 +208,8 @@ private:
   void discard_bias_window();
   /// Discards the window and the dwell, keeping the learned bias.
   void reset_standstill();
+  /// Keeps the run but starts the dwell afresh at `esp32_us` and discards the window.
+  void restart_dwell(int64_t esp32_us);
 
   SensorBridgeConfig config_;
   TelemetryDecoder decoder_;
@@ -212,13 +231,16 @@ private:
   // Gyro bias learner, in ESP32 microseconds.
   int64_t bias_dwell_us_{0};
   int64_t bias_window_us_{0};
-  int64_t wheel_stale_us_{0};
+  int64_t wheel_gap_us_{0};
   bool still_run_{false};
   int64_t still_since_us_{0};
   int64_t last_wheel_us_{0};
   uint64_t window_samples_{0};
   int64_t window_start_us_{0};
   std::array<double, 3> window_sum_{};
+  /// Wheel counts summed since the window opened.
+  int64_t window_net_counts_{0};
+  /// A rotation above the guard is under way and already counted.
   bool guard_episode_{false};
 };
 
