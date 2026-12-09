@@ -30,6 +30,7 @@
   <exec_depend>uamc_sim</exec_depend>
   <exec_depend>uamc_authority</exec_depend>
   <exec_depend>uamc_mission</exec_depend>
+  <exec_depend>uamc_tracking_nav2</exec_depend>
   <exec_depend>uamc_perception</exec_depend>
   <exec_depend>uamc_operator</exec_depend>
   <test_depend>ament_cmake_gtest</test_depend>

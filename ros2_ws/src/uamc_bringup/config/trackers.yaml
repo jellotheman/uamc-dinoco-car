@@ -1,0 +1,53 @@
+# Selectable trackers for the practice mission. One entry per tracker, named
+# by the launch's tracker argument (T4). Units are SI.
+#
+# An entry names the pluginlib class (`class`) and holds the parameters of the
+# tracker's own ROS nodes. The Nav2 host (uamc_tracking_nav2) is two nodes:
+# `host` is its lifecycle node, `controller` is the Nav2 controller plugin's
+# own parameters (they live on the host node under `<controller_name>.`) and
+# `costmap` is the empty in-process costmap. Wheelbase, max_steering and the
+# lookahead come from the session (the sim profile, practice_limits.yaml), not
+# from here. A launch turns an entry into the ROS parameters file the host
+# reads (uamc_tracking_nav2/README.md, "Parameters").
+#
+# Values follow the A6-sim RPP plan, "RPP parameters in the sim"; the plan
+# gives the reason for each. Parameters not listed stay at their Nav2 1.3.14
+# defaults.
+rpp:
+  class: uamc_tracking_nav2/Nav2ControllerTracker
+  host:
+    controller_class: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
+    controller_name: FollowPath
+    controller_frequency: 33.3   # mission ticks every 30 ms; the plugin reads it from its parent
+    min_tracking_speed: 0.05     # m/s; keeps v above zero so omega / v is defined while mission holds
+    odometry_timeout_s: 0.35     # matches sensor_timeout_s
+  controller:
+    desired_linear_vel: 0.16     # overwritten each tick with the setpoint (floor min_tracking_speed)
+    use_velocity_scaled_lookahead_dist: false
+    use_rotate_to_heading: false # the default (true) commands a rotate in place; impossible for the car
+    allow_reversing: false
+    use_collision_detection: false             # obstacle stopping stays with assessment and authority
+    use_cost_regulated_linear_velocity_scaling: false
+    use_regulated_linear_velocity_scaling: true
+    regulated_linear_scaling_min_radius: 0.425 # 0.232 / tan(0.50 rad), the sim's clamp
+    regulated_linear_scaling_min_speed: 0.10   # default 0.25 is above the sim's speed cap
+    use_fixed_curvature_lookahead: false
+    approach_velocity_scaling_dist: 0.05       # must be above 0: it is a divisor
+    min_approach_linear_velocity: 0.05
+    interpolate_curvature_after_goal: false
+    transform_tolerance: 0.1
+  costmap:
+    # No `plugins`: the host always starts the costmap with none (RPP needs a live costmap
+    # around the robot, not obstacles), and a ROS parameters file cannot hold an empty list.
+    global_frame: odom
+    robot_base_frame: base_link
+    rolling_window: true
+    width: 3                     # m; RPP drops path poses beyond half the window
+    height: 3
+    resolution: 0.1
+    update_frequency: 10.0
+    publish_frequency: 0.0       # nobody reads this costmap
+    track_unknown_space: false
+    initial_transform_timeout: 30.0
+    # Sim profile footprint (uamc_sim/config/profile.yaml): front 0.300, rear 0.100, half width 0.125.
+    footprint: "[[-0.1,-0.125],[0.3,-0.125],[0.3,0.125],[-0.1,0.125]]"

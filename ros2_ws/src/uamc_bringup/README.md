@@ -296,6 +296,17 @@ a consumer must gate on those, not on this odometry. The EKF is **not** a
 speed. Which shaft the encoder reads is unsettled, so speed in tight turns may be off
 by roughly 8 to 15 %. The process-noise values are starting points.
 
+## Trackers
+
+`config/trackers.yaml` holds one entry per selectable tracker: its pluginlib `class` and, for the
+[Nav2 host](../uamc_tracking_nav2/README.md), the host, controller and costmap parameters. The
+first entry is `rpp` (Regulated Pure Pursuit, the A6-sim plan's values). Wheelbase, `max_steering`
+and the lookahead stay in the sim profile and `practice_limits.yaml`. `uamc_bringup.tracker_params`
+turns an entry into the ROS parameters file the host reads. The launch does not select a tracker
+yet: `practice.launch.py` still runs the default pure pursuit, and the `tracker:=` argument comes
+with the selection ticket. `test_trackers_config.py` pins the values against the plan and runs the
+host on the generated file (ROS domain 92).
+
 ## Local costmap
 
 The [physical sensors launch](#physical-sensors-launch) runs the maintained

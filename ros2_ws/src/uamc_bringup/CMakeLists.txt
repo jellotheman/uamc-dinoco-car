@@ -161,6 +161,11 @@ if(BUILD_TESTING)
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=87
     TIMEOUT 240)
+  # Runs the Nav2 host on trackers.yaml; the ROS domain is pinned (checked by the test).
+  ament_add_pytest_test(trackers_config_test test/test_trackers_config.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=92
+    TIMEOUT 120)
   ament_add_pytest_test(sensor_decoder_fixture_test test/test_sensor_decoder_fixture.py)
   ament_add_pytest_test(archive_test test/test_archive.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
