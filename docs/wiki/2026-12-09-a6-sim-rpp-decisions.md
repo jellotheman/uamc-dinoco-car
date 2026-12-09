@@ -472,3 +472,53 @@ changed.
   `uamc_mission/body_reference.hpp` are the body-frame passthrough T2's adapter
   replaces. `TrackerConfig` has no free-form parameter map; T3 adds one (or
   has the host read its own parameters).
+
+### 2026-12-09: T2, lane reference adapter
+
+On 2026-12-09, T2 added the adapter (commit `94b56c9`) and wired mission to
+it (commit `92f7118`), on top of `d5d7b09`. With the default pure-pursuit
+tracker, behaviour is unchanged, including with `/odometry/filtered` absent.
+
+- **Adapter.** `ReferenceAdapter(frame, max_reference_age_s, lookup)` in
+  `uamc_mission/reference_adapter.{hpp,cpp}` (ROS-free, in `practice_driving`).
+  `adapt(points, stamp_ns, now_ns)` returns a path or a `CannotTrack`. The lookup
+  is `std::function<optional<OdomFromBody>(stamp_ns)>`. Body frame is a
+  passthrough (no age check; the tracker and mission judge age as before).
+  Odom frame transforms at the image stamp, prepends the origin, fills
+  tangents, refuses empty/non-finite paths (`NoReference`), stale paths
+  (`StaleReference`, before the lookup) and lookup failure (`PoseUnavailable`).
+  Every call gives a new path id.
+- **Mission.** `track_lane(lane, lane_stamp, now)` adapts, builds the state
+  and calls the tracker. The state in odom comes from the latest
+  `/odometry/filtered` (pose, `twist.linear.x`, `angular.z`), `stamp_ns` is
+  now, and `odometry_trusted` is the odometry stamp age within
+  `sensor_timeout_s`; no odometry gives `PoseUnavailable`. A TF buffer and
+  listener exist only for an odom-frame tracker. `BasicCourse` now takes a
+  lane-tracking callback instead of the tracker; for a body-frame tracker it is
+  still judged at the lane stamp, an odom tracker at the real clock.
+- **Threading.** Mission runs a two-thread executor, but the lane
+  subscription, the timer and the action server all use the node's default
+  mutually exclusive group, so `Tracker` calls are serialized. No lock added.
+  The control group holds only service clients, which never touch the tracker.
+- **Reason surfacing.** Only for odom-frame trackers: `MissionStatusV2.reason`
+  becomes `Cannot track: <reason>` in the Qualification path, restored to
+  "Tracking camera lane" on recovery. Existing texts are unchanged.
+- **Tests.** `reference_adapter_test` (7). No mission-level test of the odom
+  path, because there is no odom tracker yet; T3's host test with mission
+  (domain 90) should cover it, including the reason text.
+- **Gates.** Clean `./scripts/test-ros.sh`: 809 tests, 0 failures.
+  Incremental above mission: 707, 0 failures. Clean `./scripts/test-sim.sh
+  quick`: qual nominal PASS clearance 0.210 m, basic nominal PASS progress
+  5.48 m (unchanged).
+- **Flakes.** Basic nominal failed once in the first quick run ("Unproven
+  healthy same-run hold during stop_intersection", evidence
+  `/tmp/uamc-sim.te7wnwiW/basic/nominal/score.json`; the run itself reported
+  outcome 1, progress 5.48 m) and passed on rerun. It is the same flake as in T1.
+- **Deviations.** The reason is not surfaced in the Basic course path
+  (`decision.reason` is authoritative there). The sim run's quick gate was
+  also restarted once after a killed session.
+- **For T3.** The host sets `reference_frame() == Odom`; mission then creates
+  the TF listener (needs `odom <- base_link` at image stamps, so the sim
+  odometry relay and TF must be up) and uses `/odometry/filtered`.
+  State speed is the measured `linear.x`. Basic bypass still uses the body
+  `body_reference` (T7).
