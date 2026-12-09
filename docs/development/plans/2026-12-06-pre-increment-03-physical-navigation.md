@@ -21,6 +21,13 @@ Every branch session, delegated worker, and read-only reviewer must read:
 4. Task-specific references as listed in each task brief below (for example
    [interface control](../../design/interface-control.md) and
    [Dinoco ESP32 firmware README](../../../ros2_ws/src/uamc_firmware/README.md)).
+5. **Upstream results.** For every task your task depends on, directly or
+   through the nesting map, read the plan and wiki pages linked in its
+   `Done` cell, and the decisions page linked in its brief.
+6. **[Carried-forward open items](#carried-forward-open-items)** below: every
+   item listed under your task, and the "Any later task" items. When your task
+   closes an item, tick it here with the commit or wiki page. When it finds a
+   new one, add it under the task that owns it.
 
 ## Workspace, branching, and safety rules
 
@@ -165,8 +172,118 @@ v2 @ ec54f18 (Checkpoint)
   [Increment 2 Q&A §3](../../archive/increment-2-qa.md#3-localization-and-the-ekf--decided-with-a-research-caveat).
 - **A5 · Rolling local costmap:**
   [assessment.cpp](../../../ros2_ws/src/uamc_assessment/src/assessment.cpp)
-  (keep independent stopping check intact), [U3] measured footprint.
+  (keep independent stopping check intact), [U3] measured footprint;
+  [A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md) and
+  [A4 on car](../../wiki/2026-12-09-a4-ekf-on-car.md) and
+  [A4 decisions](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md);
+  [A5 carried-forward items](#a5--rolling-local-costmap).
 - **A6-sim / A6-phys · Nav2 RPP:**
   [uamc_tracking](../../../ros2_ws/src/uamc_tracking/README.md),
   [motion_authority](../../../ros2_ws/src/uamc_authority/README.md),
-  [uamc_sim](../../../ros2_ws/src/uamc_sim/README.md).
+  [uamc_sim](../../../ros2_ws/src/uamc_sim/README.md);
+  [A2 offline result](../../wiki/2026-12-06-a2-physical-actuator-adapter.md),
+  [A3 decisions](../../wiki/2026-12-08-a3-sensor-bridge-decisions.md),
+  [A4 on car](../../wiki/2026-12-09-a4-ekf-on-car.md);
+  [A6 carried-forward items](#a6-sim--sim-odometry-and-rpp) and
+  [A6-phys / U4 items](#a6-phys-and-u4--physical-trial).
+
+## Carried-forward open items
+
+Collected on 2026-12-09 at `v2` `55ec5a8` from the A1–A4 wiki pages. Each item
+names its source. These are dated findings, not a description of the current
+code: check the cited page before acting, and tick an item (`☐` → `☑`) with
+the closing commit or wiki page.
+
+### A5 · Rolling local costmap
+
+- ☐ **The EKF coasts after input loss.** `robot_localization` keeps
+  predicting at the last velocity and has no input-timeout diagnostic. Gate
+  `odom` consumers on the bridge's `sensor_bridge: imu topic status` and
+  `sensor_bridge: wheel topic status` diagnostics
+  ([A4 decisions](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md)).
+- ☐ **Pose covariance grows at rest.** The y variance grows about
+  0.008 m² per 5 min at standstill while the pose stays put: dead reckoning
+  has no absolute position. Decide how much the costmap trusts `odom` over
+  time ([A4 on car](../../wiki/2026-12-09-a4-ekf-on-car.md)).
+- ☐ **Sim has no odometry.** As of A4 the sim publishes `/imu/data`
+  (noiseless) and `/sim/odometry` (no drift), not the A3-shaped
+  `/imu/data_raw` and `/wheel/twist`, and no `odom → base_link`. A5's
+  `test-sim.sh quick` gate needs sim `odom`: add a relay or sim EKF
+  (deferred from A4, [A4 decisions](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md)).
+- ☐ **LiDAR stamps mark scan start** (about 100 ms before receipt), which
+  matches `LaserScan` first-ray time but hasn't been checked against an
+  independent clock. The costmap transforms scans at their stamp, so TF
+  history must cover that age
+  ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)).
+- ☐ **Scan resolution.** The C1 publishes 720 rays at 0.0087 rad, under
+  `uamc_assessment`'s 0.01 rad limit. Recheck if the LiDAR mode or
+  `angle_compensate` changes ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)).
+- ☐ **Mount estimates.** The `laser_link` x offset is an estimate and the
+  IMU position is hand-measured (about ±2.5 cm in z). U3 measures the
+  footprint and should remeasure the LiDAR position
+  ([A3 decisions](../../wiki/2026-12-08-a3-sensor-bridge-decisions.md)).
+- ☐ **Stale design text.** `interface-control.md` (IF-STATE context) and
+  `system-architecture.md` (local tracker row) still say the car lacks wheel
+  odometry. Update them when A5 settles how `odom` is used.
+
+### A6-sim · sim odometry and RPP
+
+- ☐ RPP needs `odom` and TF in sim: share the sim-odometry item above with
+  A5 rather than building it twice.
+- ☐ **Turning radius.** Hand-measured full lock gives a rear-axle radius of
+  0.341 m left (about 34° virtual steer) and 0.410 m right (about 30°). The
+  locks are asymmetric; use the larger radius as RPP's minimum and compare
+  with the sim profile ([A4 on car](../../wiki/2026-12-09-a4-ekf-on-car.md)).
+
+### A6-phys and U4 · physical trial
+
+- ☐ **One serial owner.** The A2 adapter expects the legacy-PWM firmware and
+  locks the port; the A3 bridge owns it with sensors-only firmware. Combine
+  telemetry and drive commands in one owner after the U4 bench test
+  ([A3 decisions](../../wiki/2026-12-08-a3-sensor-bridge-decisions.md)).
+- ☐ **Physical launch.** A physical mode in `practice.launch.py`, and the
+  session consumers (monitor, viewer, replay, scorers), wait for A6-phys
+  ([A3 decisions](../../wiki/2026-12-08-a3-sensor-bridge-decisions.md)).
+- ☐ **A2 bench gates (U4).** Cutoff, steering sign, neutral on command
+  expiry and serial check on the restrained car. The `/physical/backend`
+  status topic needs an explicit authority binding in the physical launch
+  ([A2 result](../../wiki/2026-12-06-a2-physical-actuator-adapter.md)).
+- ☐ **No physical standstill source.** Nothing publishes
+  `/feedback/motion` on the car. The EKF must not be that source
+  (IF-FEEDBACK); qualify one before the trial
+  ([A4 decisions](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md)).
+- ☐ **Encoder in tight turns.** Hand-pushed at full lock, the encoder read
+  about 13 % short of the taped path (straight-line calibration was exact).
+  Recheck under motor drive and revisit the wheel speed sigma
+  (0.01 m/s + 3 % of speed) ([A4 on car](../../wiki/2026-12-09-a4-ekf-on-car.md)).
+- ☐ **Encoder speed limit.** Wheel intervals reach 12 ms, so tracking holds
+  only up to about 2.48 m/s. Keep trial speeds below it
+  ([sensor commissioning](../../wiki/2026-12-08-sensor-commissioning.md)).
+- ☐ **Gyro scale under drive.** `gyro_scale` z 1.07 was measured from hand
+  turns. Confirm heading closure on a driven loop
+  ([A4 on car](../../wiki/2026-12-09-a4-ekf-on-car.md)).
+- ☐ **Stale-start guard.** The serial flush, settle window and resync rule
+  were confirmed by one clean run only; the fault was intermittent. Watch the
+  bridge's missing-frame and resync counters
+  ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)).
+
+### U3 · footprint
+
+- ☐ Measure the outline relative to the rear-axle centre, and remeasure the
+  LiDAR (and ideally IMU) position for the profile
+  ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)).
+
+### Any later task
+
+- ☐ **Test debt from A3.** The decoder parity transcript is hand-written,
+  not produced by the firmware emitter; the reader-thread exception catch has
+  no direct test; `./scripts/test-replay.sh` wasn't run for A3 or A4
+  ([A3 decisions](../../wiki/2026-12-08-a3-sensor-bridge-decisions.md)).
+- ☐ **`ekf_synthetic_test` under parallel ctest** failed once in 10 runs
+  with `--ctest-jobs` (wall-clock paced). It passes alone, as the clean gate
+  runs it ([test-gate speed](../../wiki/2026-12-09-test-gate-speed.md)).
+- ☐ **Uncommitted raw data on the Pi.** Commissioning recordings in
+  `~/uamc-commission/` and A4 run CSVs in `~/uamc-container-home/a4_*.csv`.
+  Archive them if later analysis needs them.
+- ☐ **`rplidar_node` shutdown** takes more than 5 s after SIGINT; the launch
+  escalates to SIGTERM ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)).
