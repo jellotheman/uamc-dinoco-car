@@ -15,6 +15,9 @@ _BY_ID = '/dev/serial/by-id/'
 # dwell or window is a typo, and a larger guard would no longer detect rotation.
 _MAX_BIAS_SECONDS = 600.0
 _MAX_ROTATION_GUARD = 1.0
+_TOPIC = re.compile(r'/[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*')
+_STATE_SIZE = 15
+_MAX_QUEUE = 1000
 
 
 class _StrictLoader(yaml.SafeLoader):
@@ -96,6 +99,21 @@ def _bounded_count(value, field, upper):
     return value
 
 
+def _topic(value, field):
+    if not isinstance(value, str) or not _TOPIC.fullmatch(value):
+        raise ValueError(f'{field}: expected an absolute topic name like /wheel/twist, '
+                         f'got {value!r}')
+    return value
+
+
+def _covariance(values, field):
+    """The 15 diagonal entries of an EKF covariance matrix: finite and non-negative."""
+    if not isinstance(values, list) or len(values) != _STATE_SIZE:
+        raise ValueError(f'{field}: expected {_STATE_SIZE} numbers, got {values!r}')
+    return [_number(item, f'{field}[{index}]', nonnegative=True)
+            for index, item in enumerate(values)]
+
+
 def _device(value, field):
     path = _text(value, field)
     name = path[len(_BY_ID):]
@@ -106,8 +124,8 @@ def _device(value, field):
 
 def validate(data):
     """Return a normalized copy of a parsed profile, or raise ValueError."""
-    _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'imu_bias', 'serial', 'bridge',
-                 'lidar', 'scan_stale_timeout_s'}, 'physical profile')
+    _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'imu_bias', 'localization', 'serial',
+                 'bridge', 'lidar', 'scan_stale_timeout_s'}, 'physical profile')
     result = {'profile_revision': _text(data['profile_revision'], 'profile_revision')}
 
     mounts = data['mounts']
@@ -159,6 +177,39 @@ def validate(data):
         'blend': _bounded_number(bias['blend'], 'imu_bias.blend', 1.0),
         'provenance': _provenance(bias['provenance'], 'imu_bias.provenance'),
     }
+
+    ekf = data['localization']
+    _keys(ekf, {'frequency', 'sensor_timeout', 'two_d_mode', 'predict_to_current_time',
+                'dynamic_process_noise_covariance', 'print_diagnostics', 'wheel_topic',
+                'imu_topic', 'odometry_topic', 'wheel_queue_size', 'imu_queue_size',
+                'process_noise_covariance', 'initial_estimate_covariance', 'provenance'},
+          'localization')
+    result['localization'] = {
+        'frequency': _number(ekf['frequency'], 'localization.frequency', positive=True),
+        'sensor_timeout': _number(
+            ekf['sensor_timeout'], 'localization.sensor_timeout', positive=True),
+        'two_d_mode': _flag(ekf['two_d_mode'], 'localization.two_d_mode'),
+        'predict_to_current_time': _flag(
+            ekf['predict_to_current_time'], 'localization.predict_to_current_time'),
+        'dynamic_process_noise_covariance': _flag(
+            ekf['dynamic_process_noise_covariance'],
+            'localization.dynamic_process_noise_covariance'),
+        'print_diagnostics': _flag(ekf['print_diagnostics'], 'localization.print_diagnostics'),
+        'wheel_topic': _topic(ekf['wheel_topic'], 'localization.wheel_topic'),
+        'imu_topic': _topic(ekf['imu_topic'], 'localization.imu_topic'),
+        'odometry_topic': _topic(ekf['odometry_topic'], 'localization.odometry_topic'),
+        'wheel_queue_size': _bounded_count(
+            ekf['wheel_queue_size'], 'localization.wheel_queue_size', _MAX_QUEUE),
+        'imu_queue_size': _bounded_count(
+            ekf['imu_queue_size'], 'localization.imu_queue_size', _MAX_QUEUE),
+        'process_noise_covariance': _covariance(
+            ekf['process_noise_covariance'], 'localization.process_noise_covariance'),
+        'initial_estimate_covariance': _covariance(
+            ekf['initial_estimate_covariance'], 'localization.initial_estimate_covariance'),
+        'provenance': _provenance(ekf['provenance'], 'localization.provenance'),
+    }
+    if len({ekf['wheel_topic'], ekf['imu_topic'], ekf['odometry_topic']}) != 3:
+        raise ValueError('localization: wheel_topic, imu_topic and odometry_topic must differ')
 
     serial = data['serial']
     _keys(serial, {'esp32', 'esp32_baud', 'lidar', 'provenance'}, 'serial')

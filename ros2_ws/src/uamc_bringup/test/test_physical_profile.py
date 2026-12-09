@@ -34,6 +34,12 @@ def test_shipped_profile_carries_measured_values(raw):
         'enabled': True, 'dwell_s': 1.0, 'window_s': 2.0, 'rotation_guard_rad_s': 0.02,
         'blend': 0.2, 'provenance': profile['imu_bias']['provenance']}
     assert 'CHOSEN' in profile['imu_bias']['provenance']
+    ekf = profile['localization']
+    assert (ekf['frequency'], ekf['sensor_timeout'], ekf['two_d_mode']) == (50.0, 0.1, True)
+    assert (ekf['wheel_topic'], ekf['imu_topic'], ekf['odometry_topic']) == (
+        '/wheel/twist', '/imu/data_raw', '/odometry/filtered')
+    assert len(ekf['process_noise_covariance']) == len(ekf['initial_estimate_covariance']) == 15
+    assert 'CHOSEN' in ekf['provenance']
     assert profile['imu_noise']['gyro_sigma_rad_s'] == [0.0013, 0.0015, 0.0011]
     assert profile['imu_noise']['accel_sigma_m_s2'] == [0.014, 0.020, 0.023]
     assert profile['serial']['esp32'].startswith('/dev/serial/by-id/usb-1a86_')
@@ -52,6 +58,22 @@ def test_bias_numbers_become_doubles_and_blend_of_one_is_allowed(raw):
     assert bias['blend'] == 1.0
     assert all(type(bias[key]) is float for key in
                ('dwell_s', 'window_s', 'rotation_guard_rad_s', 'blend'))
+
+
+def test_covariance_zeros_and_integers_are_accepted_as_doubles(raw):
+    raw['localization']['process_noise_covariance'] = [0] * 15
+    raw['localization']['initial_estimate_covariance'] = [1] * 15
+    ekf = validate(raw)['localization']
+    assert ekf['process_noise_covariance'] == [0.0] * 15
+    assert all(type(item) is float for item in ekf['initial_estimate_covariance'])
+
+
+def test_rejects_duplicate_localization_key():
+    text = PROFILE.read_text().replace(
+        '  frequency: 50.0\n', '  frequency: 50.0\n  frequency: 25.0\n')
+    assert text != PROFILE.read_text()
+    with pytest.raises(ValueError, match='duplicate key'):
+        load_text(text)
 
 
 def test_integers_become_doubles(raw):
@@ -109,6 +131,7 @@ def test_rejects_duplicate_nested_key():
 @pytest.mark.parametrize('group', [
     ('mounts', 'imu_link'), ('mounts', 'laser_link'), ('wheel',), ('imu_noise',),
     ('serial',), ('lidar',), ('bridge',), ('imu_bias',),
+    ('localization',),
 ])
 @pytest.mark.parametrize('text', [
     '', '   ', 'TODO', 'tbd', 'Placeholder value', 'FIXME later', 'n/a', 'unknown', 'xxx', 7,
@@ -169,6 +192,47 @@ def test_rejects_non_finite_in_yaml_text():
     (lambda r: r['imu_bias'].update(blend=1.5), 'blend'),
     (lambda r: r['imu_bias'].update(blend=True), 'blend'),
     (lambda r: r['imu_bias'].update(extra=1), 'unknown keys'),
+    (lambda r: r['localization'].update(extra=1), 'unknown keys'),
+    (lambda r: r['localization'].update(frequency=0.0), 'localization.frequency'),
+    (lambda r: r['localization'].update(frequency=-50.0), 'localization.frequency'),
+    (lambda r: r['localization'].update(frequency=float('nan')), 'localization.frequency'),
+    (lambda r: r['localization'].update(frequency='50'), 'localization.frequency'),
+    (lambda r: r['localization'].update(sensor_timeout=0.0), 'sensor_timeout'),
+    (lambda r: r['localization'].update(sensor_timeout=float('inf')), 'sensor_timeout'),
+    (lambda r: r['localization'].update(two_d_mode=1), 'two_d_mode'),
+    (lambda r: r['localization'].update(predict_to_current_time='yes'), 'predict_to_current_time'),
+    (lambda r: r['localization'].update(dynamic_process_noise_covariance=None),
+     'dynamic_process_noise_covariance'),
+    (lambda r: r['localization'].update(print_diagnostics='true'), 'print_diagnostics'),
+    (lambda r: r['localization'].update(wheel_topic='wheel/twist'), 'wheel_topic'),
+    (lambda r: r['localization'].update(imu_topic='imu/data_raw'), 'imu_topic'),
+    (lambda r: r['localization'].update(odometry_topic='odometry/filtered'), 'odometry_topic'),
+    (lambda r: r['localization'].update(odometry_topic='/odometry/'), 'odometry_topic'),
+    (lambda r: r['localization'].update(wheel_topic='/wheel twist'), 'wheel_topic'),
+    (lambda r: r['localization'].update(wheel_topic=7), 'wheel_topic'),
+    (lambda r: r['localization'].update(imu_topic=r['localization']['wheel_topic']), 'must differ'),
+    (lambda r: r['localization'].update(odometry_topic='/wheel/twist'), 'must differ'),
+    (lambda r: r['localization'].update(wheel_queue_size=0), 'wheel_queue_size'),
+    (lambda r: r['localization'].update(imu_queue_size=-1), 'imu_queue_size'),
+    (lambda r: r['localization'].update(imu_queue_size=10.0), 'imu_queue_size'),
+    (lambda r: r['localization'].update(process_noise_covariance=[0.1] * 14),
+     'process_noise_covariance'),
+    (lambda r: r['localization'].update(process_noise_covariance=[0.1] * 16),
+     'process_noise_covariance'),
+    (lambda r: r['localization'].update(process_noise_covariance=[0.1] * 14 + [-1e-6]),
+     'process_noise_covariance'),
+    (lambda r: r['localization'].update(process_noise_covariance=[0.1] * 14 + [float('nan')]),
+     'process_noise_covariance'),
+    (lambda r: r['localization'].update(process_noise_covariance=[0.1] * 14 + ['1e-3']),
+     'process_noise_covariance'),
+    (lambda r: r['localization'].update(process_noise_covariance=0.1),
+     'process_noise_covariance'),
+    (lambda r: r['localization'].update(initial_estimate_covariance=[0.0] * 3),
+     'initial_estimate_covariance'),
+    (lambda r: r['localization'].update(initial_estimate_covariance=[float('inf')] * 15),
+     'initial_estimate_covariance'),
+    (lambda r: r['localization'].update(initial_estimate_covariance=[-1.0] * 15),
+     'initial_estimate_covariance'),
     (lambda r: r['serial'].update(esp32='/dev/ttyUSB0'), 'esp32'),
     (lambda r: r['serial'].update(lidar='/dev/serial/by-id/../../ttyUSB0'), 'lidar'),
     (lambda r: r['serial'].update(esp32=r['serial']['lidar']), 'distinct'),

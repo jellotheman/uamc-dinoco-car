@@ -172,11 +172,11 @@ Bridge core learns and subtracts the gyro bias at standstill. New
 `localization` profile group, `ekf_node` child built from the snapshot,
 `robot_localization` exec dependency.
 
-- [ ] Profile loader rejects missing, unknown, duplicate and placeholder
+- [x] Profile loader rejects missing, unknown, duplicate and placeholder
       fields in the new group.
-- [ ] Launch test: EKF parameters equal the snapshot, inputs and output
+- [x] Launch test: EKF parameters equal the snapshot, inputs and output
       remapped, `world_frame` is `odom`, started with or without the LiDAR.
-- [ ] Bringup README: EKF section, topics, and the coasting caveat.
+- [x] Bringup README: EKF section, topics, and the coasting caveat.
 
 ### T3: Synthetic-motion EKF test
 

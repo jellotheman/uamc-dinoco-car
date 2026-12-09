@@ -64,9 +64,9 @@ def test_snapshot_is_written_before_any_child(launch, tmp_path):
     assert snapshot['environment'] == 'PhysicalSensors'
     assert snapshot['ros_domain_id'] == '78'
     assert snapshot['session_id'] and snapshot['revision']
-    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-09-1'
+    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-09-2'
     assert [child['name'] for child in recorder.children] == [
-        'sensor_bridge', 'static_tf', 'scan_watchdog', 'rplidar_node']
+        'sensor_bridge', 'static_tf', 'ekf_filter_node', 'scan_watchdog', 'rplidar_node']
     assert all(child['snapshot_present'] for child in recorder.children)
 
 
@@ -106,6 +106,96 @@ def test_children_take_settings_only_from_the_snapshot(launch, tmp_path):
         'frame_id': 'laser_link'}
     assert lidar['respawn'] is True
     assert recorder.named('scan_watchdog')['parameters'][0]['stale_timeout_s'] == 1.0
+
+
+def fused_variables(config):
+    names = ['x', 'y', 'z', 'roll', 'pitch', 'yaw', 'vx', 'vy', 'vz', 'vroll', 'vpitch', 'vyaw',
+             'ax', 'ay', 'az']
+    assert len(config) == len(names)
+    return [name for name, used in zip(names, config) if used]
+
+
+EKF_NOISE = [1.0e-3, 1.0e-3, 1.0e-6, 1.0e-6, 1.0e-6, 1.0e-3, 0.05, 1.0e-4, 1.0e-6,
+             1.0e-6, 1.0e-6, 0.05, 1.0e-6, 1.0e-6, 1.0e-6]
+EKF_INITIAL = [1.0e-9] * 6 + [1.0e-3, 1.0e-3] + [1.0e-9] * 3 + [1.0e-3] + [1.0e-9] * 3
+
+
+def test_ekf_parameters_equal_the_snapshot_and_fixed_decisions(launch, tmp_path):
+    record_dir, recorder = assemble(launch, tmp_path)
+    profile = json.loads((record_dir / 'session.json').read_text())['profile']
+    assert profile['localization']['process_noise_covariance'] == EKF_NOISE
+    ekf = recorder.named('ekf_filter_node')
+    assert (ekf['package'], ekf['executable']) == ('robot_localization', 'ekf_node')
+    assert ekf['remappings'] == [('odometry/filtered', '/odometry/filtered')]
+    assert len(ekf['parameters']) == 1
+    parameters = ekf['parameters'][0]
+    assert parameters == {
+        'frequency': 50.0, 'sensor_timeout': 0.1, 'two_d_mode': True,
+        'predict_to_current_time': True, 'dynamic_process_noise_covariance': True,
+        'print_diagnostics': True,
+        'process_noise_covariance': EKF_NOISE, 'initial_estimate_covariance': EKF_INITIAL,
+        'publish_tf': True, 'smooth_lagged_data': False,
+        'map_frame': 'map', 'odom_frame': 'odom', 'base_link_frame': 'base_link',
+        'world_frame': 'odom',
+        'twist0': '/wheel/twist', 'twist0_config': parameters['twist0_config'],
+        'twist0_queue_size': 10,
+        'imu0': '/imu/data_raw', 'imu0_config': parameters['imu0_config'],
+        'imu0_differential': False, 'imu0_relative': False, 'imu0_queue_size': 10,
+        'imu0_remove_gravitational_acceleration': False, 'use_sim_time': False}
+    assert fused_variables(parameters['twist0_config']) == ['vx']
+    assert fused_variables(parameters['imu0_config']) == ['vyaw']
+    # Only one TF owner for odom -> base_link: this node, and nothing publishes map.
+    assert parameters['world_frame'] == parameters['odom_frame'] != parameters['map_frame']
+
+
+def test_ekf_follows_the_profile_file_and_the_snapshot_wins_over_arguments(
+        launch, tmp_path, monkeypatch):
+    raw = yaml.safe_load(PROFILE.read_text())
+    raw['localization'].update(
+        frequency=30.0, sensor_timeout=0.2, two_d_mode=True, predict_to_current_time=False,
+        dynamic_process_noise_covariance=False, print_diagnostics=False,
+        wheel_topic='/car/wheel', imu_topic='/car/imu', odometry_topic='/car/odom',
+        wheel_queue_size=5, imu_queue_size=7)
+    raw['localization']['process_noise_covariance'] = [0.5] * 15
+    raw['localization']['initial_estimate_covariance'] = [0.0] * 15
+    changed = tmp_path / 'changed.yaml'
+    changed.write_text(yaml.safe_dump(raw))
+    root = tmp_path / 'records'
+    root.mkdir()
+    monkeypatch.setattr(launch, 'get_package_share_directory', lambda _name: str(BRINGUP))
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'profile': str(changed), 'record_root': str(root), 'frequency': '999',
+        'world_frame': 'map', 'twist0': '/other', 'ekf_params': '/tmp/other.yaml'})
+    recorder = Recorder(root)
+    launch.assemble(context, find_package=installed, make_node=recorder)
+    ekf = recorder.named('ekf_filter_node')
+    parameters = ekf['parameters'][0]
+    assert ekf['remappings'] == [('odometry/filtered', '/car/odom')]
+    assert (parameters['frequency'], parameters['sensor_timeout'],
+            parameters['predict_to_current_time'], parameters['print_diagnostics'],
+            parameters['dynamic_process_noise_covariance']) == (30.0, 0.2, False, False, False)
+    assert (parameters['twist0'], parameters['imu0'], parameters['twist0_queue_size'],
+            parameters['imu0_queue_size']) == ('/car/wheel', '/car/imu', 5, 7)
+    assert parameters['process_noise_covariance'] == [0.5] * 15
+    assert parameters['world_frame'] == 'odom'
+
+
+def test_ekf_starts_after_the_static_tf_with_and_without_the_lidar(launch, tmp_path):
+    for enabled in (True, False):
+        raw = yaml.safe_load(PROFILE.read_text())
+        raw['lidar']['enabled'] = enabled
+        variant = tmp_path / f'lidar-{enabled}.yaml'
+        variant.write_text(yaml.safe_dump(raw))
+        root = tmp_path / f'records-{enabled}'
+        root.mkdir()
+        recorder = Recorder(root)
+        _, actions = launch.plan(variant, root, {}, find_package=installed, make_node=recorder)
+        names = [child['name'] for child in recorder.children]
+        assert names.index('static_tf') < names.index('ekf_filter_node')
+        assert names.count('ekf_filter_node') == 1
+        # The action list the launch returns keeps the same order.
+        assert [a['name'] for a in actions if isinstance(a, dict)] == names
 
 
 def test_bridge_settings_in_the_snapshot_come_from_the_profile_file(launch, tmp_path):
@@ -195,7 +285,8 @@ def test_disabled_lidar_needs_no_driver(launch, tmp_path):
     recorder = Recorder(root)
     launch.plan(off, root, {}, find_package=missing, make_node=recorder)
     # No driver, so nothing publishes /scan and the watchdog would report ERROR forever.
-    assert [child['name'] for child in recorder.children] == ['sensor_bridge', 'static_tf']
+    assert [child['name'] for child in recorder.children] == [
+        'sensor_bridge', 'static_tf', 'ekf_filter_node']
 
 
 @pytest.mark.parametrize('domain,error', [

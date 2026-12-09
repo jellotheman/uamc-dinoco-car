@@ -1,7 +1,7 @@
 # Physical Dinoco sensor profile. Loaded strictly by uamc_bringup.physical_profile
 # and copied into session.json by physical_sensors.launch.py. Every group needs a
 # real provenance string. The simulator profile (uamc_sim/config/profile.yaml) is separate.
-profile_revision: physical-2026-12-09-1
+profile_revision: physical-2026-12-09-2
 
 mounts:
   # Transform base_link -> frame, metres and radians (REP 103: x forward, y left, z up).
@@ -62,6 +62,45 @@ imu_bias:
     trip it, while a car pivoted by hand with the encoder still at zero does. blend 0.2 lets
     a later window move the bias one fifth of the way, so a temperature drift is followed
     within a few windows and one odd window cannot jump it. Revisit on the car (A4 T4).
+
+localization:
+  # robot_localization ekf_node fed by sensor_bridge (docs/wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md).
+  # Only these tunables live here. The fused variables (wheel vx, IMU yaw rate), the frames
+  # (odom, base_link, world_frame odom), publish_tf and the remaining filter switches are
+  # design decisions fixed in launch/physical_sensors.launch.py.
+  frequency: 50.0
+  sensor_timeout: 0.1
+  two_d_mode: true
+  predict_to_current_time: true
+  dynamic_process_noise_covariance: true
+  print_diagnostics: true
+  wheel_topic: /wheel/twist
+  imu_topic: /imu/data_raw
+  odometry_topic: /odometry/filtered
+  wheel_queue_size: 10
+  imu_queue_size: 10
+  # State order: x y z roll pitch yaw vx vy vz vroll vpitch vyaw ax ay az.
+  process_noise_covariance: [
+    1.0e-3, 1.0e-3, 1.0e-6,
+    1.0e-6, 1.0e-6, 1.0e-3,
+    0.05, 1.0e-4, 1.0e-6,
+    1.0e-6, 1.0e-6, 0.05,
+    1.0e-6, 1.0e-6, 1.0e-6]
+  initial_estimate_covariance: [
+    1.0e-9, 1.0e-9, 1.0e-9,
+    1.0e-9, 1.0e-9, 1.0e-9,
+    1.0e-3, 1.0e-3, 1.0e-9,
+    1.0e-9, 1.0e-9, 1.0e-3,
+    1.0e-9, 1.0e-9, 1.0e-9]
+  provenance: >-
+    CHOSEN starting values from the A4 robot_localization research (2026-12-09), not
+    measured; tuned on the car in A4 T4. frequency 50 Hz matches the IMU rate. sensor_timeout
+    0.1 s is 5 IMU or 10 wheel samples. predict_to_current_time stamps the output at now.
+    dynamic_process_noise_covariance stops pose uncertainty growing at standstill. Process
+    noise: x, y, yaw 1e-3 (scaled by speed squared when dynamic); vx and vyaw 0.05 so the
+    filter follows the wheel and the gyro without lag; vy 1e-4 encodes no sideways velocity;
+    z, roll, pitch, their rates and accelerations about 0 (planar, not measured). Initial
+    covariance is tiny except vx, vy and vyaw at 1e-3, which the first measurements replace.
 
 serial:
   esp32: /dev/serial/by-id/usb-1a86_USB_Single_Serial_5B15011164-if00

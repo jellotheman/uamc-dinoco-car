@@ -42,6 +42,45 @@ def source_revision():
     return 'installed checkout; source revision unavailable'
 
 
+# EKF design decisions, fixed here rather than in the profile because changing one changes what
+# the filter means. State order: x y z roll pitch yaw vx vy vz vroll vpitch vyaw ax ay az.
+# The wheel twist fuses forward speed only and the IMU fuses yaw rate only: no accelerometer
+# (not calibrated, gravity leaks into ax), no orientation (the BNO055 runs in raw mode), and
+# no vy = 0 measurement (non-holonomy comes from a tiny vy process noise).
+EKF_WHEEL_CONFIG = [False] * 6 + [True, False, False] + [False] * 6
+EKF_IMU_CONFIG = [False] * 11 + [True] + [False] * 3
+
+
+def ekf_parameters(localization):
+    """ekf_node parameters from the snapshot's localization group plus the fixed decisions."""
+    return {
+        'frequency': localization['frequency'],
+        'sensor_timeout': localization['sensor_timeout'],
+        'two_d_mode': localization['two_d_mode'],
+        'predict_to_current_time': localization['predict_to_current_time'],
+        'dynamic_process_noise_covariance': localization['dynamic_process_noise_covariance'],
+        'print_diagnostics': localization['print_diagnostics'],
+        'process_noise_covariance': localization['process_noise_covariance'],
+        'initial_estimate_covariance': localization['initial_estimate_covariance'],
+        'publish_tf': True,
+        'smooth_lagged_data': False,
+        'map_frame': 'map',
+        'odom_frame': 'odom',
+        'base_link_frame': 'base_link',
+        'world_frame': 'odom',
+        'twist0': localization['wheel_topic'],
+        'twist0_config': EKF_WHEEL_CONFIG,
+        'twist0_queue_size': localization['wheel_queue_size'],
+        'imu0': localization['imu_topic'],
+        'imu0_config': EKF_IMU_CONFIG,
+        'imu0_differential': False,
+        'imu0_relative': False,
+        'imu0_queue_size': localization['imu_queue_size'],
+        'imu0_remove_gravitational_acceleration': False,
+        'use_sim_time': False,
+    }
+
+
 def plan(profile_path, record_root, environment, *, find_package, make_node):
     """Validate, write the session snapshot, then build the children from the snapshot."""
     profile = load_path(profile_path)
@@ -67,9 +106,9 @@ def plan(profile_path, record_root, environment, *, find_package, make_node):
 
     # Everything below reads the snapshot, never the arguments.
     settings = json.loads(snapshot_path.read_text())['profile']
-    noise, bias, wheel, serial, bridge, lidar = (
+    noise, bias, wheel, serial, bridge, lidar, localization = (
         settings['imu_noise'], settings['imu_bias'], settings['wheel'], settings['serial'],
-        settings['bridge'], settings['lidar'])
+        settings['bridge'], settings['lidar'], settings['localization'])
     common = {'output': 'screen'}
     nodes = [
         make_node(
@@ -97,6 +136,12 @@ def plan(profile_path, record_root, environment, *, find_package, make_node):
             package='robot_state_publisher', executable='robot_state_publisher',
             name='static_tf',
             parameters=[{'robot_description': static_tf_urdf(settings)}], **common),
+        # After static_tf: the filter needs base_link -> imu_link to rotate the gyro. It runs
+        # with or without the LiDAR.
+        make_node(
+            package='robot_localization', executable='ekf_node', name='ekf_filter_node',
+            parameters=[ekf_parameters(localization)],
+            remappings=[('odometry/filtered', localization['odometry_topic'])], **common),
     ]
     if lidar['enabled']:
         # The watchdog only makes sense with a driver to watch.
