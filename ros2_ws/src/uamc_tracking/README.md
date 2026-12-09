@@ -1,11 +1,39 @@
 # Lane reference tracking
 
-The C++17 lane-steering interface takes forward-ordered reference points
-in rear-axle coordinates and returns a bounded steering angle in radians
-when a target is available. The caller supplies the position accessor,
-wheelbase, lookahead and steering limit and checks the reference freshness.
+`uamc_tracking` holds the tracker seam: the interface the
+[practice mission](../uamc_mission/README.md) steers through, and its
+baseline implementation. It has no `rclcpp` dependency; `pluginlib` is the
+only ROS package it uses.
 
-The [practice mission](../uamc_mission/README.md) calls the ROS-free tracker
-in process through the exported CMake target
-`uamc_tracking::lane_steering`. Run its deterministic fixtures from the
-built [workspace](../README.md) with `colcon test --packages-select uamc_tracking`.
+## The seam
+
+`uamc/Tracker` (`tracker.hpp`) takes a `ReferencePath` (stamped list of 2D
+poses with an `id` and a `Direction`), a speed setpoint in m/s and a
+`TrackerState` (pose, twist, stamp and an `odometry_trusted` flag) and returns
+a `TrackResult`: either a `Steering` (rad, positive left, already clamped,
+with its curvature in 1/m and a `saturated` flag) or a `CannotTrack` with a
+`TrackFailure` and a reason. A tracker declares the `ReferenceFrame` it wants
+(`Body`, the rear-axle frame, or `Odom`) and judges reference age as
+`state.stamp_ns - reference.stamp_ns` against
+`TrackerConfig::max_reference_age_s`. A reverse reference is refused, not
+driven forwards. Mission chooses speed and holds; a tracker supplies steering
+only.
+
+`load_tracker(class_name, config)` loads an implementation by its pluginlib
+class name (`uamc_tracking/PurePursuitTracker`) and throws a
+`std::runtime_error` that names the unknown class and the known ones. The
+mission parameters `tracker` and `bypass_tracker` carry the class names.
+
+## Pure pursuit
+
+`PurePursuitTracker` wraps the header-only `lane_steering` unchanged: it
+takes forward-ordered body-frame points in rear-axle coordinates and returns
+a bounded steering angle for the configured lookahead. It is the baseline
+(0.60 m lookahead in lane following, 0.35 m in the Basic bypass).
+
+The `lane_steering` template remains exported as the CMake target
+`uamc_tracking::lane_steering`; callers use `uamc_tracking::tracker_loader`.
+
+Run the deterministic fixtures (the contract suite, equivalence with direct
+`lane_steering` calls and the loader) from the built [workspace](../README.md)
+with `colcon test --packages-select uamc_tracking`.

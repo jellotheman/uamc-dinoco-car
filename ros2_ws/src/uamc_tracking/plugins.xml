@@ -1,0 +1,6 @@
+<library path="pure_pursuit_tracker">
+  <class name="uamc_tracking/PurePursuitTracker" type="uamc::PurePursuitTracker"
+    base_class_type="uamc::Tracker">
+    <description>Pure pursuit on a body-frame reference (lane_steering).</description>
+  </class>
+</library>
