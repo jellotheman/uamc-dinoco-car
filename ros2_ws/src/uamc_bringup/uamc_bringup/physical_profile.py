@@ -27,6 +27,17 @@ _MAX_WHEEL_GAP_S = 1.0
 # A gyro scale factor outside this range is a typo, not a calibration (the same range the
 # sensor_bridge node enforces).
 _GYRO_SCALE_RANGE = (0.8, 1.25)
+# Sanity caps for the car outline (the car is well under a metre long) and the local costmap
+# (a window above 50 m or a cell finer than 1 cm is a typo, not a choice).
+_MAX_FOOTPRINT_EXTENT_M = 1.0
+_MAX_COSTMAP_WINDOW_M = 50
+_MAX_COSTMAP_RESOLUTION_M = 1.0
+_MAX_COSTMAP_RATE_HZ = 100.0
+_MAX_COSTMAP_SECONDS = 10.0
+_MAX_COSTMAP_RANGE_M = 100.0
+_MAX_COSTMAP_PADDING_M = 0.5
+_MAX_COSTMAP_INFLATION_M = 5.0
+_MAX_COSTMAP_SCALING = 100.0
 
 # The topics sensor_bridge publishes. The EKF reads exactly these, so they are constants rather
 # than profile fields: a profile edit could otherwise point the filter at a topic nobody
@@ -158,7 +169,8 @@ def _device(value, field):
 def validate(data):
     """Return a normalized copy of a parsed profile, or raise ValueError."""
     _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'imu_calibration', 'imu_bias', 'localization', 'serial',
-                 'bridge', 'lidar', 'scan_stale_timeout_s'}, 'physical profile')
+                 'bridge', 'lidar', 'scan_stale_timeout_s', 'footprint', 'local_costmap'},
+          'physical profile')
     result = {'profile_revision': _text(data['profile_revision'], 'profile_revision')}
 
     mounts = data['mounts']
@@ -306,6 +318,75 @@ def validate(data):
         'frame_id': 'laser_link',
         'provenance': _provenance(lidar['provenance'], 'lidar.provenance'),
     }
+
+    footprint = data['footprint']
+    _keys(footprint, {'front', 'rear', 'left', 'right', 'provenance'}, 'footprint')
+    # Distances from base_link (the rear-axle centre) to each side of the outline, all positive,
+    # so the rectangle always encloses base_link.
+    result['footprint'] = {
+        side: _bounded_number(footprint[side], f'footprint.{side}', _MAX_FOOTPRINT_EXTENT_M)
+        for side in ('front', 'rear', 'left', 'right')}
+    result['footprint']['provenance'] = _provenance(
+        footprint['provenance'], 'footprint.provenance')
+
+    costmap = data['local_costmap']
+    _keys(costmap, {
+        'width_m', 'height_m', 'resolution_m', 'update_frequency_hz', 'publish_frequency_hz',
+        'transform_tolerance_s', 'footprint_padding_m', 'obstacle_max_range_m',
+        'raytrace_max_range_m', 'obstacle_min_range_m', 'raytrace_min_range_m',
+        'expected_update_rate_s', 'inflation_radius_m', 'cost_scaling_factor', 'provenance'},
+        'local_costmap')
+    result['local_costmap'] = {
+        # The node declares the window size as an integer number of metres.
+        'width_m': _bounded_count(
+            costmap['width_m'], 'local_costmap.width_m', _MAX_COSTMAP_WINDOW_M),
+        'height_m': _bounded_count(
+            costmap['height_m'], 'local_costmap.height_m', _MAX_COSTMAP_WINDOW_M),
+        'resolution_m': _bounded_number(
+            costmap['resolution_m'], 'local_costmap.resolution_m', _MAX_COSTMAP_RESOLUTION_M),
+        'update_frequency_hz': _bounded_number(
+            costmap['update_frequency_hz'], 'local_costmap.update_frequency_hz',
+            _MAX_COSTMAP_RATE_HZ),
+        'publish_frequency_hz': _bounded_number(
+            costmap['publish_frequency_hz'], 'local_costmap.publish_frequency_hz',
+            _MAX_COSTMAP_RATE_HZ),
+        'transform_tolerance_s': _bounded_number(
+            costmap['transform_tolerance_s'], 'local_costmap.transform_tolerance_s',
+            _MAX_COSTMAP_SECONDS),
+        'footprint_padding_m': _number(
+            costmap['footprint_padding_m'], 'local_costmap.footprint_padding_m', nonnegative=True),
+        'obstacle_max_range_m': _bounded_number(
+            costmap['obstacle_max_range_m'], 'local_costmap.obstacle_max_range_m',
+            _MAX_COSTMAP_RANGE_M),
+        'raytrace_max_range_m': _bounded_number(
+            costmap['raytrace_max_range_m'], 'local_costmap.raytrace_max_range_m',
+            _MAX_COSTMAP_RANGE_M),
+        'obstacle_min_range_m': _number(
+            costmap['obstacle_min_range_m'], 'local_costmap.obstacle_min_range_m',
+            nonnegative=True),
+        'raytrace_min_range_m': _number(
+            costmap['raytrace_min_range_m'], 'local_costmap.raytrace_min_range_m',
+            nonnegative=True),
+        'expected_update_rate_s': _bounded_number(
+            costmap['expected_update_rate_s'], 'local_costmap.expected_update_rate_s',
+            _MAX_COSTMAP_SECONDS),
+        'inflation_radius_m': _bounded_number(
+            costmap['inflation_radius_m'], 'local_costmap.inflation_radius_m',
+            _MAX_COSTMAP_INFLATION_M),
+        'cost_scaling_factor': _bounded_number(
+            costmap['cost_scaling_factor'], 'local_costmap.cost_scaling_factor',
+            _MAX_COSTMAP_SCALING),
+        'provenance': _provenance(costmap['provenance'], 'local_costmap.provenance'),
+    }
+    if result['local_costmap']['footprint_padding_m'] > _MAX_COSTMAP_PADDING_M:
+        raise ValueError(
+            'local_costmap.footprint_padding_m: expected a number in '
+            f'[0, {_MAX_COSTMAP_PADDING_M:g}], got {costmap["footprint_padding_m"]!r}')
+    for kind in ('obstacle', 'raytrace'):
+        low, high = (result['local_costmap'][f'{kind}_{end}_range_m'] for end in ('min', 'max'))
+        if low >= high:
+            raise ValueError(f'local_costmap.{kind}_min_range_m: must be below '
+                             f'{kind}_max_range_m ({high:g}), got {low:g}')
 
     result['scan_stale_timeout_s'] = _number(
         data['scan_stale_timeout_s'], 'scan_stale_timeout_s', positive=True)

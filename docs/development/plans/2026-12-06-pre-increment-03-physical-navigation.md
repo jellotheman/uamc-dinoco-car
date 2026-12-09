@@ -107,7 +107,7 @@ After completing any task (`U1–U4` or `A1–A6`):
 | --- | --- | --- | --- | --- |
 | **U1** | Confirm BNO055 wiring/pins in `config.h`, flash default `dinoco_esp32.ino` with drive power isolated, and connect ESP32 to the Pi. | **A1** | **A1** can capture live IMU readings. | ☑ ([2026-12-08](../../wiki/2026-12-08-sensor-commissioning.md)) |
 | **U2** | Mount AS5600 + magnet (fitted inside the differential, about 4.5 magnet turns per wheel turn); record standstill, then roll forward and reverse over a measured floor distance. | **A1** | **A1** / **A4** get encoder direction, m/rev, and standstill noise. | ☑ ([2026-12-08](../../wiki/2026-12-08-sensor-commissioning.md)) |
-| **U3** | Measure the car's outline from above relative to the rear-axle centre (forward, backward, left, right, including tires and bumpers). | **A5** | **A5** can configure and verify the costmap footprint. | ☐ |
+| **U3** | Measure the car's outline from above relative to the rear-axle centre (forward, backward, left, right, including tires and bumpers). | **A5** | **A5** can configure and verify the costmap footprint. | ☑ ([330 × 205 mm](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md#u3-outline-on-2026-12-09)) |
 | **U4** | Be at the car for a restrained bench test once the adapter is ready (physical cutoff, steering sign, neutral on command expiry, serial check). | **A2** (then **A6-phys**) | **A2** bench acceptance and **A6-phys** track trial. | ☐ |
 
 ### Agent tasks (`A1–A6`)
@@ -118,7 +118,7 @@ After completing any task (`U1–U4` or `A1–A6`):
 | **A2** | Build **v2 physical actuator adapter** (in `uamc_bringup` alongside `sim_adapter.cpp`) from v1 serial code, subscribing to `motion_authority` approved Ackermann output (`IF-actuation` → `S,<steer>,<throttle>\n`); verify expiry, neutral, and framing offline, then bench-test. | `ec54f18` (offline); **U4** (bench) | `./scripts/test-ros.sh` + offline serial/expiry tests | ☑ (offline; U4 bench pending) |
 | **A3** | Build ROS 2 Pi sensor bridge (`sensor_msgs/Imu` + wheel telemetry from ESP32 serial, acquisition-stamped `LaserScan` via maintained LiDAR driver) and publish verified mounts on `/tf_static` following Round 4 session-file launch precedence. | **A1** (constants/axes) + Pi LiDAR feed | `./scripts/test-ros.sh` | ☑ ([plan](2026-12-08-a3-sensor-bridge.md); [on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)) |
 | **A4** | Configure wheel-plus-IMU EKF (`uamc_localization` / `robot_localization`) from **A3** inputs and **U2** wheel constants, publishing `odom -> base_link` on `/tf` and filtered `nav_msgs/Odometry` (no global `map` frame yet); verify time alignment, covariance, and drift. | **A3** + **U2** (wheel constants) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☑ ([plan](2026-12-09-a4-wheel-imu-ekf.md); [on car](../../wiki/2026-12-09-a4-ekf-on-car.md)) |
-| **A5** | Configure rolling local costmap (`nav2_costmap_2d`, no global costmap) with **A3** stamped LiDAR, **U3** measured footprint, and **A4** continuous odometry; verify obstacle marking/clearing while keeping `uamc_assessment` stopping independent. | **A3** + **A4** + **U3** | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☐ |
+| **A5** | Configure rolling local costmap (`nav2_costmap_2d`, no global costmap) with **A3** stamped LiDAR, **U3** measured footprint, and **A4** continuous odometry; verify obstacle marking/clearing while keeping `uamc_assessment` stopping independent. | **A3** + **A4** + **U3** | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☑ ([plan](2026-12-09-a5-rolling-local-costmap.md); [on car](../../wiki/2026-12-09-a5-costmap-on-car.md)) |
 | **A6-sim** | Integrate Nav2 `nav2_controller` (**RPP**) consuming feasible stamped `nav_msgs/Path` and emitting Ackermann requests **upstream of `motion_authority`**; benchmark against `uamc_tracking::lane_steering` on Qualification/Basic in Gazebo. | `ec54f18` (or **A5** for costmap-aware RPP) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh basic` / `qual` | ☐ |
 | **A6-phys** | Run supervised physical Qualification/Basic trial (no Increment 3 routing/signs/parking) with **A6-sim** RPP + **A5** costmap + **A4** EKF + **A2** physical adapter. | **A2/U4** + **A4** + **A5** + **A6-sim** | Supervised track evidence in wiki | ☐ |
 
@@ -196,40 +196,33 @@ the closing commit or wiki page.
 
 ### A5 · Rolling local costmap
 
-- ☐ **The EKF coasts after input loss.** `robot_localization` keeps
-  predicting at the last velocity and has no input-timeout diagnostic. Gate
-  `odom` consumers on the bridge's `sensor_bridge: imu topic status` and
-  `sensor_bridge: wheel topic status` diagnostics
-  ([A4 decisions](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md)).
-- ☐ **Pose covariance grows at rest.** The y variance grows about
+- ☑ **Pose covariance grows at rest.** The y variance grows about
   0.008 m² per 5 min at standstill while the pose stays put: dead reckoning
-  has no absolute position. Decide how much the costmap trusts `odom` over
-  time ([A4 on car](../../wiki/2026-12-09-a4-ekf-on-car.md)).
-- ☐ **Sim has no odometry.** As of A4 the sim publishes `/imu/data`
-  (noiseless) and `/sim/odometry` (no drift), not the A3-shaped
-  `/imu/data_raw` and `/wheel/twist`, and no `odom → base_link`. A5's
-  `test-sim.sh quick` gate needs sim `odom`: add a relay or sim EKF
-  (deferred from A4, [A4 decisions](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md)).
-- ☐ **LiDAR stamps mark scan start** (about 100 ms before receipt), which
-  matches `LaserScan` first-ray time but hasn't been checked against an
-  independent clock. The costmap transforms scans at their stamp, so TF
-  history must cover that age
-  ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)).
-- ☐ **Scan resolution.** The C1 publishes 720 rays at 0.0087 rad, under
-  `uamc_assessment`'s 0.01 rad limit. Recheck if the LiDAR mode or
-  `angle_compensate` changes ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)).
-- ☐ **Mount estimates.** The `laser_link` x offset is an estimate and the
-  IMU position is hand-measured (about ±2.5 cm in z). U3 measures the
-  footprint and should remeasure the LiDAR position
-  ([A3 decisions](../../wiki/2026-12-08-a3-sensor-bridge-decisions.md)).
-- ☐ **Stale design text.** `interface-control.md` (IF-STATE context) and
-  `system-architecture.md` (local tracker row) still say the car lacks wheel
-  odometry. Update them when A5 settles how `odom` is used.
+  has no absolute position
+  ([A4 on car](../../wiki/2026-12-09-a4-ekf-on-car.md)). Accepted: the
+  costmap uses `odom` only for a 3 m rolling window, so slow growth is
+  tolerable ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
+- ☑ **Sim has no odometry.** Closed by the sim odometry relay, which turns
+  `/sim/odometry` into `odom → base_link` and `/odometry/filtered`
+  (`4e2d908`, `2d9b178`;
+  [A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
+- ☑ **Stale design text.** The "lacks wheel odometry" lines in
+  `docs/design/` are rewritten as dated statements of what A4 and A5
+  delivered (A5 T4 commit).
+- ☑ **Mount estimates.** The `laser_link` x offset stays an estimate
+  (0.210 m) and the IMU position is hand-measured. The LiDAR x is checked
+  in the A5 T5 box test
+  ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
+  Closed on 2026-12-09: the taped bumper and puck distances agree with x =
+  0.210 m within 5 mm. The user confirmed the 175 mm height. The IMU
+  position doesn't matter to the EKF, which uses only yaw rate
+  ([A5 on car](../../wiki/2026-12-09-a5-costmap-on-car.md)).
 
 ### A6-sim · sim odometry and RPP
 
-- ☐ RPP needs `odom` and TF in sim: share the sim-odometry item above with
-  A5 rather than building it twice.
+- ☑ RPP needs `odom` and TF in sim: provided by the A5 sim odometry relay.
+  A6-sim consumes `/odometry/filtered` and `odom → base_link`
+  (`4e2d908`, `2d9b178`).
 - ☐ **Turning radius.** Hand-measured full lock gives a rear-axle radius of
   0.341 m left (about 34° virtual steer) and 0.410 m right (about 30°). The
   locks are asymmetric; use the larger radius as RPP's minimum and compare
@@ -248,6 +241,17 @@ the closing commit or wiki page.
   expiry and serial check on the restrained car. The `/physical/backend`
   status topic needs an explicit authority binding in the physical launch
   ([A2 result](../../wiki/2026-12-06-a2-physical-actuator-adapter.md)).
+- ☐ **The EKF coasts after input loss.** `robot_localization` keeps
+  predicting at the last velocity and has no input-timeout diagnostic. Gate
+  `odom` consumers on the bridge's `sensor_bridge: imu topic status` and
+  `sensor_bridge: wheel topic status` diagnostics. Deferred from A5 to the
+  first consumer that moves the car
+  ([A4 decisions](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md);
+  [A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
+- ☐ **Costmap keeps its last obstacles when scans stop.** It only logs a
+  WARN past `expected_update_rate`. The A6-phys (and A6-sim) consumer must
+  gate on `scan_watchdog`
+  ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
 - ☐ **No physical standstill source.** Nothing publishes
   `/feedback/motion` on the car. The EKF must not be that source
   (IF-FEEDBACK); qualify one before the trial
@@ -267,11 +271,49 @@ the closing commit or wiki page.
   bridge's missing-frame and resync counters
   ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)).
 
+- ☐ **Low obstacles are invisible to the LiDAR.** The RPLIDAR C1 scans a
+  single flat plane about 175 mm above the floor (A3 mount estimate). Anything
+  lower never reaches `/scan`, so neither the costmap nor `uamc_assessment`
+  sees it. The organiser's
+  [other elements page](https://avishkar-13.github.io/techfest-racetrack-docs/data/racetrack/otherelements.html)
+  (read 2026-12-09) gives no heights. It says:
+  - obstacle vehicles are "cars similar to the one provided to each team, but
+    with different casings". The stock Dinoco body is 160 mm tall, under the
+    scan plane.
+  - pedestrians are "human-like pedestrian dolls", linked to a Simba "Evi
+    Love" doll-and-bike toy (Evi dolls are small, roughly 12 cm; not
+    confirmed).
+  - fixed traffic lights are 24 cm tall.
+
+  **Measured on 2026-12-09
+  ([A5 on car](../../wiki/2026-12-09-a5-costmap-on-car.md)):** the plane
+  dips forward, because the chassis sits about 5° nose-down.
+  - A 14 cm bag was seen 0.48 m and 1.0 m ahead of the LiDAR, but not 0.30 m
+    beside the car. A 20 cm box beside the car was missed too.
+  - The plane reaches the floor about 2–2.5 m ahead. In the room, glossy
+    tiles gave no floor returns; check the track surface.
+
+  Before the trial, measure or obtain the real obstacle heights and decide:
+  lower or tilt the LiDAR, or add a camera-based obstacle source. Raised by
+  the user on 2026-12-09 during A5.
+
+- ☐ **Wheel slip hides in `odom`.** On 2026-12-09 a snagged cable made the
+  wheels slide during a 31 cm push, and `odom` read 18 cm. The bridge
+  reported no fault, and the costmap re-marked a box 13 cm off in `odom`.
+  Keep cables clear, and consider a slip check (wheel speed against IMU
+  yaw rate) before trusting `odom` for stopping
+  ([A5 on car](../../wiki/2026-12-09-a5-costmap-on-car.md)).
+- ☐ **Costmap CPU load on the Pi** wasn't recorded in A5 T5. Measure it
+  with the full A6 graph.
+
 ### U3 · footprint
 
-- ☐ Measure the outline relative to the rear-axle centre, and remeasure the
-  LiDAR (and ideally IMU) position for the profile
-  ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)).
+- ☑ Outline relative to the rear-axle centre: a 330 × 205 mm rectangle from
+  the user's measurement, placed from the known geometry (front 0.281 m,
+  rear 0.049 m, sides 0.1025 m; about 1.5 cm error)
+  ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
+  The LiDAR x offset is checked in A5 T5; the IMU position stays the A3 hand
+  estimate.
 
 ### Any later task
 
@@ -287,3 +329,37 @@ the closing commit or wiki page.
   Archive them if later analysis needs them.
 - ☐ **`rplidar_node` shutdown** takes more than 5 s after SIGINT; the launch
   escalates to SIGTERM ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)).
+- ☐ **LiDAR stamps mark scan start** (about 100 ms before receipt), which
+  matches `LaserScan` first-ray time but hasn't been checked against an
+  independent clock. A5's synthetic test shows the costmap accepts scans
+  stamped 100 ms in the past; the independent-clock check remains
+  ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md);
+  [A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
+- ☐ **Scan resolution.** The C1 publishes 720 rays at 0.0087 rad, under
+  `uamc_assessment`'s 0.01 rad limit. Recheck if the LiDAR mode or
+  `angle_compensate` changes ([A3 on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)).
+- ☐ **`nav2_costmap_2d` SIGSEGV on SIGINT.** Upstream `nav2_costmap_2d`
+  1.3.14 exits with SIGSEGV (-11) at SIGINT after cleanup and bond destroy
+  have completed, not during deactivate. It reproduces when the binary is run
+  directly, with no launch (3 of 3). Harmless for a run, the launch still
+  exits 0, but it logs a "process has died" line and may leave core files.
+  On 2026-12-09 gdb placed it in `rclcpp::CallbackGroup::~CallbackGroup()`
+  from `~Costmap2DROS` after `rclcpp::shutdown()`. Any configured node does
+  it, and no shutdown order avoids it. There is no fix in the jazzy or main
+  branches, and 1.3.14 is the newest jazzy package.
+  - **Mitigated in A5 (`9903fa1`):** the physical launch runs the costmap
+    with core dumps off. The Pi container dumped `core` files with an
+    unlimited core limit.
+  - **Still open:** recheck when a newer `ros-jazzy-nav2-costmap-2d` ships,
+    or report it upstream. `practice.launch.py` (dev machine only) has no
+    prefix.
+  ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md))
+- ☐ **A6-sim: sim `odom` is ground truth.** `/sim/odometry` has no noise or
+  drift and the relay only rebases it, so tracking results on sim `odom` are
+  optimistic. Consider noise or drift injection (or a sim EKF) before
+  trusting sim tracking benchmarks for the car.
+- ☐ **Practice launch loads the physical profile.** `practice.launch.py`
+  reads the physical profile's `local_costmap` group, so an invalid physical
+  profile fails the practice launch. Revisit if A6-sim needs the sim
+  independent of it
+  ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).

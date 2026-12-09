@@ -1,7 +1,7 @@
 # Physical Dinoco sensor profile. Loaded strictly by uamc_bringup.physical_profile
 # and copied into session.json by physical_sensors.launch.py. Every group needs a
 # real provenance string. The simulator profile (uamc_sim/config/profile.yaml) is separate.
-profile_revision: physical-2026-12-09-4
+profile_revision: physical-2026-12-09-5
 
 mounts:
   # Transform base_link -> frame, metres and radians (REP 103: x forward, y left, z up).
@@ -141,6 +141,56 @@ localization:
     slowly, linearly in time, because heading, forward and sideways speed are integrated
     from noisy measurements and nothing observes position. Initial covariance is tiny except
     vx, vy and vyaw at 1e-3, which the first measurements replace.
+
+footprint:
+  # Car outline seen from above, as distances in metres from base_link (the rear-axle centre)
+  # to each side of a rectangle. It becomes the local costmap's footprint polygon.
+  front: 0.281
+  rear: 0.049
+  left: 0.1025
+  right: 0.1025
+  provenance: >-
+    MEASURED 2026-12-09 by the user as a 330 x 205 mm rectangle seen from above, including
+    the bumpers (30 cm scale aligned to the tile grid, about 1.5 cm error). Placed along the
+    car from the 232 mm wheelbase and 45 mm tyre radius (tyre extremes at +0.277 m and
+    -0.045 m from the rear axle), with the 8 mm of bumper split evenly: front 0.281 m, rear
+    0.049 m. Left and right are 205 / 2, assuming the car is symmetric about its centreline
+    (docs/wiki/2026-12-09-a5-rolling-local-costmap-decisions.md).
+
+local_costmap:
+  # nav2_costmap_2d standalone node (docs/wiki/2026-12-09-a5-rolling-local-costmap-decisions.md).
+  # Only these tunables live here. The frames (odom, base_link), the rolling window, the layer
+  # list and types, the /scan source and its height window, unknown-space tracking and the
+  # namespace are design decisions fixed in uamc_bringup/local_costmap.py. Window sizes are
+  # integer metres because the node declares them as integers.
+  width_m: 3
+  height_m: 3
+  resolution_m: 0.05
+  update_frequency_hz: 5.0
+  publish_frequency_hz: 2.0
+  transform_tolerance_s: 0.3
+  footprint_padding_m: 0.02
+  obstacle_max_range_m: 2.5
+  raytrace_max_range_m: 3.0
+  obstacle_min_range_m: 0.15
+  raytrace_min_range_m: 0.15
+  expected_update_rate_s: 0.3
+  inflation_radius_m: 0.25
+  cost_scaling_factor: 8.0
+  provenance: >-
+    CHOSEN starting values from the A5 nav2_costmap_2d research (2026-12-09), not measured;
+    checked on the car in A5 T5. A 3 x 3 m window at 5 cm is 3,600 cells, cheap for the Pi.
+    Update 5 Hz is half the 10 Hz scan rate, publish 2 Hz is for consumers and recordings.
+    transform_tolerance 0.3 s: odom -> base_link arrives at 50 Hz, so a pose older than this
+    means the EKF stopped, and the window then freezes instead of using a stale pose.
+    footprint_padding 0.02 m covers the 1.5 cm outline error. Obstacle range 2.5 m and
+    raytrace range 3.0 m keep marking inside the window half-width of 1.5 m plus margin and
+    clear a little beyond what is marked. The min ranges are 0.15 m, the RPLIDAR C1 minimum
+    range: nearer returns are not trusted. The front bumper is 0.07 m from the LiDAR, so the
+    car's own body is inside that zone anyway. expected_update_rate 0.3 s is three scan
+    periods at 10 Hz: later than that the node only logs a warning (it does not stop or
+    clear). inflation_radius 0.25 m is about the half-width plus margin; cost_scaling_factor
+    8.0 makes cost fall off fast beyond the footprint.
 
 serial:
   esp32: /dev/serial/by-id/usb-1a86_USB_Single_Serial_5B15011164-if00

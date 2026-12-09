@@ -3,6 +3,8 @@
 import importlib.util
 import json
 import re
+import shlex
+import subprocess
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -10,6 +12,9 @@ from ament_index_python.packages import PackageNotFoundError
 from launch import LaunchContext
 import pytest
 import yaml
+
+from uamc_bringup.local_costmap import (
+    footprint_polygon, local_costmap_parameters, NO_CORE_DUMP_PREFIX)
 
 
 BRINGUP = Path(__file__).resolve().parents[1]
@@ -64,9 +69,10 @@ def test_snapshot_is_written_before_any_child(launch, tmp_path):
     assert snapshot['environment'] == 'PhysicalSensors'
     assert snapshot['ros_domain_id'] == '78'
     assert snapshot['session_id'] and snapshot['revision']
-    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-09-4'
+    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-09-5'
     assert [child['name'] for child in recorder.children] == [
-        'sensor_bridge', 'static_tf', 'ekf_filter_node', 'scan_watchdog', 'rplidar_node']
+        'sensor_bridge', 'static_tf', 'ekf_filter_node', 'scan_watchdog', 'rplidar_node',
+        'local_costmap']
     assert all(child['snapshot_present'] for child in recorder.children)
 
 
@@ -211,6 +217,130 @@ def test_ekf_is_listed_with_the_static_tf_and_works_with_or_without_the_lidar(la
         assert names.count('ekf_filter_node') == 1
         # The action list the launch returns keeps the same order.
         assert [a['name'] for a in actions if isinstance(a, dict)] == names
+
+
+COSTMAP_FOOTPRINT = '[[-0.049,-0.1025],[0.281,-0.1025],[0.281,0.1025],[-0.049,0.1025]]'
+
+
+def costmap_node(recorder):
+    node = recorder.named('local_costmap')
+    assert len(node['parameters']) == 1
+    return node, node['parameters'][0]
+
+
+def test_costmap_parameters_equal_the_builder_output_from_the_snapshot(launch, tmp_path):
+    record_dir, recorder = assemble(launch, tmp_path)
+    profile = json.loads((record_dir / 'session.json').read_text())['profile']
+    node, parameters = costmap_node(recorder)
+    assert (node['package'], node['executable']) == ('nav2_costmap_2d', 'nav2_costmap_2d')
+    assert node['namespace'] == '/local_costmap'
+    assert parameters == local_costmap_parameters(
+        profile['footprint'], profile['local_costmap'], use_sim_time=False)
+    assert parameters['footprint'] == COSTMAP_FOOTPRINT
+    assert parameters['footprint_padding'] == 0.02
+    assert (parameters['width'], parameters['height'], parameters['resolution']) == (3, 3, 0.05)
+    assert (parameters['update_frequency'], parameters['publish_frequency'],
+            parameters['transform_tolerance']) == (5.0, 2.0, 0.3)
+    assert parameters['use_sim_time'] is False
+
+
+def test_costmap_runs_with_core_dumps_disabled_so_its_shutdown_crash_leaves_no_core(
+        launch, tmp_path):
+    # nav2_costmap_2d 1.3.14 segfaults at shutdown (upstream); see NO_CORE_DUMP_PREFIX.
+    _, recorder = assemble(launch, tmp_path)
+    node, _ = costmap_node(recorder)
+    assert node['prefix'] == NO_CORE_DUMP_PREFIX
+    # The prefix really lowers the limit for the command it wraps, even from an unlimited parent.
+    probe = shlex.split(NO_CORE_DUMP_PREFIX) + ['bash', '-c', 'ulimit -c']
+    result = subprocess.run(
+        ['bash', '-c', 'ulimit -c unlimited 2>/dev/null; exec "$@"', 'bash', *probe],
+        capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == '0'
+
+
+def test_costmap_layers_frames_and_scan_source(launch, tmp_path):
+    _, recorder = assemble(launch, tmp_path)
+    _, parameters = costmap_node(recorder)
+    # An explicit list is what keeps the default static (map) layer from loading.
+    assert parameters['plugins'] == ['obstacle_layer', 'inflation_layer']
+    assert not any('static' in name for name in parameters['plugins'])
+    assert 'static_layer' not in parameters
+    assert parameters['obstacle_layer']['plugin'] == 'nav2_costmap_2d::ObstacleLayer'
+    assert parameters['inflation_layer']['plugin'] == 'nav2_costmap_2d::InflationLayer'
+    assert (parameters['global_frame'], parameters['robot_base_frame']) == ('odom', 'base_link')
+    assert parameters['rolling_window'] is True
+    assert parameters['track_unknown_space'] is True
+    assert parameters['always_send_full_costmap'] is True
+    assert parameters['autostart_node'] is True
+    assert parameters['initial_transform_timeout'] == 300.0
+    assert isinstance(parameters['initial_transform_timeout'], float)
+    layer = parameters['obstacle_layer']
+    assert layer['observation_sources'] == 'scan'
+    assert (layer['min_obstacle_height'], layer['max_obstacle_height']) == (-0.1, 2.0)
+    scan = layer['scan']
+    assert (scan['topic'], scan['data_type']) == ('/scan', 'LaserScan')
+    assert (scan['marking'], scan['clearing'], scan['inf_is_valid']) == (True, True, True)
+    assert (scan['min_obstacle_height'], scan['max_obstacle_height']) == (-0.1, 2.0)
+    assert (scan['obstacle_max_range'], scan['raytrace_max_range']) == (2.5, 3.0)
+    assert (scan['obstacle_min_range'], scan['raytrace_min_range']) == (0.15, 0.15)
+    assert scan['expected_update_rate'] == 0.3
+
+
+def test_costmap_polygon_is_counter_clockwise_and_encloses_base_link():
+    polygon = json.loads(footprint_polygon(0.281, 0.049, 0.1025, 0.1025))
+    assert polygon == [[-0.049, -0.1025], [0.281, -0.1025], [0.281, 0.1025], [-0.049, 0.1025]]
+    area = sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(polygon, polygon[1:] + polygon[:1]))
+    assert area > 0
+    assert min(x for x, _ in polygon) < 0 < max(x for x, _ in polygon)
+    assert min(y for _, y in polygon) < 0 < max(y for _, y in polygon)
+    assert footprint_polygon(0.3, 0.1, 0.05, 0.2) == '[[-0.1,-0.2],[0.3,-0.2],[0.3,0.05],[-0.1,0.05]]'
+
+
+def test_costmap_starts_only_with_the_lidar_and_after_the_ekf(launch, tmp_path):
+    for enabled in (True, False):
+        raw = yaml.safe_load(PROFILE.read_text())
+        raw['lidar']['enabled'] = enabled
+        variant = tmp_path / f'lidar-{enabled}.yaml'
+        variant.write_text(yaml.safe_dump(raw))
+        root = tmp_path / f'records-{enabled}'
+        root.mkdir()
+        recorder = Recorder(root)
+        launch.plan(variant, root, {}, find_package=installed, make_node=recorder)
+        names = [child['name'] for child in recorder.children]
+        if enabled:
+            assert names.index('ekf_filter_node') < names.index('local_costmap')
+            assert names.count('local_costmap') == 1
+        else:
+            assert 'local_costmap' not in names
+
+
+def test_costmap_follows_the_profile_file_and_the_snapshot_wins_over_arguments(
+        launch, tmp_path, monkeypatch):
+    raw = yaml.safe_load(PROFILE.read_text())
+    raw['footprint'].update(front=0.3, rear=0.06, left=0.11, right=0.12)
+    raw['local_costmap'].update(
+        width_m=4, height_m=5, resolution_m=0.1, update_frequency_hz=4.0,
+        publish_frequency_hz=1.0, footprint_padding_m=0.0, obstacle_max_range_m=2.0,
+        raytrace_max_range_m=2.2, obstacle_min_range_m=0.0, raytrace_min_range_m=0.0,
+        expected_update_rate_s=0.5, inflation_radius_m=0.4, cost_scaling_factor=5.0)
+    changed = tmp_path / 'changed.yaml'
+    changed.write_text(yaml.safe_dump(raw))
+    root = tmp_path / 'records'
+    root.mkdir()
+    monkeypatch.setattr(launch, 'get_package_share_directory', lambda _name: str(BRINGUP))
+    context = LaunchContext()
+    context.launch_configurations.update({
+        'profile': str(changed), 'record_root': str(root), 'width': '9', 'footprint': '[]',
+        'global_frame': 'map', 'plugins': 'static_layer', 'use_sim_time': 'true'})
+    recorder = Recorder(root)
+    launch.assemble(context, find_package=installed, make_node=recorder)
+    _, parameters = costmap_node(recorder)
+    assert parameters['footprint'] == '[[-0.06,-0.12],[0.3,-0.12],[0.3,0.11],[-0.06,0.11]]'
+    assert (parameters['width'], parameters['height'], parameters['resolution']) == (4, 5, 0.1)
+    assert parameters['inflation_layer']['inflation_radius'] == 0.4
+    assert parameters['obstacle_layer']['scan']['obstacle_max_range'] == 2.0
+    assert (parameters['global_frame'], parameters['plugins'], parameters['use_sim_time']) == (
+        'odom', ['obstacle_layer', 'inflation_layer'], False)
 
 
 def test_bridge_settings_in_the_snapshot_come_from_the_profile_file(launch, tmp_path):

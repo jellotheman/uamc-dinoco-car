@@ -88,8 +88,13 @@ identity while metric state is available only in a local frame. Parking and
 maneuver tracking may need metric bay-relative or lane-relative pose with
 tighter bounds. Qualify both the position representation and its precision
 against the decision. Identify which provider owns any course-to-local
-transform. The car lacks wheel odometry. Qualify available state sources
-for each function, including the separate standstill check.
+transform. As of 2026-12-09 the physical car's AS5600 on the rear differential
+input is fused with the BNO055 yaw rate in `robot_localization`. It gives
+`odom` → `base_link` and `/odometry/filtered` by dead reckoning, with no
+absolute position and a covariance that grows at rest. The sim supplies the
+same topic and transform by relaying `/sim/odometry`, never `/sim/truth`.
+Qualify available state sources for each function, including the separate
+standstill check, which this filter cannot supply.
 [Motion observation](#if-feedback) ·
 [Deployment and evidence](system-architecture.md#deployment-and-evidence)
 
@@ -169,7 +174,10 @@ footprint contact. For an obstacle finish, report fresh nearest
 footprint-to-target separation or bounds demonstrating it is in the
 declared range. These distances can differ in a turn. Occupied coverage
 can independently veto propulsion while a continuing mission waits.
-Occlusion, broken scan/TF, invalid ranges or insufficient horizon make
+A rolling local costmap on `/local_costmap/costmap`
+(`nav_msgs/msg/OccupancyGrid` in `odom`, reliable, transient-local) is
+advisory only. Authorization and the stopping assessment read the scan, not
+the costmap. Occlusion, broken scan/TF, invalid ranges or insufficient horizon make
 the corresponding movement ineligible. Loss of required safety evidence
 faults an active run. Independent scorer geometry stays outside operational
 assessment. [v1 swept footprint assessment](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/perception/uamc_perception/obstacle.py)

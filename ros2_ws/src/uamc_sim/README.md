@@ -74,13 +74,17 @@ need commissioning before any corresponding vehicle claims.
 | `/clock` | Single Gazebo practice-world clock. |
 | `/camera/image_raw`, `/camera/camera_info` | Sensor-data QoS with `camera_optical_frame`. |
 | `/scan`, `/imu/data` | Sensor-data QoS with `laser_link` and `imu_link`. |
-| `/joint_states`, `/tf`, `/tf_static` | Joint animation and the robot's local frame tree. No operational world-to-base transform. |
-| `/sim/odometry` | Gazebo OdometryPublisher estimates body twist from simulated model motion at the rear axle. Only twist is used at runtime, for simulation standstill. Pose is in `simulation_motion_reference`. |
+| `/joint_states`, `/tf`, `/tf_static` | Joint animation and the robot's local frame tree. No world-to-base transform from the simulator; in combined bringup `sim_odom_relay` adds `odom` to `base_link` (see below). |
+| `/sim/odometry` | Gazebo OdometryPublisher reports body twist and pose from simulated model motion at the rear axle, with no noise or drift. Twist is used at runtime for simulation standstill. In combined bringup `sim_odom_relay` rebases the pose to start at the identity and publishes it as `odom` to `base_link` and `/odometry/filtered`; the raw pose is in `simulation_motion_reference`. It is not `/sim/truth`, but its quality is. |
 | `/sim/truth` | Independent Gazebo PosePublisher at 50 Hz. Model origin in the `practice` world frame, for scoring and visual context only. |
 | `/sim/cmd_vel` | ROS-to-Gazebo bridge to the stock Ackermann system. Full bringup uses the session's authorized adapter as the writer; standalone simulation does not start that adapter. |
 
 No wheel encoder or tracking odometry is bridged. No pose data crosses into
-the motion path. The command bridge, Gazebo and spawn failure are supervised
+the motion path. Combined bringup runs an advisory `sim_odom_relay` that turns
+`/sim/odometry` into `odom` to `base_link` and `/odometry/filtered`, and a rolling local
+costmap on `/scan`; nothing in the motion path reads either (see
+[bringup](../uamc_bringup/README.md#simulation-costmap-and-odometry-relay)). The
+standalone simulation does not start them. The command bridge, Gazebo and spawn failure are supervised
 by launch. Loss of the command bridge ends the simulation because the
 stock Gazebo Ackermann system retains its last setpoint.
 

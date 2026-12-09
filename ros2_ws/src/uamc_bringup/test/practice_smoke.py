@@ -12,10 +12,11 @@ import subprocess
 import time
 
 from geometry_msgs.msg import Twist
+from nav_msgs.msg import OccupancyGrid
 import rclpy
 from rclpy.action import ActionClient
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from uamc_interfaces.action import DrivePractice
 from uamc_interfaces.msg import (
     AuthorityStatusV2 as AuthorityStatus, AuthorizedDriveV2 as AuthorizedDrive, LaneObservation,
@@ -36,6 +37,9 @@ class PracticeProbe(Node):
         self.backend_speeds = []
         self.assessment = None
         self.lane = None
+        self.costmaps = 0
+        self.costmap_frame = None
+        self.costmap_lethal = 0
         durable = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         for message, topic, attr, qos in [
             (AuthorityStatus, '/authority/status', 'authority', 10),
@@ -47,6 +51,9 @@ class PracticeProbe(Node):
             (LaneObservation, '/perception/lane', 'lane', 10),
         ]:
             self.create_subscription(message, topic, lambda item, key=attr: self.observe(key, item), qos)
+        self.create_subscription(OccupancyGrid, '/local_costmap/costmap', self.observe_costmap,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                                            reliability=ReliabilityPolicy.RELIABLE))
         self.create_subscription(Twist, '/sim/cmd_vel',
                                  lambda item: self.backend_speeds.append(item.linear.x), 10)
         self.delayed_command = self.create_publisher(AuthorizedDrive, '/drive/authorized', 1)
@@ -59,6 +66,12 @@ class PracticeProbe(Node):
         setattr(self, attribute, value)
         if attribute == 'motion' and value.valid:
             self.measured_max = max(self.measured_max, abs(value.speed_mps))
+
+    def observe_costmap(self, grid):
+        # Advisory A5 costmap: 100 is a lethal cell, which only a scan return can have marked.
+        self.costmaps += 1
+        self.costmap_frame = grid.header.frame_id
+        self.costmap_lethal = max(self.costmap_lethal, sum(1 for cell in grid.data if cell == 100))
 
     def await_condition(self, predicate, seconds, description):
         end = time.monotonic() + seconds
@@ -348,6 +361,11 @@ def run_trial(probe, scenario, process, log, previous_session):
             assert probe.apply('stop').accepted
             assert probe.result == terminal
             observation['old_backend_sequence_inhibited'] = True
+        if scenario == 'nominal':
+            # The advisory costmap is up in odom and marked the in-path obstacle from the scans.
+            probe.await_condition(lambda: probe.costmap_lethal > 0, 5, 'Lethal local costmap cell')
+            assert probe.costmap_frame == 'odom', probe.costmap_frame
+            observation['local_costmap_lethal_cells'] = probe.costmap_lethal
         if scenario == 'remove_obstacle':
             remove_after_completion(probe, log)
             observation['obstacle_removed_without_motion'] = True

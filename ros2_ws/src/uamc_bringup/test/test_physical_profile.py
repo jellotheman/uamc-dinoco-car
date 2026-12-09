@@ -22,7 +22,7 @@ def test_shipped_profile_carries_measured_values(raw):
     # Literals come from the commissioning and inspection records, not the YAML.
     assert profile['mounts']['imu_link']['rpy'] == [0.0, 0.0, -1.5707963267948966]
     assert profile['mounts']['laser_link']['xyz'] == [0.210, 0.0, 0.133]
-    assert profile['profile_revision'] == 'physical-2026-12-09-4'
+    assert profile['profile_revision'] == 'physical-2026-12-09-5'
     assert profile['wheel']['forward_sign'] == -1
     assert profile['wheel']['m_per_count'] == 1.4551e-5
     assert profile['wheel']['speed_sigma_mps'] == 0.01
@@ -60,6 +60,19 @@ def test_shipped_profile_carries_measured_values(raw):
         'angle_compensate': True, 'frame_id': 'laser_link',
         'provenance': profile['lidar']['provenance'],
     }
+    assert profile['footprint'] == {
+        'front': 0.281, 'rear': 0.049, 'left': 0.1025, 'right': 0.1025,
+        'provenance': profile['footprint']['provenance']}
+    assert 'MEASURED' in profile['footprint']['provenance']
+    costmap = profile['local_costmap']
+    assert {key: value for key, value in costmap.items() if key != 'provenance'} == {
+        'width_m': 3, 'height_m': 3, 'resolution_m': 0.05, 'update_frequency_hz': 5.0,
+        'publish_frequency_hz': 2.0, 'transform_tolerance_s': 0.3, 'footprint_padding_m': 0.02,
+        'obstacle_max_range_m': 2.5, 'raytrace_max_range_m': 3.0, 'obstacle_min_range_m': 0.15,
+        'raytrace_min_range_m': 0.15, 'expected_update_rate_s': 0.3,
+        'inflation_radius_m': 0.25, 'cost_scaling_factor': 8.0}
+    assert type(costmap['width_m']) is int and type(costmap['height_m']) is int
+    assert 'CHOSEN' in costmap['provenance']
     assert profile == validate(raw)
 
 
@@ -129,6 +142,16 @@ def test_rejects_unknown_top_level_key(raw):
     ('imu_bias', 'max_wheel_gap_s'), ('localization', 'odometry_topic'),
     ('serial', 'lidar'),
     ('serial', 'esp32_baud'),
+    ('footprint',), ('footprint', 'front'), ('footprint', 'rear'), ('footprint', 'left'),
+    ('footprint', 'right'), ('footprint', 'provenance'),
+    ('local_costmap',), ('local_costmap', 'width_m'), ('local_costmap', 'height_m'),
+    ('local_costmap', 'resolution_m'), ('local_costmap', 'update_frequency_hz'),
+    ('local_costmap', 'publish_frequency_hz'), ('local_costmap', 'transform_tolerance_s'),
+    ('local_costmap', 'footprint_padding_m'), ('local_costmap', 'obstacle_max_range_m'),
+    ('local_costmap', 'raytrace_max_range_m'), ('local_costmap', 'obstacle_min_range_m'),
+    ('local_costmap', 'raytrace_min_range_m'), ('local_costmap', 'expected_update_rate_s'),
+    ('local_costmap', 'inflation_radius_m'), ('local_costmap', 'cost_scaling_factor'),
+    ('local_costmap', 'provenance'),
     ('lidar', 'enabled'), ('scan_stale_timeout_s',), ('imu_noise', 'provenance'),
 ])
 def test_rejects_missing_key(raw, path):
@@ -157,7 +180,7 @@ def test_rejects_duplicate_nested_key():
 @pytest.mark.parametrize('group', [
     ('mounts', 'imu_link'), ('mounts', 'laser_link'), ('wheel',), ('imu_noise',),
     ('imu_calibration',), ('serial',), ('lidar',), ('bridge',), ('imu_bias',),
-    ('localization',),
+    ('localization',), ('footprint',), ('local_costmap',),
 ])
 @pytest.mark.parametrize('text', [
     '', '   ', 'TODO', 'tbd', 'Placeholder value', 'FIXME later', 'n/a', 'unknown', 'xxx', 7,
@@ -300,12 +323,63 @@ def test_rejects_non_finite_in_yaml_text():
     (lambda r: r['lidar'].update(angle_compensate=1), 'angle_compensate'),
     (lambda r: r['lidar'].update(frame_id='base_link'), 'frame_id'),
     (lambda r: r.update(scan_stale_timeout_s=0.0), 'scan_stale_timeout_s'),
+    (lambda r: r['footprint'].update(extra=1), 'unknown keys'),
+    (lambda r: r['footprint'].update(front=0.0), 'footprint.front'),
+    # A side at or behind base_link would leave the rear-axle centre outside the outline.
+    (lambda r: r['footprint'].update(rear=-0.01), 'footprint.rear'),
+    (lambda r: r['footprint'].update(rear=0), 'footprint.rear'),
+    (lambda r: r['footprint'].update(left=-0.1), 'footprint.left'),
+    (lambda r: r['footprint'].update(right=0.0), 'footprint.right'),
+    (lambda r: r['footprint'].update(front=float('nan')), 'footprint.front'),
+    (lambda r: r['footprint'].update(left=float('inf')), 'footprint.left'),
+    (lambda r: r['footprint'].update(front='0.281'), 'footprint.front'),
+    (lambda r: r['footprint'].update(front=3.3), 'footprint.front'),
+    (lambda r: r['local_costmap'].update(extra=1), 'unknown keys'),
+    (lambda r: r['local_costmap'].update(width_m=3.0), 'width_m'),
+    (lambda r: r['local_costmap'].update(height_m=2.5), 'height_m'),
+    (lambda r: r['local_costmap'].update(width_m=0), 'width_m'),
+    (lambda r: r['local_costmap'].update(width_m=True), 'width_m'),
+    (lambda r: r['local_costmap'].update(height_m=500), 'height_m'),
+    (lambda r: r['local_costmap'].update(resolution_m=0.0), 'resolution_m'),
+    (lambda r: r['local_costmap'].update(resolution_m='0.05'), 'resolution_m'),
+    (lambda r: r['local_costmap'].update(update_frequency_hz=-5.0), 'update_frequency_hz'),
+    (lambda r: r['local_costmap'].update(publish_frequency_hz=float('nan')),
+     'publish_frequency_hz'),
+    (lambda r: r['local_costmap'].update(transform_tolerance_s=0), 'transform_tolerance_s'),
+    (lambda r: r['local_costmap'].update(footprint_padding_m=-0.01), 'footprint_padding_m'),
+    (lambda r: r['local_costmap'].update(footprint_padding_m=2.0), 'footprint_padding_m'),
+    (lambda r: r['local_costmap'].update(obstacle_max_range_m=0.0), 'obstacle_max_range_m'),
+    (lambda r: r['local_costmap'].update(raytrace_max_range_m=float('inf')),
+     'raytrace_max_range_m'),
+    (lambda r: r['local_costmap'].update(obstacle_min_range_m=-0.1), 'obstacle_min_range_m'),
+    (lambda r: r['local_costmap'].update(obstacle_min_range_m=2.5), 'obstacle_min_range_m'),
+    (lambda r: r['local_costmap'].update(raytrace_min_range_m=3.5), 'raytrace_min_range_m'),
+    (lambda r: r['local_costmap'].update(expected_update_rate_s=0.0), 'expected_update_rate_s'),
+    (lambda r: r['local_costmap'].update(inflation_radius_m=0.0), 'inflation_radius_m'),
+    (lambda r: r['local_costmap'].update(cost_scaling_factor=-1.0), 'cost_scaling_factor'),
     (lambda r: r.update(profile_revision=' '), 'profile_revision'),
 ])
 def test_rejects_invalid_values(raw, edit, match):
     edit(raw)
     with pytest.raises(ValueError, match=match):
         validate(raw)
+
+
+def test_costmap_zero_min_ranges_and_padding_and_integer_numbers_are_accepted(raw):
+    raw['local_costmap'].update(
+        obstacle_min_range_m=0, raytrace_min_range_m=0, footprint_padding_m=0, inflation_radius_m=1)
+    costmap = validate(raw)['local_costmap']
+    assert costmap['obstacle_min_range_m'] == 0.0 and type(costmap['obstacle_min_range_m']) is float
+    assert costmap['inflation_radius_m'] == 1.0 and type(costmap['inflation_radius_m']) is float
+
+
+def test_rejects_duplicate_footprint_and_costmap_keys():
+    for old, new in (('  front: 0.281\n', '  front: 0.281\n  front: 0.3\n'),
+                     ('  width_m: 3\n', '  width_m: 3\n  width_m: 4\n')):
+        text = PROFILE.read_text().replace(old, new)
+        assert text != PROFILE.read_text()
+        with pytest.raises(ValueError, match='duplicate key'):
+            load_text(text)
 
 
 def test_validate_does_not_mutate_input(raw):

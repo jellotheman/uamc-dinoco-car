@@ -204,9 +204,13 @@ the lane boundaries. [Prior simulation evidence](https://github.com/jellotheman/
   begin with output-disabled inspection and sensor recording. Bench and vehicle
   evidence must establish the real motion and stopping envelope before an
   autonomous course trial. [Vehicle commissioning evidence](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/docs/development/vehicle-commissioning-checklist.md)
-- The current car has no wheel odometer. Practice can use labeled simulated
-  motion feedback. Rehearse with the expected camera, LiDAR and IMU inputs
-  and document any missing capability. Physical standstill needs a genuine
+- As of 2026-12-09 the car has an AS5600 encoder on the rear differential
+  input. Fused with the BNO055 yaw rate, it gives `odom` → `base_link` and
+  `/odometry/filtered` by dead reckoning, with no absolute position. A
+  rolling local costmap in `odom` is advisory only. Practice can use labeled
+  simulated motion feedback. Rehearse with the expected camera, LiDAR and IMU
+  inputs and document any missing capability. Physical standstill still has
+  no qualified source, and the filter cannot be it. It needs a genuine
   observation with demonstrated accuracy.
 - Confirm official layouts, route and bay assignments, start, time and
   intervention procedures, maneuver criteria, and the final surprise rule

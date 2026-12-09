@@ -22,6 +22,8 @@ from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction, SetEn
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
+from uamc_bringup.local_costmap import (
+    NAMESPACE, NO_CORE_DUMP_PREFIX, NODE_NAME, local_costmap_parameters)
 from uamc_bringup.physical_profile import IMU_TOPIC, WHEEL_TOPIC, load_path, static_tf_urdf
 from uamc_sim.domain import live_domain
 
@@ -172,6 +174,15 @@ def plan(profile_path, record_root, environment, *, find_package, make_node):
             }],
             # The driver exits on a startup failure (device busy or not yet enumerated).
             respawn=True, respawn_delay=2.0, **common))
+        # Advisory rolling costmap from /scan in odom (A5). It configures and activates itself
+        # (autostart_node), so no lifecycle manager is needed. With name and namespace set, a
+        # parameter dict applies to the node directly.
+        nodes.append(make_node(
+            package='nav2_costmap_2d', executable='nav2_costmap_2d', name=NODE_NAME,
+            namespace=NAMESPACE,
+            parameters=[local_costmap_parameters(
+                settings['footprint'], settings['local_costmap'], use_sim_time=False)],
+            prefix=NO_CORE_DUMP_PREFIX, **common))
     return record_dir, [SetEnvironmentVariable('ROS_DOMAIN_ID', domain),
                         LogInfo(msg=f'Physical sensors in ROS domain {domain}. Session at {record_dir}'),
                         *nodes]

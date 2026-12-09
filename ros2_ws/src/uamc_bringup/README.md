@@ -296,11 +296,116 @@ a consumer must gate on those, not on this odometry. The EKF is **not** a
 speed. Which shaft the encoder reads is unsettled, so speed in tight turns may be off
 by roughly 8 to 15 %. The process-noise values are starting points.
 
+## Local costmap
+
+The [physical sensors launch](#physical-sensors-launch) runs the maintained
+`nav2_costmap_2d` standalone node (executable `nav2_costmap_2d`, node name
+`local_costmap`, namespace `/local_costmap`, `exec_depend` `nav2_costmap_2d`) as a rolling
+window in `odom` that follows the car. It is started only when `lidar.enabled` is true,
+listed after `ekf_filter_node`, and it configures and activates itself (`autostart_node`),
+so there is no lifecycle manager and no bond. A6 (Nav2 Regulated Pure Pursuit) consumes it.
+
+| Topic | Direction | Contents |
+| --- | --- | --- |
+| `/scan` | in | `sensor_msgs/LaserScan` in `laser_link`, marking and clearing. Unchanged QoS, frame and stamps. |
+| `/tf` | in | `odom` to `base_link` from the EKF, and `base_link` to `laser_link`. |
+| `/local_costmap/costmap` | out | `nav_msgs/OccupancyGrid` in `odom`: 0 free, 1 to 99 inflated cost, 100 lethal, -1 unknown. The full grid is published at `publish_frequency_hz` (`always_send_full_costmap`). Reliable, transient-local, depth 1. |
+| `/local_costmap/published_footprint` | out | The footprint polygon as `PolygonStamped` (also `/local_costmap/footprint`). |
+
+**Shutdown crash (upstream).** The installed `nav2_costmap_2d` 1.3.14 standalone node exits
+with SIGSEGV (-11) on every SIGINT or SIGTERM once it has configured (3 of 3 runs, also run
+directly, also with only the obstacle layer, also after `lifecycle set ... deactivate` or
+`cleanup`; an unconfigured node exits 0). The backtrace is `~Costmap2DROS` at
+`costmap_2d_ros.cpp:141`, in the destructor of its `callback_group_` member
+(`rclcpp::CallbackGroup::~CallbackGroup`), after the node has logged Deactivating, Cleaning up
+and Destroying bond, and after `rclcpp::shutdown()`. The Jazzy and main upstream sources have
+no fix and no newer Jazzy package exists (2026-12-09). The car is unaffected, because the
+crash happens only at the end of a session. A crashed process on the Pi (`ulimit -c unlimited`,
+core_pattern `core`) would drop a core file in the launch cwd every time, so the physical
+launch starts only this node with `NO_CORE_DUMP_PREFIX`
+(`bash -c 'ulimit -c 0; exec "$0" "$@"'`, in `uamc_bringup.local_costmap`). The crash and
+its -11 exit stay in the launch log. Remove the prefix when an upstream release fixes it; an
+explicit `lifecycle set shutdown` first is worse (it aborts instead). Pinned by
+`test_costmap_runs_with_core_dumps_disabled_so_its_shutdown_crash_leaves_no_core`.
+
+**Footprint.** The polygon is built from the profile's `footprint` group: distances in
+metres from `base_link` (the rear-axle centre) to the front, rear, left and right of the
+outline (0.281, 0.049, 0.1025, 0.1025). They are the 330 x 205 mm outline the user
+measured on 2026-12-09, placed along the car from the wheelbase and tyre size, with about
+1.5 cm of error; `local_costmap.footprint_padding_m` (0.02) covers that. The loader
+rejects a side that is not positive, so the rectangle always encloses `base_link`. The
+footprint is the costmap's own parameter: nothing else reads it.
+
+**Where settings come from.** The `local_costmap` profile group holds the tunables (window
+size in integer metres, resolution, update and publish rates, transform tolerance,
+padding, obstacle and raytrace ranges with the LiDAR's 0.15 m minimum, the scan's
+`expected_update_rate_s`, inflation radius and cost scaling). Everything else is a design
+decision fixed in `uamc_bringup/local_costmap.py`, a ROS-free builder the simulator will
+share: frames `odom` and `base_link`, `rolling_window`, `track_unknown_space`,
+`always_send_full_costmap`, the explicit plugin list (`obstacle_layer`, `inflation_layer`;
+the default list would load a static map layer that does not exist), the `/scan` source
+(`marking` and `clearing` true, `inf_is_valid` true so a no-return ray clears) and its
+height window from -0.1 m to 2.0 m (the scan plane is about 0.13 m above `base_link` on the car, and
+the node default of 0 m drops every return). The launch passes a parameter dictionary built
+from the re-read session snapshot, with the node's name and namespace set, never a YAML
+file or a launch argument.
+
+**Caveats.**
+
+- **Stale scans leave obstacles in place.** If `/scan` stops, the costmap keeps its last
+  obstacles and only logs a warning every cycle once the scan is older than
+  `expected_update_rate_s`. Nothing is published about it. `scan_watchdog` stays the fault
+  source.
+- **`odom` coasts.** After the EKF's inputs stop it keeps publishing a moving `odom`, so the
+  window keeps rolling. A gate on the bridge's topic-status diagnostics is deferred to A6-phys,
+  the first consumer that moves the car (see [Coasting caveat](#wheel-plus-imu-ekf)). If
+  `odom` is older than `transform_tolerance_s`, the window freezes.
+- **Unknown is -1.** Cells the LiDAR has not seen read -1, not free. A planner must treat
+  them as unknown.
+- **Startup waits for `odom`.** Until `odom` to `base_link` exists the node is still
+  configuring and does not answer parameter requests or publish. The launch sets
+  `initial_transform_timeout` to 300 s (nav2's default is 60 s) so a late ESP32 or EKF start
+  does not kill it. If `odom` never arrives, the node fails activation and stays inactive for
+  the rest of the session, with no respawn: check `ros2 lifecycle get /local_costmap/local_costmap`
+  and that `/local_costmap/costmap` publishes (A5 T5 checks this).
+- **Advisory only.** Nothing in motion authority or the stopping assessment reads the
+  costmap; both read `/scan` directly.
+
+### Simulation costmap and odometry relay
+
+`practice.launch.py` runs the same costmap in the practice graph, with `use_sim_time`
+true, and the `sim_odom_relay` node that gives it `odom` to `base_link`. The relay
+subscribes to `/sim/odometry` (Gazebo's measured odometry; pose in
+`simulation_motion_reference`) and publishes `odom` to `base_link` on `/tf` and
+`nav_msgs/Odometry` on `/odometry/filtered`, the physical EKF's output topic, so A6 can
+consume either unchanged. The pose is relative to the first sample (odom starts at the
+identity), planar (x, y, yaw; z, roll and pitch are dropped), and stamped with the sample's
+sim time. Twist, in `base_link`, and the covariances pass through unchanged (the simulator
+reports none). A sample with a non-finite pose or twist is dropped. The sim `odom` is
+effectively ground truth: the Gazebo OdometryPublisher has no noise and the relay only
+rebases it, so it has no drift or wheel slip and tracking results on it are optimistic
+relative to the car's EKF. It never reads `/sim/truth`. The relay lives here beside `sim_adapter`,
+the other node that turns simulator topics into the operational graph; `uamc_sim` has no
+ROS node. Its core is `OdomRebaser` (`test_odom_rebaser`, ROS-free) and a ROS-level
+`test_sim_odom_relay` runs on domain 88.
+
+The costmap's layer and window tunables are the physical profile's `local_costmap` group,
+read from `config/physical_vehicle.yaml` and validated by its rules, so the simulator and
+the car run one set; only the footprint differs: the simulation profile's
+`footprint_front`, `footprint_rear` and `footprint_half_width` (read-only for this
+purpose). Both are recorded in `session.json` as `local_costmap`, `local_costmap_source`
+(the physical profile revision) and `costmap_footprint`. The costmap is not started with
+`lidar:=false`. Neither node's topics are in `RECORD_TOPICS`, so `session_monitor` does not
+require them, and the recording only gains the `/tf` odom edge. The nominal Qualification
+smoke checks that `/local_costmap/costmap` arrives in `odom` with a lethal cell for the
+in-path obstacle. The simulated scan plane is 0.215 m above `base_link`, inside the
+-0.1 to 2.0 m height window.
+
 ## Physical sensors launch
 
 `physical_sensors.launch.py` runs the car's sensors with no drive path: the
 sensor bridge, one static TF owner, the [wheel-plus-IMU EKF](#wheel-plus-imu-ekf), the
-LiDAR driver and a stale-scan watchdog. Run it on the Pi with the sensors-only ESP32 firmware and drive power
+LiDAR driver, a stale-scan watchdog and the [local costmap](#local-costmap). Run it on the Pi with the sensors-only ESP32 firmware and drive power
 isolated.
 
 ```bash
@@ -335,6 +440,8 @@ or duplicate keys, wrong types, non-finite numbers and empty or placeholder
 | `imu_calibration` | `gyro_scale`: per-axis gyro scale factor in sensor axes, `[1.0, 1.0, 1.07]`, each in [0.8, 1.25], with provenance (z measured on the car 2026-12-09, x and y chosen). See [Gyro scale](#gyro-scale). |
 | `imu_bias` | Standstill gyro bias learning, all chosen: `enabled`, `dwell_s` (1.0), `window_s` (2.0), `rotation_guard_rad_s` (0.02, about 1.1 °/s), `blend` (0.2), `standstill_max_delta_counts` (1), `standstill_max_net_counts` (2), `max_wheel_gap_s` (0.05). See [Gyro bias learning](#gyro-bias-learning); the provenance gives the reasoning. |
 | `localization` | EKF tunables, all chosen starting values tuned on the car in A4 T4: `frequency` (50), `sensor_timeout` (0.1), `two_d_mode`, `predict_to_current_time`, `dynamic_process_noise_covariance`, `print_diagnostics`, the output `odometry_topic` (`/odometry/filtered`; the input topics are fixed in code), `wheel_queue_size`, `imu_queue_size`, and the 15-value diagonals `process_noise_covariance` and `initial_estimate_covariance` (finite, non-negative; state order x y z roll pitch yaw vx vy vz vroll vpitch vyaw ax ay az). The topic must be absolute, valid for ROS and not an input topic. See [Wheel-plus-IMU EKF](#wheel-plus-imu-ekf). |
+| `footprint` | `front`, `rear`, `left`, `right`: positive distances in metres from `base_link` to each side of the car outline (0.281, 0.049, 0.1025, 0.1025; measured 2026-12-09, about 1.5 cm error), each at most 1 m. See [Local costmap](#local-costmap). |
+| `local_costmap` | Costmap tunables, all chosen starting values checked on the car in A5 T5: `width_m` and `height_m` (integers, 3), `resolution_m` (0.05), `update_frequency_hz` (5), `publish_frequency_hz` (2), `transform_tolerance_s` (0.3), `footprint_padding_m` (0.02), `obstacle_max_range_m` (2.5), `raytrace_max_range_m` (3.0), `obstacle_min_range_m` and `raytrace_min_range_m` (0.15, the C1 minimum range; each below its max), `expected_update_rate_s` (0.3), `inflation_radius_m` (0.25), `cost_scaling_factor` (8). See [Local costmap](#local-costmap). |
 | `serial` | `esp32`, `lidar` as `/dev/serial/by-id/` paths and `esp32_baud`. |
 | `bridge` | Chosen link settings: `stale_timeout_ms`, `max_line_bytes`, `reopen_interval_ms`, `settle_ms`. |
 | `lidar` | `enabled`, `baud`, `scan_mode`, `angle_compensate`, `frame_id` (`laser_link`). |
@@ -347,6 +454,10 @@ from the snapshot. Do not start another publisher for these frames.
 **EKF.** `robot_localization`'s `ekf_node` (node name `ekf_filter_node`) is listed after
 `static_tf` (launch starts the children together; the filter waits for the transform by
 itself), with or without the LiDAR. See [Wheel-plus-IMU EKF](#wheel-plus-imu-ekf).
+
+**Local costmap.** `nav2_costmap_2d`'s standalone node (name `local_costmap`, namespace
+`/local_costmap`) is started only with `lidar.enabled: true`, after `ekf_filter_node`. See
+[Local costmap](#local-costmap).
 
 **LiDAR.** `rplidar_ros` is pinned in `ros2_ws/rplidar.repos` and is not a
 package dependency, so the clean Jazzy check never needs it. On the Pi, import
@@ -449,7 +560,7 @@ behavior with scripted backpressure, a short write, and controller reset.
 saved settings and simulator artifacts for conflicting include inputs, and read-only
 replay action assembly and rejection paths using synthetic metadata.
 `basic_effective_session_test` checks Basic variant rendering and validation;
-`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `localization` group) and launch assembly (snapshot first, TF, EKF parameters and remap, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner and the gyro scale; `archive_test` checks type/hash validation and in-memory CDR decoding.
+`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `localization`, `footprint` and `local_costmap` groups) and launch assembly (snapshot first, TF, EKF parameters and remap, costmap parameters, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `costmap_synthetic_test` (domain 87, about 12 s) runs the installed `nav2_costmap_2d` node with the launch's parameter dict against a synthetic `/scan` and `odom` to `base_link`, and fails (it does not skip) if nav2 is not installed; `test_odom_rebaser` (ROS-free) and `test_sim_odom_relay` (domain 88) check the simulation odometry relay, including dropping non-finite samples; `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner and the gyro scale; `archive_test` checks type/hash validation and in-memory CDR decoding.
 `basic_score_test` exercises offline scorer checks, and
 `scorer_regression_test` checks the regression runner with synthetic inputs.
 `replay_launch_test` runs independent launch subprocesses with a test-local lock,
