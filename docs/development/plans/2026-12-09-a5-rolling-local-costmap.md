@@ -207,13 +207,19 @@ user can do at any time before T2 sets the profile values.
 
 ### U3: Measure the outline and sensor mounts (user)
 
-Follow the [measuring guide](#u3-measuring-guide). The supervisor turns the
-numbers into the `footprint` group and mount values.
+> **Changed on 2026-12-09.** The user measured the outline as a 330 × 205 mm
+> rectangle seen from above, with nothing outside the tyres' outer faces
+> except slightly the bumpers. The supervisor placed it from the known
+> geometry instead of the full guide below (see the
+> [decisions page](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)):
+> front 0.281 m, rear 0.049 m, left and right 0.1025 m from the rear-axle
+> centre, about ±8 mm along the car. The LiDAR x offset is checked in T5
+> with a box at a taped distance instead. The guide stays as a fallback.
 
-- [ ] Outline front, rear, left and right from the rear-axle centre, each
-      measured twice and agreeing within 3 mm.
-- [ ] LiDAR rotation centre forward, sideways and scan-plane height.
-- [ ] IMU board position (if reachable).
+- [x] Outline front, rear, left and right from the rear-axle centre (330 ×
+      205 mm rectangle, placed from the wheelbase and tyre size).
+- [ ] LiDAR forward position: checked with the taped box in T5.
+- [ ] IMU board position: left as the A3 hand estimate.
 
 ### T1: Profile groups and costmap in the physical launch
 
@@ -274,8 +280,10 @@ Push `A5` to GitHub (only with the user's go-ahead). Then:
 
 - [ ] `/local_costmap/costmap` at about 2 Hz in `odom`; node active; CPU
       load on the Pi recorded.
-- [ ] Box ahead at a measured distance marks lethal cells at the right
-      place; removing it clears them within a few scans.
+- [ ] Box ahead at a taped distance from the front bumper marks lethal
+      cells at the right place; removing it clears them within a few scans.
+      The range error against the tape corrects the `laser_link` x
+      estimate.
 - [ ] Box to the side marks on the correct side.
 - [ ] The car's own body is never marked.
 - [ ] The C1's convention for a ray with no return (inf, 0 or `range_max`)

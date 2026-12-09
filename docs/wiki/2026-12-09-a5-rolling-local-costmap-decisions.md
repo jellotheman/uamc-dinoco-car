@@ -93,3 +93,27 @@ rig is a supervisor note in the session scratchpad and isn't committed.
 - **Stale design text.** The "car lacks wheel odometry" line appears in
   about eight places across `docs/design/`, more than the two the
   carried-forward item names. T4 updates them all.
+
+## U3 outline on 2026-12-09
+
+The user measured the outline from above as a **330 × 205 mm** rectangle.
+They noted that nothing sticks out past the tyres' outer faces (the
+vertical tangent to each tyre's curved side), except the bumpers slightly.
+The user and supervisor dropped the full measuring guide; the supervisor
+placed the rectangle from the earlier measurements:
+
+- **Left and right:** 205 / 2 = **0.1025 m** each side, assuming the car is
+  symmetric about its centreline (the LiDAR and camera were centred by eye
+  in the [inspection](../reference/dinoco-vehicle-inspection.md)).
+- **Along the car.** The 232 mm wheelbase and 90 mm tyres (radius 45 mm)
+  put the tyres' extremes at +0.277 m and −0.045 m from the rear axle, a
+  0.322 m span. The 8 mm left over in the 330 mm length is split evenly
+  between the bumpers: **front 0.281 m, rear 0.049 m**. The error is about
+  ±8 mm along the car. The costmap's `footprint_padding` covers it.
+- **LiDAR x is still an estimate (0.210 m).** The A3 box test fits a LiDAR
+  about 3 cm further forward with this outline (bag "about 30 cm" past the
+  bumper, seen at x 0.61–0.62 m), but that distance was eyeballed. T5
+  places a box at a taped distance from the front bumper and corrects x
+  from the range error.
+- **IMU position** stays the A3 hand estimate. The EKF uses only yaw rate,
+  which doesn't depend on the IMU's position.
