@@ -269,3 +269,24 @@ these calls):
   - the plan stops citing the session scratchpad.
 - **S, skipped:** deduplicating the process-cleanup helpers between the EKF
   and costmap tests.
+
+## Review fixes on 2026-12-09 (`d7a1553` → `fc664a4`)
+
+A Sonnet implementer fixed the accepted review findings in four commits.
+
+- As of `d7a1553`, the builder sets `initial_transform_timeout` to 300 s,
+  so a late ESP32 or EKF start doesn't leave the costmap inactive. A launch
+  test pins the value. The README gives the T5 activation check:
+  `ros2 lifecycle get /local_costmap/local_costmap`.
+- As of `3155356`, the relay drops samples with a non-finite twist as well
+  as a non-finite pose.
+- As of `ac743e2`, `tf2_msgs` is a test dependency and the launch comment
+  on recorded topics is correct.
+- As of `fc664a4`:
+  - the `uamc_sim` README rows and the design docs say sim `odom` is
+    drift-free and effectively ground truth;
+  - they say the car's `odom` has no freshness gate before A6-phys;
+  - A6-sim carries an item that sim tracking results are optimistic.
+- **Gates at `fc664a4`.** `./scripts/test-ros.sh`: 787 tests, 0 failures.
+  `./scripts/test-sim.sh quick`: both cases passed.
+  `./scripts/test-replay.sh`: passed.
