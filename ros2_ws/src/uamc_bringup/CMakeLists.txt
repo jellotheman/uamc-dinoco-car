@@ -91,7 +91,7 @@ target_compile_options(sim_odom_relay PRIVATE -Wall -Wextra)
 target_link_libraries(sim_odom_relay sim_odom_relay_lib)
 
 install(TARGETS sim_odom_relay sim_adapter session_monitor physical_adapter sensor_bridge scan_watchdog DESTINATION lib/${PROJECT_NAME})
-install(PROGRAMS scripts/score_practice scripts/score_basic DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/score_practice scripts/score_basic scripts/tracker_benchmark DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 ament_python_install_package(${PROJECT_NAME})
 
@@ -174,6 +174,7 @@ if(BUILD_TESTING)
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim)
   ament_add_pytest_test(basic_score_test test/test_score_basic.py)
   ament_add_pytest_test(scorer_regression_test test/test_scorer_regression.py)
+  ament_add_pytest_test(tracker_benchmark_test test/test_tracker_benchmark.py)
   ament_add_pytest_test(effective_session_test test/test_effective_session.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   ament_add_pytest_test(replay_launch_test test/test_replay_launch.py)
