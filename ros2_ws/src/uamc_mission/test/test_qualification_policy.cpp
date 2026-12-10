@@ -5,7 +5,7 @@ namespace uamc
 {
 namespace
 {
-const QualificationLimits limits{0.16, 0.12, 0.22, 0.32, 0.015, 0.45};
+const DriveLimits limits{0.16, 0.12, 0.22, 0.32, 0.015, 0.45};
 
 TEST(QualificationPolicy, CompletesAfterMovingApproachAndMeasuredDwell)
 {

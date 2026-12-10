@@ -102,7 +102,7 @@ CourseCondition condition(Coverage coverage)
 
 BasicCourse::BasicCourse(
   rclcpp::Node & node, TrackerConfig tracking, LaneTracking lane_tracking,
-  BypassTracking bypass_tracking, QualificationLimits qualification, double sensor_timeout)
+  BypassTracking bypass_tracking, DriveLimits drive_limits, double sensor_timeout)
 : tracking_(tracking), lane_tracking_(std::move(lane_tracking)),
   bypass_tracking_(std::move(bypass_tracking)), logger_(node.get_logger()),
   sensor_timeout_(sensor_timeout), transforms_(node.get_clock()), listener_(transforms_)
@@ -110,9 +110,9 @@ BasicCourse::BasicCourse(
   const auto parameter = [&](const char * name, double value) {
       return node.declare_parameter(name, value);
     };
-  limits_.cruise_speed_mps = qualification.cruise_speed_mps;
-  limits_.standstill_speed_mps = qualification.standstill_speed_mps;
-  limits_.standstill_dwell_s = qualification.standstill_dwell_s;
+  limits_.cruise_speed_mps = drive_limits.cruise_speed_mps;
+  limits_.standstill_speed_mps = drive_limits.standstill_speed_mps;
+  limits_.standstill_dwell_s = drive_limits.standstill_dwell_s;
   limits_.stop_marker_target_m = parameter("basic_stop_marker_distance_m", 0.54);
   limits_.finish_marker_near_m = parameter("basic_finish_marker_distance_min_m", 0.44);
   limits_.finish_marker_far_m = parameter("basic_finish_marker_distance_max_m", 0.62);

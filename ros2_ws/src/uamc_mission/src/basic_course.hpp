@@ -18,7 +18,7 @@
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
 #include "uamc_mission/bypass.hpp"
 #include "uamc_mission/basic_policy.hpp"
-#include "uamc_mission/qualification_policy.hpp"
+#include "uamc_mission/task_policy.hpp"
 #include "uamc_mission/steering_hold.hpp"
 #include "uamc_perception/sample.hpp"
 #include "uamc_tracking/tracker.hpp"
@@ -53,7 +53,7 @@ public:
 
   BasicCourse(
     rclcpp::Node & node, TrackerConfig tracking, LaneTracking lane_tracking,
-    BypassTracking bypass_tracking, QualificationLimits qualification, double sensor_timeout);
+    BypassTracking bypass_tracking, DriveLimits drive_limits, double sensor_timeout);
   void start();
   void end();
   void observe_lane(const Lane::ConstSharedPtr & message);

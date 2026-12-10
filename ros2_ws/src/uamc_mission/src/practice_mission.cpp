@@ -78,29 +78,29 @@ public:
     const auto tracker_class = declare_parameter("tracker", std::string("uamc_tracking/PurePursuitTracker"));
     tracking_config_.parameters_file = declare_parameter("tracker_parameters_file", std::string{});
     const auto max_speed = declare_parameter("max_speed", 0.24);
-    qualification_limits_.cruise_speed_mps = declare_parameter("cruise_speed_mps", 0.16);
+    drive_limits_.cruise_speed_mps = declare_parameter("cruise_speed_mps", 0.16);
     tracking_config_.max_steering_rad = declare_parameter("max_steering", 0.5);
     timeout_ = declare_parameter("sensor_timeout_s", 0.35);
     tracking_config_.max_reference_age_s = timeout_;
-    qualification_limits_.stop_target_m = declare_parameter("stop_target_m", 0.22);
-    qualification_limits_.stop_near_m = declare_parameter("stop_near_m", 0.12);
-    qualification_limits_.stop_far_m = declare_parameter("stop_far_m", 0.32);
-    qualification_limits_.standstill_speed_mps = declare_parameter("standstill_speed_mps", 0.015);
-    qualification_limits_.standstill_dwell_s = declare_parameter("standstill_dwell_s", 0.45);
+    drive_limits_.stop_target_m = declare_parameter("stop_target_m", 0.22);
+    drive_limits_.stop_near_m = declare_parameter("stop_near_m", 0.12);
+    drive_limits_.stop_far_m = declare_parameter("stop_far_m", 0.32);
+    drive_limits_.standstill_speed_mps = declare_parameter("standstill_speed_mps", 0.015);
+    drive_limits_.standstill_dwell_s = declare_parameter("standstill_dwell_s", 0.45);
     const double positive_limits[] = {
       tracking_config_.wheelbase_m, tracking_config_.lookahead_m, max_speed,
-      qualification_limits_.cruise_speed_mps, tracking_config_.max_steering_rad, timeout_,
-      qualification_limits_.stop_near_m, qualification_limits_.stop_target_m,
-      qualification_limits_.stop_far_m, qualification_limits_.standstill_speed_mps,
-      qualification_limits_.standstill_dwell_s
+      drive_limits_.cruise_speed_mps, tracking_config_.max_steering_rad, timeout_,
+      drive_limits_.stop_near_m, drive_limits_.stop_target_m,
+      drive_limits_.stop_far_m, drive_limits_.standstill_speed_mps,
+      drive_limits_.standstill_dwell_s
     };
     if (state_.identity.session_id.empty() ||
       !std::all_of(std::begin(positive_limits), std::end(positive_limits),
         [](double limit) {return std::isfinite(limit) && limit > 0.0;}) ||
-      qualification_limits_.cruise_speed_mps > max_speed ||
+      drive_limits_.cruise_speed_mps > max_speed ||
       tracking_config_.max_steering_rad >= 1.4 ||
-      qualification_limits_.stop_target_m <= qualification_limits_.stop_near_m ||
-      qualification_limits_.stop_far_m <= qualification_limits_.stop_target_m)
+      drive_limits_.stop_target_m <= drive_limits_.stop_near_m ||
+      drive_limits_.stop_far_m <= drive_limits_.stop_target_m)
     {
       throw std::invalid_argument("Invalid simulated mission profile or session");
     }
@@ -149,7 +149,7 @@ public:
             return track_reference(*bypass_tracker_, *bypass_adapter_, body, now_ns, now_ns);
           },
           bypass_tracker_->reference_frame() == ReferenceFrame::Odom},
-        qualification_limits_, timeout_);
+        drive_limits_, timeout_);
     } else if (state_.task != "obstacle_stop") {
       throw std::invalid_argument("Unknown practice task");
     }
@@ -351,7 +351,7 @@ private:
     if (basic_course_) {
       basic_course_->start();
     } else {
-      qualification_.emplace(qualification_limits_);
+      qualification_.emplace(drive_limits_);
     }
     previous_publish_ = 0;
     terminal_driver_.emplace(run, goal.arm_id, *registration_revision);
@@ -617,7 +617,7 @@ private:
       state.yaw_rate_rps = odometry_->twist.twist.angular.z;
       state.odometry_trusted = current_stamp(odometry_->header.stamp, now_ns, timeout_);
     }
-    return tracker.track(*adapted.path, qualification_limits_.cruise_speed_mps, state);
+    return tracker.track(*adapted.path, drive_limits_.cruise_speed_mps, state);
   }
 
   // The odom -> base_link pose at an image stamp. Odometry arrives every 34 ms and image stamps
@@ -704,7 +704,7 @@ private:
   // The tracker has produced a steering angle since this run started.
   bool tracked_this_run_{false};
   SteeringHold steering_hold_;
-  QualificationLimits qualification_limits_{};
+  DriveLimits drive_limits_{};
   std::optional<QualificationPolicy> qualification_;
   std::unique_ptr<BasicCourse> basic_course_;
   double timeout_{};

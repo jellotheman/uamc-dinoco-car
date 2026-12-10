@@ -5,16 +5,6 @@
 
 namespace uamc
 {
-struct QualificationLimits
-{
-  double cruise_speed_mps;
-  double stop_near_m;
-  double stop_target_m;
-  double stop_far_m;
-  double standstill_speed_mps;
-  double standstill_dwell_s;
-};
-
 struct StopAssessment
 {
   std::int64_t request_stamp_ns;
@@ -27,7 +17,7 @@ struct StopAssessment
 class QualificationPolicy
 {
 public:
-  explicit QualificationPolicy(QualificationLimits limits);
+  explicit QualificationPolicy(DriveLimits limits);
 
   void observe_motion(std::optional<MeasuredMotion> motion, bool continuous);
 
@@ -38,7 +28,7 @@ public:
     const std::optional<MeasuredMotion> & fresh_motion);
 
 private:
-  QualificationLimits limits_;
+  DriveLimits limits_;
   TaskPolicy task_;
   bool saw_moving_approach_{false};
 };
