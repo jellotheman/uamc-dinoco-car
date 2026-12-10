@@ -3,8 +3,9 @@
 The [practice launch](../uamc_bringup/README.md) starts the mission process.
 The practice mission steers through the [tracker seam](../uamc_tracking/README.md)
 (parameters `tracker` and `bypass_tracker`, default `uamc_tracking/PurePursuitTracker`;
-`tracker_parameters_file` is the ROS parameters file for a tracker made of ROS nodes, such as the
-[Nav2 host](../uamc_tracking_nav2/README.md), default none)
+`tracker_parameters_file` and `bypass_tracker_parameters_file` are the ROS parameters files for a
+tracker made of ROS nodes, such as the [Nav2 host](../uamc_tracking_nav2/README.md), default none;
+the launch fills them from `session.json`)
 on the perceived path and measures progress from simulated rear-axle speed. It holds at a fresh in-path obstacle, then confirms the
 declared clearance and measured standstill dwell before asking motion
 authority to complete the run. The action goal UUID identifies the run.
@@ -25,6 +26,43 @@ authority, the mission publishes `/mission/result` once. A completed run
 succeeds and a faulted run aborts, even if action cancellation was accepted.
 A cancelled run reports `CANCELED` only for a canceling goal; direct Stop
 without action cancellation reports `ABORTED` with a `CANCELLED` result.
+
+## Tracking through the seam
+
+Lane following and the Basic bypass share one function, `track_reference`, which
+turns points into a tracker call. A `ReferenceAdapter` (`reference_adapter.hpp`,
+no ROS) builds the `ReferencePath` in the frame the tracker declares. A body-frame
+tracker (pure pursuit) gets the points as they are. An odom-frame tracker (the
+[Nav2 host](../uamc_tracking_nav2/README.md)) gets them transformed through
+`odom -> base_link` at the lane's image stamp, with the pose, speed and yaw rate
+from `/odometry/filtered` as the `TrackerState`; missing odometry is
+`PoseUnavailable`, and `odometry_trusted` is the odometry's age within
+`sensor_timeout_s`. Mission creates its TF listener only for an odom-frame tracker.
+One TF buffer serves both instances.
+
+Behaviour that differs only for an odom-frame tracker:
+
+- **Lead tolerance.** Images arrive at 10 Hz and odometry about every 34 ms, so an
+  image stamp can lead the newest `odom -> base_link` transform. The lookup uses the
+  newest transform when the stamp leads it by at most 50 ms (under 1 cm of pose
+  error at 0.16 m/s); a larger gap is refused. The bypass's points are stamped now.
+- **Status reason.** In the Qualification path a failure to track becomes
+  `MissionStatusV2.reason` `Cannot track: <reason>` and is restored to
+  "Tracking camera lane" on recovery. The Basic course does not surface it
+  (`decision.reason` is authoritative there); mission logs each change.
+- **Startup hold (Basic).** The host's costmap activates in the background (about
+  2.5 s), so the first ticks have no steering. Basic holds at zero speed until the
+  tracker has steered once in a run; afterwards a missing steering is evidence lost.
+- **`SteeringHold`.** One tick without a steering after the tracker has steered
+  (a transform that has not caught up with a fresh lane) keeps the last steering
+  for `sensor_timeout_s`; a persistent failure outlasts it and faults as before.
+  `BasicCourse` keeps its own hold for the bypass.
+
+A body-frame tracker never sets the reason, so the default pure-pursuit path keeps
+its existing texts and timing. `DriveLimits` (`task_policy.hpp`: cruise speed, stop
+distances, standstill speed and dwell) are the speed and stop-hold limits shared by
+the Qualification and Basic policies; they are not tracker settings. Mission
+chooses speed and holds, and the tracker supplies steering only.
 
 ## Basic bypass tracking
 

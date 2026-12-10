@@ -22,10 +22,14 @@ only.
 `load_tracker(class_name, config)` loads an implementation by its pluginlib
 class name (`uamc_tracking/PurePursuitTracker`) and throws a
 `std::runtime_error` that names the unknown class and the known ones. The
-mission parameters `tracker` and `bypass_tracker` carry the class names.
+mission parameters `tracker` (lane following) and `bypass_tracker` (the Basic
+bypass, a selection of its own) carry the class names; each gets its own
+instance (`TrackerConfig::name` is `lane` or `bypass`).
 `TrackerConfig::parameters_file` is a ROS parameters file for a tracker that is
-made of ROS nodes; mission passes its parameter `tracker_parameters_file`. Pure
-pursuit ignores it. The [Nav2 host](../uamc_tracking_nav2/README.md) is the
+made of ROS nodes; mission passes its parameters `tracker_parameters_file` and
+`bypass_tracker_parameters_file`. Pure pursuit ignores it. The launch picks the
+classes from `uamc_bringup/config/trackers.yaml`
+([Trackers](../uamc_bringup/README.md#trackers)). The [Nav2 host](../uamc_tracking_nav2/README.md) is the
 second implementation.
 
 ## Pure pursuit

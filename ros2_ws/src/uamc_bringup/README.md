@@ -496,9 +496,13 @@ standard deviation over the repeats, with the completed and scorer-pass counts.
 ```bash
 ./scripts/benchmark-trackers.sh --out /tmp/bench --incremental --tracker rpp --odom-error car_like --mode quick --repeat 3
 ./scripts/benchmark-trackers.sh --out /tmp/bench --incremental --tracker rpp --mode all   # clean, every case
+./scripts/benchmark-trackers.sh --out /tmp/bench --incremental --tracker rpp --bypass-tracker rpp --mode quick --repeat 3
 ```
 
-Each run lands in `<out>/<tracker>-<odom>/<mode>-<k>/<suite>/<case>/` with `benchmark.json`
+`--bypass-tracker` selects the Basic bypass tracker too; that arm's directory is
+`<out>/<tracker>-<odom>-bypass-<name>`.
+
+Each run lands in `<out>/<tracker>-<odom>/<mode>-<k>/<suite>/<case>/` (with `-bypass-<name>` after the odometry name when `--bypass-tracker` is given) with `benchmark.json`
 beside `score.json`, and `<out>/comparison.md` is rewritten from every `benchmark.json`
 (directories ending `-failed` are skipped; rename a failed run's directory before the rerun).
 Run arms one after another; each drives a live simulation.

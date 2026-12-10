@@ -84,7 +84,12 @@ the motion path. Combined bringup runs an advisory `sim_odom_relay` that turns
 `/sim/odometry` into `odom` to `base_link` and `/odometry/filtered`, and a rolling local
 costmap on `/scan`; nothing in the motion path reads either (see
 [bringup](../uamc_bringup/README.md#simulation-costmap-and-odometry-relay)). The
-standalone simulation does not start them. The command bridge, Gazebo and spawn failure are supervised
+standalone simulation does not start them. The simulated odometry is ground truth
+rebased, so tracking on it is optimistic. Combined bringup can inject sim-only error
+(`odom_error:=car_like`, off by default) in `sim_odom_relay`, which then dead-reckons a
+drifting `odom` and `/odometry/filtered`; the simulator, `/sim/odometry` and `/sim/truth`
+are unchanged. See [bringup](../uamc_bringup/README.md#simulation-costmap-and-odometry-relay).
+The command bridge, Gazebo and spawn failure are supervised
 by launch. Loss of the command bridge ends the simulation because the
 stock Gazebo Ackermann system retains its last setpoint.
 

@@ -6,8 +6,10 @@
 [practice mission](../uamc_mission/README.md) loads it by class name, like any
 tracker, and does not know it is Nav2. The Regulated Pure Pursuit (RPP)
 controller is the first one. Another controller is a new entry in
-`uamc_bringup/config/trackers.yaml`, not new code. It is not wired into the
-launch yet (`tracker:=` is a later ticket); the default tracker is unchanged.
+`uamc_bringup/config/trackers.yaml`, not new code. The launch selects it with
+`tracker:=rpp` (lane) and `bypass_tracker:=rpp` (Basic bypass); the default is
+pure pursuit, and nothing here has run on the car. See
+[Trackers](../uamc_bringup/README.md#trackers).
 
 ## What the host does
 
@@ -20,8 +22,13 @@ launch yet (`tracker:=` is a later ticket); the default tracker is unchanged.
   unconditionally and throws if the robot is outside it, so it needs a live
   costmap around the robot but not obstacles. Both are spun on one executor
   thread owned by the host, as `controller_server` does. `<name>` is
-  `TrackerConfig::name` (mission uses `lane`). The costmap is not A5's
-  (`/local_costmap/local_costmap`) and reads no scan.
+  `TrackerConfig::name`: mission runs two instances, `lane` (`/tracker/lane`,
+  `/tracker/lane_costmap`) and `bypass` (`/tracker/bypass`,
+  `/tracker/bypass_costmap`, Basic only), so they cannot collide. A host named
+  `tracker` gets the costmap `/tracker/tracker_costmap`. The costmap is empty
+  (no layers, no scan) and is not A5's (`/local_costmap/local_costmap`). The
+  host is not Nav2's `controller_server`: it runs in the mission process and
+  mission, not a Nav2 action, chooses when to track.
 - **Start-up never waits.** The costmap needs `odom -> base_link` to activate.
   The host activates it from its own thread once that transform exists and
   answers `PoseUnavailable` ("tracker costmap not ready") until then.
@@ -99,7 +106,12 @@ never reaches them. The file has a section per node:
   generated file and compares the parameters it ends up with.
 
 A second instance, or another controller, is a new file with another
-`TrackerConfig::name`, `controller_name` or `controller_class`.
+`TrackerConfig::name`, `controller_name` or `controller_class`. The launch writes
+one file per selected host instance from the `trackers.yaml` entry,
+`tracker_lane.yaml` and `tracker_bypass.yaml`, into the session's evidence
+directory (`bypass_tracker_parameters_file` is the second mission parameter).
+The costmap footprint in `trackers.yaml` is a literal copy of the sim profile's
+outline, not read from the profile.
 
 ## Shutdown
 
@@ -107,7 +119,7 @@ The costmap is a Nav2 lifecycle node, and `nav2_costmap_2d` 1.3.14 segfaults at
 exit when its standalone node is destroyed after `rclcpp::shutdown()` (see the
 [bringup README](../uamc_bringup/README.md#local-costmap)). The host does not
 reproduce it: 10 of 10 SIGINTs to a `practice_mission` process hosting the
-costmap, and 3 of 3 to `tracker_probe`, exit 0, so no mitigation (core dumps
+costmap, and 8 of 8 to `tracker_probe --hold`, exit 0, so no mitigation (core dumps
 off, leaking the node) is needed. Two details matter. The plugin's library must
 outlive the host node (the plugin creates lifecycle publishers whose code lives
 there), so the loader is destroyed last; the other order segfaulted in
@@ -128,7 +140,11 @@ status.
   (`PR_SET_PDEATHSIG`): 100 cycles, the effective RPP parameters against the plan
   table, and the exit status after SIGINT.
 - Mission with the host runs in `uamc_mission` (`mission_nav2_host_test`, domain
-  90). Domain 91 is for ad-hoc runs.
+  90, including a Basic mission with both instances selected). The bypass
+  through the seam is `bypass_tracking_test` (domain 93): RPP at 0.35 m is
+  within 0.02 rad of pure pursuit on the bypass points, and the two instances
+  run as separate nodes. `trackers_config_test` (bringup, domain 92) pins
+  `trackers.yaml`. Domain 91 is for ad-hoc runs.
 
 `tracker_probe PARAMS_FILE [--lookahead M] [--cycles N] [--dump] [--hold]` is
 the child process those tests use.
