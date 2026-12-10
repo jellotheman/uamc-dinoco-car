@@ -115,7 +115,7 @@ that the old replay processes have exited before restarting.
 `physical_adapter` translates authorized Ackermann commands from
 `/drive/authorized` (`AuthorizedDriveV2`) into normalized
 `S,<steer>,<throttle>\n` serial frames for the Dinoco ESP32 firmware built with
-`UAMC_ENABLE_LEGACY_PWM=1`. It loads and validates a version 1 measured
+`UAMC_ENABLE_DRIVE=1`. It loads and validates a version 1 measured
 calibration YAML (`calibration_file`), enforces the `IF-ACTUATION` session,
 sequence, source-age, envelope, armed-identity, neutral-requalification, and
 local watchdog checks, and publishes `BackendStatus` on `status_topic` (default `/physical/backend`).
@@ -136,6 +136,21 @@ link failure also fails closed without reconnecting. A fresh process and
 neutral requalification are required; a failed link relies on the firmware
 watchdog and independent cutoff. The adapter does not fabricate
 `/feedback/motion`. Keep drive power disabled pending restrained bench verification.
+
+**Handshake.** The `READY,UAMC,2,DRIVE` banner is sent once, after the firmware's 3 s startup
+neutral, and opening the port may not reset the board, so the host cannot wait for it passively.
+The transport flushes the kernel's input queue on open and then sends the firmware a `Q` line
+(`Q\n`) at once and every 250 ms (`handshake_query_period`) until the banner arrives or
+`handshake_timeout` expires. The firmware answers by forcing both outputs to neutral and
+repeating the banner. Meanwhile it tolerates and counts, up to `max_handshake_noise_lines` (32;
+ESP32 boot text is about 10 lines), lines that are neither the banner nor valid telemetry: ROM boot
+text after a reset, a partial first line, a bad-CRC frame. Valid telemetry is skipped. The
+handshake still fails at once on `READY,UAMC,1,SENSORS`, the old `READY,UAMC,1,LEGACY_PWM` banner (the message tells the operator to reflash the DRIVE build), any `FAULT,UAMC,...` line, a line over
+128 bytes, or more noise lines than the limit; a timeout reports the queries sent and noise lines
+tolerated (`SerialTransportStatus::handshake_queries`, `handshake_noise_lines`). The query is sent
+**only** during the handshake. After the banner every A2 rule applies unchanged: calibrated
+neutral first, a later `READY` or `FAULT` is session loss, no reconnect. A query cannot move the
+car: the firmware ignores it before its startup neutral ends, and otherwise only ends motion.
 
 ### Physical limits and the calibration caps
 
@@ -189,7 +204,7 @@ car in this step, with a person beside it.
 ros2 run uamc_bringup actuator_sweep MODE [options]    # MODE: bench | throttle | steer
 ```
 
-It owns the ESP32 port (drive firmware, `LEGACY_PWM` banner) through the A2 serial transport
+It owns the ESP32 port (drive firmware, `DRIVE` banner) through the A2 serial transport
 (exclusive open: if `vehicle_link` or anything else holds the port it refuses to start) and decodes
 telemetry with the A3 bridge core and the physical profile (gyro bias, 1.07 gyro scale, IMU mount,
 wheel sign). Stop `vehicle_link` first. Run `actuator_sweep --help` for every option.
@@ -307,8 +322,11 @@ behave against a fake car; it says nothing about the real ESC, servo or floor.
 ## Physical sensor bridge
 
 `sensor_bridge` reads the Dinoco ESP32 `I1`/`W1` telemetry over serial and
-publishes it as ROS topics. It needs the sensors-only firmware (banner
-`READY,UAMC,1,SENSORS`) and is started by the
+publishes it as ROS topics. It reads either firmware build: the DRIVE firmware the car runs
+(banner `READY,UAMC,2,DRIVE`) or the sensors-only commissioning build (`READY,UAMC,1,SENSORS`),
+with or without a banner. It is read-only: it opens the port, never writes a byte and sends no
+handshake query, so a DRIVE firmware under it receives no command and holds neutral through its
+300 ms watchdog (a bridge session cannot drive the car). It is started by the
 [physical sensors launch](#physical-sensors-launch). Run it by hand with
 `ros2 run uamc_bringup sensor_bridge --ros-args -p serial_device:=/dev/serial/by-id/...`.
 
@@ -366,13 +384,14 @@ node declares.
 The decoder's shaft rate assumes the AS5600's 4096 counts per turn; that is a
 constant, not a parameter.
 
-A legacy-PWM or PWM-fault banner makes the bridge log an error, publish
-nothing and report `refused` in diagnostics until a sensors banner arrives.
+A PWM-fault banner (`FAULT,UAMC,2,PWM_ATTACH`) makes the bridge log an error, publish
+nothing and report `refused` in diagnostics until a good banner arrives. A `READY,UAMC,2,DRIVE`
+banner is accepted and shown as firmware `DRIVE`.
 
 **Serial ownership.** Only one process may hold the ESP32 port (the open takes
-an exclusive lock). The A2 `physical_adapter` needs the legacy-PWM firmware
-and this bridge needs the sensors-only firmware, so the two standalone nodes are mutually
-exclusive. When the car may drive, [`vehicle_link`](#vehicle-link) is the single owner of the port
+an exclusive lock). The A2 `physical_adapter` needs the DRIVE firmware
+and this bridge reads either, but only one of them can hold the port, so the two standalone nodes
+are mutually exclusive. When the car may drive, [`vehicle_link`](#vehicle-link) is the single owner of the port
 instead and runs both on the drive firmware; `sensor_bridge` stays for sessions that must be
 unable to drive.
 
@@ -431,7 +450,7 @@ correction, not a failed sensor.
 ## Vehicle link
 
 `vehicle_link` is the **only** owner of the ESP32 serial port when the car may drive (A6-phys D1).
-It needs the drive firmware (`UAMC_ENABLE_LEGACY_PWM=1`, banner `READY,UAMC,1,LEGACY_PWM`), which
+It needs the drive firmware (`UAMC_ENABLE_DRIVE=1`, banner `READY,UAMC,2,DRIVE`), which
 accepts `S,` drive frames and also streams the `I1`/`W1` telemetry. One node, three jobs, each
 done by the same reviewed code as the standalone node:
 
@@ -756,8 +775,8 @@ in-path obstacle. The simulated scan plane is 0.215 m above `base_link`, inside 
 
 `physical_sensors.launch.py` runs the car's sensors with no drive path: the
 sensor bridge, one static TF owner, the [wheel-plus-IMU EKF](#wheel-plus-imu-ekf), the
-LiDAR driver, a stale-scan watchdog and the [local costmap](#local-costmap). Run it on the Pi with the sensors-only ESP32 firmware and drive power
-isolated.
+LiDAR driver, a stale-scan watchdog and the [local costmap](#local-costmap). Run it on the Pi with the DRIVE ESP32 firmware (or the sensors-only build) and drive power
+isolated; the bridge never writes, so the firmware gets no command and holds neutral.
 
 ```bash
 ros2 launch uamc_bringup physical_sensors.launch.py
@@ -926,7 +945,7 @@ profile is validated and snapshotted into the session first, and every child rea
 back from that snapshot, not from the launch arguments. ROS domain 97 stays reserved for replay.
 
 **What starts** (no simulator node does): `vehicle_link` (the only owner of the ESP32 serial port, drive
-firmware `LEGACY_PWM`), `robot_state_publisher` (static TF including the camera), the
+firmware `DRIVE`), `robot_state_publisher` (static TF including the camera), the
 [EKF](#wheel-plus-imu-ekf), `scan_watchdog`, `rplidar_node`, the [A5 local costmap](#local-costmap) (it
 runs and is recorded; nothing steers from it), `usb_cam_node_exe` (namespace `camera`, with the camera
 calibration as `camera_info_url` and frame `camera_optical_frame`), `lane_perception` (the profile's

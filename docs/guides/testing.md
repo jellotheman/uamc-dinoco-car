@@ -243,8 +243,8 @@ playback, lane recomputation, and absence of live authority leaks.
 
 ## `./scripts/test-firmware.sh`
 
-Runs the host C++17 firmware simulation tests (both `UAMC_ENABLE_LEGACY_PWM=0`
-and `UAMC_ENABLE_LEGACY_PWM=1`) and Python decoder/transcript/PTY tests via
+Runs the host C++17 firmware simulation tests (both `UAMC_ENABLE_DRIVE=0`
+and `UAMC_ENABLE_DRIVE=1`) and Python decoder/transcript/PTY tests via
 `ros2_ws/src/uamc_firmware/test/run_tests.sh`, then compiles both ESP32 sketch
 variants for `esp32:esp32:esp32` when `arduino-cli` is available.
 
