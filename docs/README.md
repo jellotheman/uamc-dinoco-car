@@ -23,6 +23,9 @@
 - [Dinoco vehicle inspection](reference/dinoco-vehicle-inspection.md) records
   the physical vehicle's device inventory, provisional sensor mounts and
   stationary captures; read it before vehicle or commissioning tasks.
+- [Nav2 Jazzy controller research](reference/nav2-jazzy-controller-research.md)
+  records Nav2 1.3.14 facts for RPP, controller hosting and `controller_server`;
+  read it before Nav2 controller or planner work.
 - [ROS package documentation](../ros2_ws/src/README.md) links the module
   READMEs next to their code.
 

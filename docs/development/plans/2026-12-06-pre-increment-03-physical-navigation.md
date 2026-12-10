@@ -187,6 +187,14 @@ v2 @ ec54f18 (Checkpoint)
   [A4 on car](../../wiki/2026-12-09-a4-ekf-on-car.md);
   [A6 carried-forward items](#a6-sim--sim-odometry-and-rpp) and
   [A6-phys / U4 items](#a6-phys-and-u4--physical-trial).
+  For A6-phys, A6-sim (done 2026-12-10) adds the
+  [A6-sim evidence](../../wiki/2026-12-10-a6-sim-rpp-evidence.md) and
+  [decisions](../../wiki/2026-12-09-a6-sim-rpp-decisions.md), the
+  [Nav2 controller host](../../../ros2_ws/src/uamc_tracking_nav2/README.md),
+  the bringup [Trackers](../../../ros2_ws/src/uamc_bringup/README.md#trackers)
+  section, the [mission README](../../../ros2_ws/src/uamc_mission/README.md)
+  (lane reference adapter and steering holds) and the
+  [Nav2 1.3.14 controller research](../../reference/nav2-jazzy-controller-research.md).
 
 ## Carried-forward open items
 

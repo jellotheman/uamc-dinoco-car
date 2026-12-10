@@ -18,7 +18,8 @@ state, permissions, and next actions refer to its own date.
 | 2026-12-05 | [Review fix rounds, part 1](2026-12-05-review-fix-rounds-part-01.md) | Rounds 1–2 of the thermo-nuclear review fix plan, the checkpoint process, and the Round 3 continuation prompt |
 | 2026-12-06 | [Review fix rounds, part 2](2026-12-06-review-fix-rounds-part-02.md) | Verified Round 3, checkpoint commit instructions, and Round 4 Launch scope |
 | 2026-12-06 | [Review fix rounds, part 3](2026-12-06-review-fix-rounds-part-03.md) | Committed Round 3, Round 4 Launch, and Basic bypass live-evidence fix; Round 5 Firmware scope |
-| 2026-12-09 | [A6-sim RPP](2026-12-09-a6-sim-rpp.md) | Fresh-session start for A6-sim after A1–A5: reading list, A6-relevant open items, process and starting prompt |
+| 2026-12-09 | [A6-sim RPP](2026-12-09-a6-sim-rpp.md) | Fresh-session start for A6-sim after A1–A5: reading list, A6-relevant open items, process and starting prompt (superseded: A6-sim is merged) |
+| 2026-12-10 | [A6-sim close](2026-12-10-a6-sim-close.md) | A6-sim merged and verified; environment, the A6-phys next step, and the open context-packet and plan-archive questions |
 
 The rewrite-planning note was recovered from the original write in the
 **Rewrite planning** chat after its Temp file was unavailable. The Increment 1
