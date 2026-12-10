@@ -73,7 +73,7 @@ private:
 /// transport owns the port and the A2 adapter core drives from /drive/authorized exactly as
 /// `physical_adapter` does; every line the transport reads is also handed to the A3 bridge
 /// engine, which publishes /imu/data_raw, /wheel/twist, /wheel/encoder and /diagnostics exactly
-/// as `sensor_bridge` does. It needs the drive firmware (UAMC_ENABLE_LEGACY_PWM=1). It also
+/// as `sensor_bridge` does. It needs the drive firmware (UAMC_ENABLE_DRIVE=1). It also
 /// publishes /feedback/motion from the encoder alone (D2).
 ///
 /// Parameters: the bridge's (all required, see declare_sensor_bridge_config), the adapter's

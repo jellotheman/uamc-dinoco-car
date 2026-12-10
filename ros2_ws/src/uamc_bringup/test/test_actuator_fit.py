@@ -325,7 +325,7 @@ def test_the_calibration_has_the_a2_schema_and_real_provenance(tmp_path, truth):
     assert 'physical-2026-12-10-8' in provenance['conditions']
     assert 'tile floor, full battery' in provenance['conditions']
     assert '2026-12-11' in provenance['measured_on']
-    assert 'LEGACY_PWM' in provenance['firmware']
+    assert 'DRIVE' in provenance['firmware']
     assert 'throttle.jsonl' in provenance['reference'] and 'steer.jsonl' in provenance['reference']
     assert 'atan' in provenance['method'] and '1.07' in provenance['method']
     assert set(document['steering']) == {'deadband_rad', 'samples'}

@@ -606,24 +606,44 @@ TEST_F(SensorBridgeNodeTest, DisabledLearningPublishesRawAndReportsOk)
   EXPECT_NEAR(imu_.back().angular_velocity.y, -3.0 / 900.0, 1e-12);
 }
 
-TEST_F(SensorBridgeNodeTest, LegacyPwmBannerIsRefusedAndReported)
+// The car runs the DRIVE firmware, and this node only reads: it must publish its telemetry, with
+// a banner or without one, and never write a byte (the firmware then holds neutral through its
+// 300 ms watchdog, since nothing ever commands it).
+TEST_F(SensorBridgeNodeTest, ReadsDriveFirmwareAfterItsBannerAndNeverWrites)
 {
   PtyPair pty;
   start(base_params(pty));
   std::this_thread::sleep_for(300ms);
-  pty.write_all("READY,UAMC,1,LEGACY_PWM\n");
-  send_imu(pty, 5, 1, 1'000'000);
-  std::this_thread::sleep_for(200ms);
+  pty.write_all("READY,UAMC,2,DRIVE\n");
+  send_imu(pty, 16, 1, 1'000'000);
+  ASSERT_TRUE(wait_for([&] {return imu_.size() >= 5;}));
+  ASSERT_TRUE(wait_diag([&](const auto & d) {return value(d, "firmware") == "DRIVE";}));
   {
     std::lock_guard<std::mutex> l(mutex_);
-    EXPECT_TRUE(imu_.empty());
-    EXPECT_TRUE(encoder_.empty());
+    EXPECT_EQ(value(diag_, "refused"), "false");
+    EXPECT_EQ(value(diag_, "refused_frames"), "0");
   }
-  ASSERT_TRUE(wait_diag([&](const auto & d) {return value(d, "refused") == "true";}));
+  std::this_thread::sleep_for(300ms);
+  char byte = 0;
+  EXPECT_EQ(::read(pty.master_fd(), &byte, 1), -1) << "the bridge wrote to the port";
+  EXPECT_EQ(errno, EAGAIN);
+}
+
+TEST_F(SensorBridgeNodeTest, ReadsDriveFirmwareWithoutAnyBannerAndNeverWrites)
+{
+  // Opening the port does not reset the board, so the banner may never come. The bridge sends
+  // no query, so it does not get one either.
+  PtyPair pty;
+  start(base_params(pty));
+  std::this_thread::sleep_for(300ms);
+  send_imu(pty, 20, 1, 1'000'000);
+  ASSERT_TRUE(wait_for([&] {return imu_.size() >= 5;}));
+  std::this_thread::sleep_for(300ms);
+  char byte = 0;
+  EXPECT_EQ(::read(pty.master_fd(), &byte, 1), -1) << "the bridge wrote to the port";
+  EXPECT_EQ(errno, EAGAIN);
   std::lock_guard<std::mutex> l(mutex_);
-  EXPECT_EQ(status(diag_, "link").level, DiagnosticStatus::ERROR);
-  EXPECT_EQ(value(diag_, "firmware"), "LEGACY_PWM");
-  EXPECT_EQ(value(diag_, "refused_frames"), "5");
+  EXPECT_FALSE(imu_.empty());
 }
 
 TEST_F(SensorBridgeNodeTest, MidStreamSensorsBannerRebaselinesClock)

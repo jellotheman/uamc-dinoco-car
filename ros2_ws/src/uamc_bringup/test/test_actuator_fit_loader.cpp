@@ -58,7 +58,7 @@ TEST_F(FitLoader, TheStrictLoaderAcceptsTheFittedFile)
   ActuatorCalibration calibration;
   ASSERT_NO_THROW(calibration = load_calibration_file(dir_ + "/cal.yaml")) << read_file(dir_ + "/cal.yaml");
   EXPECT_EQ(calibration.version, 1);
-  EXPECT_NE(calibration.provenance.firmware.find("LEGACY_PWM"), std::string::npos);
+  EXPECT_NE(calibration.provenance.firmware.find("DRIVE"), std::string::npos);
   EXPECT_NE(calibration.provenance.reference.find("throttle.jsonl"), std::string::npos);
   EXPECT_GE(calibration.throttle.samples.size(), 4U);
   EXPECT_GE(calibration.steering.samples.size(), 5U);

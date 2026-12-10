@@ -24,7 +24,7 @@ const char * firmware_name(FirmwareKind kind)
 {
   switch (kind) {
     case FirmwareKind::Sensors: return "SENSORS";
-    case FirmwareKind::LegacyPwm: return "LEGACY_PWM";
+    case FirmwareKind::Drive: return "DRIVE";
     case FirmwareKind::PwmAttachFault: return "PWM_ATTACH_FAULT";
     case FirmwareKind::Unknown: break;
   }
@@ -34,8 +34,8 @@ const char * firmware_name(FirmwareKind kind)
 // The firmware the owner of the port expects, for the "refused" summary.
 const char * required_firmware(ExpectedFirmware expected)
 {
-  return expected == ExpectedFirmware::LegacyPwm ? "drive firmware (LEGACY_PWM)" :
-         "sensors-only firmware";
+  return expected == ExpectedFirmware::Drive ? "drive firmware (DRIVE)" :
+         "sensors-only or drive firmware";
 }
 
 std::array<double, 3> triple(const std::vector<double> & values, const char * name)

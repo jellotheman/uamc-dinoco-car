@@ -42,7 +42,7 @@ const char * kValidCalibrationYaml = R"YAML(
 version: 1
 provenance:
   board: "Dinoco ESP32-WROOM-32"
-  firmware: "dinoco_esp32 legacy_pwm commit abc123"
+  firmware: "dinoco_esp32 drive commit abc123"
   esc: "Hobbywing QuicRun 1060"
   servo: "MG996R"
   measured_on: "2026-12-06"
@@ -161,10 +161,15 @@ struct WriteGate
     return cv.wait_for(lock, 1s, [&]() {return blocked >= count;});
   }
 
+  // What the port took, without the handshake queries that open the stream.
   std::string accepted_bytes()
   {
     std::lock_guard<std::mutex> lock(mutex);
-    return accepted;
+    std::string bytes = accepted;
+    while (bytes.rfind("Q\n", 0) == 0) {
+      bytes.erase(0, 2);
+    }
+    return bytes;
   }
 
   std::mutex mutex;
@@ -221,6 +226,8 @@ public:
     }
     gate_.wake_pending = false;
   }
+
+  void discard_input() override {port_->discard_input();}
 
   void wake() override
   {
@@ -664,14 +671,14 @@ TEST(Esp32ProtocolTest, Crc16CcittFalseMatchesStandardAndFirmware)
 
 TEST(Esp32ProtocolTest, ClassifyEsp32Lines)
 {
-  EXPECT_EQ(classify_esp32_line("READY,UAMC,1,LEGACY_PWM\n").kind, Esp32LineKind::ReadyLegacyPwm);
+  EXPECT_EQ(classify_esp32_line("READY,UAMC,2,DRIVE\n").kind, Esp32LineKind::ReadyDrive);
   EXPECT_EQ(
-    classify_esp32_line("READY,UAMC,1,LEGACY_PWM\r\n").kind, Esp32LineKind::ReadyLegacyPwm);
+    classify_esp32_line("READY,UAMC,2,DRIVE\r\n").kind, Esp32LineKind::ReadyDrive);
   EXPECT_EQ(classify_esp32_line("READY,UAMC,1,SENSORS\n").kind, Esp32LineKind::ReadySensors);
 
-  const auto fault = classify_esp32_line("FAULT,UAMC,1,PWM_ATTACH\n");
+  const auto fault = classify_esp32_line("FAULT,UAMC,2,PWM_ATTACH\n");
   EXPECT_EQ(fault.kind, Esp32LineKind::Fault);
-  EXPECT_EQ(fault.detail, "FAULT,UAMC,1,PWM_ATTACH");
+  EXPECT_EQ(fault.detail, "FAULT,UAMC,2,PWM_ATTACH");
 
   // Valid vs corrupted telemetry.
   const std::string valid_w1 = make_crc_frame("W1,0,1000,O,32,1024,0");
@@ -688,7 +695,11 @@ TEST(Esp32ProtocolTest, ClassifyEsp32Lines)
 
   // Unknown lines.
   EXPECT_EQ(classify_esp32_line("HELLO\n").kind, Esp32LineKind::Unknown);
+  EXPECT_EQ(classify_esp32_line("READY,UAMC,3,DRIVE\n").kind, Esp32LineKind::Unknown);
+  EXPECT_EQ(classify_esp32_line("READY,UAMC,1,DRIVE\n").kind, Esp32LineKind::Unknown);
   EXPECT_EQ(classify_esp32_line("READY,UAMC,2,LEGACY_PWM\n").kind, Esp32LineKind::Unknown);
+  EXPECT_EQ(
+    classify_esp32_line("READY,UAMC,1,LEGACY_PWM\n").kind, Esp32LineKind::ReadyOldDrive);
   EXPECT_EQ(classify_esp32_line("\n").kind, Esp32LineKind::Unknown);
 }
 
@@ -697,10 +708,10 @@ TEST(Esp32ProtocolTest, IncompleteControlRecordDetection)
   // Prefixes and splits of a firmware control record inhibit TX.
   for (const std::string_view partial : {
     "R", "RE", "REA", "READ", "READY", "READY,", "READY,U", "READY,UAMC",
-    "READY,UAMC,1", "READY,UAMC,1,", "READY,UAMC,1,L", "READY,UAMC,1,LEGACY_PW",
-    "READY,UAMC,1,LEGACY_PWM", "READY,UAMC,1,LEGACY_PWM\r", "READY,UAMC,1,SENSO",
+    "READY,UAMC,1", "READY,UAMC,1,", "READY,UAMC,2,D", "READY,UAMC,2,DRIV",
+    "READY,UAMC,2,DRIVE", "READY,UAMC,2,DRIVE\r", "READY,UAMC,1,SENSO",
     "F", "FA", "FAU", "FAUL", "FAULT", "FAULT,", "FAULT,UAMC,",
-    "FAULT,UAMC,1,PWM_ATTACH",
+    "FAULT,UAMC,2,PWM_ATTACH",
   }) {
     EXPECT_TRUE(is_incomplete_control_record(partial)) << partial;
   }
@@ -1073,7 +1084,7 @@ TEST(PhysicalAdapterCoreTest, HonestBackendStatusTracksTransportReadiness)
 }
 TEST(SerialTransportPtyTest, HandshakeWithInterleavedTelemetryAndCalibratedNeutral)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   SerialTransportConfig cfg;
   cfg.device = pty.slave_path();
   cfg.baud = 115200;
@@ -1091,8 +1102,8 @@ TEST(SerialTransportPtyTest, HandshakeWithInterleavedTelemetryAndCalibratedNeutr
   EXPECT_FALSE(transport.is_ready());
   EXPECT_FALSE(transport.status().failed);
 
-  // Emit READY,UAMC,1,LEGACY_PWM -> transport must send calibrated neutral before ready.
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  // Emit READY,UAMC,2,DRIVE -> transport must send calibrated neutral before ready.
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
 
   std::string initial_neutral;
   ASSERT_TRUE(pty.read_line(initial_neutral, 1500ms));
@@ -1108,7 +1119,7 @@ TEST(SerialTransportPtyTest, HandshakeWithInterleavedTelemetryAndCalibratedNeutr
 TEST(SerialTransportPtyTest, RejectsSensorsModeAndFaultBanner)
 {
   {
-    PtyPair pty;
+    PtyPair pty{true};
     SerialTransportConfig cfg;
     cfg.device = pty.slave_path();
     cfg.handshake_timeout = 1000ms;
@@ -1122,13 +1133,13 @@ TEST(SerialTransportPtyTest, RejectsSensorsModeAndFaultBanner)
   }
 
   {
-    PtyPair pty;
+    PtyPair pty{true};
     SerialTransportConfig cfg;
     cfg.device = pty.slave_path();
     cfg.handshake_timeout = 1000ms;
     SerialTransport transport(cfg);
 
-    ASSERT_TRUE(pty.write_all("FAULT,UAMC,1,PWM_ATTACH\n"));
+    ASSERT_TRUE(pty.write_all("FAULT,UAMC,2,PWM_ATTACH\n"));
     ASSERT_TRUE(wait_until([&]() {return transport.status().failed;}));
     EXPECT_FALSE(transport.is_ready());
     EXPECT_NE(transport.status_error().find("PWM_ATTACH"), std::string::npos);
@@ -1136,9 +1147,268 @@ TEST(SerialTransportPtyTest, RejectsSensorsModeAndFaultBanner)
   }
 }
 
-TEST(SerialTransportPtyTest, HandshakeTimeoutFailsClosed)
+// The handshake against a board that is already running (opening the port does not reset it),
+// or one that resets on open. The PTY master plays the board; `PtyPair pty{false}` keeps it
+// silent until the test writes.
+const char * const kBootText[] = {
+  "ets Jun  8 2016 00:22:57\r\n", "\r\n", "rst:0x1 (POWERON_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)\r\n",
+  "configsip: 0, SPIWP:0xee\r\n", "clk_drv:0x00,q_drv:0x00,d_drv:0x00,cs0_drv:0x00,hd_drv:0x00\r\n",
+  "mode:DIO, clock div:2\r\n", "load:0x3fff0030,len:1156\r\n", "load:0x40078000,len:11456\r\n",
+  "entry 0x400806b4\r\n"};
+
+TEST(SerialTransportHandshakeTest, ARunningBoardAnswersOnlyAfterTheQueryWhileTelemetryFlows)
 {
   PtyPair pty;
+  SerialTransportConfig cfg;
+  cfg.device = pty.slave_path();
+  cfg.handshake_timeout = 3000ms;
+  cfg.write_timeout = 100ms;
+  SerialTransport transport(cfg);
+
+  // The board streams telemetry but never volunteers the banner: the host must ask.
+  ASSERT_TRUE(pty.wait_for_queries(1)) << "the host never sent a handshake query";
+  ASSERT_TRUE(pty.write_all(make_crc_frame("W1,0,1000,B,32,2048,0")));
+  ASSERT_TRUE(pty.write_all(make_crc_frame("I1,0,1000,1,0,0,981,0,0,0")));
+  ASSERT_TRUE(pty.wait_for_queries(2)) << "the host did not repeat the query";
+  EXPECT_FALSE(transport.is_ready());
+  EXPECT_FALSE(transport.status().failed) << transport.status_error();
+  ASSERT_TRUE(pty.write_all(make_crc_frame("W1,1,11000,V,32,2040,-8")));
+
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
+  std::string line;
+  ASSERT_TRUE(pty.read_line(line, 1500ms));
+  EXPECT_EQ(line, "S,0.000,0.000\n");
+  ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
+  EXPECT_FALSE(transport.status().failed);
+  EXPECT_GE(transport.status().handshake_queries, 2u);
+  EXPECT_EQ(transport.status().handshake_noise_lines, 0u);
+  transport.close();
+}
+
+TEST(SerialTransportHandshakeTest, ABoardThatResetsOnOpenToleratesItsBootTextBeforeTheBanner)
+{
+  PtyPair pty;
+  SerialTransportConfig cfg;
+  cfg.device = pty.slave_path();
+  cfg.handshake_timeout = 3000ms;
+  cfg.write_timeout = 100ms;
+  SerialTransport transport(cfg);
+
+  ASSERT_TRUE(pty.wait_for_queries(1));
+  for (const char * text : kBootText) {
+    ASSERT_TRUE(pty.write_all(text));
+  }
+  ASSERT_TRUE(pty.write_all(make_crc_frame("W1,0,1000,B,32,2048,0")));
+  std::this_thread::sleep_for(100ms);
+  EXPECT_FALSE(transport.status().failed) << transport.status_error();
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
+  std::string line;
+  ASSERT_TRUE(pty.read_line(line, 1500ms));
+  EXPECT_EQ(line, "S,0.000,0.000\n");
+  ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
+  EXPECT_EQ(transport.status().handshake_noise_lines, std::size(kBootText));
+  transport.close();
+}
+
+TEST(SerialTransportHandshakeTest, APartialFirstLineIsTolerated)
+{
+  PtyPair pty;
+  SerialTransportConfig cfg;
+  cfg.device = pty.slave_path();
+  cfg.handshake_timeout = 3000ms;
+  cfg.write_timeout = 100ms;
+  SerialTransport transport(cfg);
+
+  ASSERT_TRUE(pty.wait_for_queries(1));
+  // The tail of a wheel frame the host opened in the middle of, then good frames, then the banner.
+  ASSERT_TRUE(pty.write_all("0,2048,3,1C2F\n"));
+  ASSERT_TRUE(pty.write_all(make_crc_frame("I1,5,1000,1,0,0,981,0,0,0")));
+  std::this_thread::sleep_for(100ms);
+  EXPECT_FALSE(transport.status().failed) << transport.status_error();
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
+  ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}, 3000ms)) << transport.status_error();
+  EXPECT_EQ(transport.status().handshake_noise_lines, 1u);
+  transport.close();
+}
+
+TEST(SerialTransportHandshakeTest, ABannerCutByAFlushIsRecoveredByTheNextQuery)
+{
+  PtyPair pty;
+  SerialTransportConfig cfg;
+  cfg.device = pty.slave_path();
+  cfg.handshake_timeout = 3000ms;
+  cfg.write_timeout = 100ms;
+  SerialTransport transport(cfg);
+
+  ASSERT_TRUE(pty.wait_for_queries(1));
+  // Boot text without its final newline runs into the banner: that line is garbage.
+  ASSERT_TRUE(pty.write_all("entry 0x400806b4READY,UAMC,2,DRIVE\n"));
+  std::this_thread::sleep_for(100ms);
+  EXPECT_FALSE(transport.is_ready());
+  EXPECT_FALSE(transport.status().failed) << transport.status_error();
+  const int seen = pty.queries();
+  ASSERT_TRUE(pty.wait_for_queries(seen + 1));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
+  ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}, 3000ms)) << transport.status_error();
+  transport.close();
+}
+
+TEST(SerialTransportHandshakeTest, SensorsBannerAndFaultStillFailAtOnceEvenAfterBootText)
+{
+  const std::vector<std::pair<std::string, std::string>> cases = {
+    {"READY,UAMC,1,SENSORS\n", "SENSORS"},
+    {"FAULT,UAMC,2,PWM_ATTACH\n", "PWM_ATTACH"},
+  };
+  for (const auto & [banner, expected] : cases) {
+    PtyPair pty;
+    SerialTransportConfig cfg;
+    cfg.device = pty.slave_path();
+    cfg.handshake_timeout = 3000ms;
+    SerialTransport transport(cfg);
+
+    ASSERT_TRUE(pty.wait_for_queries(1));
+    ASSERT_TRUE(pty.write_all(kBootText[0]));
+    ASSERT_TRUE(pty.write_all(kBootText[2]));
+    ASSERT_TRUE(pty.write_all(banner));
+    // Faster than a second query (250 ms): no waiting for the timeout, no more tolerance.
+    ASSERT_TRUE(wait_until([&]() {return transport.status().failed;}, 200ms)) << banner;
+    EXPECT_FALSE(transport.is_ready());
+    EXPECT_NE(transport.status_error().find(expected), std::string::npos)
+      << transport.status_error();
+    transport.close();
+  }
+}
+
+TEST(SerialTransportHandshakeTest, TooManyUnknownLinesAndAnOversizedLineFail)
+{
+  {
+    PtyPair pty;
+    SerialTransportConfig cfg;
+    cfg.device = pty.slave_path();
+    cfg.handshake_timeout = 3000ms;
+    SerialTransport transport(cfg);
+    ASSERT_TRUE(pty.wait_for_queries(1));
+    std::string flood;
+    for (int i = 0; i < 200; ++i) {
+      flood += "I (" + std::to_string(i) + ") cpu_start: noise\r\n";
+    }
+    ASSERT_TRUE(pty.write_all(flood, 2000ms));
+    ASSERT_TRUE(wait_until([&]() {return transport.status().failed;}, 1000ms));
+    EXPECT_NE(transport.status_error().find("unexpected"), std::string::npos)
+      << transport.status_error();
+    transport.close();
+  }
+  {
+    PtyPair pty;
+    SerialTransportConfig cfg;
+    cfg.device = pty.slave_path();
+    cfg.handshake_timeout = 3000ms;
+    SerialTransport transport(cfg);
+    ASSERT_TRUE(pty.wait_for_queries(1));
+    ASSERT_TRUE(pty.write_all(std::string(200, 'x')));
+    ASSERT_TRUE(wait_until([&]() {return transport.status().failed;}, 200ms));
+    EXPECT_NE(transport.status_error().find("oversized"), std::string::npos)
+      << transport.status_error();
+    transport.close();
+  }
+  {
+    // Bad-CRC telemetry counts as noise too.
+    PtyPair pty;
+    SerialTransportConfig cfg;
+    cfg.device = pty.slave_path();
+    cfg.handshake_timeout = 3000ms;
+    SerialTransport transport(cfg);
+    ASSERT_TRUE(pty.wait_for_queries(1));
+    std::string flood;
+    for (int i = 0; i < 200; ++i) {
+      flood += "W1," + std::to_string(i) + ",1000,V,32,2048,0,0000\n";
+    }
+    ASSERT_TRUE(pty.write_all(flood, 2000ms));
+    ASSERT_TRUE(wait_until([&]() {return transport.status().failed;}, 1000ms));
+    transport.close();
+  }
+}
+
+TEST(SerialTransportHandshakeTest, TheOldDriveBannerFailsAtOnceWithAReflashMessage)
+{
+  PtyPair pty;
+  SerialTransportConfig cfg;
+  cfg.device = pty.slave_path();
+  cfg.handshake_timeout = 3000ms;
+  SerialTransport transport(cfg);
+  ASSERT_TRUE(pty.wait_for_queries(1));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(wait_until([&]() {return transport.status().failed;}, 200ms));
+  EXPECT_FALSE(transport.is_ready());
+  EXPECT_NE(transport.status_error().find("reflash the DRIVE build"), std::string::npos)
+    << transport.status_error();
+  transport.close();
+}
+
+TEST(SerialTransportHandshakeTest, TheNoiseLimitIsExactlyTheConfiguredCount)
+{
+  const auto run = [](uint32_t lines) {
+      PtyPair pty;
+      SerialTransportConfig cfg;
+      cfg.device = pty.slave_path();
+      cfg.handshake_timeout = 3000ms;
+      cfg.write_timeout = 100ms;
+      cfg.max_handshake_noise_lines = 5;
+      SerialTransport transport(cfg);
+      EXPECT_TRUE(pty.wait_for_queries(1));
+      std::string text;
+      for (uint32_t i = 0; i < lines; ++i) {
+        text += "noise " + std::to_string(i) + "\r\n";
+      }
+      EXPECT_TRUE(pty.write_all(text + "READY,UAMC,2,DRIVE\n"));
+      const bool done = wait_until(
+        [&]() {return transport.is_ready() || transport.status().failed;}, 2000ms);
+      const bool ready = transport.is_ready();
+      EXPECT_TRUE(done);
+      transport.close();
+      return ready;
+    };
+  EXPECT_TRUE(run(5));
+  EXPECT_FALSE(run(6));
+}
+
+TEST(SerialTransportHandshakeTest, NoQueryIsSentOnceTheBannerArrived)
+{
+  PtyPair pty;
+  SerialTransportConfig cfg;
+  cfg.device = pty.slave_path();
+  cfg.handshake_timeout = 3000ms;
+  cfg.write_timeout = 100ms;
+  SerialTransport transport(cfg);
+
+  ASSERT_TRUE(pty.wait_for_queries(1));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
+  std::string line;
+  ASSERT_TRUE(pty.read_line(line, 1500ms));
+  EXPECT_EQ(line, "S,0.000,0.000\n");
+  ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
+  const int before = pty.queries();
+
+  // Several query periods of an active session, with commands, telemetry and a neutral request.
+  ASSERT_TRUE(transport.submit(0.1, 0.1, SteadyClock::now() + 500ms));
+  ASSERT_TRUE(pty.read_line(line, 1000ms));
+  EXPECT_EQ(line, "S,0.100,0.100\n");
+  for (int i = 0; i < 12; ++i) {
+    ASSERT_TRUE(pty.write_all(make_crc_frame("W1," + std::to_string(i) + ",1000,V,32,2048,0")));
+    std::this_thread::sleep_for(100ms);
+  }
+  transport.invalidate();
+  ASSERT_TRUE(pty.read_line(line, 1000ms));
+  EXPECT_EQ(line, "S,0.000,0.000\n");
+  EXPECT_FALSE(pty.read_line(line, 600ms)) << "unexpected line " << line;
+  EXPECT_EQ(pty.queries(), before);
+  EXPECT_TRUE(transport.is_ready());
+  transport.close();
+}
+
+TEST(SerialTransportPtyTest, HandshakeTimeoutFailsClosed)
+{
+  PtyPair pty{true};
   SerialTransportConfig cfg;
   cfg.device = pty.slave_path();
   cfg.handshake_timeout = 150ms;
@@ -1153,7 +1423,7 @@ TEST(SerialTransportPtyTest, HandshakeTimeoutFailsClosed)
 
 TEST(SerialTransportPtyTest, FramingExpiredDropInvalidateAndCleanCloseNeutral)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   SerialTransportConfig cfg;
   cfg.device = pty.slave_path();
   cfg.handshake_timeout = 1500ms;
@@ -1162,7 +1432,7 @@ TEST(SerialTransportPtyTest, FramingExpiredDropInvalidateAndCleanCloseNeutral)
   cfg.neutral_throttle = -0.010;
   SerialTransport transport(cfg);
 
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
   std::string line;
   ASSERT_TRUE(pty.read_line(line, 1500ms));
   EXPECT_EQ(line, "S,0.025,-0.010\n");
@@ -1197,7 +1467,7 @@ TEST(SerialTransportPtyTest, FramingExpiredDropInvalidateAndCleanCloseNeutral)
 
 TEST(SerialTransportPtyTest, RemainingSourceBudgetExpiresDuringBackpressure)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   WriteGate gate;
   const auto start = SteadyClock::now();
   std::atomic<int> elapsed_ms{0};
@@ -1211,7 +1481,7 @@ TEST(SerialTransportPtyTest, RemainingSourceBudgetExpiresDuringBackpressure)
   ReleaseWriteGate release_gate{gate};
   PhysicalAdapterCore core(default_adapter_config(),
     load_calibration_from_string(kValidCalibrationYaml), transport);
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
   std::string line;
   ASSERT_TRUE(pty.read_line(line));
   ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
@@ -1236,7 +1506,7 @@ TEST(SerialTransportPtyTest, ExpiryOrInvalidationAfterShortWriteCannotCompleteSt
 {
   for (bool invalidate : {false, true}) {
     SCOPED_TRACE(invalidate ? "invalidation" : "expiry");
-    PtyPair pty;
+    PtyPair pty{true};
     WriteGate gate;
     const auto start = SteadyClock::now();
     std::atomic<int> elapsed_ms{0};
@@ -1246,7 +1516,7 @@ TEST(SerialTransportPtyTest, ExpiryOrInvalidationAfterShortWriteCannotCompleteSt
     cfg.write_timeout = 5s;
     SerialTransport transport(cfg, gated_port(gate), clock);
     ReleaseWriteGate release_gate{gate};
-    ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+    ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
     std::string line;
     ASSERT_TRUE(pty.read_line(line));
     ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
@@ -1271,7 +1541,7 @@ TEST(SerialTransportPtyTest, ExpiryOrInvalidationAfterShortWriteCannotCompleteSt
 
 TEST(SerialTransportPtyTest, NeutralCannotBeReplacedAndQualifiesOnlyOnFullHostWrite)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   WriteGate gate;
   const auto now = SteadyClock::now();
   const auto deadline = now + 5s;
@@ -1280,7 +1550,7 @@ TEST(SerialTransportPtyTest, NeutralCannotBeReplacedAndQualifiesOnlyOnFullHostWr
   cfg.write_timeout = 5s;
   SerialTransport transport(cfg, gated_port(gate), [now]() {return now;});
   ReleaseWriteGate release_gate{gate};
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
   std::string line;
   ASSERT_TRUE(pty.read_line(line));
   ASSERT_TRUE(wait_until([&]() {return transport.neutral_written();}));
@@ -1308,7 +1578,7 @@ TEST(SerialTransportPtyTest, NeutralCannotBeReplacedAndQualifiesOnlyOnFullHostWr
 
 TEST(SerialTransportPtyTest, RepeatedReadyAmongTelemetryDiscardsPendingMotion)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   WriteGate gate;
   const auto now = SteadyClock::now();
   SerialTransportConfig cfg;
@@ -1316,7 +1586,7 @@ TEST(SerialTransportPtyTest, RepeatedReadyAmongTelemetryDiscardsPendingMotion)
   cfg.write_timeout = 1s;
   SerialTransport transport(cfg, gated_port(gate), [now]() {return now;});
   ReleaseWriteGate release_gate{gate};
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
   std::string line;
   ASSERT_TRUE(pty.read_line(line));
   ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
@@ -1329,7 +1599,7 @@ TEST(SerialTransportPtyTest, RepeatedReadyAmongTelemetryDiscardsPendingMotion)
   for (int i = 0; i < 12; ++i) {
     rx += make_crc_frame("I1,1,100000,1,0,0,981,0,0,0");
   }
-  rx += "READY,UAMC,1,LEGACY_PWM\n";
+  rx += "READY,UAMC,2,DRIVE\n";
   rx += make_crc_frame("W1,2,110000,V,32,100,5");
   ASSERT_TRUE(pty.write_all(rx));
   gate.allow(std::string::npos);
@@ -1342,7 +1612,7 @@ TEST(SerialTransportPtyTest, RepeatedReadyAmongTelemetryDiscardsPendingMotion)
 
 TEST(SerialTransportPtyTest, SplitRebootBannerNewlineWithheldInhibitsMotion)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   WriteGate gate;
   const auto now = SteadyClock::now();
   SerialTransportConfig cfg;
@@ -1351,13 +1621,13 @@ TEST(SerialTransportPtyTest, SplitRebootBannerNewlineWithheldInhibitsMotion)
   SerialTransport transport(cfg, gated_port(gate), [now]() {return now;});
   ReleaseWriteGate release_gate{gate};
 
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
   std::string line;
   ASSERT_TRUE(pty.read_line(line));
   ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
 
   // Deliver a reboot banner minus its newline, then queue pending motion.
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRI"));
   gate.allow(0);
   ASSERT_TRUE(transport.submit(0.75, 0.50, now + 2s));
   // The partial control record must inhibit TX: with the gate open, no
@@ -1366,7 +1636,7 @@ TEST(SerialTransportPtyTest, SplitRebootBannerNewlineWithheldInhibitsMotion)
   EXPECT_EQ(gate.accepted_bytes(), line);
 
   // Completing the banner fails the link before any pending motion is sent.
-  ASSERT_TRUE(pty.write_all("_PWM\n"));
+  ASSERT_TRUE(pty.write_all("VE\n"));
   ASSERT_TRUE(wait_until([&]() {return transport.status().failed;}, 1500ms));
   EXPECT_FALSE(transport.is_ready());
   EXPECT_NE(transport.status_error().find("repeated READY"), std::string::npos);
@@ -1377,14 +1647,14 @@ TEST(SerialTransportPtyTest, SplitRebootBannerNewlineWithheldInhibitsMotion)
 
 TEST(SerialTransportPtyTest, EofDisconnectFailsClosedWithoutReconnect)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   SerialTransportConfig cfg;
   cfg.device = pty.slave_path();
   cfg.handshake_timeout = 1500ms;
   cfg.write_timeout = 100ms;
   SerialTransport transport(cfg);
 
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
   std::string line;
   ASSERT_TRUE(pty.read_line(line, 1500ms));
   ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
@@ -1405,7 +1675,7 @@ TEST(SerialTransportPtyTest, EofDisconnectFailsClosedWithoutReconnect)
 
 TEST(SerialTransportPtyTest, CoreAndTransportEndToEndExpirySendsNeutral)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   const auto cal = load_calibration_from_string(kValidCalibrationYaml);
   const auto neutral = cal.neutral_command();
 
@@ -1419,7 +1689,7 @@ TEST(SerialTransportPtyTest, CoreAndTransportEndToEndExpirySendsNeutral)
   SerialTransport transport(tcfg);
   PhysicalAdapterCore core(default_adapter_config(), cal, transport);
 
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
   std::string line;
   ASSERT_TRUE(pty.read_line(line, 1500ms));
   EXPECT_EQ(line, "S,0.025,-0.010\n");
@@ -1513,7 +1783,7 @@ SerialTransportConfig sink_config(const PtyPair & pty)
 
 TEST(TransportLineSinkTest, ForwardsHandshakeAndActiveLinesInOrderBetweenLinkUpAndDown)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   RecordingLineSink sink;
   const auto w1 = make_crc_frame("W1,0,1000,B,32,2048,0");
   const auto i1 = make_crc_frame("I1,0,1000,1,0,0,981,0,0,0");
@@ -1521,7 +1791,7 @@ TEST(TransportLineSinkTest, ForwardsHandshakeAndActiveLinesInOrderBetweenLinkUpA
   {
     SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
     ASSERT_TRUE(pty.write_all(w1 + i1));
-    ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+    ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
     std::string neutral;
     ASSERT_TRUE(pty.read_line(neutral, 1500ms));
     ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
@@ -1530,7 +1800,7 @@ TEST(TransportLineSinkTest, ForwardsHandshakeAndActiveLinesInOrderBetweenLinkUpA
     transport.close();
   }
   const std::vector<std::string> expected = {
-    "UP", bare(w1), bare(i1), "READY,UAMC,1,LEGACY_PWM", bare(w2), "DOWN"};
+    "UP", bare(w1), bare(i1), "READY,UAMC,2,DRIVE", bare(w2), "DOWN"};
   EXPECT_EQ(sink.events(), expected);
   // Receipt times never go backwards.
   const auto receipts = sink.receipts();
@@ -1539,12 +1809,12 @@ TEST(TransportLineSinkTest, ForwardsHandshakeAndActiveLinesInOrderBetweenLinkUpA
 
 TEST(TransportLineSinkTest, TelemetryBehindTheBannerIsForwardedWhileTheNeutralIsWritten)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   RecordingLineSink sink;
   SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
   const auto w = make_crc_frame("W1,1,11000,V,32,2048,0");
   // One chunk: the banner and a frame right behind it, before the neutral write starts.
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n" + w));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n" + w));
   std::string neutral;
   ASSERT_TRUE(pty.read_line(neutral, 1500ms));
   ASSERT_TRUE(wait_until([&]() {return sink.has(bare(w));}));
@@ -1554,10 +1824,10 @@ TEST(TransportLineSinkTest, TelemetryBehindTheBannerIsForwardedWhileTheNeutralIs
 
 TEST(TransportLineSinkTest, TelemetryKeepsFlowingWhileDriveFramesAreWritten)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   RecordingLineSink sink;
   SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
   std::string line;
   ASSERT_TRUE(pty.read_line(line, 1500ms));
   ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
@@ -1584,10 +1854,10 @@ TEST(TransportLineSinkTest, TelemetryKeepsFlowingWhileDriveFramesAreWritten)
 
 TEST(TransportLineSinkTest, ALongTelemetryBurstIsForwardedWithoutLoss)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   RecordingLineSink sink;
   SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
   std::string line;
   ASSERT_TRUE(pty.read_line(line, 1500ms));
   ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
@@ -1610,10 +1880,10 @@ TEST(TransportLineSinkTest, ALongTelemetryBurstIsForwardedWithoutLoss)
 
 TEST(TransportLineSinkTest, BadCrcAndUnknownActiveLinesAreForwardedForCounting)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   RecordingLineSink sink;
   SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
   std::string line;
   ASSERT_TRUE(pty.read_line(line, 1500ms));
   ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
@@ -1626,7 +1896,7 @@ TEST(TransportLineSinkTest, BadCrcAndUnknownActiveLinesAreForwardedForCounting)
 
 TEST(TransportLineSinkTest, SensorsBannerIsForwardedThenTheLinkFailsAndGoesDown)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   RecordingLineSink sink;
   SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
   ASSERT_TRUE(pty.write_all("READY,UAMC,1,SENSORS\n"));
@@ -1640,19 +1910,19 @@ TEST(TransportLineSinkTest, SensorsBannerIsForwardedThenTheLinkFailsAndGoesDown)
 
 TEST(TransportLineSinkTest, MidStreamBannerIsForwardedThenTheLinkFailsClosed)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   RecordingLineSink sink;
   SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
   std::string line;
   ASSERT_TRUE(pty.read_line(line, 1500ms));
   ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
   const auto w = make_crc_frame("W1,1,11000,V,32,2048,0");
-  ASSERT_TRUE(pty.write_all(w + "READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all(w + "READY,UAMC,2,DRIVE\n"));
   ASSERT_TRUE(wait_until([&]() {return transport.status().failed;}));
   ASSERT_TRUE(wait_until([&]() {return sink.has("DOWN");}));
   EXPECT_NE(transport.status_error().find("repeated READY"), std::string::npos);
-  EXPECT_EQ(sink.count("READY,UAMC,1,LEGACY_PWM"), 2u);
+  EXPECT_EQ(sink.count("READY,UAMC,2,DRIVE"), 2u);
   EXPECT_EQ(sink.count(bare(w)), 1u);
   EXPECT_EQ(sink.events().back(), "DOWN");
   transport.close();
@@ -1661,7 +1931,7 @@ TEST(TransportLineSinkTest, MidStreamBannerIsForwardedThenTheLinkFailsClosed)
 TEST(TransportLineSinkTest, HandshakeTimeoutAndMissingDeviceReportLinkDownCorrectly)
 {
   {
-    PtyPair pty;
+    PtyPair pty{true};
     RecordingLineSink sink;
     auto cfg = sink_config(pty);
     cfg.handshake_timeout = 150ms;

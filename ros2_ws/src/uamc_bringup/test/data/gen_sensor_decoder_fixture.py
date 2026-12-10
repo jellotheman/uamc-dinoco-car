@@ -88,8 +88,8 @@ def transcript_lines():
         f("W1,2,20000,B,32,53,0"),
         f("W1,3,30000,V,32,54,1"),
         f("W1,4,5000,V,32,55,1"),
-        "READY,UAMC,1,LEGACY_PWM",
-        "FAULT,UAMC,1,PWM_ATTACH",
+        "READY,UAMC,2,DRIVE",
+        "FAULT,UAMC,2,PWM_ATTACH",
         "W1,1",
         "I1,",
     ]

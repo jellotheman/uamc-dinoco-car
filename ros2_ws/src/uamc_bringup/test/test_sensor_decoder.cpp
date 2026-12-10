@@ -180,9 +180,9 @@ TEST(TelemetryDecoder, BannersAreEventsAndResetBaseline)
   EXPECT_EQ(as<BannerEvent>(r)->kind, BannerEvent::Kind::Sensors);
   EXPECT_EQ(as<BannerEvent>(r)->host_receipt_ns, 9);
   EXPECT_FALSE(wheel(d, "W1,2,10000,V,32,101,1").shaft_rad_s.has_value());
-  EXPECT_EQ(as<BannerEvent>(d.decode("READY,UAMC,1,LEGACY_PWM", 0))->kind,
-            BannerEvent::Kind::LegacyPwm);
-  EXPECT_EQ(as<BannerEvent>(d.decode("FAULT,UAMC,1,PWM_ATTACH", 0))->kind,
+  EXPECT_EQ(as<BannerEvent>(d.decode("READY,UAMC,2,DRIVE", 0))->kind,
+            BannerEvent::Kind::Drive);
+  EXPECT_EQ(as<BannerEvent>(d.decode("FAULT,UAMC,2,PWM_ATTACH", 0))->kind,
             BannerEvent::Kind::PwmAttachFault);
 }
 
@@ -221,7 +221,7 @@ std::string describe(const DecodeResult & r)
     return "rejected";
   }
   if (const auto * b = as<BannerEvent>(r)) {
-    const char * names[] = {"sensors", "legacy_pwm", "pwm_attach_fault"};
+    const char * names[] = {"sensors", "drive", "pwm_attach_fault"};
     return std::string("banner ") + names[static_cast<int>(b->kind)];
   }
   if (const auto * i = as<ImuSample>(r)) {

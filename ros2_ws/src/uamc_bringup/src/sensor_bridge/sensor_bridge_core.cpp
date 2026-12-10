@@ -218,7 +218,7 @@ void SensorBridgeCore::handle_line(std::string_view line, int64_t receipt_ns, Br
     mapper_.reset();
     snapshot_.mapper_ready = false;
     reset_standstill();
-    const bool drive = config_.expected_firmware == ExpectedFirmware::LegacyPwm;
+    const bool drive = config_.expected_firmware == ExpectedFirmware::Drive;
     switch (banner->kind) {
       case BannerEvent::Kind::Sensors:
         snapshot_.firmware = FirmwareKind::Sensors;
@@ -226,17 +226,14 @@ void SensorBridgeCore::handle_line(std::string_view line, int64_t receipt_ns, Br
         if (drive) {
           out.errors.push_back(
             "ESP32 reports SENSORS firmware; vehicle_link needs the drive firmware "
-            "(READY,UAMC,1,LEGACY_PWM) and publishes nothing");
+            "(READY,UAMC,2,DRIVE) and publishes nothing");
         }
         break;
-      case BannerEvent::Kind::LegacyPwm:
-        snapshot_.firmware = FirmwareKind::LegacyPwm;
-        snapshot_.refused = !drive;
-        if (!drive) {
-          out.errors.push_back(
-            "ESP32 reports LEGACY_PWM firmware; the sensor bridge needs sensors-only firmware "
-            "(READY,UAMC,1,SENSORS) and publishes nothing");
-        }
+      case BannerEvent::Kind::Drive:
+        // Both owners accept the drive firmware: it streams the same telemetry. The stand-alone
+        // bridge only reads and never writes, so it cannot drive the car.
+        snapshot_.firmware = FirmwareKind::Drive;
+        snapshot_.refused = false;
         break;
       case BannerEvent::Kind::PwmAttachFault:
         snapshot_.firmware = FirmwareKind::PwmAttachFault;
@@ -259,7 +256,7 @@ void SensorBridgeCore::handle_line(std::string_view line, int64_t receipt_ns, Br
   }
   const bool data = std::holds_alternative<ImuSample>(result) ||
     std::holds_alternative<WheelSample>(result);
-  if (data && config_.expected_firmware == ExpectedFirmware::LegacyPwm && !banner_seen_)
+  if (data && config_.expected_firmware == ExpectedFirmware::Drive && !banner_seen_)
   {
     // No banner yet on this link: the frame may be stale bytes from an earlier session.
     ++snapshot_.settle_discarded;

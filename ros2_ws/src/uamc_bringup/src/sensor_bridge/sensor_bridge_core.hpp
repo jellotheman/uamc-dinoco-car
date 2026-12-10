@@ -12,10 +12,11 @@
 namespace uamc::sensor_bridge
 {
 
-/// Which firmware's banner the owner of the port expects. The sensors-only firmware is the
-/// stand-alone bridge's; the drive firmware (UAMC_ENABLE_LEGACY_PWM=1) is `vehicle_link`'s: it
-/// streams the same telemetry and also accepts drive frames.
-enum class ExpectedFirmware { Sensors, LegacyPwm };
+/// Which firmware's banner the owner of the port expects. The stand-alone bridge reads either
+/// firmware (the drive firmware, UAMC_ENABLE_DRIVE=1, streams the same telemetry; the bridge
+/// never writes, so the firmware holds neutral through its watchdog). `vehicle_link` needs the
+/// drive firmware: it also sends drive frames.
+enum class ExpectedFirmware { Sensors, Drive };
 
 /// Every value comes from the physical profile (physical_vehicle.yaml, through the launch's
 /// session snapshot). Calibration-type values deliberately have no usable default: an
@@ -24,9 +25,10 @@ struct SensorBridgeConfig
 {
   std::string serial_device;
   int serial_baud{0};
-  /// Not a profile value: fixed by the executable that owns the core. With LegacyPwm the
-  /// LEGACY_PWM banner is the expected one, a SENSORS banner refuses, and data frames that
-  /// arrive before any banner are discarded (see SensorBridgeCore).
+  /// Not a profile value: fixed by the executable that owns the core. With Drive the
+  /// DRIVE banner is the expected one, a SENSORS banner refuses, and data frames that
+  /// arrive before any banner are discarded (see SensorBridgeCore). With Sensors both banners
+  /// are accepted and frames need no banner.
   ExpectedFirmware expected_firmware{ExpectedFirmware::Sensors};
   std::string imu_frame_id{"imu_link"};
   std::string base_frame_id{"base_link"};
@@ -119,7 +121,7 @@ struct BridgeOutput
   std::vector<std::string> errors;
 };
 
-enum class FirmwareKind { Unknown, Sensors, LegacyPwm, PwmAttachFault };
+enum class FirmwareKind { Unknown, Sensors, Drive, PwmAttachFault };
 
 struct StreamStats
 {
@@ -162,7 +164,7 @@ struct BridgeSnapshot
   uint64_t overlong_lines{0};
   uint64_t banners{0};
   uint64_t refused_frames{0};
-  /// Lines dropped inside the post-link-up settle window, and, with ExpectedFirmware::LegacyPwm,
+  /// Lines dropped inside the post-link-up settle window, and, with ExpectedFirmware::Drive,
   /// data frames that arrived before the first banner of a link.
   uint64_t settle_discarded{0};
   uint64_t resyncs{0};           // ESP32 clock leaps that restarted the clocks and baselines

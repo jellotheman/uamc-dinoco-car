@@ -100,10 +100,10 @@ DecodeResult TelemetryDecoder::decode(std::string_view line, int64_t host_receip
   if (line == "READY,UAMC,1,SENSORS") {
     return banner(BannerEvent::Kind::Sensors);
   }
-  if (line == "READY,UAMC,1,LEGACY_PWM") {
-    return banner(BannerEvent::Kind::LegacyPwm);
+  if (line == "READY,UAMC,2,DRIVE") {
+    return banner(BannerEvent::Kind::Drive);
   }
-  if (line == "FAULT,UAMC,1,PWM_ATTACH") {
+  if (line == "FAULT,UAMC,2,PWM_ATTACH") {
     return banner(BannerEvent::Kind::PwmAttachFault);
   }
   if (line.substr(0, 3) != "I1," && line.substr(0, 3) != "W1,") {

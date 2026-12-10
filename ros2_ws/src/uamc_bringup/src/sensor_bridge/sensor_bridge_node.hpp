@@ -19,7 +19,7 @@ class SerialPort;
 namespace uamc::sensor_bridge
 {
 
-/// Owns the ESP32 serial port (sensors-only firmware) and feeds a SensorBridgeEngine, which
+/// Owns the ESP32 serial port (sensors-only or drive firmware; it never writes) and feeds a SensorBridgeEngine, which
 /// publishes /imu/data_raw, /wheel/twist, /wheel/encoder and /diagnostics (see the engine).
 /// Every parameter except the two frame ids is required (no defaults: the physical profile
 /// is the single source), and all are validated in the constructor, which throws

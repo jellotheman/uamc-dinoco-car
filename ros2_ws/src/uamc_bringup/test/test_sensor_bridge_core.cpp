@@ -281,27 +281,24 @@ TEST(SensorBridgeCore, SensorsBannerRebaselinesClockAndWheel)
   EXPECT_EQ(out.twist[0].stamp_steady_ns, 1'410 * kMs);
 }
 
-TEST(SensorBridgeCore, LegacyPwmBannerRefusesAllFurtherOutput)
+TEST(SensorBridgeCore, DriveBannerIsAcceptedForReading)
 {
+  // The car runs the DRIVE firmware; the bridge only reads and never writes, so the same
+  // telemetry is welcome and the firmware holds neutral through its watchdog.
   SensorBridgeCore core(config(), instant());
-  auto out = core.feed("READY,UAMC,1,LEGACY_PWM\n", 1 * kMs);
-  EXPECT_FALSE(out.errors.empty());
-  EXPECT_TRUE(core.snapshot().refused);
-  EXPECT_EQ(core.snapshot().firmware, FirmwareKind::LegacyPwm);
-  out = core.feed(frame("I1,1,1000,1,981,0,0,0,0,0"), 2 * kMs);
-  EXPECT_TRUE(out.imu.empty());
-  EXPECT_EQ(core.snapshot().refused_frames, 1u);
-  // Reflashed sensors firmware lifts the refusal.
-  core.feed("READY,UAMC,1,SENSORS\n", 3 * kMs);
+  auto out = core.feed("READY,UAMC,2,DRIVE\n", 1 * kMs);
+  EXPECT_TRUE(out.errors.empty());
   EXPECT_FALSE(core.snapshot().refused);
-  out = core.feed(frame("I1,1,1000,1,981,0,0,0,0,0"), 4 * kMs);
+  EXPECT_EQ(core.snapshot().firmware, FirmwareKind::Drive);
+  out = core.feed(frame("I1,1,1000,1,981,0,0,0,0,0"), 2 * kMs);
   EXPECT_EQ(out.imu.size(), 1u);
+  EXPECT_EQ(core.snapshot().refused_frames, 0u);
 }
 
 TEST(SensorBridgeCore, PwmAttachFaultAlsoRefuses)
 {
   SensorBridgeCore core(config(), instant());
-  auto out = core.feed("FAULT,UAMC,1,PWM_ATTACH\n", 1 * kMs);
+  auto out = core.feed("FAULT,UAMC,2,PWM_ATTACH\n", 1 * kMs);
   EXPECT_FALSE(out.errors.empty());
   EXPECT_TRUE(core.snapshot().refused);
   EXPECT_EQ(core.snapshot().firmware, FirmwareKind::PwmAttachFault);
@@ -1124,22 +1121,22 @@ TEST(GyroBias, LearnsBeforeTheClockMapperIsReady)
   EXPECT_TRUE(core.snapshot().gyro_bias.learned);
 }
 
-// The drive firmware (vehicle_link) also streams telemetry. Its LEGACY_PWM banner is the
+// The drive firmware (vehicle_link) also streams telemetry. Its DRIVE banner is the
 // expected one, a SENSORS banner is the wrong firmware.
 SensorBridgeConfig drive_config()
 {
   auto c = config();
-  c.expected_firmware = ExpectedFirmware::LegacyPwm;
+  c.expected_firmware = ExpectedFirmware::Drive;
   return c;
 }
 
-TEST(SensorBridgeCoreDriveFirmware, LegacyPwmBannerIsAcceptedAndTelemetryPublishes)
+TEST(SensorBridgeCoreDriveFirmware, DriveBannerIsAcceptedAndTelemetryPublishes)
 {
   SensorBridgeCore core(drive_config(), instant());
-  auto out = core.feed("READY,UAMC,1,LEGACY_PWM\n", 1 * kMs);
+  auto out = core.feed("READY,UAMC,2,DRIVE\n", 1 * kMs);
   EXPECT_TRUE(out.errors.empty());
   EXPECT_FALSE(core.snapshot().refused);
-  EXPECT_EQ(core.snapshot().firmware, FirmwareKind::LegacyPwm);
+  EXPECT_EQ(core.snapshot().firmware, FirmwareKind::Drive);
   EXPECT_EQ(core.snapshot().banners, 1u);
   out = core.feed(frame("I1,1,1000,1,981,0,0,0,0,0"), 2 * kMs);
   EXPECT_EQ(out.imu.size(), 1u);
@@ -1153,14 +1150,14 @@ TEST(SensorBridgeCoreDriveFirmware, SensorsBannerIsTheWrongFirmwareAndRefuses)
   SensorBridgeCore core(drive_config(), instant());
   auto out = core.feed("READY,UAMC,1,SENSORS\n", 1 * kMs);
   ASSERT_FALSE(out.errors.empty());
-  EXPECT_NE(out.errors[0].find("LEGACY_PWM"), std::string::npos);
+  EXPECT_NE(out.errors[0].find("DRIVE"), std::string::npos);
   EXPECT_TRUE(core.snapshot().refused);
   EXPECT_EQ(core.snapshot().firmware, FirmwareKind::Sensors);
   out = core.feed(frame("I1,1,1000,1,981,0,0,0,0,0"), 2 * kMs);
   EXPECT_TRUE(out.imu.empty());
   EXPECT_EQ(core.snapshot().refused_frames, 1u);
   // The right firmware lifts the refusal.
-  core.feed("READY,UAMC,1,LEGACY_PWM\n", 3 * kMs);
+  core.feed("READY,UAMC,2,DRIVE\n", 3 * kMs);
   EXPECT_FALSE(core.snapshot().refused);
   out = core.feed(frame("I1,1,1000,1,981,0,0,0,0,0"), 4 * kMs);
   EXPECT_EQ(out.imu.size(), 1u);
@@ -1169,7 +1166,7 @@ TEST(SensorBridgeCoreDriveFirmware, SensorsBannerIsTheWrongFirmwareAndRefuses)
 TEST(SensorBridgeCoreDriveFirmware, PwmAttachFaultStillRefuses)
 {
   SensorBridgeCore core(drive_config(), instant());
-  const auto out = core.feed("FAULT,UAMC,1,PWM_ATTACH\n", 1 * kMs);
+  const auto out = core.feed("FAULT,UAMC,2,PWM_ATTACH\n", 1 * kMs);
   EXPECT_FALSE(out.errors.empty());
   EXPECT_TRUE(core.snapshot().refused);
   EXPECT_EQ(core.snapshot().firmware, FirmwareKind::PwmAttachFault);
@@ -1188,7 +1185,7 @@ TEST(SensorBridgeCoreDriveFirmware, FramesBeforeTheBannerAreDiscardedNotPublishe
   EXPECT_EQ(core.snapshot().imu.accepted, 0u);
   EXPECT_EQ(core.snapshot().wheel.accepted, 0u);
   EXPECT_FALSE(core.snapshot().refused);
-  core.feed("READY,UAMC,1,LEGACY_PWM\n", 3 * kMs);
+  core.feed("READY,UAMC,2,DRIVE\n", 3 * kMs);
   out = core.feed(frame("I1,2,3000,1,981,0,0,0,0,0"), 4 * kMs);
   EXPECT_EQ(out.imu.size(), 1u);
 }
@@ -1197,11 +1194,11 @@ TEST(SensorBridgeCoreDriveFirmware, ANewLinkMustSeeTheBannerAgain)
 {
   SensorBridgeCore core(drive_config(), instant());
   core.on_link_up(0);
-  core.feed("READY,UAMC,1,LEGACY_PWM\n", 300 * kMs);
+  core.feed("READY,UAMC,2,DRIVE\n", 300 * kMs);
   EXPECT_EQ(core.feed(frame("I1,1,1000,1,981,0,0,0,0,0"), 310 * kMs).imu.size(), 1u);
   core.on_link_down();
   // What was learned about the firmware stays visible while the link is down.
-  EXPECT_EQ(core.snapshot().firmware, FirmwareKind::LegacyPwm);
+  EXPECT_EQ(core.snapshot().firmware, FirmwareKind::Drive);
   core.on_link_up(1000 * kMs);
   EXPECT_TRUE(core.feed(frame("I1,2,2000,1,981,0,0,0,0,0"), 1300 * kMs).imu.empty());
   EXPECT_EQ(core.snapshot().settle_discarded, 1u);

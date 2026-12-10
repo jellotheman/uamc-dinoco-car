@@ -34,6 +34,8 @@ public:
   virtual size_t write_some(std::string_view data, std::string & error) = 0;
   virtual void wait_writable(std::chrono::milliseconds timeout, std::string & error) = 0;
   virtual void wake() = 0;
+  /// Drops bytes the kernel queued before this call (stale data from an earlier session).
+  virtual void discard_input() {}
 };
 
 class PosixSerialPort : public SerialPort
@@ -50,8 +52,7 @@ public:
   size_t write_some(std::string_view data, std::string & error) override;
   void wait_writable(std::chrono::milliseconds timeout, std::string & error) override;
   void wake() override;
-  /// Drops bytes the kernel queued before this call (stale data from an earlier session).
-  void discard_input();
+  void discard_input() override;
 
 private:
   PosixSerialPort(int fd, int wake_fd);
@@ -85,6 +86,14 @@ struct SerialTransportConfig
   std::string device;
   int baud{115200};
   std::chrono::milliseconds handshake_timeout{5000};
+  /// While waiting for the banner, send the firmware a `Q` query this often (the first one at
+  /// once). The firmware answers by holding neutral and sending its banner again.
+  std::chrono::milliseconds handshake_query_period{250};
+  /// Lines the handshake tolerates and counts that are neither the banner nor valid telemetry
+  /// (ESP32 ROM boot text, a partial first line, a corrupted frame). ESP32 boot output is about
+  /// 10 lines; this leaves several times that, while a stream of garbage (wrong baud rate, the
+  /// wrong device) still fails within a fraction of a second.
+  uint32_t max_handshake_noise_lines{32};
   std::chrono::milliseconds write_timeout{50};
   double neutral_steering{0.0};
   double neutral_throttle{0.0};
@@ -97,6 +106,9 @@ struct SerialTransportStatus
   bool failed{false};
   bool neutral_written{false};
   std::string error;
+  /// Handshake diagnostics, kept after the handshake: `Q` queries sent, and lines tolerated.
+  uint32_t handshake_queries{0};
+  uint32_t handshake_noise_lines{0};
 };
 
 class SerialTransport : public ActuatorSink
@@ -162,6 +174,8 @@ private:
   bool neutral_written_{false};
   uint64_t write_epoch_{0};
   uint64_t generation_{0};
+  uint32_t handshake_queries_{0};
+  uint32_t handshake_noise_lines_{0};
   std::optional<PendingWrite> pending_;
   std::string error_{"Serial link starting"};
   std::unique_ptr<SerialPort> port_;

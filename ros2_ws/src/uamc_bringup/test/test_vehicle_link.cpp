@@ -30,11 +30,13 @@
 #include "uamc_interfaces/msg/wheel_encoder.hpp"
 
 #include "esp32_protocol.hpp"
+#include "fake_car.hpp"
 #include "pty_pair.hpp"
 #include "vehicle_link_node.hpp"
 
 using namespace std::chrono_literals;
 using diagnostic_msgs::msg::DiagnosticStatus;
+using uamc::test::FakeCar;
 using uamc::test::PtyPair;
 using uamc::vehicle_link::VehicleLinkNode;
 using Feedback = uamc_interfaces::msg::MotionFeedback;
@@ -48,7 +50,7 @@ const char * kCalibration = R"YAML(
 version: 1
 provenance:
   board: "Dinoco ESP32-WROOM-32"
-  firmware: "dinoco_esp32 legacy_pwm commit abc123"
+  firmware: "dinoco_esp32 drive commit abc123"
   esc: "Hobbywing QuicRun 1060"
   servo: "MG996R"
   measured_on: "2026-12-06"
@@ -187,8 +189,9 @@ protected:
   }
 
   // Every value the physical profile supplies (the bridge has no defaults), plus the adapter's.
+  template<typename Device>
   std::vector<rclcpp::Parameter> params(
-    const PtyPair & pty, std::vector<rclcpp::Parameter> overrides = {})
+    const Device & pty, std::vector<rclcpp::Parameter> overrides = {})
   {
     std::vector<rclcpp::Parameter> p = {
       rclcpp::Parameter("serial_device", pty.slave_path()),
@@ -239,7 +242,8 @@ protected:
   // Compatible with the best-effort sensor topics, deep enough for a burst the test sends.
   static rclcpp::QoS probe_qos() {return rclcpp::QoS(rclcpp::KeepLast(500)).best_effort();}
 
-  void start(const PtyPair & pty, std::vector<rclcpp::Parameter> overrides = {})
+  template<typename Device>
+  void start(const Device & pty, std::vector<rclcpp::Parameter> overrides = {})
   {
     rclcpp::NodeOptions options;
     options.parameter_overrides(params(pty, std::move(overrides)));
@@ -308,7 +312,7 @@ protected:
   // Boot banner, then the calibrated neutral the adapter writes before it reports ready.
   void boot(PtyPair & pty)
   {
-    ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+    ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
     std::string line;
     ASSERT_TRUE(pty.read_line(line, 2000ms));
     ASSERT_EQ(line, kNeutral);
@@ -386,7 +390,7 @@ protected:
 
 TEST_F(VehicleLinkTest, TelemetryAndDriveFramesShareOnePortWithoutDisturbingEither)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   start(pty);
   boot(pty);
   // Moving: -100 counts per 10 ms is 0.14551 m/s forward with the profile's sign and scale.
@@ -457,7 +461,7 @@ TEST_F(VehicleLinkTest, TelemetryAndDriveFramesShareOnePortWithoutDisturbingEith
 
 TEST_F(VehicleLinkTest, FeedbackIsValidAtStandstillWithZeroSpeedAndTheWheelStamp)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   start(pty);
   boot(pty);
   feeder_ = std::make_unique<Feeder>(pty);
@@ -506,7 +510,7 @@ TEST_F(VehicleLinkTest, FeedbackIsValidAtStandstillWithZeroSpeedAndTheWheelStamp
 
 TEST_F(VehicleLinkTest, FeedbackSpeedIsAMagnitudeMatchingWheelTwist)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   start(pty);
   boot(pty);
   feeder_ = std::make_unique<Feeder>(pty);
@@ -539,7 +543,7 @@ TEST_F(VehicleLinkTest, FeedbackSpeedIsAMagnitudeMatchingWheelTwist)
 
 TEST_F(VehicleLinkTest, FeedbackGoesInvalidWhenTheWheelFramesStopAndRecoversWhenTheyReturn)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   start(pty);
   boot(pty);
   feeder_ = std::make_unique<Feeder>(pty);
@@ -578,7 +582,7 @@ TEST_F(VehicleLinkTest, FeedbackGoesInvalidWhenTheWheelFramesStopAndRecoversWhen
 
 TEST_F(VehicleLinkTest, OnlyTrackingFramesAreMeasuredMotion)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   start(pty);
   boot(pty);
   feeder_ = std::make_unique<Feeder>(pty);
@@ -611,9 +615,43 @@ TEST_F(VehicleLinkTest, OnlyTrackingFramesAreMeasuredMotion)
   }
 }
 
+TEST_F(VehicleLinkTest, TheHandshakeCompletesAgainstARunningBoardThatOnlyAnswersQueries)
+{
+  FakeCar car;  // already running: opening the port does not reset it, no banner unasked
+  car.start();
+  start(car);
+  ASSERT_TRUE(wait_for([&] {return !backend_.empty() && backend_.back().ready;}, 6000ms))
+    << "the handshake never completed";
+  EXPECT_GE(car.query_count(), 1);
+  EXPECT_EQ(car.banner_count(), 1);
+  // The query is a handshake tool only: none after the banner, and the link stays up.
+  const int queries = car.query_count();
+  std::this_thread::sleep_for(900ms);
+  EXPECT_EQ(car.query_count(), queries);
+  EXPECT_EQ(car.banner_count(), 1);
+  EXPECT_TRUE(backend_.back().ready);
+}
+
+TEST_F(VehicleLinkTest, TheHandshakeCompletesAgainstABoardThatResetsOnOpen)
+{
+  FakeCar car;
+  car.reset_on_open = true;
+  car.startup_ms = 800;
+  // ROM boot text, ending in a partial line that runs into the banner.
+  car.boot_output += "load:0x3fff0030,len:1156\r\nentry 0x400806";
+  car.start();
+  start(car);
+  ASSERT_TRUE(wait_for([&] {return !backend_.empty() && backend_.back().ready;}, 6000ms))
+    << "the handshake never completed";
+  const int queries = car.query_count();
+  std::this_thread::sleep_for(900ms);
+  EXPECT_EQ(car.query_count(), queries);
+  EXPECT_TRUE(backend_.back().ready);
+}
+
 TEST_F(VehicleLinkTest, NoFeedbackBeforeTheFirmwareBannerOrWithoutTelemetry)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   start(pty);
   // Link not up: the first thing published is an invalid report, never a valid one.
   ASSERT_TRUE(wait_for([&] {return !feedback_.empty();}, 2000ms));
@@ -640,11 +678,11 @@ TEST_F(VehicleLinkTest, NoFeedbackBeforeTheFirmwareBannerOrWithoutTelemetry)
 
 TEST_F(VehicleLinkTest, TelemetryIsForwardedWhileTheAdapterIsStillInItsHandshake)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   start(pty);
   // The banner and a telemetry burst arrive together: the burst is read while the neutral
   // write that completes the handshake is still pending.
-  std::string burst = "READY,UAMC,1,LEGACY_PWM\n";
+  std::string burst = "READY,UAMC,2,DRIVE\n";
   for (int i = 0; i < 30; ++i) {
     burst += frame(
       "W1," + std::to_string(i) + "," + std::to_string(1'000'000 + 10'000 * i) + "," +
@@ -668,7 +706,7 @@ TEST_F(VehicleLinkTest, TelemetryIsForwardedWhileTheAdapterIsStillInItsHandshake
 
 TEST_F(VehicleLinkTest, TelemetryBeforeTheBannerIsDiscardedAndCounted)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   start(pty);
   std::string stale;
   for (int i = 0; i < 6; ++i) {
@@ -677,7 +715,7 @@ TEST_F(VehicleLinkTest, TelemetryBeforeTheBannerIsDiscardedAndCounted)
   }
   ASSERT_TRUE(pty.write_all(stale));
   std::this_thread::sleep_for(200ms);
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
   std::string line;
   ASSERT_TRUE(pty.read_line(line, 2000ms));
   EXPECT_EQ(line, kNeutral);
@@ -690,7 +728,7 @@ TEST_F(VehicleLinkTest, TelemetryBeforeTheBannerIsDiscardedAndCounted)
 
 TEST_F(VehicleLinkTest, SensorsFirmwareIsWrongFirmwareAndDrivesNothing)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   start(pty);
   ASSERT_TRUE(pty.write_all("READY,UAMC,1,SENSORS\n"));
   ASSERT_TRUE(wait_for([&] {
@@ -713,7 +751,7 @@ TEST_F(VehicleLinkTest, SensorsFirmwareIsWrongFirmwareAndDrivesNothing)
 
 TEST_F(VehicleLinkTest, MidStreamBannerFailsTheLinkClosedAndFeedbackGoesInvalid)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   start(pty);
   boot(pty);
   feeder_ = std::make_unique<Feeder>(pty);
@@ -722,7 +760,7 @@ TEST_F(VehicleLinkTest, MidStreamBannerFailsTheLinkClosedAndFeedbackGoesInvalid)
 
   // The ESP32 reset itself (brown-out): the A2 rule applies unchanged, the adapter fails closed
   // and needs a new process; the bridge side reports the link down.
-  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
   feeder_->stop();  // nobody reads the port any more
   ASSERT_TRUE(wait_for([&] {
     return !backend_.empty() && !backend_.back().ready &&
@@ -740,7 +778,7 @@ TEST_F(VehicleLinkTest, MidStreamBannerFailsTheLinkClosedAndFeedbackGoesInvalid)
 
 TEST_F(VehicleLinkTest, InvalidParametersAreRejectedBeforeAnyPortIsOpened)
 {
-  PtyPair pty;
+  PtyPair pty{true};
   auto make = [&](std::vector<rclcpp::Parameter> overrides, const char * drop = nullptr) {
       auto p = params(pty, std::move(overrides));
       p.erase(

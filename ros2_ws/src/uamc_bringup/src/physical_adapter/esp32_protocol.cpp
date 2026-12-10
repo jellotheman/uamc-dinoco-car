@@ -72,8 +72,11 @@ Esp32LineClassification classify_esp32_line(std::string_view raw_line)
     raw_line.remove_suffix(1);
   }
 
+  if (raw_line == "READY,UAMC,2,DRIVE") {
+    return {Esp32LineKind::ReadyDrive, std::string(raw_line)};
+  }
   if (raw_line == "READY,UAMC,1,LEGACY_PWM") {
-    return {Esp32LineKind::ReadyLegacyPwm, std::string(raw_line)};
+    return {Esp32LineKind::ReadyOldDrive, std::string(raw_line)};
   }
   if (raw_line == "READY,UAMC,1,SENSORS") {
     return {Esp32LineKind::ReadySensors, std::string(raw_line)};

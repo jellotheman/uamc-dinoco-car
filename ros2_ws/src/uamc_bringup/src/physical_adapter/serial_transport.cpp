@@ -261,7 +261,9 @@ SerialTransport::SerialTransport(
   if (config_.baud <= 0) {
     throw std::invalid_argument("serial baud must be positive");
   }
-  if (config_.handshake_timeout.count() <= 0 || config_.write_timeout.count() <= 0) {
+  if (config_.handshake_timeout.count() <= 0 || config_.write_timeout.count() <= 0 ||
+    config_.handshake_query_period.count() <= 0)
+  {
     throw std::invalid_argument("serial timeouts must be positive");
   }
   if (!port_factory_) {
@@ -333,7 +335,9 @@ void SerialTransport::invalidate()
 SerialTransportStatus SerialTransport::status() const
 {
   std::lock_guard<std::mutex> lock(mutex_);
-  return {ready_ && !closing_, closed_, failed_, ready_ && !closing_ && neutral_written_, error_};
+  return {
+    ready_ && !closing_, closed_, failed_, ready_ && !closing_ && neutral_written_, error_,
+    handshake_queries_, handshake_noise_lines_};
 }
 
 bool SerialTransport::is_ready() const
@@ -387,9 +391,22 @@ void SerialTransport::forward_line(std::string_view line)
 
 bool SerialTransport::perform_handshake(SerialPort & port, std::string & error)
 {
+  // What the kernel queued before this open (an earlier session, or the board's output while no
+  // one listened) is not this session's. The query below makes the board speak again.
+  port.discard_input();
+
   const auto deadline = clock_() + config_.handshake_timeout;
+  auto next_query = clock_();
+  std::string query_tail;  // the unsent rest of the query in flight
   std::string line;
   line.reserve(kMaxLineLength);
+  uint32_t noise_lines = 0;
+
+  const auto timeout_error = [&]() {
+      std::lock_guard<std::mutex> lock(mutex_);
+      return "handshake timeout (" + std::to_string(handshake_queries_) + " queries, " +
+             std::to_string(handshake_noise_lines_) + " noise lines)";
+    };
 
   while (true) {
     {
@@ -401,13 +418,36 @@ bool SerialTransport::perform_handshake(SerialPort & port, std::string & error)
 
     const auto now = clock_();
     if (now >= deadline) {
-      error = "handshake timeout";
+      error = timeout_error();
       return false;
     }
 
-    const auto remaining_ms =
-      std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
-    const auto slice = std::min(remaining_ms, std::chrono::milliseconds(50));
+    // The query goes out whole and on its own line: it is retried until the kernel took it, and
+    // the next one waits for its period.
+    if (query_tail.empty() && now >= next_query) {
+      query_tail = std::string(kHandshakeQuery);
+      next_query = now + config_.handshake_query_period;
+      std::lock_guard<std::mutex> lock(mutex_);
+      ++handshake_queries_;
+    }
+    if (!query_tail.empty()) {
+      std::string write_error;
+      const size_t written = port.write_some(query_tail, write_error);
+      if (!write_error.empty()) {
+        error = write_error;
+        return false;
+      }
+      query_tail.erase(0, written);
+    }
+
+    auto slice = std::min(
+      std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now),
+      std::chrono::milliseconds(50));
+    if (query_tail.empty()) {
+      slice = std::min(
+        slice, std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::max(next_query - now, SteadyClock::duration::zero())));
+    }
     const ReadResult res = port.read_byte(std::max(slice, std::chrono::milliseconds(1)));
 
     if (res.status == ReadStatus::Timeout) {
@@ -433,22 +473,39 @@ bool SerialTransport::perform_handshake(SerialPort & port, std::string & error)
       forward_line(std::string_view(line).substr(0, line.size() - 1));
       line.clear();
       switch (classified.kind) {
-        case Esp32LineKind::ReadyLegacyPwm:
+        case Esp32LineKind::ReadyDrive:
+          if (!query_tail.empty()) {
+            // Half a query is on the wire: the next write would run into it.
+            error = "handshake query left unfinished";
+            return false;
+          }
           return true;
         case Esp32LineKind::TelemetryValid:
           continue;
+        case Esp32LineKind::ReadyOldDrive:
+          error = "firmware is the old LEGACY_PWM build (READY,UAMC,1,LEGACY_PWM); reflash the "
+            "DRIVE build (UAMC_ENABLE_DRIVE=1, banner READY,UAMC,2,DRIVE)";
+          return false;
         case Esp32LineKind::ReadySensors:
-          error = "firmware in SENSORS mode (LEGACY_PWM required)";
+          error = "firmware in SENSORS mode (DRIVE required)";
           return false;
         case Esp32LineKind::Fault:
           error = "firmware fault: " + classified.detail;
           return false;
         case Esp32LineKind::TelemetryInvalid:
-          error = "invalid telemetry CRC during handshake";
-          return false;
         case Esp32LineKind::Unknown:
-          error = "unexpected handshake line";
-          return false;
+          // ESP32 boot text, a partial first line, a corrupted frame: tolerated up to a limit.
+          ++noise_lines;
+          {
+            std::lock_guard<std::mutex> lock(mutex_);
+            handshake_noise_lines_ = noise_lines;
+          }
+          if (noise_lines > config_.max_handshake_noise_lines) {
+            error = "unexpected handshake lines (" + std::to_string(noise_lines) +
+              " before any banner)";
+            return false;
+          }
+          continue;
       }
     }
   }
@@ -480,7 +537,9 @@ bool SerialTransport::drain_active_rx(
         error = "firmware fault: " + classified.detail;
         return false;
       }
-      if (classified.kind == Esp32LineKind::ReadyLegacyPwm) {
+      if (classified.kind == Esp32LineKind::ReadyDrive ||
+        classified.kind == Esp32LineKind::ReadyOldDrive)
+      {
         error = "ESP32 repeated READY; restart required";
         return false;
       }
@@ -577,7 +636,8 @@ void SerialTransport::write_frame(
           case Esp32LineKind::Fault:
             error = "firmware fault: " + classified.detail;
             return;
-          case Esp32LineKind::ReadyLegacyPwm:
+          case Esp32LineKind::ReadyDrive:
+          case Esp32LineKind::ReadyOldDrive:
             error = "ESP32 repeated READY; restart required";
             return;
           case Esp32LineKind::ReadySensors:

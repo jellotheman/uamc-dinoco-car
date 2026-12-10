@@ -372,7 +372,7 @@ TEST(SweepProfile, TheShippedProfileLoadsWithTheCarsValues)
   EXPECT_DOUBLE_EQ(profile.bridge.wheel_m_per_count, 1.4551e-5);
   EXPECT_DOUBLE_EQ(profile.bridge.gyro_scale[2], 1.07);
   EXPECT_NEAR(profile.imu_rpy[2], -1.5707963267948966, 1e-12);
-  EXPECT_EQ(profile.bridge.expected_firmware, uamc::sensor_bridge::ExpectedFirmware::LegacyPwm);
+  EXPECT_EQ(profile.bridge.expected_firmware, uamc::sensor_bridge::ExpectedFirmware::Drive);
   EXPECT_NE(profile.bridge.serial_device.find("/dev/serial/by-id/"), std::string::npos);
   EXPECT_TRUE(profile.bridge.gyro_bias_enabled);
 }
@@ -690,7 +690,7 @@ TEST_F(SweepRun, ACompletedRunEndsInNeutralKeepsEveryCommandWithinTheCapsAndRese
   EXPECT_NE(recording.find("\"profile_revision\":\"" + profile_.revision + "\""), std::string::npos);
   EXPECT_NE(recording.find("\"mode\":\"throttle\""), std::string::npos);
   EXPECT_NE(recording.find("\"note\":\"test run on a fake car\""), std::string::npos);
-  EXPECT_NE(recording.find("READY,UAMC,1,LEGACY_PWM"), std::string::npos);
+  EXPECT_NE(recording.find("READY,UAMC,2,DRIVE"), std::string::npos);
   EXPECT_GT(count_lines_with(recording, "\"type\":\"cmd\""), 100U);
   EXPECT_GT(count_lines_with(recording, "\"type\":\"imu\""), 100U);
   EXPECT_GT(count_lines_with(recording, "\"type\":\"wheel\""), 300U);
@@ -938,6 +938,34 @@ TEST_F(SweepRun, NoTelemetryMeansNoMotionEvenAfterTheGo)
   EXPECT_EQ(result.exit_code, kExitNotStarted);
   EXPECT_NE(result.reason.find("telemetry not ready"), std::string::npos) << result.reason;
   EXPECT_FALSE(car_.moved());
+}
+
+TEST_F(SweepRun, TheHandshakeNeedsTheQueryAndNoQueryFollowsTheBanner)
+{
+  // The default fake car is already running, so it announces nothing until it is asked.
+  start(quick_throttle());
+  type("go\n");
+  const RunResult result = finish();
+  ASSERT_EQ(result.exit_code, kExitCompleted) << result.reason << err_.str();
+  EXPECT_GE(car_.query_count(), 1);
+  EXPECT_EQ(car_.banner_count(), 1);
+  const auto commands = car_.commands();
+  ASSERT_FALSE(commands.empty());
+  for (const int64_t ns : car_.query_times_ns()) {
+    EXPECT_LT(ns, commands.front().ns) << "a query went out after the first drive frame";
+  }
+}
+
+TEST_F(SweepRun, TheHandshakeCompletesAgainstABoardThatResetsOnOpen)
+{
+  car_.reset_on_open = true;
+  car_.startup_ms = 1200;
+  car_.boot_output += "load:0x3fff0030,len:1156\r\nentry 0x400806";
+  start(quick_throttle());
+  type("go\n");
+  const RunResult result = finish();
+  ASSERT_EQ(result.exit_code, kExitCompleted) << result.reason << err_.str();
+  EXPECT_EQ(car_.banner_count(), 1);
 }
 
 TEST_F(SweepRun, ABannerFromTheWrongFirmwareIsRefused)

@@ -195,7 +195,7 @@ SweepProfile load_sweep_profile_from_string(const std::string & yaml_text)
   const YAML::Node serial = child(root, "", "serial");
   bridge.serial_device = text(serial, "serial", "esp32");
   bridge.serial_baud = static_cast<int>(integer(serial, "serial", "esp32_baud"));
-  bridge.expected_firmware = sensor_bridge::ExpectedFirmware::LegacyPwm;
+  bridge.expected_firmware = sensor_bridge::ExpectedFirmware::Drive;
 
   const YAML::Node wheel = child(root, "", "wheel");
   bridge.wheel_forward_sign = static_cast<int>(integer(wheel, "wheel", "forward_sign"));

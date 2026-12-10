@@ -14,7 +14,7 @@ namespace uamc::actuator_sweep
 struct SweepProfile
 {
   std::string revision;
-  sensor_bridge::SensorBridgeConfig bridge;  // expected_firmware is LegacyPwm
+  sensor_bridge::SensorBridgeConfig bridge;  // expected_firmware is Drive
   /// Roll, pitch, yaw of the IMU frame in base_link (URDF fixed-axis XYZ order).
   std::array<double, 3> imu_rpy{};
   double wheelbase_m{0.0};

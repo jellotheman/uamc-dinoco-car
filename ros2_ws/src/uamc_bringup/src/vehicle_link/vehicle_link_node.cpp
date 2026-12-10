@@ -138,7 +138,7 @@ VehicleLinkNode::VehicleLinkNode(const rclcpp::NodeOptions & options)
   // Declare and validate everything first: a bad value throws before a thread or a port exists.
   sensor_bridge::SensorBridgeConfig bridge = sensor_bridge::declare_sensor_bridge_config(*this);
   // The drive firmware is the expected one here; a SENSORS banner is the wrong firmware.
-  bridge.expected_firmware = sensor_bridge::ExpectedFirmware::LegacyPwm;
+  bridge.expected_firmware = sensor_bridge::ExpectedFirmware::Drive;
   physical_adapter::PhysicalAdapterSettings adapter = physical_adapter::declare_adapter_settings(
     *this, bridge.serial_device, bridge.serial_baud);
   const int64_t stale_report_period_ms =

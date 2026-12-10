@@ -50,7 +50,7 @@ wheel 1 10000 V 32 53 1 -
 wheel 2 20000 B 32 53 - -
 wheel 3 30000 V 32 54 1 0.15339807878856412
 wheel 4 5000 V 32 55 1 -
-banner legacy_pwm
+banner drive
 banner pwm_attach_fault
 rejected
 rejected

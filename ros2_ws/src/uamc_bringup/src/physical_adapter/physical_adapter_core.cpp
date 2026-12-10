@@ -228,7 +228,7 @@ AdapterBackendStatus PhysicalAdapterCore::tick(
     const std::string err = sink_.status_error();
     status.reason = err.empty() ? "Waiting for ESP32 serial handshake" : err;
   } else {
-    status.reason = "ESP32 legacy PWM link ready";
+    status.reason = "ESP32 drive link ready";
   }
   return status;
 }

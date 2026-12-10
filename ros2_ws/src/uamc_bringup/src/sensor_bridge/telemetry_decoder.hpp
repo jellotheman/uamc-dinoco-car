@@ -39,7 +39,7 @@ struct WheelSample
 
 struct BannerEvent
 {
-  enum class Kind { Sensors, LegacyPwm, PwmAttachFault };
+  enum class Kind { Sensors, Drive, PwmAttachFault };
   Kind kind{Kind::Sensors};
   int64_t host_receipt_ns{0};
 };

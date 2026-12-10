@@ -9,7 +9,8 @@ namespace uamc::physical_adapter
 
 enum class Esp32LineKind
 {
-  ReadyLegacyPwm,
+  ReadyDrive,
+  ReadyOldDrive,  // READY,UAMC,1,LEGACY_PWM: the v1 drive build, without the handshake query
   ReadySensors,
   Fault,
   TelemetryValid,
@@ -22,6 +23,10 @@ struct Esp32LineClassification
   Esp32LineKind kind{Esp32LineKind::Unknown};
   std::string detail;
 };
+
+/// The handshake query line. In DRIVE mode the firmware answers it by forcing neutral and
+/// repeating its READY banner once its startup neutral is over. Only the handshake sends it.
+inline constexpr std::string_view kHandshakeQuery = "Q\n";
 
 std::string encode_drive_command(double steer, double throttle);
 uint16_t crc16_ccitt_false(std::string_view data);
