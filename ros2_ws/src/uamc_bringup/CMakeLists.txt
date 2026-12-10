@@ -77,6 +77,7 @@ target_link_libraries(physical_adapter physical_adapter_lib)
 
 add_library(sim_odom_relay_lib STATIC
   src/sim_odom_relay/odom_rebaser.cpp
+  src/sim_odom_relay/odom_error.cpp
   src/sim_odom_relay/sim_odom_relay_node.cpp
 )
 target_include_directories(sim_odom_relay_lib PUBLIC src/sim_odom_relay)

@@ -226,6 +226,7 @@ def test_practice_passes_resolved_values_and_keeps_recorded_fields(practice, inp
             'right': inputs['profile']['footprint_half_width'],
         },
         'trackers': LANE_STEERING_SNAPSHOT,
+        'odom_error': {'selection': 'none', 'parameters': {}},
     }
     assert settings == expected
     # No LiDAR, so no costmap; the odometry relay stays.
@@ -740,3 +741,67 @@ def test_odometry_is_replayed_with_the_other_recorded_inputs(replay):
     command = player.call_args.kwargs['cmd']
     topics = set(command[command.index('--topics') + 1:command.index('--remap')])
     assert '/odometry/filtered' in topics
+
+
+def relay_parameters(nodes):
+    calls = [call.kwargs for call in nodes.call_args_list if call.kwargs['executable'] == 'sim_odom_relay']
+    relay, = calls
+    return relay['parameters'][0]
+
+
+def test_the_odom_error_argument_defaults_to_none_and_is_declared():
+    launch = load_launch(BRINGUP, 'practice')
+    declared = {action.name: action for action in launch.generate_launch_description().entities
+                if hasattr(action, 'default_value') and hasattr(action, 'name')}
+    assert declared['odom_error'].default_value[0].text == 'none'
+
+
+def test_default_launch_gives_the_relay_no_error_parameters_and_records_none(practice):
+    launch, context, directory = practice
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    settings, = (json.loads(path.read_text()) for path in (directory / 'recordings').glob('*/session.json'))
+    assert settings['odom_error'] == {'selection': 'none', 'parameters': {}}
+    assert relay_parameters(nodes) == {'use_sim_time': True}
+
+
+def test_car_like_carries_the_preset_into_the_relay_and_the_session_file(practice):
+    launch, context, directory = practice
+    context.launch_configurations['odom_error'] = 'car_like'
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    settings, = (json.loads(path.read_text()) for path in (directory / 'recordings').glob('*/session.json'))
+    assert settings['odom_error'] == {'selection': 'car_like', 'parameters': {
+        'curvature_speed_shortfall': 0.13, 'shortfall_curvature_gain': 0.410,
+        'yaw_rate_scale': 0.935, 'yaw_rate_bias_rps': 0.002}}
+    assert relay_parameters(nodes) == {'use_sim_time': True, **settings['odom_error']['parameters']}
+
+
+def test_car_like_applies_to_the_basic_task_too(practice):
+    launch, context, directory = practice
+    context.launch_configurations.update(task='basic_heat', obstacle='in_path', odom_error='car_like')
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    assert relay_parameters(nodes)['yaw_rate_scale'] == 0.935
+
+
+@pytest.mark.parametrize('name', ['nonsense', '', 'Car_Like'])
+def test_an_unknown_odom_error_names_the_known_presets(inputs, name):
+    inputs['overrides']['odom_error'] = name
+    with pytest.raises(ValueError, match=r"unknown preset .*known.*car_like.*none"):
+        load(**inputs)
+
+
+def test_an_unknown_odom_error_argument_precedes_session_creation(practice):
+    launch, context, directory = practice
+    context.launch_configurations['odom_error'] = 'nonsense'
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        with pytest.raises(ValueError, match=r'unknown preset.*nonsense'):
+            launch.assemble(context)
+    nodes.assert_not_called()
+    assert not (directory / 'recordings').exists()
+
+
+def test_the_car_like_preset_is_valid_relay_input_and_selection_is_snapshotted(inputs):
+    inputs['overrides']['odom_error'] = 'car_like'
+    assert load(**inputs).odom_error_snapshot()['selection'] == 'car_like'

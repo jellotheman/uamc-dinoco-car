@@ -23,7 +23,9 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import yaml
 
-from uamc_bringup.effective_session import DEFAULT_TRACKER, NAV2_HOST_CLASS, load
+from uamc_bringup.effective_session import (
+    DEFAULT_ODOM_ERROR, DEFAULT_TRACKER, NAV2_HOST_CLASS, ODOM_ERROR_PRESETS, load,
+)
 from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_parameters
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
@@ -108,6 +110,7 @@ def assemble(context):
     task = value('task', 'obstacle_stop')
     selections = {
         'task': task, 'obstacle': value('obstacle'), 'tracker': value('tracker', DEFAULT_TRACKER),
+        'odom_error': value('odom_error', DEFAULT_ODOM_ERROR),
         'camera': value('camera') == 'true', 'lidar': value('lidar') == 'true',
     }
     if crossing := value('crossing', ''):
@@ -169,6 +172,7 @@ def assemble(context):
         'local_costmap': physical['local_costmap'], 'costmap_footprint': costmap_footprint,
         'local_costmap_source': physical['profile_revision'],
         'trackers': effective.tracker_snapshot(),
+        'odom_error': effective.odom_error_snapshot(),
     }
     if basic:
         standard_parameters['task'] = effective.task
@@ -276,7 +280,7 @@ def assemble(context):
     # authority, stopping assessment or perception reads either, and their topics are not in RECORD_TOPICS (the relay's odom edge does ride on recorded /tf).
     odometry = Node(
         package='uamc_bringup', executable='sim_odom_relay', exec_name='sim_odom_relay',
-        prefix=owner_prefix, output='screen', parameters=[{'use_sim_time': True}],
+        prefix=owner_prefix, output='screen', parameters=[{'use_sim_time': True, **settings['odom_error']['parameters']}],
     )
     costmaps = [Node(
         package='nav2_costmap_2d', executable='nav2_costmap_2d', name=NODE_NAME,
@@ -317,6 +321,10 @@ def generate_launch_description():
         DeclareLaunchArgument('tracker', default_value=DEFAULT_TRACKER,
                               description='Lane tracker: an entry of config/trackers.yaml '
                                           '(lane_steering or rpp)'),
+        DeclareLaunchArgument('odom_error', default_value=DEFAULT_ODOM_ERROR,
+                              choices=sorted(ODOM_ERROR_PRESETS),
+                              description='Sim-only odometry error in sim_odom_relay: none (the '
+                                          'rebased measured pose) or car_like (A4-fitted drift)'),
         DeclareLaunchArgument('obstacle', default_value='in_path',
                               choices=['in_path', 'adjacent', 'blocked', 'absent']),
         DeclareLaunchArgument('crossing', default_value='', choices=['', 'occupied', 'occluded', 'clear'],
