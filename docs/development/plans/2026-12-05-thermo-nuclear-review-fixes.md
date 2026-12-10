@@ -139,7 +139,7 @@ by default, and the optional bench build. Vehicle tests stay out of scope.
 Brief pointers: [dinoco_esp32.ino](../../../ros2_ws/src/uamc_firmware/dinoco_esp32/dinoco_esp32.ino),
 [capture.py](../../../ros2_ws/src/uamc_firmware/capture.py),
 [firmware README](../../../ros2_ws/src/uamc_firmware/README.md),
-[firmware plan](dinoco-esp32-sensor-streams.md).
+[firmware plan](2026-12-05-dinoco-esp32-sensor-streams.md).
 
 ### Round 6 · Run control B — finding 7 (Large, alone)
 

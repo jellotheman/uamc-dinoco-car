@@ -197,4 +197,4 @@ python3 -m unittest discover -s ros2_ws/src/uamc_firmware/test -v
 ```
 
 [Legacy protocol reference](https://github.com/iamepic24/dinoco-autonomous-car/blob/8b8262dc1074f3d1216be4f0959e61e6c54dd76f/ESP%20servo%20control) ·
-[Implementation plan](../../../docs/development/plans/dinoco-esp32-sensor-streams.md)
+[Implementation plan](../../../docs/development/plans/2026-12-05-dinoco-esp32-sensor-streams.md)

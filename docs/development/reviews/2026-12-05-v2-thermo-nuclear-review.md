@@ -147,7 +147,7 @@ use the decoder directly.
 [Bus startup](../../../ros2_ws/src/uamc_firmware/dinoco_esp32/dinoco_esp32.ino#L221) ·
 [IMU retry](../../../ros2_ws/src/uamc_firmware/dinoco_esp32/dinoco_esp32.ino#L121) ·
 [Wheel decoder](../../../ros2_ws/src/uamc_firmware/capture.py#L65) ·
-[Firmware plan](../plans/dinoco-esp32-sensor-streams.md)
+[Firmware plan](../plans/2026-12-05-dinoco-esp32-sensor-streams.md)
 
 **Possible fix**
 

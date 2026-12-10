@@ -11,7 +11,7 @@ The repository skill `.agents/skills/uamc-deliver-rewrite-increments/SKILL.md` m
 ## Work and main blockers
 
 Updated 2026-12-05 after the Pi session and the team's AS5600 update. The
-[ESP32 sensor-stream plan](../plans/dinoco-esp32-sensor-streams.md) covers
+[ESP32 sensor-stream plan](../plans/2026-12-05-dinoco-esp32-sensor-streams.md) covers
 the embedded work ahead of the navigation packages.
 
 | Item | Evidence and progress | Remaining work and timing |

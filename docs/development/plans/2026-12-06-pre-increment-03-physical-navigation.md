@@ -148,7 +148,7 @@ v2 @ ec54f18 (Checkpoint)
   [dinoco_esp32.ino](../../../ros2_ws/src/uamc_firmware/dinoco_esp32/dinoco_esp32.ino),
   [config.h](../../../ros2_ws/src/uamc_firmware/dinoco_esp32/config.h),
   [capture.py](../../../ros2_ws/src/uamc_firmware/capture.py),
-  [firmware plan](dinoco-esp32-sensor-streams.md).
+  [firmware plan](2026-12-05-dinoco-esp32-sensor-streams.md).
 - **A2 · v2 physical actuator adapter:**
   [A2 offline plan](2026-12-06-a2-physical-actuator-adapter.md),
   [sim_adapter.cpp](../../../ros2_ws/src/uamc_bringup/src/sim_adapter.cpp),

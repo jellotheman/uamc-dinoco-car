@@ -1,8 +1,7 @@
 # Plans
 
 Implementation plans under `docs/development/plans/`. Plans are dated
-`YYYY-MM-DD-topic.md` at the time they are written;
-`dinoco-esp32-sensor-streams.md` is the one undated plan. Completed plans move
+`YYYY-MM-DD-topic.md` at the time they are written. Completed plans move
 to the [archive](../../archive/README.md).
 
 | Plan | Purpose |
@@ -15,4 +14,4 @@ to the [archive](../../archive/README.md).
 | [2026-12-06-a2-physical-actuator-adapter.md](2026-12-06-a2-physical-actuator-adapter.md) | Task A2: the v2 physical actuator serial adapter and its offline verification. |
 | [2026-12-06-basic-bypass-live-evidence.md](2026-12-06-basic-bypass-live-evidence.md) | Restore Basic bypass live evidence without losing departure proof. |
 | [2026-12-05-thermo-nuclear-review-fixes.md](2026-12-05-thermo-nuclear-review-fixes.md) | Order the nine 2026-12-05 review findings into Chief of Staff delegation rounds. |
-| [dinoco-esp32-sensor-streams.md](dinoco-esp32-sensor-streams.md) | ESP32 BNO055 IMU and AS5600 encoder sensor-stream firmware plan. |
+| [2026-12-05-dinoco-esp32-sensor-streams.md](2026-12-05-dinoco-esp32-sensor-streams.md) | ESP32 BNO055 IMU and AS5600 encoder sensor-stream firmware plan. |

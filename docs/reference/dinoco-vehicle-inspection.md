@@ -127,5 +127,5 @@ chip response and flashed source identity remained to be verified.
 The team also reported that an AS5600 was available for wheel sensing.
 The plan shifted from an IMU-only experiment to both sensors on the ESP32,
 with IMU commissioning first while the encoder awaits installation. See the
-[sensor-stream plan](../development/plans/dinoco-esp32-sensor-streams.md)
+[sensor-stream plan](../development/plans/2026-12-05-dinoco-esp32-sensor-streams.md)
 and [updated handoff](../development/handoffs/2026-12-04-pre-increment-03-physical-navigation.md).
