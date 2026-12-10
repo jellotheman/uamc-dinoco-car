@@ -282,10 +282,14 @@ void validate_plan(const std::vector<PlanItem> & plan)
       fail("plan values must be finite");
     }
     if (item.throttle < kThrottleFloor || item.throttle > kThrottleCeiling) {
-      fail(format("plan throttle outside [0, 0.45]: %.3f (reverse and brake are forbidden)", item.throttle));
+      fail(format(
+        ("plan throttle outside [0, " + format("%.2f", kThrottleCeiling) +
+        "]: %.3f (reverse and brake are forbidden)").c_str(), item.throttle));
     }
     if (std::fabs(item.steer) > kSteerCeiling) {
-      fail(format("plan steering outside [-1, 1]: %.3f", item.steer));
+      fail(format(
+        ("plan steering outside [-" + format("%.0f", kSteerCeiling) + ", " +
+        format("%.0f", kSteerCeiling) + "]: %.3f").c_str(), item.steer));
     }
     if (item.duration_s <= 0.0) {
       fail("every plan item needs a positive duration");

@@ -10,6 +10,8 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -17,6 +19,7 @@
 #include <vector>
 
 #include "fake_car.hpp"
+#include "sweep_plan.hpp"
 #include "test_temp_dir.hpp"
 
 using namespace std::chrono_literals;
@@ -291,6 +294,32 @@ TEST_F(SweepCli, ACompleteRunExitsZeroAndLeavesARecording)
     "assert r.mode == 'throttle' and len(r.wheels) > 300 and len(r.imus) > 100, r.mode;" +
     "assert len([i for i in r.plan if i['phase'] == 'step']) == 2\"";
   EXPECT_EQ(std::system(check.c_str()), 0);
+}
+
+// The fitter refuses recordings whose commands break the caps, so its constants must be the
+// sweep's: the sweep's C++ constants are the one source and this is the check on the Python copy.
+std::string python_constant(const std::string & name)
+{
+  const std::string command = std::string("python3 -I -c \"import sys; sys.path.insert(0, '") +
+    BRINGUP_PACKAGE_DIR + "'); from uamc_bringup import actuator_fit as f; print(repr(f." + name + "))\"";
+  FILE * pipe = ::popen(command.c_str(), "r");
+  if (pipe == nullptr) {
+    return "";
+  }
+  char buffer[64] = {};
+  const char * got = std::fgets(buffer, sizeof(buffer), pipe);
+  ::pclose(pipe);
+  return got == nullptr ? "" : buffer;
+}
+
+TEST(SweepCaps, ThePythonFitterUsesTheSweepsThrottleAndSteeringCeilings)
+{
+  const std::string throttle = python_constant("THROTTLE_CEILING");
+  const std::string steer = python_constant("STEER_CEILING");
+  ASSERT_FALSE(throttle.empty());
+  ASSERT_FALSE(steer.empty());
+  EXPECT_EQ(std::strtod(throttle.c_str(), nullptr), uamc::actuator_sweep::kThrottleCeiling) << throttle;
+  EXPECT_EQ(std::strtod(steer.c_str(), nullptr), uamc::actuator_sweep::kSteerCeiling) << steer;
 }
 
 class SweepCliPaced : public SweepCli {};

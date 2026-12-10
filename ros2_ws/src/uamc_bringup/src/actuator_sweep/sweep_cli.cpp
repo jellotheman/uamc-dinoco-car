@@ -1,6 +1,7 @@
 #include "sweep_cli.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <map>
 #include <set>
 #include <sstream>
@@ -28,7 +29,7 @@ bool parse_number(const std::string & text, double & out)
 
 std::string usage_text()
 {
-  return
+  std::string text =
     "usage: actuator_sweep MODE [options]\n"
     "\n"
     "Drives the car with small capped commands and records the encoder and gyro, for\n"
@@ -58,16 +59,16 @@ std::string usage_text()
     "  --max-motion-s S        abort when motion lasts longer (default 120, at most 300)\n"
     "\n"
     "throttle options\n"
-    "  --start T --stop T --step T   defaults 0.20 0.45 0.025; start above 0, stop at most 0.45\n"
+    "  --start T --stop T --step T   defaults 0.20 @CEILING@ 0.025; start above 0, stop at most @CEILING@\n"
     "  --straight-steer S            steering for straight driving (default 0, within +/-0.5)\n"
     "steer options\n"
-    "  --steer-throttle T      throttle of the circles (default 0.30, at most 0.45)\n"
+    "  --steer-throttle T      throttle of the circles (default 0.30, at most @CEILING@)\n"
     "  --steer-points N        odd count across the range, includes 0 (default 9)\n"
     "  --steer-limit L         largest steering magnitude (default 1.0)\n"
     "  --fixed-schedule        run the steps back to back (default: operator-paced, below)\n"
     "bench options\n"
     "  --bench-steer S         steering magnitude (default 0.3, at most 0.5)\n"
-    "  --bench-throttle-max T  throttle cap of the bench steps (default 0.25, at most 0.45)\n"
+    "  --bench-throttle-max T  throttle cap of the bench steps (default 0.25, at most @CEILING@)\n"
     "\n"
     "Operator-paced schedule (throttle and steer, unless --fixed-schedule): after each step the\n"
     "car goes to neutral and the program waits for the encoder to show it standing still, says\n"
@@ -80,6 +81,13 @@ std::string usage_text()
     "the run, and a stall still ends it.\n"
     "Exit codes: 0 completed, 1 aborted, 2 usage error, 3 stopped by the operator,\n"
     "4 could not start (port, firmware or telemetry).\n";
+  // The throttle ceiling is printed from the constant the plan builder enforces.
+  char ceiling[16];
+  std::snprintf(ceiling, sizeof(ceiling), "%.2f", kThrottleCeiling);
+  for (size_t at = text.find("@CEILING@"); at != std::string::npos; at = text.find("@CEILING@", at)) {
+    text.replace(at, 9, ceiling);
+  }
+  return text;
 }
 
 CliArgs parse_cli(

@@ -4,17 +4,24 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
-#include <iomanip>
+#include <ctime>
 #include <deque>
+#include <iomanip>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "serial_transport.hpp"
 #include "sweep_recorder.hpp"
@@ -189,6 +196,13 @@ private:
 
 enum class Stop { None, Operator, Safety, Link };
 
+/// What tick() does with a line or the end of standard input.
+enum class OnInput
+{
+  StopTheRun,   // during motion: any input (or the end of input) ends the run at once
+  LeaveInQueue  // at the arming neutral and at a pause: the caller reads the line itself
+};
+
 std::string utc_now()
 {
   const std::time_t now = std::time(nullptr);
@@ -224,7 +238,7 @@ private:
   bool open_link();
   void write_header();
   void print_summary();
-  Stop tick(const PlanItem & item, bool allow_enter_stop);
+  Stop tick(const PlanItem & item, OnInput on_input);
   Stop pause_before(const PlanItem & neutral, const PlanItem & next, int step_number, int step_total);
   bool at_standstill(int64_t now) const;
   void report_step_distance(int step_number, double to_rest_m, bool has_rest);
@@ -430,7 +444,7 @@ bool Session::gate_ok(int64_t now)
 
 // One pass of the control loop: wait up to 10 ms for input, then handle samples, stop requests,
 // the safety rules and the 20 Hz command resend for `item`.
-Stop Session::tick(const PlanItem & item, bool allow_enter_stop)
+Stop Session::tick(const PlanItem & item, OnInput on_input)
 {
   const int64_t before = steady_ns();
   const int64_t until_send = last_send_ns_ + std::chrono::duration_cast<std::chrono::nanoseconds>(kSendPeriod).count() - before;
@@ -445,7 +459,7 @@ Stop Session::tick(const PlanItem & item, bool allow_enter_stop)
     stop_reason_ = "stopped by signal " + std::to_string(signal_number);
     return Stop::Operator;
   }
-  if (allow_enter_stop) {
+  if (on_input == OnInput::StopTheRun) {
     if (auto line = reader_.next_line()) {
       stop_reason_ = "operator pressed Enter";
       return Stop::Operator;
@@ -511,7 +525,7 @@ Stop Session::pause_before(
   }
   bool prompted = false;
   while (true) {
-    const Stop stop = tick(pause, false);
+    const Stop stop = tick(pause, OnInput::LeaveInQueue);
     if (stop != Stop::None) {
       return stop;
     }
@@ -682,7 +696,7 @@ RunResult Session::run()
   const int64_t ready_limit_ns = static_cast<int64_t>(config_.ready_timeout_s * 1e9);
   bool announced_wait = false;
   while (true) {
-    const Stop stop = tick(arming, false);
+    const Stop stop = tick(arming, OnInput::LeaveInQueue);
     const int64_t now = steady_ns();
     if (stop != Stop::None) {
       return finish(stop, stop_reason_, stop == Stop::Operator ? kExitOperatorStop : kExitAborted);
@@ -755,7 +769,7 @@ RunResult Session::run()
           << ", throttle " << item.throttle << ", " << item.duration_s << " s\n" << std::flush;
     const int64_t item_end = item_start + static_cast<int64_t>(item.duration_s * 1e9);
     while (steady_ns() < item_end) {
-      const Stop stop = tick(item, true);
+      const Stop stop = tick(item, OnInput::StopTheRun);
       if (stop != Stop::None) {
         return finish(stop, stop_reason_, stop == Stop::Operator ? kExitOperatorStop : kExitAborted);
       }

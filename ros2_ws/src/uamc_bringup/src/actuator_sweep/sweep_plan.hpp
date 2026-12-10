@@ -10,7 +10,9 @@ namespace uamc::actuator_sweep
 // builder rejects the value, the runner re-checks every command before it is sent, and the
 // numbers are compile-time constants on purpose.
 /// Raw throttle command ceiling. The pre-v1 runs moved the car at 0.30-0.52; 0.45 is the plan's
-/// agreed upper range (A6-phys safety rules).
+/// agreed upper range (A6-phys safety rules). This is the one source of the number in C++: the
+/// messages and the usage text print it, and a test checks that the Python fitter's copy
+/// (actuator_fit.THROTTLE_CEILING) equals it.
 constexpr double kThrottleCeiling = 0.45;
 /// Reverse and brake are forbidden: a throttle below neutral is never sent.
 constexpr double kThrottleFloor = 0.0;
@@ -47,7 +49,7 @@ struct SweepConfig
   // throttle mode: steps from start to stop in `throttle_step` increments, steering at
   // `straight_steer`.
   double throttle_start{0.20};
-  double throttle_stop{0.45};
+  double throttle_stop{kThrottleCeiling};
   double throttle_step{0.025};
   double straight_steer{0.0};
 
