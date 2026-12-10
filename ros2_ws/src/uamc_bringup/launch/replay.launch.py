@@ -26,7 +26,7 @@ HISTORICAL_TOPICS = (
     '/tf_static', '/tf', '/camera/image_raw', '/camera/camera_info', '/scan', '/sim/truth',
     '/feedback/motion', '/perception/lane', '/perception/stopping', '/mission/status',
     '/mission/result', '/authority/status', '/session/setup', '/session/recorder',
-    '/drive/request', '/drive/authorized',
+    '/drive/request', '/drive/authorized', '/odometry/filtered',
 )
 
 VERSIONED_VIEW_TOPICS = (

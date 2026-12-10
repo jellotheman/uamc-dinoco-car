@@ -10,10 +10,29 @@ import yaml
 NAMESPACE = '/tracker'
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """A safe loader that rejects a repeated mapping key instead of keeping the last one."""
+
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=True)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f'duplicate key {key!r}', key_node.start_mark)
+            seen.add(key)
+        return super().construct_mapping(node, deep)
+
+
+def parse_trackers(stream):
+    """The entries of config/trackers.yaml from an open stream; a repeated key is an error."""
+    return yaml.load(stream, Loader=_UniqueKeyLoader)  # noqa: S506 (a SafeLoader subclass)
+
+
 def load_trackers(path):
     """The entries of config/trackers.yaml (the launch passes the file from the share directory)."""
     with open(path, encoding='utf-8') as stream:
-        return yaml.safe_load(stream)
+        return parse_trackers(stream)
 
 
 def parameters_file_content(entry, name, *, use_sim_time=False):

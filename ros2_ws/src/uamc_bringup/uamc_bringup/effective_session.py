@@ -1,7 +1,7 @@
 """Resolve the simulation configuration used by bringup and recorded replay."""
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from sys import float_info
 
 
@@ -34,6 +34,21 @@ _PROFILE_INTEGER_MAX = {
 }
 
 
+# Pluginlib classes of the trackers and the shape of an entry for each (config/trackers.yaml).
+# A Nav2 controller is a new entry for the host class, not a new class.
+PURE_PURSUIT_CLASS = 'uamc_tracking/PurePursuitTracker'
+NAV2_HOST_CLASS = 'uamc_tracking_nav2/Nav2ControllerTracker'
+_TRACKER_SHAPES = {
+    PURE_PURSUIT_CLASS: {'class'},
+    NAV2_HOST_CLASS: {'class', 'host', 'controller', 'costmap'},
+}
+_HOST_TEXT = {'controller_class', 'controller_name'}
+_HOST_DOUBLES = {'controller_frequency', 'min_tracking_speed', 'odometry_timeout_s'}
+DEFAULT_TRACKER = 'lane_steering'
+# The Basic bypass stays pure pursuit (its own 0.35 m lookahead, in mission) until it is a selection.
+BYPASS_TRACKER = 'lane_steering'
+
+
 def _keys(data, required, source, *, allow_extra=False):
     if not isinstance(data, dict):
         raise ValueError(f'{source}: expected a mapping')
@@ -58,6 +73,46 @@ def _number(value, field, *, types=(int, float), positive=False):
 def _text(value, field):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f'{field}: expected a nonempty string, got {value!r}')
+
+
+def _tracker_parameters(group, field, *, forbidden=()):
+    """A ROS parameter group of a tracker entry: a nonempty mapping of scalars."""
+    if not isinstance(group, dict) or not group:
+        raise ValueError(f'{field}: expected a nonempty mapping of parameters')
+    for key, value in group.items():
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError(f'{field}: parameter names must be nonempty strings, got {key!r}')
+        if key in forbidden:
+            raise ValueError(f'{field}.{key}: not allowed here')
+        if isinstance(value, (list, dict)) or value is None:
+            raise ValueError(f'{field}.{key}: expected a scalar parameter, got {value!r}')
+        if type(value) is str:
+            _text(value, f'{field}.{key}')
+        elif type(value) is not bool:
+            _number(value, f'{field}.{key}')
+
+
+def _validate_trackers(trackers):
+    _keys(trackers, {DEFAULT_TRACKER}, 'trackers.yaml', allow_extra=True)
+    for name, entry in trackers.items():
+        source = f'trackers.yaml.{name}'
+        _keys(entry, {'class'}, source, allow_extra=True)
+        shape = _TRACKER_SHAPES.get(entry['class'])
+        if shape is None:
+            raise ValueError(
+                f'{source}.class: unknown class {entry["class"]!r}; known {sorted(_TRACKER_SHAPES)}')
+        _keys(entry, shape, source)
+        if entry['class'] != NAV2_HOST_CLASS:
+            continue
+        host = entry['host']
+        _keys(host, _HOST_TEXT | _HOST_DOUBLES, f'{source}.host')
+        for key in sorted(_HOST_TEXT):
+            _text(host[key], f'{source}.host.{key}')
+        for key in sorted(_HOST_DOUBLES):
+            _number(host[key], f'{source}.host.{key}', types=(float,), positive=True)
+        _tracker_parameters(entry['controller'], f'{source}.controller')
+        # The host always starts its costmap with no layers, and a parameters file can't hold [].
+        _tracker_parameters(entry['costmap'], f'{source}.costmap', forbidden=('plugins',))
 
 
 def _pose(values, field, *, positive=False):
@@ -270,6 +325,8 @@ class EffectiveSession:
     camera: bool
     lidar: bool
     task: str = 'obstacle_stop'
+    tracker: str = DEFAULT_TRACKER
+    trackers: dict = field(default_factory=dict)
 
     def parameters(self, *, session_id):
         parameters = _parameters(self.profile, self.scene, self.limits)
@@ -277,8 +334,15 @@ class EffectiveSession:
             parameters.update(_basic_parameters(self.scene['basic']))
         return {**parameters, 'session_id': session_id}
 
+    def tracker_snapshot(self):
+        """What drives the lane and the Basic bypass: the selection and the entry that was run."""
+        return {
+            role: {'selection': name, 'entry': deepcopy(self.trackers[name])}
+            for role, name in (('lane', self.tracker), ('bypass', BYPASS_TRACKER))
+        }
 
-def load(profile, scene, limits, overrides, *, basic_scene=None):
+
+def load(profile, scene, limits, overrides, *, trackers, basic_scene=None):
     """Validate the live inputs before the launch creates a session or starts children."""
     _keys(profile, (
         {'profile_revision'} | _PROFILE_DOUBLES | _PROFILE_DIMENSIONS |
@@ -290,12 +354,16 @@ def load(profile, scene, limits, overrides, *, basic_scene=None):
     task = overrides.get('task', 'obstacle_stop')
     if task not in ('obstacle_stop', 'basic_heat'):
         raise ValueError(f'practice launch task: unknown task {task!r}')
-    allowed = selections | {'task'}
+    allowed = selections | {'task', 'tracker'}
     if task == 'basic_heat':
         allowed |= {'crossing'} | {f'basic_{key}' for key in _BASIC_PERMISSIONS}
     if unknown := overrides.keys() - allowed:
         raise ValueError(f'practice launch selections: unknown keys {sorted(map(repr, unknown))}')
     _text(profile['profile_revision'], 'profile.yaml.profile_revision')
+    _validate_trackers(trackers)
+    tracker = overrides.get('tracker', DEFAULT_TRACKER)
+    if tracker not in trackers:
+        raise ValueError(f'practice launch tracker: unknown tracker {tracker!r}; known {sorted(trackers)}')
     _text(overrides['obstacle'], 'practice launch obstacle')
     for name in ('camera', 'lidar'):
         if type(overrides[name]) is not bool:
@@ -335,7 +403,8 @@ def load(profile, scene, limits, overrides, *, basic_scene=None):
         if 'basic' in scene:
             raise ValueError('practice.json.basic: select the Basic task for a Basic scene')
     return EffectiveSession(
-        profile, scene, limits, task=task, **{name: overrides[name] for name in selections}
+        profile, scene, limits, task=task, tracker=tracker, trackers=deepcopy(trackers),
+        **{name: overrides[name] for name in selections},
     )
 
 

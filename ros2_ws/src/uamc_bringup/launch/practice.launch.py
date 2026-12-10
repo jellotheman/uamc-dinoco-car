@@ -23,9 +23,10 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 import yaml
 
-from uamc_bringup.effective_session import load
+from uamc_bringup.effective_session import DEFAULT_TRACKER, NAV2_HOST_CLASS, load
 from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_parameters
 from uamc_bringup.physical_profile import load_path as load_physical_profile
+from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
 from uamc_sim.domain import live_domain
 
 
@@ -35,11 +36,13 @@ RECORD_TOPICS = (
     '/feedback/motion', '/perception/lane', '/perception/stopping',
     '/mission/intent', '/mission/status', '/mission/result', '/drive/request',
     '/drive/authorized', '/authority/status', '/session/setup', '/session/recorder',
+    '/odometry/filtered',
 )
 BASIC_DIAGNOSTICS = (
     '/perception/course_features', '/perception/crossing_occupancy', '/mission/basic_state',
 )
-OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf')
+# /odometry/filtered is recorded for the tracker benchmark (odom against truth), not required.
+OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf', '/odometry/filtered')
 RECORD_SERVICES = (
     '/authority/arm', '/authority/reset', '/authority/stop', '/authority/register_run',
     '/authority/cancel_run', '/authority/complete_run', '/authority/fault_run',
@@ -104,7 +107,7 @@ def assemble(context):
     owner_prefix = shlex.join(own_child)
     task = value('task', 'obstacle_stop')
     selections = {
-        'task': task, 'obstacle': value('obstacle'),
+        'task': task, 'obstacle': value('obstacle'), 'tracker': value('tracker', DEFAULT_TRACKER),
         'camera': value('camera') == 'true', 'lidar': value('lidar') == 'true',
     }
     if crossing := value('crossing', ''):
@@ -123,6 +126,7 @@ def assemble(context):
         None if basic else scene,
         read_config(own_share / 'config/practice_limits.yaml', yaml.safe_load),
         selections,
+        trackers=read_config(own_share / 'config/trackers.yaml', parse_trackers),
         basic_scene=scene if basic else None,
     )
     # The sim costmap runs the car's layer and window tunables (one shared set, validated by the
@@ -164,11 +168,24 @@ def assemble(context):
         'camera': effective.camera, 'lidar': effective.lidar,
         'local_costmap': physical['local_costmap'], 'costmap_footprint': costmap_footprint,
         'local_costmap_source': physical['profile_revision'],
+        'trackers': effective.tracker_snapshot(),
     }
     if basic:
         standard_parameters['task'] = effective.task
         settings['parameters'] = standard_parameters
     settings_path.write_text(json.dumps(settings, indent=2) + '\n')
+    # Mission is told the trackers from the snapshot just written. The Nav2 host reads its
+    # ROS parameters from a file kept with the evidence.
+    mission_trackers = {
+        'tracker': settings['trackers']['lane']['entry']['class'],
+        'bypass_tracker': settings['trackers']['bypass']['entry']['class'],
+    }
+    if mission_trackers['tracker'] == NAV2_HOST_CLASS:
+        tracker_file = record_dir / 'tracker_lane.yaml'
+        # The instance name must be mission's TrackerConfig name for the lane tracker.
+        write_parameters_file(settings['trackers']['lane']['entry'], 'lane', tracker_file,
+                              use_sim_time=True)
+        mission_trackers['tracker_parameters_file'] = str(tracker_file)
     # Written first so a killed launch still leaves an explicitly incomplete capture.
     end_path = record_dir / 'session_end.json'
     end_path.write_text(json.dumps({'state': 'open_or_interrupted'}, indent=2) + '\n')
@@ -245,7 +262,8 @@ def assemble(context):
         Node(
             package=package, executable=executable, exec_name=executable,
             prefix=owner_prefix, output='screen',
-            parameters=[standard_parameters],
+            parameters=[standard_parameters, mission_trackers] if executable == 'practice_mission'
+            else [standard_parameters],
         )
         for package, executable in (
             ('uamc_perception', 'lane_perception'),
@@ -296,6 +314,9 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('headless', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('task', default_value='obstacle_stop', choices=['obstacle_stop', 'basic_heat']),
+        DeclareLaunchArgument('tracker', default_value=DEFAULT_TRACKER,
+                              description='Lane tracker: an entry of config/trackers.yaml '
+                                          '(lane_steering or rpp)'),
         DeclareLaunchArgument('obstacle', default_value='in_path',
                               choices=['in_path', 'adjacent', 'blocked', 'absent']),
         DeclareLaunchArgument('crossing', default_value='', choices=['', 'occupied', 'occluded', 'clear'],

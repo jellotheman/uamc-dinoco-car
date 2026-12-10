@@ -10,9 +10,16 @@
 # from here. A launch turns an entry into the ROS parameters file the host
 # reads (uamc_tracking_nav2/README.md, "Parameters").
 #
+# `lane_steering` is the pure-pursuit tracker the car has always used (its lookahead is
+# `lookahead_m` in practice_limits.yaml), so its entry holds only the class. The launch selects it
+# unless `tracker:=rpp` is given; the Basic bypass is pure pursuit whatever is selected.
+#
 # Values follow the A6-sim RPP plan, "RPP parameters in the sim"; the plan
 # gives the reason for each. Parameters not listed stay at their Nav2 1.3.14
 # defaults.
+lane_steering:
+  class: uamc_tracking/PurePursuitTracker
+
 rpp:
   class: uamc_tracking_nav2/Nav2ControllerTracker
   host:

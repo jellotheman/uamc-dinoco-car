@@ -48,3 +48,9 @@ def test_mixed_known_topics_and_conflicting_topic_types():
     new.name = old.name
     with pytest.raises(ValueError, match='Conflicting'):
         validate_topics([old, new])
+
+
+def test_odometry_topic_is_not_a_uamc_schema_and_needs_no_hash():
+    topic = SimpleNamespace(name='/odometry/filtered', type='nav_msgs/msg/Odometry',
+                            serialization_format='cdr', type_description_hash='')
+    assert validate_topics([topic]) == {'/odometry/filtered': 'nav_msgs/msg/Odometry'}
