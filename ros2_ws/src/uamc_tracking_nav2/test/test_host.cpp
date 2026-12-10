@@ -290,6 +290,26 @@ TEST(Nav2Host, StaleOdometryIsPoseUnavailableNotSteering)
   EXPECT_NE(stale.failure->reason.find("stale"), std::string::npos);
 }
 
+// The limit on the transform's age is the session's sensor timeout, passed as the reference age
+// like the lookahead, not a copy in the parameters file.
+TEST(Nav2Host, TheOdometryTimeoutIsTheSessionsSensorTimeout)
+{
+  odom_tf().set_pose(0.0, 0.0, 0.0);
+  auto config = named("tracker");
+  config.max_reference_age_s = 2.0;
+  auto host = make_host(config, params_file());
+  odom_tf().pause(true);
+  std::this_thread::sleep_for(100ms);
+  const auto last_ns = odom_tf().now_ns();
+  auto state = contract::contract_state();
+  auto path = arc(1.0, 0.2, 1.3);
+  state.stamp_ns = last_ns + 1'000'000'000;  // older than the file's 0.35 s, within 2 s
+  path.stamp_ns = state.stamp_ns;
+  const auto result = host->track(path, 0.16, state);
+  odom_tf().pause(false);
+  EXPECT_TRUE(result.steering) << (result.failure ? result.failure->reason : "");
+}
+
 TEST(Nav2Host, NonFiniteInputIsCannotTrackNotStraightAhead)
 {
   odom_tf().set_pose(0.0, 0.0, 0.0);

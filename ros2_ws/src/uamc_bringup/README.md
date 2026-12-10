@@ -317,12 +317,14 @@ file; `bypass_tracker:=` takes the same names and selects the tracker for the Ba
 only, so `tracker:=rpp` alone leaves the bypass on pure pursuit. An entry has the pluginlib `class` and, for the [Nav2 host](../uamc_tracking_nav2/README.md),
 the `host`, `controller` and `costmap` parameters. `lane_steering` is only the class
 `uamc_tracking/PurePursuitTracker` (its lookahead is `lookahead_m` in `practice_limits.yaml`);
-`rpp` is Regulated Pure Pursuit with the A6-sim plan's values. Wheelbase, `max_steering` and the
-lookahead stay in the sim profile and `practice_limits.yaml`, not in this file.
+`rpp` is Regulated Pure Pursuit with the A6-sim plan's values. Wheelbase, `max_steering`, the
+lookahead and the odometry timeout (`sensor_timeout_s`) stay in the sim profile and
+`practice_limits.yaml`, not in this file; `controller.lookahead_dist` and `host.odometry_timeout_s`
+are rejected.
 
 `uamc_bringup.effective_session.load` validates the whole file before the launch creates a session:
 a key that is unknown, missing or repeated, a class it does not know, a bad value, a `plugins`
-list in a costmap, or an unknown `tracker:=` name all stop the launch with nothing created.
+list in a costmap, a controller `lookahead_dist`, or an unknown `tracker:=` name all stop the launch with nothing created.
 `uamc_bringup.tracker_params` turns an entry into the ROS parameters file the host reads.
 
 The launch records what ran. `session.json` has `trackers`: `lane` and `bypass`, each with the

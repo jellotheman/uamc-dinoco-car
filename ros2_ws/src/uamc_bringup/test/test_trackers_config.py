@@ -68,7 +68,6 @@ HOST = {
     'controller_name': 'FollowPath',
     'controller_frequency': 33.3,
     'min_tracking_speed': 0.05,
-    'odometry_timeout_s': 0.35,
 }
 
 

@@ -45,7 +45,7 @@ pure pursuit, and nothing here has run on the car. See
   poses are `NoReference`; a reference older than `max_reference_age_s` is
   `StaleReference`. Distrusted odometry (`odometry_trusted == false`), a
   non-finite state, an `odom -> base_link` transform older than
-  `odometry_timeout_s` at `state.stamp_ns`, or a plugin TF error is
+  `max_reference_age_s` (the session's `sensor_timeout_s`) at `state.stamp_ns`, or a plugin TF error is
   `PoseUnavailable` and never a steering angle. Any other plugin exception is
   `ControllerError` with its message.
 - **Pose.** The plugin gets the pose and twist from the `TrackerState` but
@@ -63,7 +63,7 @@ pure pursuit, and nothing here has run on the car. See
 ## Parameters
 
 `TrackerConfig` carries the wheelbase, `max_steering`, the lookahead and the
-reference age, and one more field, `parameters_file`: a ROS 2 parameters file
+reference age (which is also the odometry timeout), and one more field, `parameters_file`: a ROS 2 parameters file
 for the host's two nodes. Mission takes it from its parameter
 `tracker_parameters_file`. The host builds both nodes with only that file as
 arguments (`use_global_arguments(false)`), so the process's own command line
@@ -76,7 +76,6 @@ never reaches them. The file has a section per node:
     controller_name: FollowPath     # the plugin's parameter prefix
     controller_frequency: 33.3      # the plugin reads it from its parent node
     min_tracking_speed: 0.05        # m/s
-    odometry_timeout_s: 0.35
     use_sim_time: true
     FollowPath:                     # the plugin's own parameters, `FollowPath.<name>`
       use_rotate_to_heading: false
@@ -93,8 +92,11 @@ never reaches them. The file has a section per node:
 ```
 
 - `<controller_name>.lookahead_dist` is set from `TrackerConfig::lookahead_m`
-  whatever the file says, so a second instance (the Basic bypass, 0.35 m) differs
-  by configuration only.
+  whatever the file says (`trackers.yaml` rejects it), so a second instance (the
+  Basic bypass, 0.35 m) differs by configuration only.
+- The odometry timeout is `TrackerConfig::max_reference_age_s`, the session's
+  `sensor_timeout_s`; a file has no `odometry_timeout_s` and `trackers.yaml`
+  rejects one.
 - The host always sets the costmap's `plugins` to none; a ROS parameters file
   cannot hold an empty list.
 - `use_sim_time` must be in the file for both nodes when the session runs on

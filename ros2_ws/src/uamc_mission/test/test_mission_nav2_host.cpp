@@ -64,7 +64,6 @@ const char * PARAMETERS = R"(
     controller_name: FollowPath
     controller_frequency: 33.3
     min_tracking_speed: 0.05
-    odometry_timeout_s: 0.35
     FollowPath:
       desired_linear_vel: 0.16
       use_rotate_to_heading: false
@@ -92,7 +91,6 @@ const char * PARAMETERS = R"(
     controller_name: FollowPath
     controller_frequency: 33.3
     min_tracking_speed: 0.05
-    odometry_timeout_s: 0.35
     FollowPath:
       desired_linear_vel: 0.16
       use_rotate_to_heading: false

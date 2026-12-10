@@ -95,7 +95,6 @@ std::string host_parameters_file(const std::string & name)
     controller_name: FollowPath
     controller_frequency: 33.3
     min_tracking_speed: 0.05
-    odometry_timeout_s: 0.35
     FollowPath:
       desired_linear_vel: 0.16
       use_velocity_scaled_lookahead_dist: false

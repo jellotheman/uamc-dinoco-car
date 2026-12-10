@@ -92,11 +92,12 @@ void Nav2ControllerTracker::initialize(const TrackerConfig & config)
   const auto class_name = setting<std::string>(node_, "controller_class", "");
   const auto controller_name = setting<std::string>(node_, "controller_name", "FollowPath");
   min_tracking_speed_mps_ = setting<double>(node_, "min_tracking_speed", 0.05);
-  odometry_timeout_s_ = setting<double>(node_, "odometry_timeout_s", 0.35);
+  // The limit on the odometry's age is the session's sensor timeout, like the lookahead below.
+  odometry_timeout_s_ = config.max_reference_age_s;
   setting<double>(node_, "controller_frequency", 33.3);  // RPP reads it from its parent node
-  if (class_name.empty() || min_tracking_speed_mps_ <= 0.0 || odometry_timeout_s_ <= 0.0) {
+  if (class_name.empty() || min_tracking_speed_mps_ <= 0.0) {
     throw std::invalid_argument(
-      "Nav2 host parameters need controller_class, min_tracking_speed > 0 and odometry_timeout_s > 0");
+      "Nav2 host parameters need controller_class and min_tracking_speed > 0");
   }
   // The lookahead comes from the session like pure pursuit's, so a second
   // instance (the bypass) differs by configuration only.

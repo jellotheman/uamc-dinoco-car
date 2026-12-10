@@ -43,7 +43,7 @@ _TRACKER_SHAPES = {
     NAV2_HOST_CLASS: {'class', 'host', 'controller', 'costmap'},
 }
 _HOST_TEXT = {'controller_class', 'controller_name'}
-_HOST_DOUBLES = {'controller_frequency', 'min_tracking_speed', 'odometry_timeout_s'}
+_HOST_DOUBLES = {'controller_frequency', 'min_tracking_speed'}
 DEFAULT_TRACKER = 'lane_steering'
 # The Basic bypass is a selection of its own (mission gives it a 0.35 m lookahead), pure pursuit
 # unless `bypass_tracker` says otherwise, whatever the lane tracker is.
@@ -91,14 +91,18 @@ def _text(value, field):
 
 
 def _tracker_parameters(group, field, *, forbidden=()):
-    """A ROS parameter group of a tracker entry: a nonempty mapping of scalars."""
+    """A ROS parameter group of a tracker entry: a nonempty mapping of scalars.
+
+    `forbidden` is a collection of keys, or a mapping of key to the reason it is not allowed.
+    """
     if not isinstance(group, dict) or not group:
         raise ValueError(f'{field}: expected a nonempty mapping of parameters')
     for key, value in group.items():
         if not isinstance(key, str) or not key.strip():
             raise ValueError(f'{field}: parameter names must be nonempty strings, got {key!r}')
         if key in forbidden:
-            raise ValueError(f'{field}.{key}: not allowed here')
+            why = forbidden[key] if isinstance(forbidden, dict) else 'not allowed here'
+            raise ValueError(f'{field}.{key}: {why}')
         if isinstance(value, (list, dict)) or value is None:
             raise ValueError(f'{field}.{key}: expected a scalar parameter, got {value!r}')
         if type(value) is str:
@@ -125,7 +129,11 @@ def _validate_trackers(trackers):
             _text(host[key], f'{source}.host.{key}')
         for key in sorted(_HOST_DOUBLES):
             _number(host[key], f'{source}.host.{key}', types=(float,), positive=True)
-        _tracker_parameters(entry['controller'], f'{source}.controller')
+        # The host overwrites the controller's lookahead with the session's, whatever is set here.
+        _tracker_parameters(
+            entry['controller'], f'{source}.controller',
+            forbidden={'lookahead_dist': 'not allowed here: the lookahead comes from the session '
+                                         '(lookahead_m in practice_limits.yaml)'})
         # The host always starts its costmap with no layers, and a parameters file can't hold [].
         _tracker_parameters(entry['costmap'], f'{source}.costmap', forbidden=('plugins',))
 
