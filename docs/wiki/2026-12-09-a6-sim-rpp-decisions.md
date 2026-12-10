@@ -926,3 +926,25 @@ plan ticket and carried-forward item). No scorer, script or test matched the cha
 - **Gates.** Clean `./scripts/test-ros.sh`: 955 tests, 0 failures (one incremental run showed 2 failures that passed on rerun,
   the known parallel flakes). `./scripts/test-sim.sh quick`: 2 of 2 passed. `./scripts/test-replay.sh`: passed.
   `./scripts/test-scorer-compat.sh` against the retained relocated archive and the `2a07cd1` baseline: 13 of 13 matched.
+
+### 2026-12-10: T8, documentation
+
+On 2026-12-10, T8 updated the package READMEs, the testing guide, the indexes and three design documents
+(commits `fb1fd68` and `6341415`, on top of `498b744`). Docs only; no code changed.
+
+- **READMEs.** `uamc_tracking` (the two instances `lane` and `bypass`, both parameters files),
+  `uamc_tracking_nav2` (the stale "not wired into the launch yet" line replaced, instance and costmap names,
+  the two generated parameters files, bypass tests, shutdown figure corrected to 8 of 8 for `tracker_probe --hold`),
+  `uamc_mission` (new "Tracking through the seam": adapter, odom state, 50 ms lead tolerance, startup hold,
+  `SteeringHold`, `DriveLimits`), `uamc_bringup` (the `--bypass-tracker` benchmark arm), `uamc_sim` (the
+  odometry error option) and the workspace README (the Nav2 host named). `docs/guides/testing.md` gained
+  `--bypass-tracker` in the benchmark line; `docs/README.md` links the tracker selection.
+- **Design documents.** `system-architecture.md` (Responsibilities row, Local tracker row, Nav2 trial paragraph),
+  `interface-control.md` (the Nav2 binding: in-process host, not `controller_server`; one conversion function; path
+  identity and forward-only direction) and `verification-validation.md` (tracker reuse trial). Each is a dated
+  statement of simulation results; none claims physical evidence, and each says compute load, latency, wheel slip
+  and a tilted scan plane were not tested.
+- **Checked against code and scripts.** The run commands match `practice.launch.py` (`tracker`, `bypass_tracker`,
+  `odom_error`), `test-sim.sh` and `benchmark-trackers.sh` usage text.
+- **Mismatches left alone.** `practice.launch.py` declares no `choices` for `tracker:=`/`bypass_tracker:=` (documented as
+  validated against `trackers.yaml`, as built). No doc/code mismatch needed a code change.
