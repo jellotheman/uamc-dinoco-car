@@ -741,3 +741,97 @@ updates (`665a74f`).
   recorded bag (both are recorded since T4). Expect the effect in lateral error and heading, not
   in pass/fail; a larger yaw bias or a longer course would be needed to stress the trackers.
 
+### 2026-12-10: T6, benchmark metrics and evidence runs
+
+On 2026-12-10, T6 added `tracker_benchmark` and its tests (`5b4de88`), `scripts/benchmark-trackers.sh`
+(`3b5d38e`), the README and testing-guide text (`e7e3455`), and a mission fix for one failure the matrix
+found (`a4a5b49`), on top of `f254c2a`. The full matrix ran; every case passes with both trackers on the final code.
+
+- **Metrics script.** `tracker_benchmark run DIR` and `compare FILE...`. It reuses `score_practice`'s bag
+  reader, `course_position` and lane-margin code: `lane_margin_at` and `timing_margin` were extracted from
+  `score()` with no behaviour change (the new test pins the minimum lane margin equal to `score()`'s
+  `min_lane_margin_lower_bound_m`; `test-scorer-compat.sh` matched 13 of 13 archived cases). Per run it reports
+  tracker and `odom_error` from `session.json`, completion time and outcome, cross-track RMS and max, the
+  minimum lane margin, steering-rate and steering-jerk RMS from `/drive/request`, saturated ticks,
+  "Cannot track" ticks, and the final and maximum odom error against truth. `/sim/truth` is used for scoring only.
+  `/sim/truth` is in `RECORD_TOPICS` and is what the scorers already read, so it is recorded (T5 had not checked).
+- **Choices.** The `odom` frame is placed at the first `/sim/odometry` pose, which is exactly the relay's rebase
+  origin (it records in the same world frame as truth). The Basic bypass (status phase `bypass`, about 26 s of 51 s)
+  is left out of every lane-following metric because the bypass uses `lane_steering` whichever tracker is chosen
+  until T7; Qualification has no such window. Lane margin uses the scorer's window (truth from t = 0), cross-track
+  the window from the first identified status to the result. Cannot-track ticks count distinct
+  `/mission/status` stamps; the Basic course does not surface the reason, but the startup hold for an odom tracker does
+  (the 2 to 3 ticks of "tracker costmap not ready" at the start of an rpp run), so a count of 2 to 3 per run is
+  startup, not tracking trouble.
+- **Tests.** `tracker_benchmark_test` (16): a hand-worked cross-track (straight and arc), completion time,
+  steering rate and jerk, saturated and cannot-track counts, bypass exclusion, a known 0.1 m odom error placed at
+  the rebase origin, selection from the snapshot, the table's mean and sample spread. Evidence is kept under the
+  session scratchpad (the wiki has no assets convention): per-run `benchmark.json` beside each `score.json`,
+  `a6-benchmark/comparison.md` and the pre-fix runs in `a6-benchmark-prefix/`; bags are not committed.
+- **Run.** `benchmark-trackers.sh --incremental --domain 91`: per clean arm `all` once plus `quick` twice, per
+  car-like arm `quick` three times, one sim at a time. Nominal is n = 3 in each of the eight cells.
+
+Nominal runs (mean ± sample sd over 3; lengths in mm, time in s, Odom end = final odom position error against truth):
+
+| Suite | Tracker | Odom | Time | XTE RMS | XTE max | Min lane margin | Steer rate RMS (rad/s) | Jerk RMS (rad/s²) | Odom end |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| qual | lane_steering | clean | 20.1 ± 0.0 | 7.6 ± 0.1 | 16.5 ± 0.1 | 2.9 ± 0.0 | 0.031 ± 0.002 | 1.24 ± 0.08 | 0.0 |
+| qual | lane_steering | car_like | 20.1 ± 0.0 | 7.6 ± 0.1 | 16.4 ± 0.1 | 2.9 ± 0.1 | 0.031 ± 0.001 | 1.26 ± 0.06 | 31.9 ± 0.1 |
+| qual | rpp | clean | 20.1 ± 0.0 | 7.6 ± 0.1 | 16.1 ± 0.0 | 3.5 ± 0.0 | 0.025 ± 0.000 | 0.55 ± 0.01 | 0.0 |
+| qual | rpp | car_like | 20.1 ± 0.0 | 7.6 ± 0.0 | 16.0 ± 0.0 | 3.5 ± 0.0 | 0.025 ± 0.000 | 0.54 ± 0.01 | 31.9 ± 0.1 |
+| basic | lane_steering | clean | 50.8 ± 0.0 | 1.4 ± 0.0 | 4.8 ± 0.0 | 30.9 ± 0.1 | 0.153 ± 0.000 | 5.12 ± 0.01 | 0.0 |
+| basic | lane_steering | car_like | 50.8 ± 0.0 | 1.4 ± 0.0 | 4.8 ± 0.0 | 30.9 ± 0.2 | 0.153 ± 0.000 | 5.12 ± 0.00 | 255.5 ± 0.7 |
+| basic | rpp | clean | 50.8 ± 0.1 | 1.4 ± 0.0 | 4.8 ± 0.1 | 30.8 ± 0.1 | 0.153 ± 0.000 | 5.11 ± 0.00 | 0.0 |
+| basic | rpp | car_like | 51.6 ± 1.2 | 1.4 ± 0.0 | 4.8 ± 0.1 | 30.8 ± 0.4 | 0.153 ± 0.001 | 5.09 ± 0.03 | 258.3 ± 4.6 |
+
+No run saturated the steering. Every one of the 24 nominal runs completed and passed its scorer.
+
+Cases, clean odometry, final code (one run each; the other cases are not repeated): `qual` nominal,
+operator_stop, adjacent, input_loss and `basic` nominal, uncertain, withheld, prohibited, blocked, stale all
+PASS with `lane_steering` (10/10) and with `rpp` (10/10, `all` mode on `a4a5b49`). The car-like nominal runs
+passed 3/3 in every cell. Case metrics for the non-nominal runs are in `comparison.md`; for example Qualification
+adjacent: XTE max 16.5 vs 15.9 mm, jerk 1.15 vs 0.48 rad/s² (lane_steering vs rpp).
+
+**Failure found, diagnosed, fixed.** The first rpp matrix (pre-fix `e7e3455`) had one failure in 7 Basic runs
+that steer: `basic:nominal` faulted at sim 38.65 s with "Required camera course or lane evidence lost" (run
+`rpp-none/quick-1`, kept as evidence with the pre-fix JSONs in `a6-benchmark-prefix/`). Its rerun passed. The log
+shows the reason change to "Cannot track: odom to base_link transform unavailable at image stamp" 50 ms before
+the shutdown, during the bypass, and the recorder reported 52 messages lost on the transport layer, so the machine
+was briefly loaded. The recorded `/odometry/filtered` has no gap over 34 ms, so the
+transform reaching mission lagged more than the 50 ms lead tolerance for one lane. I did not reproduce it or log
+the tf2 exception, so "late delivery of one transform under load" is the best explanation, not a proven cause.
+Whatever the cause, one tick without a steering faulted Basic at once, whereas a body-frame tracker survives a missing
+lane for `sensor_timeout_s`. Fix (`a4a5b49`): `SteeringHold` keeps the last odom-tracker steering for the sensor
+timeout; Basic uses it when the tracker has already steered and then fails. A persistent failure outlasts the hold
+and faults as before; body-frame trackers never set the reason, so the default is unchanged. Test: `steering_hold_test`
+(4); the mission-level behaviour could not be pinned (the host-test course has no features, so Basic faults for that
+reason either way). After the fix the whole rpp arm was rerun: `all` 10/10, quick x2 and car-like quick x3 all
+passed. The `lane_steering` arms were run before the fix; the fix does not touch them.
+
+**Interpretation.** With the plan's caveats (the sim has no wheel slip, no tilted scan plane, tall obstacles;
+Basic is a straight course; the sim odometry is optimistic even car-like):
+
+- Tracking error is the same for both trackers. Qualification cross-track RMS is 7.6 mm for both and the maximum
+  16.5 vs 16.1 mm; Basic lane following is 1.4 mm RMS for both. RPP is not worse in any case and the 10 clean cases
+  pass, so the seam and the Nav2 host reproduce lane following.
+- RPP steers more smoothly on the arc: steering-rate RMS 0.025 vs 0.031 rad/s and steering-jerk RMS 0.55 vs 1.24
+  rad/s² (a factor 2.3), and the lane-margin lower bound is 3.5 vs 2.9 mm. That is a real difference of a
+  millimetre-scale margin and a smoother command, not a pass/fail one. Basic jerk is the same (5.1 rad/s²) probably
+  because on the straight course the command follows perception noise rather than the controller (not tested).
+- Car-like odometry did not move the result. Qualification and Basic cross-track are unchanged, probably because
+  the path is built from the lane at the image stamp with the pose at that stamp and re-derived every tick, so a slowly drifting
+  `odom` frame does not enter the lane error. The drift itself is as the preset implies: 32 mm over the 4 m
+  Qualification run (0.8 %) and 255 mm over the 5.5 m Basic run (4.6 %, mostly the speed scale and yaw bias on a long
+  straight). This agrees with T5's finding that the preset does not stress these courses. "A pass in the car-like
+  arm is more informative" holds only in that the pipeline runs on an odometry that disagrees with truth; the courses
+  are too gentle and short for the drift to bite, and tight turns, where the A4 encoder read 13 % short, are not
+  exercised: the Qualification arc is 1.5 m radius and Basic is straight.
+- The optional third arm (pure pursuit on the odom path) was not needed: the two trackers do not disagree on
+  tracking, and the smoothness difference follows from the controllers (RPP's regulated curvature on a smoothed
+  path against `lane_steering`'s fixed lookahead), not from the path frame, which the car-like arm shows is not
+  limiting here.
+- `lane_steering` stays the default. The benchmark gives no reason to prefer RPP on tracking and a modest reason on
+  smoothness; the switch is the user's decision, and none of this is physical evidence.
+- **Deviations.** The Basic bypass is excluded from the lane metrics (see above); lane margin and cross-track use
+  different windows; the clean arms' n = 3 comes from `all` plus two `quick` runs rather than three extra runs;
+  one extra mission fix outside the T6 list; the rpp arms were run twice (pre-fix and final), both kept.
