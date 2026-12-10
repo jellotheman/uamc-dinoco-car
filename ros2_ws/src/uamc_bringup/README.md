@@ -175,6 +175,110 @@ never widen the calibration by hand. `max_speed` is not a profile value: choose 
 The practice cruise speed (`practice_limits.yaml` `cruise_speed_mps` 0.16 m/s) is commanded as
 neutral when it is below `min_moving_speed`, so compare the two after T10.
 
+## Actuator sweep and calibration fit
+
+Two offline tools produce the A2 actuator calibration from the real car. `actuator_sweep` drives
+the car open loop and records it; `actuator_fit` turns two recordings into the calibration YAML.
+Neither is started by any launch file, and neither involves the mission or the authority node.
+Physical actuation stays disabled everywhere else; these tools are the only thing that moves the
+car in this step, with a person beside it.
+
+### actuator_sweep
+
+```bash
+ros2 run uamc_bringup actuator_sweep MODE [options]    # MODE: bench | throttle | steer
+```
+
+It owns the ESP32 port (drive firmware, `LEGACY_PWM` banner) through the A2 serial transport
+(exclusive open: if `vehicle_link` or anything else holds the port it refuses to start) and decodes
+telemetry with the A3 bridge core and the physical profile (gyro bias, 1.07 gyro scale, IMU mount,
+wheel sign). Stop `vehicle_link` first. Run `actuator_sweep --help` for every option.
+
+| Mode | Where | What it does |
+| ---- | ----- | ------------ |
+| `bench` | wheels lifted | steer -0.3, 0, +0.3, then throttle steps up to `--bench-throttle-max` (0.25), 3 s each, neutral between |
+| `throttle` | on the ground, straight | throttle `--start` 0.20 to `--stop` 0.45 by `--step` 0.025, 2.5 s each, neutral between |
+| `steer` | on the ground, slow circles | 9 steering values across [-1, 1] including +-1 and 0 at `--steer-throttle` 0.30, 4 s each |
+
+`throttle` and `steer` need `--note` (surface, battery; it becomes calibration provenance). A
+step travels up to about 2 m on the floor (1 m/s cap times 2.5 s), and the steer runs drive slow
+circles; keep the space clear. There is no pause between steps: Enter aborts.
+
+Safety behaviour (each rule has a test in `test_actuator_sweep.cpp` or `test_actuator_sweep_cli.cpp`):
+
+- Hard caps, whatever the flags: throttle in [0, 0.45] (never reverse), steering in [-1, 1]. A plan
+  or any single command beyond them is refused before the port is opened and again before each send.
+- Nothing moves until you type `go` and Enter. Anything else, or end of input, cancels with no motion.
+- At least 3 s of neutral after the handshake (the ESC arming time) before the first step, and the
+  plan puts a neutral between steps and after the last one. The run also needs fresh IMU and wheel
+  telemetry and a learned gyro bias before the first step.
+- The command is resent every 50 ms (the firmware watchdog is 300 ms).
+- Enter, Ctrl-C, SIGTERM, SIGHUP, SIGQUIT and stdin end-of-file send neutral and exit within a tick.
+- Abort to neutral if IMU or wheel telemetry stalls for more than `--stall-ms` (200, lower only), if
+  a wheel speed reading exceeds `--max-speed` (1.0 m/s, lower only; NaN counts), if the motion time
+  exceeds `--max-motion-s` (120 s, at most 300), if the link drops or the firmware banner reappears.
+- On any exit it sends neutral, closes the port cleanly and finishes the recording. The firmware
+  watchdog is the backstop if the process dies.
+
+Exit codes: 0 completed, 1 aborted, 2 usage, 3 stopped by the operator, 4 could not start. A run
+that cannot start leaves no recording behind; an existing recording is never overwritten.
+
+Recording (`--out`, JSON lines, schema `uamc-actuator-sweep/1`): a `header` (profile revision,
+arguments, note, firmware banner, wheelbase, gyro scale, IMU mount, limits, the whole plan), then
+`cmd` records (host time, phase, step, steer, throttle), `imu` records (mapped stamp, base_link gyro z
+after bias, scale and mount), `wheel` records (mapped stamp, speed), `event` records and one `end`
+record with the status `completed` or `aborted`.
+
+### actuator_fit
+
+```bash
+ros2 run uamc_bringup actuator_fit --throttle throttle.jsonl --steer steer.jsonl \
+    --out actuator_calibration.yaml --report actuator_fit_report.json [--esc TEXT] [--servo TEXT]
+```
+
+Pure Python with no ROS dependency: from a source checkout it also runs on the Pi
+(`python3 ros2_ws/src/uamc_bringup/scripts/actuator_fit ...`). It never overwrites its outputs.
+Exit codes: 0 written, 1 rejected (a `rejected` report with the code and reason is still written),
+2 usage.
+
+Method:
+
+- **Steady window.** The first `max(1.0 s, 0.5 x hold)` of every step is discarded (ESC, motor and
+  speed estimate settle within a few tenths of a second). A step is rejected as `unsettled` if the
+  means of the two halves of the kept window differ by more than 10 %.
+- **Throttle.** Mean wheel speed per step. A step at or below 0.02 m/s did not move. `deadband_mps` is
+  the largest mean speed of non-moving steps; the table is `[0, 0]` followed by `[speed, throttle]`
+  for each moving step, so `min_moving_speed` is the first moving speed. The dead band in throttle
+  (last non-moving step) is reported. The curve must be strictly monotonic.
+- **Steering.** Per step, curvature = mean base_link gyro z / mean speed and the path angle
+  delta = atan(0.232 x curvature), positive left. The table maps delta to the steer command. The
+  sign of the firmware's steering is read from the data (`firmware_positive_steers`), never assumed.
+  The centre is the command interpolated where delta crosses zero. Adjacent steps within 0.015 rad
+  at the ends are a saturated lock and the one with the larger command is dropped. The report gives
+  the full-lock radii (wheelbase / tan delta) next to the hand-measured 0.341 m left and 0.410 m
+  right, with a warning beyond 10 % (the encoder reads about 13 % short in tight turns).
+- **Nothing is extrapolated.** The table covers only what was measured.
+- **Rejections** (code in the report): `run_not_completed` (aborted or cut off), `bad_recording`,
+  `commands_beyond_caps`, `command_changed`, `wrong_mode`, `recordings_differ` (different profile
+  revision, wheelbase, gyro scale, wheel sign or IMU mount), `hold_too_short`, `too_few_samples`,
+  `telemetry_gap`, `unsettled`, `direction` (backwards motion), `too_few_moving_steps`, `stall`,
+  `non_monotonic` (names the violating pair), `too_few_steps`, `too_slow`, `no_steering_effect`,
+  `no_zero_crossing`.
+
+The YAML is the version 1 schema of the A2 loader with all eight provenance fields filled from the run
+metadata (device, firmware banner, dates, note, profile revision, recording names and sha256).
+`--esc` and `--servo` replace the generic ESC and servo descriptions. The fitted file is verified by the real loader in
+`test_actuator_fit_loader`. To check any file with that loader (and the caps at start-up):
+
+```bash
+ros2 run uamc_bringup calibration_check actuator_calibration.yaml --max-speed 0.3 --profile config/physical_vehicle.yaml
+```
+
+The report's `caps` block states whether the measured steering range covers the profile's
+`max_steering_rad` (see [Physical limits and the calibration caps](#physical-limits-and-the-calibration-caps));
+if not it gives the largest limit the measurement does cover. Passing these tests proves the tools
+behave against a fake car; it says nothing about the real ESC, servo or floor.
+
 ## Physical sensor bridge
 
 `sensor_bridge` reads the Dinoco ESP32 `I1`/`W1` telemetry over serial and
