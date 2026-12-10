@@ -430,3 +430,30 @@ make DRIVE the default upload, so the repo's firmware is what the car runs.
 - **Fail-safe edge case:** if a banner reached the host more than about
   150 ms after a query was answered, a later query could draw a second banner,
   which ends the session. The link then refuses to drive; restart it.
+
+## F2 review fixes on 2026-12-10 (`2842427` to `4ae0d7d`)
+
+All accepted findings fixed, each with a test that failed first at runtime
+(compile-level only for the shared mapping). Incremental `uamc_bringup` and
+`uamc_mission` suites passed.
+
+- **Port lock** (`flock`, held for the link's life) on top of `TIOCEXCL`, so
+  `vehicle_link`, `physical_adapter` and `actuator_sweep` exclude each other
+  even as root. `LineSink` lines never carry `'\n'`; `on_link_down` takes the
+  reason, removing the callback into a dying transport.
+- **Neutral on an escaped exception** in `actuator_sweep` and
+  `vehicle_link`. `physical_adapter`'s `main` isn't wrapped: it isn't used on
+  the car (`vehicle_link` replaces it), noted for a later task.
+- **Sweep tests fail instead of hanging** (bounded joins, short confirmation
+  timeout in tests, atomic stop flag); no `/tmp/uamc-sweep-*` left. The three
+  earlier hang mutations now fail in 26–80 s. `test_actuator_sweep` takes
+  about 195 s of its 300 s ctest limit, a margin to watch under load.
+- **Steering limit:** 0.514 rad and 0.411 m (profile `physical-2026-12-10-10`,
+  `rpp_car` 0.411). The validator enforces the rounding rule exactly: the
+  limit is atan(wheelbase / wider radius) rounded down to 3 decimals, the
+  radius wheelbase / tan(limit) rounded up; `actuator_fit` recommends both by
+  the same rule (`steering_limits.py`).
+- **Flake fixed in the test:** the run id now comes from the goal handle; a
+  1.5 s injected delay reproduced the old failure and passes now.
+- **Docs:** IF-ACTUATION records the commissioning tool's exception and the
+  port lock; the bringup README states the idle-read timing change.
