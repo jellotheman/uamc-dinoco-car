@@ -455,6 +455,46 @@ preset set; empty for `none`); it writes the session once, so the snapshot and t
 disagree. `./scripts/test-sim.sh --odom-error NAME` passes the argument to every case. The
 physical launch and `physical_vehicle.yaml` are untouched.
 
+### Tracker benchmark
+
+`scripts/tracker_benchmark` (installed beside the scorers) turns one closed simulation
+recording (`bag`, `session.json`) into one metrics JSON, and many such JSONs into a markdown
+comparison table. It reads `/sim/truth` for scoring only and reuses `score_practice`'s bag
+reader, `course_position` and lane-margin helpers.
+
+```bash
+tracker_benchmark run <evidence>/qual/nominal/<timestamp-id> -o benchmark.json
+tracker_benchmark compare run1.json run2.json ... -o comparison.md
+```
+
+`run` records the tracker and `odom_error` from `session.json` (null for an older session),
+completion time and outcome (first status with a run id to the result), cross-track error
+against the course centreline (RMS and max, by `course_position`), the minimum lane margin
+(the scorer's lower bound, over the scorer's window), steering-rate and steering-jerk RMS from
+`/drive/request`, `saturated_ticks` (`|steering|` at `max_steering`), `cannot_track_ticks`
+(distinct `/mission/status` stamps whose reason starts "Cannot track"; the Basic course does
+not surface that reason, so it reads 0 there) and, when `/odometry/filtered` was recorded, the
+final and maximum `odom` position error and final heading error against truth. The `odom`
+frame is placed at the relay's rebase origin, the first `/sim/odometry` pose. The Basic bypass
+(status phase `bypass`) is left out of every lane-following metric, because the bypass steers
+with `lane_steering` whichever tracker is selected. The lane margin of the baseline is a few
+millimetres, so compare trackers by cross-track error, not by the scorer's pass flag.
+
+`compare` groups runs by suite, case, tracker and odometry and prints the mean and sample
+standard deviation over the repeats, with the completed and scorer-pass counts.
+
+`./scripts/benchmark-trackers.sh` runs one arm through `test-sim.sh` and keeps each run:
+
+```bash
+./scripts/benchmark-trackers.sh --out /tmp/bench --incremental --tracker rpp --odom-error car_like --mode quick --repeat 3
+./scripts/benchmark-trackers.sh --out /tmp/bench --incremental --tracker rpp --mode all   # clean, every case
+```
+
+Each run lands in `<out>/<tracker>-<odom>/<mode>-<k>/<suite>/<case>/` with `benchmark.json`
+beside `score.json`, and `<out>/comparison.md` is rewritten from every `benchmark.json`
+(directories ending `-failed` are skipped; rename a failed run's directory before the rerun).
+Run arms one after another; each drives a live simulation.
+
 The costmap's layer and window tunables are the physical profile's `local_costmap` group,
 read from `config/physical_vehicle.yaml` and validated by its rules, so the simulator and
 the car run one set; only the footprint differs: the simulation profile's

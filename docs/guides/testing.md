@@ -87,6 +87,11 @@ summary table and exits non-zero if any case fails.
     picks an unused domain starting at `108` with `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`.
   - `--evidence-dir DIR`: Keep outputs in a chosen directory instead of
     `${TMPDIR:-/tmp}/uamc-sim.XXXXXXXX`.
+- **Tracker benchmark:** `./scripts/benchmark-trackers.sh --out DIR --tracker lane_steering|rpp
+  [--odom-error none|car_like] [--mode quick|basic|qual|all] [--repeat N] [--incremental]` runs
+  one arm through `test-sim.sh`, keeps every run's directory, writes `benchmark.json` per case
+  (`tracker_benchmark run`) and `DIR/comparison.md`. Not part of the gate. See
+  [Tracker benchmark](../../ros2_ws/src/uamc_bringup/README.md#tracker-benchmark).
 - **What it proves:** End-to-end live launch, Gazebo sensor rendering, driving,
   mission/authority state transitions, fault/stop handling, recording capture,
   and independent ground-truth trajectory/geometry scoring on fresh runs.
