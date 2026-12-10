@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(uamc_mission LANGUAGES CXX)
 
 find_package(ament_cmake REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
@@ -60,6 +61,12 @@ if(BUILD_TESTING)
   target_link_libraries(basic_mission_bypass_test practice_mission_node)
   # Mission with the Nav2 host, loaded by class name; the ROS domain is pinned.
   find_package(uamc_tracking_nav2 REQUIRED)
+  # The bypass's points through the adapter to pure pursuit and to the host, and two hosts side by side.
+  ament_add_gtest(bypass_tracking_test test/test_bypass_tracking.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=93
+    TIMEOUT 180)
+  target_link_libraries(bypass_tracking_test practice_driving)
+  ament_target_dependencies(bypass_tracking_test geometry_msgs rclcpp tf2_ros)
   ament_add_gtest(mission_nav2_host_test test/test_mission_nav2_host.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=90
     TIMEOUT 120)

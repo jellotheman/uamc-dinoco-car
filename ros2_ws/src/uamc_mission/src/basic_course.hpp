@@ -4,6 +4,7 @@
 #include <deque>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
@@ -18,6 +19,7 @@
 #include "uamc_mission/bypass.hpp"
 #include "uamc_mission/basic_policy.hpp"
 #include "uamc_mission/qualification_policy.hpp"
+#include "uamc_mission/steering_hold.hpp"
 #include "uamc_perception/sample.hpp"
 #include "uamc_tracking/tracker.hpp"
 
@@ -34,6 +36,15 @@ public:
   // lane tracker; the course only needs to know whether it can be tracked.
   using LaneTracking = std::function<TrackResult(const Lane::ConstSharedPtr &)>;
 
+  // Tracks the bypass's re-anchored points (rear-axle frame, as fresh as `now_ns`) through the
+  // mission's reference adapter and bypass tracker. `holds_last_steering` is set for an odom-frame
+  // tracker, which can miss a tick the way the lane tracker can (see SteeringHold).
+  struct BypassTracking
+  {
+    std::function<TrackResult(const std::vector<BypassTrackingPoint> &, std::int64_t now_ns)> track;
+    bool holds_last_steering{false};
+  };
+
   struct Command
   {
     BasicDecision decision;
@@ -42,7 +53,7 @@ public:
 
   BasicCourse(
     rclcpp::Node & node, TrackerConfig tracking, LaneTracking lane_tracking,
-    QualificationLimits qualification, double sensor_timeout);
+    BypassTracking bypass_tracking, QualificationLimits qualification, double sensor_timeout);
   void start();
   void end();
   void observe_lane(const Lane::ConstSharedPtr & message);
@@ -88,12 +99,17 @@ private:
     const rclcpp::Time & time, const Status & status,
     const BasicDecision & decision, const BasicEvidence & evidence);
   bool captured_while_still(const Time & stamp) const;
+  // `tracking` is true while the vehicle drives the bypass; only then may a missed tick of an
+  // odom-frame tracker be bridged with the last steering.
   std::optional<double> bypass_steering(
-    const std::vector<BypassTrackingPoint> & points, std::int64_t now_ns);
+    const std::vector<BypassTrackingPoint> & points, std::int64_t now_ns, bool tracking);
 
   TrackerConfig tracking_;
   LaneTracking lane_tracking_;
-  std::shared_ptr<Tracker> bypass_tracker_;
+  BypassTracking bypass_tracking_;
+  SteeringHold bypass_hold_;
+  std::string bypass_cannot_track_reason_;
+  rclcpp::Logger logger_;
   BasicLimits limits_;
   BypassGeometry geometry_;
   uamc_assessment::Footprint footprint_;

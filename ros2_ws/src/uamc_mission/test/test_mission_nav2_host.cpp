@@ -4,6 +4,7 @@
 // host is loaded by class name from uamc_tracking_nav2. CMake pins the ROS
 // domain (90) and localhost-only discovery; the test uses the default context
 // because the host's nodes do.
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -11,6 +12,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "nav_msgs/msg/odometry.hpp"
@@ -75,6 +77,34 @@ const char * PARAMETERS = R"(
     publish_frequency: 0.0
     initial_transform_timeout: 30.0
     footprint: "[[-0.1,-0.125],[0.3,-0.125],[0.3,0.125],[-0.1,0.125]]"
+/tracker/bypass:
+  ros__parameters:
+    controller_class: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
+    controller_name: FollowPath
+    controller_frequency: 33.3
+    min_tracking_speed: 0.05
+    odometry_timeout_s: 0.35
+    FollowPath:
+      desired_linear_vel: 0.16
+      use_rotate_to_heading: false
+      allow_reversing: false
+      use_collision_detection: false
+      use_cost_regulated_linear_velocity_scaling: false
+      regulated_linear_scaling_min_radius: 0.425
+      regulated_linear_scaling_min_speed: 0.10
+      approach_velocity_scaling_dist: 0.05
+/tracker/bypass_costmap:
+  ros__parameters:
+    global_frame: odom
+    robot_base_frame: base_link
+    rolling_window: true
+    width: 3
+    height: 3
+    resolution: 0.1
+    update_frequency: 10.0
+    publish_frequency: 0.0
+    initial_transform_timeout: 30.0
+    footprint: "[[-0.1,-0.125],[0.3,-0.125],[0.3,0.125],[-0.1,0.125]]"
 )";
 
 class RclcppEnvironment : public ::testing::Environment
@@ -89,14 +119,20 @@ class MissionWithHost : public ::testing::Test
 {
 protected:
   virtual const char * task() const {return "obstacle_stop";}
+  // Further mission parameters, for a fixture that selects the bypass tracker too.
+  virtual std::vector<rclcpp::Parameter> extra_parameters(const std::string &) const {return {};}
 
   void SetUp() override
   {
     const std::string file = "/tmp/uamc_mission_nav2_host_params.yaml";
     std::ofstream(file) << PARAMETERS;
-    auto options = rclcpp::NodeOptions().parameter_overrides(
-      {{"session_id", SESSION}, {"task", task()}, {"tracker", "uamc_tracking_nav2/Nav2ControllerTracker"},
-        {"tracker_parameters_file", file}});
+    std::vector<rclcpp::Parameter> overrides{
+      {"session_id", SESSION}, {"task", task()}, {"tracker", "uamc_tracking_nav2/Nav2ControllerTracker"},
+      {"tracker_parameters_file", file}};
+    for (auto & parameter : extra_parameters(file)) {
+      overrides.push_back(std::move(parameter));
+    }
+    auto options = rclcpp::NodeOptions().parameter_overrides(overrides);
     mission_ = uamc::make_practice_mission(options);
     node_ = std::make_shared<rclcpp::Node>("nav2_host_test_peer");
     broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(node_);
@@ -357,5 +393,38 @@ TEST_F(BasicMissionWithHost, HoldsWhileTheTrackerHasNotYetSteered)
   // so it faults on those).
   ASSERT_TRUE(pump_until(0.3, [this]() {return phase().rfind("fault", 0) == 0;}))
     << "reason: " << reason() << " phase: " << phase();
+}
+
+// The bypass is a tracker of its own: selecting the host for it starts a second host beside the
+// lane's, as nodes `/tracker/bypass` and `/tracker/bypass_costmap`.
+class BasicMissionWithBothHosts : public MissionWithHost
+{
+protected:
+  const char * task() const override {return "basic_heat";}
+  std::vector<rclcpp::Parameter> extra_parameters(const std::string & file) const override
+  {
+    return {{"bypass_tracker", "uamc_tracking_nav2/Nav2ControllerTracker"},
+      {"bypass_tracker_parameters_file", file}};
+  }
+};
+
+TEST_F(BasicMissionWithBothHosts, RunsTheBypassHostApartFromTheLaneHost)
+{
+  std::vector<std::string> names;
+  const auto end = Clock::now() + 20s;
+  const auto has = [&](const char * name) {
+      return std::find(names.begin(), names.end(), name) != names.end();
+    };
+  while (Clock::now() < end) {
+    names = node_->get_node_names();
+    if (has("/tracker/lane") && has("/tracker/bypass")) {
+      break;
+    }
+    std::this_thread::sleep_for(100ms);
+  }
+  EXPECT_TRUE(has("/tracker/lane"));
+  EXPECT_TRUE(has("/tracker/lane_costmap"));
+  EXPECT_TRUE(has("/tracker/bypass"));
+  EXPECT_TRUE(has("/tracker/bypass_costmap"));
 }
 }  // namespace

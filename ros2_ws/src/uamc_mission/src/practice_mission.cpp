@@ -59,6 +59,9 @@ using GoalHandle = rclcpp_action::ServerGoalHandle<Drive>;
 // How far an image stamp may lead the newest odom -> base_link transform (about 1.5 odometry
 // periods) and still be placed with that transform.
 constexpr std::int64_t ODOM_LEAD_TOLERANCE_NS = 50'000'000;
+// The Basic bypass bend is shorter than the shared lane lookahead (0.60 m), so its tracker has a
+// lookahead of its own.
+constexpr double BYPASS_LOOKAHEAD_M = 0.35;
 
 class PracticeMission : public rclcpp::Node
 {
@@ -102,15 +105,30 @@ public:
       throw std::invalid_argument("Invalid simulated mission profile or session");
     }
 
+    // The Basic bypass is a selection of its own, with its own instance (named `bypass`, so a host
+    // runs as /tracker/bypass) and lookahead. Qualification has no bypass and loads none.
+    const auto bypass_class = declare_parameter("bypass_tracker", std::string("uamc_tracking/PurePursuitTracker"));
+    auto bypass_config = tracking_config_;
+    bypass_config.name = "bypass";
+    bypass_config.lookahead_m = BYPASS_LOOKAHEAD_M;
+    bypass_config.parameters_file = declare_parameter("bypass_tracker_parameters_file", std::string{});
+
     tracker_ = load_tracker(tracker_class, tracking_config_);
+    if (state_.task == "basic_heat") {
+      bypass_tracker_ = load_tracker(bypass_class, bypass_config);
+    }
+    // One transform buffer serves every odom-frame tracker; a body-frame tracker never reads it.
     OdomFromBodyLookup lookup;
-    if (tracker_->reference_frame() == ReferenceFrame::Odom) {
+    if (tracker_->reference_frame() == ReferenceFrame::Odom ||
+      (bypass_tracker_ && bypass_tracker_->reference_frame() == ReferenceFrame::Odom))
+    {
       transforms_ = std::make_unique<tf2_ros::Buffer>(get_clock());
       listener_ = std::make_unique<tf2_ros::TransformListener>(*transforms_);
       lookup = [this](std::int64_t stamp_ns) {return odom_from_body(stamp_ns);};
     }
     adapter_.emplace(tracker_->reference_frame(), timeout_, lookup);
     if (state_.task == "basic_heat") {
+      bypass_adapter_.emplace(bypass_tracker_->reference_frame(), timeout_, lookup);
       basic_course_ = std::make_unique<BasicCourse>(
         *this, tracking_config_,
         [this](const Lane::ConstSharedPtr & message) {
@@ -120,6 +138,17 @@ public:
           return track_lane(*message, stamp,
             tracker_->reference_frame() == ReferenceFrame::Body ? stamp : now().nanoseconds());
         },
+        BasicCourse::BypassTracking{
+          [this](const std::vector<BypassTrackingPoint> & points, std::int64_t now_ns) {
+            // Re-anchored to the vehicle frame as of now: stamped now.
+            std::vector<BodyPoint> body;
+            body.reserve(points.size());
+            for (const auto & point : points) {
+              body.push_back({point.x, point.y});
+            }
+            return track_reference(*bypass_tracker_, *bypass_adapter_, body, now_ns, now_ns);
+          },
+          bypass_tracker_->reference_frame() == ReferenceFrame::Odom},
         qualification_limits_, timeout_);
     } else if (state_.task != "obstacle_stop") {
       throw std::invalid_argument("Unknown practice task");
@@ -561,12 +590,21 @@ private:
     for (const auto & pose : lane.path.poses) {
       points.push_back({pose.pose.position.x, pose.pose.position.y});
     }
-    const auto adapted = adapter_->adapt(points, lane_stamp_ns, now_ns);
+    return track_reference(*tracker_, *adapter_, points, lane_stamp_ns, now_ns);
+  }
+
+  // Adapts body-frame points for `tracker`'s frame and tracks them: the one path both the lane
+  // and the Basic bypass take. For an odom-frame tracker the state is the latest odometry.
+  TrackResult track_reference(
+    Tracker & tracker, ReferenceAdapter & adapter, const std::vector<BodyPoint> & points,
+    std::int64_t stamp_ns, std::int64_t now_ns)
+  {
+    const auto adapted = adapter.adapt(points, stamp_ns, now_ns);
     if (!adapted.path) {
       return {std::nullopt, adapted.failure};
     }
     TrackerState state = body_state(now_ns);
-    if (tracker_->reference_frame() == ReferenceFrame::Odom) {
+    if (tracker.reference_frame() == ReferenceFrame::Odom) {
       if (!odometry_) {
         return {std::nullopt, CannotTrack{TrackFailure::PoseUnavailable, "no odometry received"}};
       }
@@ -579,7 +617,7 @@ private:
       state.yaw_rate_rps = odometry_->twist.twist.angular.z;
       state.odometry_trusted = current_stamp(odometry_->header.stamp, now_ns, timeout_);
     }
-    return tracker_->track(*adapted.path, qualification_limits_.cruise_speed_mps, state);
+    return tracker.track(*adapted.path, qualification_limits_.cruise_speed_mps, state);
   }
 
   // The odom -> base_link pose at an image stamp. Odometry arrives every 34 ms and image stamps
@@ -656,6 +694,9 @@ private:
   TrackerConfig tracking_config_{};
   std::shared_ptr<Tracker> tracker_;
   std::optional<ReferenceAdapter> adapter_;
+  // The Basic bypass's own tracker and adapter (Basic only).
+  std::shared_ptr<Tracker> bypass_tracker_;
+  std::optional<ReferenceAdapter> bypass_adapter_;
   std::unique_ptr<tf2_ros::Buffer> transforms_;
   std::unique_ptr<tf2_ros::TransformListener> listener_;
   nav_msgs::msg::Odometry::ConstSharedPtr odometry_;
