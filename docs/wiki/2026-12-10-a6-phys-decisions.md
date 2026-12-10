@@ -217,3 +217,17 @@ section.
   telemetry receipt times are quantised to 10 ms; the clock mapper's lower
   envelope should absorb it. T7 compares stamp lags with A3's.
 - **Process note:** the red step was compile-level for most tests.
+
+## T3 odometry trust on 2026-12-10 (`9fc1cf5`)
+
+Full clean `test-ros.sh`: 1025 tests, 0 failures. `test-sim.sh qual` and
+`qual --tracker rpp`: 4 of 4 each, no reruns.
+
+- Mission parameters `required_diagnostics` (exact status names; empty, the
+  default, turns the gate off and skips the subscription) and
+  `diagnostics_max_age_s` (3.0 s, two lost 1 Hz reports). Only OK trusts.
+  Details: the mission README, "Sensor health gate (car)".
+- The gate sits in the odom-frame tracking branch only, so `lane_steering`
+  is unaffected; with `rpp` a failing status gives "Cannot track: odometry
+  not trusted: diagnostic '...' is WARN" in `MissionStatusV2.reason`.
+- T6 must set `required_diagnostics` to the two `vehicle_link: ...` names.
