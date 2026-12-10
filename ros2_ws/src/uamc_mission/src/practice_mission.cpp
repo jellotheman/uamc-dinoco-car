@@ -33,6 +33,7 @@
 #include "tf2_ros/transform_listener.h"
 #include "uamc_mission/body_reference.hpp"
 #include "uamc_mission/reference_adapter.hpp"
+#include "uamc_mission/steering_hold.hpp"
 #include "uamc_tracking/tracker.hpp"
 #include "uamc_mission/qualification_policy.hpp"
 #include "uamc_perception/sample.hpp"
@@ -317,6 +318,7 @@ private:
     recent_motion_ = 0;
     last_speed_ = 0.0;
     tracked_this_run_ = false;
+    steering_hold_.reset();
     if (basic_course_) {
       basic_course_->start();
     } else {
@@ -402,6 +404,7 @@ private:
         if (tracked.steering) {
           desired = tracked.steering->steering_rad;
           tracked_this_run_ = true;
+          steering_hold_.record(*desired, now_ns);
           if (!cannot_track_reason_.empty() && state_.reason == cannot_track_reason_) {
             state_.reason = "Tracking camera lane";
           }
@@ -416,6 +419,12 @@ private:
           state_.reason = cannot_track_reason_;
         }
       }
+    }
+    if (basic_course_ && !desired && tracked_this_run_ && !cannot_track_reason_.empty()) {
+      // One tick without a steering from an odom-frame tracker (the transform not yet covering a
+      // fresh lane) is not lost evidence: keep the last steering for the sensor timeout. A
+      // persistent failure outlasts it and is evidence lost, as before.
+      desired = steering_hold_.hold(now_ns, timeout_);
     }
     if (basic_course_ && !desired && !tracked_this_run_ && !cannot_track_reason_.empty()) {
       // An odom-frame tracker (the Nav2 host starts its costmap in the background) is not
@@ -653,6 +662,7 @@ private:
   std::string cannot_track_reason_;
   // The tracker has produced a steering angle since this run started.
   bool tracked_this_run_{false};
+  SteeringHold steering_hold_;
   QualificationLimits qualification_limits_{};
   std::optional<QualificationPolicy> qualification_;
   std::unique_ptr<BasicCourse> basic_course_;
