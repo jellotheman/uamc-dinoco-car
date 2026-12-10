@@ -26,6 +26,9 @@
 - [Nav2 Jazzy controller research](reference/nav2-jazzy-controller-research.md)
   records Nav2 1.3.14 facts for RPP, controller hosting and `controller_server`;
   read it before Nav2 controller or planner work.
+- [Camera driver and ESC research](reference/camera-driver-and-esc-research.md)
+  compares the Jazzy USB camera drivers, offline camera calibration and hobby
+  ESC neutral behaviour; read before camera or actuator calibration work.
 - [ROS package documentation](../ros2_ws/src/README.md) links the module
   READMEs next to their code.
 

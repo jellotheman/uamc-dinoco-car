@@ -155,3 +155,36 @@ and crosswalks in white; Basic's coloured marks exist only in the sim.
 
 Start with the default `lane_steering`, then repeat with `rpp` on the same
 course (T12). The user chooses the default from the car's results.
+
+## T1 research on 2026-12-10
+
+A Sonnet researcher compared the drivers and calibration paths from the
+package sources at their Jazzy release tags. Details and citations:
+[camera driver and ESC research](../reference/camera-driver-and-esc-research.md).
+
+- **D5 settled: `usb_cam` 0.8.1.** `v4l2_camera` 0.7.3 has no MJPEG and
+  stamps with `now()` after the copy. `usb_cam` decodes MJPEG with ffmpeg to
+  `rgb8` (lane perception converts any colour encoding) and stamps from the
+  V4L2 buffer time plus a clock shift measured once at start.
+- **D6 settled: plain OpenCV in a repo tool**, for both intrinsics and the
+  mount. `camera_calibration`'s tarfile mode writes no file, reads only PNG or
+  PGM, and its upload option is broken.
+- **Found: lane perception refuses a real calibration.** As of `v2@3d07578`,
+  `lane_perception.cpp:70-81` rejects `camera_info` with any distortion
+  above 1e-8 and projects with `P`. Supervisor decision on 2026-12-10: T4
+  teaches lane perception the full plumb-bob model (projecting ground points
+  with K and D, `cv::projectPoints`) instead of rectifying every frame with
+  `image_proc`. It costs no per-frame CPU on the Pi, and the sim's D = 0
+  gives the same result as before, which `test-sim` checks.
+- **Found: `usb_cam` mangles `/dev/v4l/by-id/...` paths** (its symlink
+  resolver gives `/video0`). The Pi container maps the camera's by-id path to
+  a fixed device name, and the profile names that device (T6 setup script).
+- **Found: `usb_cam` throws on device loss** and publishes a black frame on a
+  decode failure. Both read as "no lane" downstream, which mission already
+  treats as stale or invalid. The physical launch doesn't respawn it.
+- **Risk noted:** the clock shift is measured once, so a clock step on the Pi
+  after start would offset camera stamps. Check stamps against receipt in T9.
+- **ESC:** hold neutral at least 3 s after ESC power-up, never command below
+  neutral (the first reverse pulse only brakes), expect a dead band, step in
+  small increments with neutral between steps. Our ESC's dead band and mode
+  are unknown; the sweep measures them.
