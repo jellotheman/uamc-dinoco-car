@@ -35,7 +35,7 @@ def test_selected_variant_is_rendered_from_the_recordable_scene(inputs, tmp_path
     assert effective.task == 'basic_heat'
     assert effective.scene['scene_revision'] == 'basic_practice_1'
     assert effective.scene['basic']['crossing'] == 'occupied'
-    assert effective.parameters(session_id='basic-1')['observe_basic_course'] is True
+    assert effective.parameters(session_id='basic-1')['observe_course_marks'] is True
     assert effective.parameters(session_id='basic-1')['course_crosswalk_length_m'] == pytest.approx(0.27)
 
     path = tmp_path / 'world.sdf'
@@ -82,7 +82,7 @@ def test_task_selection_does_not_change_legacy_parameters(inputs):
     effective = load(**inputs)
     assert effective.task == 'obstacle_stop'
     assert effective.scene['scene_revision'] == 'qualification_practice_1'
-    assert 'observe_basic_course' not in effective.parameters(session_id='qualification-1')
+    assert 'observe_course_marks' not in effective.parameters(session_id='qualification-1')
 
 
 def test_run_permissions_are_resolved_and_recorded(inputs):

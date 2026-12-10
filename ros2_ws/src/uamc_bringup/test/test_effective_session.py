@@ -537,6 +537,43 @@ def test_basic_replay_selects_recorded_diagnostics_and_remaps_recomputation(inpu
     del archive['overrides']
     archive.update(
         task='basic_heat', ros_domain_id='78',
+        parameters={'observe_course_marks': True},
+    )
+    (directory / 'session.json').write_text(json.dumps(archive))
+    with (
+        patch.object(launch, 'Node', wraps=launch.Node) as nodes,
+        patch.object(launch, 'ExecuteProcess', wraps=launch.ExecuteProcess) as player,
+        patch.object(launch, 'SetEnvironmentVariable', wraps=launch.SetEnvironmentVariable) as environment,
+        patch.object(launch, 'SequentialReader') as reader,
+    ):
+        reader.return_value.get_all_topics_and_types.return_value = []
+        launch.assemble(context)
+
+    environment.assert_any_call('ROS_DOMAIN_ID', '97')
+    by_name = {call.kwargs['executable']: call.kwargs for call in nodes.call_args_list}
+    assert by_name.keys() == {'practice_view', 'lane_perception'}
+    assert by_name['practice_view']['parameters'][0]['replay'] is True
+    recompute = by_name['lane_perception']
+    assert recompute['parameters'][0]['observe_course_marks'] is True
+    assert recompute['remappings'] == [
+        ('/perception/lane', '/recomputed/perception/lane'),
+        ('/perception/course_features', '/recomputed/perception/course_features'),
+    ]
+    playback = player.call_args.kwargs['cmd']
+    topics = playback[playback.index('--topics') + 1:playback.index('--remap')]
+    assert topics == [*launch.HISTORICAL_TOPICS, '/perception/course_features',
+                      '/perception/crossing_occupancy', '/mission/basic_state']
+    assert '/sim/cmd_vel' not in topics
+    assert '--services' not in playback
+
+
+def test_basic_replay_accepts_the_pre_rename_mark_key(inputs, replay):
+    launch, context, directory = replay
+    context.launch_configurations.update(recompute_lane='true', headless='false')
+    archive = deepcopy(inputs)
+    del archive['overrides']
+    archive.update(
+        task='basic_heat', ros_domain_id='78',
         parameters={'observe_basic_course': True},
     )
     (directory / 'session.json').write_text(json.dumps(archive))
@@ -554,7 +591,8 @@ def test_basic_replay_selects_recorded_diagnostics_and_remaps_recomputation(inpu
     assert by_name.keys() == {'practice_view', 'lane_perception'}
     assert by_name['practice_view']['parameters'][0]['replay'] is True
     recompute = by_name['lane_perception']
-    assert recompute['parameters'][0]['observe_basic_course'] is True
+    assert recompute['parameters'][0]['observe_course_marks'] is True
+    assert 'observe_basic_course' not in recompute['parameters'][0]
     assert recompute['remappings'] == [
         ('/perception/lane', '/recomputed/perception/lane'),
         ('/perception/course_features', '/recomputed/perception/course_features'),

@@ -313,7 +313,7 @@ def _validate_basic_seeks(basic, obstacles, spawn, profile, source):
 
 def _basic_parameters(basic):
     return {
-        'observe_basic_course': True,
+        'observe_course_marks': True,
         'course_pair_max_skew_s': basic['pair_max_skew_s'],
         'course_intersection_length_m': float(basic['intersection_exit_x_m'] - basic['stop_line_x_m']),
         'course_crosswalk_length_m': float(basic['crosswalk_exit_x_m'] - basic['crosswalk_x_m']),

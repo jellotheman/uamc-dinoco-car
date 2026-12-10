@@ -47,7 +47,7 @@ public:
     rear_axle_height_ = declare_parameter("rear_axle_height", 0.045);
     lane_width_ = declare_parameter("paint_center_spacing_m", 0.37);
     minimum_brightness_ = declare_parameter("lane_min_brightness", 145);
-    if (declare_parameter("observe_basic_course", false)) {
+    if (declare_parameter("observe_course_marks", false)) {
       features_ = create_publisher<CourseFeatures>("/perception/course_features", 5);
     }
     lane_ = create_publisher<LaneObservation>("/perception/lane", 5);

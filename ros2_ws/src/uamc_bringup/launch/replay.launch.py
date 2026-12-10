@@ -134,8 +134,11 @@ def assemble(context):
     if recompute:
         parameters = recorded_lane_parameters(data)
         remappings = [('/perception/lane', '/recomputed/perception/lane')]
-        if basic and data.get('parameters', {}).get('observe_basic_course') is True:
-            parameters['observe_basic_course'] = True
+        recorded = data.get('parameters', {})
+        # Recordings made before the rename carry the old key.
+        if basic and (recorded.get('observe_course_marks') is True
+                      or recorded.get('observe_basic_course') is True):
+            parameters['observe_course_marks'] = True
             remappings.append(('/perception/course_features', '/recomputed/perception/course_features'))
         consumers.append(Node(
             package='uamc_perception', executable='lane_perception', name='recompute_lane',
