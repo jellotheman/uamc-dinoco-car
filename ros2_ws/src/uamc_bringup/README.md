@@ -30,6 +30,9 @@ Pass `tracker:=lane_steering|rpp` to choose the lane tracker (default `lane_stee
 pure pursuit the car has always used; `rpp` is Nav2's Regulated Pure Pursuit). See
 [Trackers](#trackers).
 
+Pass `odom_error:=none|car_like` to inject sim-only odometry error (default `none`). See
+[Simulation costmap and odometry relay](#simulation-costmap-and-odometry-relay).
+
 Pass `headless:=true` to omit the operator view; Gazebo still runs and
 renders the sensors. Camera, LiDAR and recorder fault overrides and
 adjacent/absent obstacle scenes are for verification. See the
@@ -424,6 +427,34 @@ the other node that turns simulator topics into the operational graph; `uamc_sim
 ROS node. Its core is `OdomRebaser` (`test_odom_rebaser`, ROS-free) and a ROS-level
 `test_sim_odom_relay` runs on domain 88.
 
+**Odometry error injection (sim-only, off by default).** The relay has five double
+parameters, all defaulting to no error: `speed_scale`, `curvature_speed_shortfall`,
+`shortfall_curvature_gain`, `yaw_rate_scale` and `yaw_rate_bias_rps`. With none changed the
+relay rebases the measured pose exactly as above. With any changed it stops rebasing and
+dead-reckons its own pose, from the measured twist after the error is applied, integrating over
+the header-stamp interval; `odom` to `base_link` and `/odometry/filtered` then agree with each
+other and drift from the Gazebo pose, as the car's `odom` does. The speed is
+`v * speed_scale * (1 - curvature_speed_shortfall * min(1, |curvature| * shortfall_curvature_gain))`
+with curvature the measured yaw rate over measured speed; the yaw rate is
+`wz * yaw_rate_scale + yaw_rate_bias_rps`. The published twist is the perturbed twist. Invalid
+values (non-finite, non-positive scales, a shortfall outside [0, 1)) stop the node at start.
+It still never reads `/sim/truth`.
+
+`practice.launch.py` takes `odom_error:=none` (the default) or `odom_error:=car_like`; an
+unknown name stops the launch before anything is created. `car_like` sets
+`curvature_speed_shortfall` 0.13 (`shortfall_curvature_gain` 0.410, so the full shortfall
+at a curvature of 2.44 per metre), `yaw_rate_scale` 0.935 and `yaw_rate_bias_rps` 0.002. It is
+a fit to the A4 hand measurements ([A4 on the car](../../../docs/wiki/2026-12-09-a4-ekf-on-car.md)):
+the encoder read about 13 % short in tight turns and exact in straight lines; the BNO055 read
+about 6.5 % low about z, which the EKF corrects, so the scale stands for an uncorrected gyro (a
+pessimistic case); 0.002 rad/s is the order of the learned bias. It is not a sim EKF and says
+nothing about wheel slip. The Basic course and the Qualification arc (1.5 m radius) are gentle,
+so the speed shortfall barely acts and the yaw scale and bias are what a run feels. The launch
+records `odom_error` in `session.json` as `{selection, parameters}` (the relay parameters the
+preset set; empty for `none`); it writes the session once, so the snapshot and the relay cannot
+disagree. `./scripts/test-sim.sh --odom-error NAME` passes the argument to every case. The
+physical launch and `physical_vehicle.yaml` are untouched.
+
 The costmap's layer and window tunables are the physical profile's `local_costmap` group,
 read from `config/physical_vehicle.yaml` and validated by its rules, so the simulator and
 the car run one set; only the footprint differs: the simulation profile's
@@ -596,7 +627,7 @@ behavior with scripted backpressure, a short write, and controller reset.
 saved settings and simulator artifacts for conflicting include inputs, and read-only
 replay action assembly and rejection paths using synthetic metadata.
 `basic_effective_session_test` checks Basic variant rendering and validation;
-`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `localization`, `footprint` and `local_costmap` groups) and launch assembly (snapshot first, TF, EKF parameters and remap, costmap parameters, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `costmap_synthetic_test` (domain 87, about 12 s) runs the installed `nav2_costmap_2d` node with the launch's parameter dict against a synthetic `/scan` and `odom` to `base_link`, and fails (it does not skip) if nav2 is not installed; `test_odom_rebaser` (ROS-free) and `test_sim_odom_relay` (domain 88) check the simulation odometry relay, including dropping non-finite samples; `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner and the gyro scale; `archive_test` checks type/hash validation and in-memory CDR decoding.
+`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `localization`, `footprint` and `local_costmap` groups) and launch assembly (snapshot first, TF, EKF parameters and remap, costmap parameters, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `costmap_synthetic_test` (domain 87, about 12 s) runs the installed `nav2_costmap_2d` node with the launch's parameter dict against a synthetic `/scan` and `odom` to `base_link`, and fails (it does not skip) if nav2 is not installed; `test_odom_rebaser` (ROS-free) and `test_sim_odom_relay` (domain 88) check the simulation odometry relay, including dropping non-finite samples and the off-by-default error injection (speed scale, curvature shortfall, yaw-rate scale and bias, each by its integrated pose); `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner and the gyro scale; `archive_test` checks type/hash validation and in-memory CDR decoding.
 `basic_score_test` exercises offline scorer checks, and
 `scorer_regression_test` checks the regression runner with synthetic inputs.
 `replay_launch_test` runs independent launch subprocesses with a test-local lock,
