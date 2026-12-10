@@ -552,3 +552,94 @@ bank. Everything below is **on the car**.
   only changed packages, keeping `BUILD_TESTING` the same between builds,
   and a supply that doesn't throttle. An arm64 GitHub Actions build stays an
   option for Increment 3 if builds still slow work down.
+
+## F3 usb_cam pinned on 2026-12-10 (`39f4d6a`)
+
+A Sonnet implementer made the T7 camera fix permanent. Not pushed: the Pi
+already runs the same build from a hand clone in `ros2_ws/src/external`.
+
+- `ros2_ws/rplidar.repos` is renamed `ros2_ws/pi-drivers.repos` and also pins
+  `usb_cam` at upstream `501af3d4` (0.8.1 plus the one-line timestamp fix).
+- `scripts/pi-setup.sh` imports that file on every run and fails its check
+  list if `usb_cam` resolves to `/opt/ros/jazzy` (the buggy apt build).
+- Tests first: 3 new `test_pi_scripts.py` cases failed, then passed;
+  incremental `uamc_bringup`: 1241 tests, 0 failures. The camera research
+  note records the bug and the pin.
+- Open: the import runs after `rosdep install`, so on a fresh Pi `rosdep`
+  doesn't see the source `usb_cam`'s own dependencies on the first run (the
+  apt package pulls most of them in).
+
+## T8 bench attempt on 2026-12-10: no drive power
+
+Car on a box, wheels lifted. The user released the cutoff and ran
+`actuator_sweep bench --out ~/a6phys/bench1.jsonl`.
+
+- **Host side worked.** The recording has the `READY,UAMC,2,DRIVE` banner,
+  1,491 `cmd` records (20 Hz resend), `imu` and `wheel` records throughout,
+  and `end` `completed` ("plan completed").
+- **Nothing moved.** The encoder read 0 for the whole run. The user heard no
+  ESC beep, and the front wheels turned freely by hand (servo unpowered).
+  The user said the cutoff has never visibly done anything.
+- **Firmware ruled out.** The pre-v1 firmware is the extensionless file
+  `ESP servo control` in `iamepic24/dinoco-autonomous-car` (it was missed by
+  a file-extension search at first). It uses the same pins (steering GPIO 18,
+  ESC GPIO 19), the same ESP32Servo calls (`setPeriodHertz(50)`,
+  `attach(pin, 500, 2500)`), the same 1500 ± 400 µs and 1500 ± 300 µs
+  mapping and a 300 ms watchdog. Ours answered with `READY`, not
+  `FAULT,UAMC,2,PWM_ATTACH`, so the attach succeeded. The I²C sensors use
+  GPIO 21/22. The user built ours in Arduino IDE on Windows with ESP32Servo
+  installed from the library manager.
+- **The car's power path, from the user's video (frames reviewed, not
+  committed):**
+  - ESC: the stock MJX **"Sensored 45A ESC"**, under the Pi's case. The car is
+    an MJX Hyper Go H12Y+ ([sensor commissioning](2026-12-08-sensor-commissioning.md)).
+  - Drive battery: a **2S 18650 pack** strapped with velcro under the ESP32
+    (label partly read: "Item No: 18650…", "Nominal Capacity: 2…"). Its
+    thick lead ends in a red T-plug (grey boot); its 3-pin white JST-XH
+    balance plug is marked "2S".
+  - Path: battery → T-plug → cutoff (red mushroom) → T-plug → ESC. The user
+    confirmed both T-plugs are fully mated.
+  - The ESC powers the steering servo (BEC), so the cutoff switches off the
+    motor and the steering together. It doesn't power the Pi (USB power
+    bank), the ESP32 (USB from the Pi), the LiDAR or the camera.
+- **Most likely cause: the drive battery is flat.** The car last drove in
+  November; a pack left connected to the ESC drains over weeks. Not yet
+  verified: there is no multimeter, and the balance charger was not
+  available (expected within a few hours). Other candidates if a charged
+  pack still gives nothing:
+  - an ESC power button or switch (a round red-and-white part on the ESC's
+    front, below its label, was seen and not yet tried);
+  - the cutoff wired to the wrong contact block (green blocks close when
+    pressed, red ones open).
+- **Rough battery life** (assumed 2000 mAh): 40–90 min of driving at
+  practice speed; about a day powered idle; weeks plugged in with the cutoff
+  pressed; months unplugged. **New rule for the runbook:** unplug the
+  battery's T-plug whenever the car is put away.
+- **Next:** charge the pack with a 2S balance charger (JST-XH), then T8 from
+  step 1.
+
+## T9 first attempt on 2026-12-10: hand-drawn board
+
+- The 35 × 30 cm board fits no single sheet (A3 is 29.7 cm wide). A
+  four-page A4 print file was made: pieces A–D, landscape, 5 cm squares,
+  inner-edge cut ticks and a 10 cm scale bar per page, checked to tile into
+  one continuous 7 × 6 board. It isn't committed (generated in the worktree's
+  untracked `.scratch-car/`; a copy is in the user's Windows Downloads).
+- The user had no printer and drew the board in pencil. `camera_capture`
+  saved 4 photos (`~/a6phys/cal1` in the container); all were `board NOT
+  found`. Offline, OpenCV's exhaustive sector search found the full 5 × 6
+  inner corners in 1 of the 4 and only partial grids in the rest. Causes:
+  light-grey pencil squares, no white margin (the outer squares meet the
+  paper edge), and a bent sheet with a tape band across the middle. Bending
+  would also bias the calibration, so a detector change isn't the fix.
+- **Plan:** a solid black board. For the lens photos (intrinsics) the square
+  size doesn't matter, so a full-screen board on the laptop
+  (`calibration-board-screen.png`, 1920 × 1080, 7 × 6 squares, detector
+  self-check passed) can be used into a new folder `cal2`. The two floor
+  photos for the mount need the real 5 cm board: printed, or the drawn one
+  inked solid black, flat on cardboard, with a 2–3 cm white margin and
+  measured (7 squares 35.0 cm, 6 squares 30.0 cm).
+- **Temporary preview:** `ros-jazzy-web-video-server` 3.1.0 was installed
+  in the `uamc-jazzy` container (not in the repo) and runs on port 8080
+  (`/stream_viewer?topic=/camera/image_raw`) so the user can aim the camera
+  from a browser. Remove it (`apt-get remove`) after T9.
