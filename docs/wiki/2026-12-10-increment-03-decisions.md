@@ -3,7 +3,9 @@
 Draft written on 2026-12-10 on branch `increment-3`, forked from `A6-phys` at
 `96c4f69`, for the [Increment 3 plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md).
 On 2026-12-10 the user agreed D1–D9 as proposed and decided D10. D11 and D12
-were added in the plan review passes the same day and are proposed. Each
+were added in the plan review passes the same day; later that day the user gave
+the go-ahead for stages S and A ("go wild"), which accepts D11 and D12 as
+written. Each
 decision is **proposed** until the user confirms it. When one is
 confirmed, changed or dropped, add a dated line under it and leave the original
 text as written.
@@ -428,7 +430,7 @@ oncoming-lane side, so it uses the same setting.
 
 ## D11. A sim truth observer, so behaviour and perception are proven separately
 
-**Proposed on 2026-12-10, in the plan's first review pass.** A sim-only node
+**Proposed on 2026-12-10, in the plan's first review pass; accepted with the go-ahead the same day.** A sim-only node
 reads the course snapshot and the simulator's true pose (`/sim/truth`). It
 publishes the same typed observations and landmark events the real detectors
 will publish:
@@ -457,7 +459,7 @@ Finale can be rehearsed with perfect observations first, then real ones.
 
 ## D12. Start pose: declared by the task
 
-**Proposed on 2026-12-10, in the plan's first review pass.** Each task declares
+**Proposed on 2026-12-10, in the plan's first review pass; accepted with the go-ahead the same day.** Each task declares
 its start as a graph node plus an offset, recorded in the course snapshot and
 in `session.json`. The course matcher initialises `map → odom` from it at Arm.
 The car is placed by hand at the start, as today, and a wrong placement shows up
@@ -515,3 +517,11 @@ Asked on 2026-12-10. Answers go here with their date.
   parking tolerance, start pose, whether neighbouring bays are occupied, signal
   timing. Proposed: labelled practice assumptions until they come. Do you have
   any organiser information beyond the website and the brief?
+
+## Implementation log
+
+Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
+
+- **2026-12-10, go-ahead.** The user approved stages S and A ("go wild") while
+  away from the keyboard, so open questions are settled by the coordinator and
+  recorded here, not asked. S3 stays waiting for a powered Pi.

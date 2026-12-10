@@ -1,12 +1,12 @@
 # Increment 3: Intermediate Navigation Heat plan
 
-**Status: refined, waiting for the go-ahead (2026-12-10).** Nothing is
-implemented, and no ticket has started. Decisions are on the
+**Status: stages S and A in progress (2026-12-10).** The user gave the go-ahead
+for stages S and A only; stages B–D wait for a later go-ahead. Decisions are on the
 [Increment 3 decisions page](../../wiki/2026-12-10-increment-03-decisions.md):
 - **Agreed by the user:** D1–D9 as proposed. D10 decided keep-left (Q6), and D7
   defaults to reverse parking because neighbouring bays may be occupied (Q7).
-- **Added in the review passes and still proposed:** D11 (the sim truth
-  observer) and D12 (start pose).
+- **Added in the review passes, accepted with the go-ahead:** D11 (the sim
+  truth observer) and D12 (start pose).
 - **Still due from the organiser:** the red bus lane and fog zone rules.
 
 Branch `increment-3`, worktree `/home/sreer/projects/uamc-increment-3`, forked
