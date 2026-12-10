@@ -949,3 +949,52 @@ On 2026-12-10, T8 updated the package READMEs, the testing guide, the indexes an
   `odom_error`), `test-sim.sh` and `benchmark-trackers.sh` usage text.
 - **Mismatches left alone.** `practice.launch.py` declares no `choices` for `tracker:=`/`bypass_tracker:=` (documented as
   validated against `trackers.yaml`, as built). No doc/code mismatch needed a code change.
+
+### 2026-12-10: A6-sim code review and fixes
+
+On 2026-12-10, the branch (`v2..A6-sim`, 46 commits, review base `dfdec57`) was reviewed by Opus in two passes, Standards then
+Spec (findings S1 to S8 and P1 to P3; nothing was built or run by the reviewers). The supervisor accepted all but S4. Fixes are on
+top of `dfdec57`.
+
+- **S1/P1 (important), accepted.** The lane `SteeringHold` sat outside the current-and-valid lane block, so after one tracker
+  failure it also filled the steering when the lane went stale or invalid, and the course kept cruising for up to a sensor timeout
+  on an old lane. **This supersedes the T6 description of the hold above.** New rule (`c225f7d`): the hold applies only when this
+  tick's odom-frame tracker call failed on a lane that is current and valid; a stale or invalid lane behaves as on v2 (lane
+  evidence lost at once). The Basic bypass hold (`BasicCourse::bypass_steering`) already follows it (it runs only while the lane
+  steering exists, and only on a failed tick), so it needed no change; it shares `track_reference` with the lane.
+- **S2/P2 (important), accepted.** `cannot_track_reason_` and the hold are cleared at run start, and the startup hold (tracker
+  has not steered yet in this run) has a deadline, parameter `tracker_startup_hold_s`, default 10 s from admission. Choice: the
+  host costmap activates in about 2.5 s, so 10 s is four times that; it is below the costmap's own 30 s transform wait, so a host
+  that never comes up faults the run in seconds, with `Tracker not ready at the startup deadline: <reason>`. The hold ends only
+  on a failed tick on a valid lane; a missing lane at startup is lost evidence at once, as on v2. Tests (`mission_nav2_host_test`,
+  six new cases with the Basic course fed a clear course and scan): transient failure held, persistent failure faults, invalid
+  lane faults at once, stale lane faults at the lane's own limit, startup deadline faults, a run after a failed run does not
+  inherit the hold. The invalid-lane, stale-lane, startup and next-run tests were red first.
+- **P3**, accepted: this entry, the mission README and a "superseded" marker on the T6 text.
+- **S3**, accepted (`524207b`): test-only `body_reference()` removed; its test writes the expected points out. `body_state()`
+  is used in production, so the header stays.
+- **S5 and S8**, accepted (`66fa113`): the host takes its odometry timeout from `TrackerConfig::max_reference_age_s` (the session's
+  `sensor_timeout_s`), `host.odometry_timeout_s` is gone from `trackers.yaml` and rejected; `controller.lookahead_dist` is rejected
+  with a message that the session sets it. Red-first tests in `nav2_host_test` and `test_effective_session.py`. The plan's table
+  row for `odometry_timeout_s` is history; the value is now derived.
+- **S6** (`e3545b9`): the teardown comment now points at the order in `stop()`. **S7** (`6e83361`): "Course marking color conversion
+  failed". No test covers that error string.
+- **S4, skipped:** duplicate yaw/quaternion helpers; low risk, left for a later cleanup.
+- **Default behaviour.** The lane_steering path is unchanged: only the odom-frame branch sets the new failure flag, and a body-frame
+  tracker never reaches the hold or the startup deadline.
+- **Gates** (clean build of `HEAD` before this entry): `./scripts/test-ros.sh` 964 tests, 0 failures. `./scripts/test-replay.sh`
+  passed. `test-sim.sh quick`: qual nominal pass (clearance 0.211 m), basic nominal pass (5.48 m, finish confirmed at 50.88 s).
+  `qual`: 4 of 4 (nominal clearance 0.210 m, operator_stop, adjacent, input_loss). `basic` (lane_steering): 6 of 6 on the fifth
+  run (nominal 5.48 m, uncertain 5.49 m, withheld 0.62 m, prohibited 2.78 m, blocked 2.78 m, stale 1.77 m). `basic --tracker rpp
+  --bypass-tracker rpp`: 6 of 6 on the second run (5.49, 5.48, 0.62, 2.78, 2.78, 1.77 m). `qual --tracker rpp`: 4 of 4 (nominal
+  clearance 0.209 m).
+- **Sim failures seen on the way, all on the lane_steering path or at shutdown, none in code this work changed.** `basic` run 1:
+  `stale` failed `score_basic` ("Recorded result does not match the accepted run and probe result"); the recorded result matches
+  but `basic_smoke` writes `result_s` as `sec + nanosec * 1e-9` (14.475999999999999) and the scorer compares it for equality with
+  `stamp_ns / 1e9` (14.476), a latent float-equality flake that depends on the result's stamp. Run 2: `prohibited` launch did not
+  shut down (the carried-forward `nav2_costmap_2d` SIGSEGV at exit, exit code -11). Run 3 (and an rpp run) had `uncertain`,
+  `blocked` and `stale` die on authority "Lane observation missing, invalid or stale" or a mission lane-evidence fault, with no gap
+  in the recorded sensor stamps (largest 0.15 s) and sustained load (average about 5 of 24 cores); not reproduced on rerun. Run 4:
+  `stale` failed "Fault cannot be attributed to the paused stopping perception", a timing race in that case (result at 14.54 s
+  against 14.48 s and 14.50 s in other runs). Reruns passed. I did not run a v2 baseline to measure the base rate of these, so
+  "pre-existing" rests on the code paths, not on a comparison.
