@@ -1,0 +1,517 @@
+# 2026-12-10 Increment 3 (Intermediate Heat) decisions
+
+Draft written on 2026-12-10 on branch `increment-3`, forked from `A6-phys` at
+`96c4f69`, for the [Increment 3 plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md).
+On 2026-12-10 the user agreed D1–D9 as proposed and decided D10. D11 and D12
+were added in the plan review passes the same day and are proposed. Each
+decision is **proposed** until the user confirms it. When one is
+confirmed, changed or dropped, add a dated line under it and leave the original
+text as written.
+
+The evidence comes from five research pages written the same day:
+
+- [AD reference study](../reference/ad-reference-study.md) (Simon Li's ROS 1
+  BFMC stack, `cb73d5ad`);
+- [Behaviour architecture research](../reference/behaviour-architecture-research.md);
+- [Camera detection on the Pi 5](../reference/pi-camera-detection-research.md);
+- [Route, localization and parking research](../reference/route-localization-parking-research.md);
+- [Increment 3 codebase survey](2026-12-10-increment-03-codebase-survey.md)
+  (the repo at `96c4f69`).
+
+**Sim or car.** Every decision below is built and checked in simulation and
+replay first. None of it is physical evidence until A6-phys Phase B and U4
+close (the [pre-Increment 3 plan](../development/plans/2026-12-06-pre-increment-03-physical-navigation.md#status-on-2026-12-10-open-and-not-blocking-increment-3)).
+The "On the car" line of each decision says what only the car can show.
+
+## Facts found or calculated before planning
+
+Each fact is from the page cited. The calculations are the research workers'
+own and are marked as such there.
+
+| Fact | Value | Source |
+| --- | --- | --- |
+| Route graph | 505 nodes, 556 directed edges, MIT licence (Bosch / BFMC organisers). Co-located junction nodes encode the legal turns, so they must not be merged. | [racetrack reference](../reference/techfest-racetrack.md#digital-route-graph), [images licence](../reference/techfest-racetrack-images/LICENSE) |
+| Raw graph drivability | 13 of 604 consecutive node triples imply a radius under the car's 0.411 m. Raw nodes are not drivable, so the path needs smoothing with a curvature check. | [route research §4](../reference/route-localization-parking-research.md#4-smooth-paths-from-sparse-nodes-for-rpp) (calculated) |
+| Roundabout | An open chain of nodes 333–341. Lane-centre radius is about 0.64 m (drawing) or 0.70 m (graph fit), drivable at about 18–20° of steering. | [route research §6](../reference/route-localization-parking-research.md#6-roundabout) (calculated) |
+| Parking | Parallel bays only, five on each side of the bottom road, 76.5 × 35 cm. One reverse move of two full-lock arcs fits: 0.584 m of bay used, best margin 70 mm, and only if the car ends about 11 cm rear-biased. | [route research §5](../reference/route-localization-parking-research.md#5-parking) (calculated) |
+| LiDAR map | Fixtures are mostly below or at the 175–210 mm scan plane, so AMCL or SLAM against a LiDAR map is unlikely to work. This is inferred from geometry and needs one real scan to confirm. | [route research §3.3](../reference/route-localization-parking-research.md#33-why-a-lidar-map-does-not-work-here) |
+| Odometry drift | 0.8–4.6 % in the sim, and the encoder read 13 % short in tight hand-pushed turns. A lap can't be held by dead reckoning alone. | [A6-sim evidence](2026-12-10-a6-sim-rpp-evidence.md), [A4 on car](2026-12-09-a4-ekf-on-car.md) |
+| Pi 5 detector speed (published) | YOLOX-nano at 416: 38.6 FPS; PicoDet at 320: 53.7 FPS; YOLO-Fastest v2 at 352: 78.5 FPS, all with NCNN. The table may come from an overclocked Pi. | [detection research](../reference/pi-camera-detection-research.md) |
+| What blocks Increment 3 in the code today | The mission has two hard-coded branches. Authority rejects a phase going backwards and has a `basic_` boolean. Every drive needs a paired-lane observation, and the stopping assessment accepts only the `"lane_tracker"` source. There's no `map` frame. Reverse is refused end to end. The sim draws only linear chains. Course data is copied into five consumers. | [survey §9.2](2026-12-10-increment-03-codebase-survey.md#92-places-that-will-fight) |
+| AD | Its behaviour is one flat 13-state enum in an 1844-line file, with blocking waits. It localises by dead reckoning plus landmark snaps after an initial fix. It parks with an open-loop three-stage S-curve and no final pose check. It has no roundabout yield. Its licence is unclear (an Apache template with no holder, GPL ALGLIB, AGPL weights). | [AD study](../reference/ad-reference-study.md) |
+
+## D1. Behaviour layer: rule handlers and an arbiter inside mission
+
+**Confirmed by the user on 2026-12-10** (Q1), with D2–D9 agreed as proposed.
+
+**Proposed.** Split mission's decision logic into three parts:
+
+1. **A run and route machine.** A small state machine for the run (armed,
+   driving, holding, finishing, ended) plus a *route cursor*: which edge of the
+   route the car is on and how far along it. Picking a branch is a lookup at the
+   cursor, not a state.
+2. **Rule handlers.** One small C++17 class for each traffic rule or maneuver:
+   stop sign, crosswalk, traffic signal, roundabout entry, parking, bypass, and
+   later speed zone, following and overtaking. Each is its own little state
+   machine, stepped with the current time and evidence and unit-tested without
+   ROS. It returns a *proposal*: a speed cap, a hold request, a reference
+   request, or "done".
+   - *Constraint* handlers can only slow or hold.
+   - *Maneuver* handlers (bypass, roundabout traverse, parking, later overtake)
+     can own the path, and only one is active at a time.
+   - A handler is created when its feature on the route comes into range and
+     removed once passed (Autoware's pattern).
+3. **A fixed arbiter.** The lowest speed cap wins, the strongest hold wins, and
+   the path comes from the active maneuver or else the lane. Its output feeds
+   the existing hold and task directives. Every tick records each live handler,
+   its proposal and the winning reason, so a recording shows *why* the car did
+   what it did.
+
+Motion authority stays a separate gate. A handler bug can make the car stop
+sooner but cannot grant motion.
+
+**Why.** This is the "traditional spread of state machines", but as many small
+ones combined by a fixed rule rather than one big one. The current `BasicPolicy`
+is one 11-phase `switch`. Adding signal, roundabout, parking and route
+(Increment 3), then zones (4), then following, overtaking and the surprise rule
+(5) to it would multiply cases. Autoware does it this way (one module per
+regulatory element, merged by the most restrictive speed), and so did the 2025
+BFMC winners (a lane-keeping home state with fixed priorities and filtered
+detections). The architecture doc already says to use a small C++17 state
+machine and defer behaviour trees.
+
+**Why not BehaviorTree.CPP now** (the user asked on 2026-12-10). Coming with
+Nav2 makes it cheap to install. That's not the deciding factor, and it is not
+ruled out:
+- Nav2 uses it to drive Nav2's own navigator, which we don't run: we host the
+  RPP controller in-process.
+- A behaviour tree is best at *one task at a time with fallbacks* ("try A, else
+  B"). The traffic rules here act *at the same time*: a speed zone, a crosswalk
+  and a red light can all constrain the car at once, and the arbiter takes the
+  most cautious. In a tree that needs Parallel nodes and a blackboard, which is
+  exactly where its reactive-node pitfalls are.
+- Debugging: its free monitor is capped at 20 nodes.
+- Where a tree fits well is *inside* one maneuver, such as parking with retries,
+  or later an overtake. The handler interface leaves room to write that
+  maneuver as a tree without touching the rest.
+
+**Rejected for now.**
+- *BehaviorTree.CPP* (MIT, already installed with Nav2): it solves composing
+  long-running tasks, which the arbiter does in plain code. It has known
+  reactive-node pitfalls, and the free monitor is capped at 20 nodes. A single
+  maneuver's internals (parking with retries) can become a tree later behind
+  the same handler interface.
+- *SMACC2, YASMIN, Boost.SML*: extra dependencies for machines of three to six
+  states.
+- *AD's flat enum*: it is the structure that doesn't scale.
+
+**Later increments.** Increment 4 adds a speed-zone handler and a route that
+loops. Tying a handler's lifetime to route position carries progress and rules
+across holds. Increment 5 adds a follow handler and an overtake maneuver that
+reuses the bypass geometry. The surprise rule is data that the route cursor and
+handlers read, for example a closed exit that blocks an edge.
+
+**On the car.** Nothing new: it is pure logic, and the same code runs in sim
+and on the car.
+
+## D2. Course data: one course model shared by every consumer
+
+**Proposed.** A new pure C++17 library package (name to settle; `uamc_course`
+for now) that loads:
+
+- the TechFest GraphML: nodes, edges, the `dotted` flag, keyed by node ID;
+- a team-written YAML *overlay* that adds what the graph lacks: stop lines,
+  signals and the movements they control, crosswalks, roundabout entries and
+  yield zones, bays, and later speed zones and passing permission. Every item
+  has a stable ID, a source and a revision.
+
+It validates both, plans routes (Dijkstra over directed edge IDs, never merging
+co-located nodes), and gives a single typed **course snapshot**. Mission,
+authority, perception, the sim world writer, the scorers and the operator view
+all read the same snapshot. Today they each get their own copy of the Basic
+numbers as flattened parameters.
+
+**Why.** The survey found course numbers copied into five consumers, and the
+GraphML would multiply that. The IF-COURSE contract in
+[interface control](../design/interface-control.md) already asks for stable IDs,
+revisions and rules with source and scope, and nothing implements it yet.
+Parsing uses Boost.Graph `read_graphml` or tinyxml2, both installed and
+licence-clean, at about 300 lines.
+
+**Nav2 Route Server** (`ros-jazzy-nav2-route` 1.3.14, available on Jazzy) does
+search plus edge metadata. It uses straight segments, defaults to the `map`
+frame and has its own tracking action, which overlaps what mission owns.
+Proposed: a one-day spike (S1) behind a `RouteProvider` interface, not a hard
+dependency.
+
+**Later increments.** Speed zones and passing permission are new overlay fields.
+A full-circuit route is a loop in the same graph. The surprise rule blocks an
+edge.
+
+**On the car.** The real arena has to be registered to the graph's frame. The
+organiser hasn't confirmed the layout, so the overlay for the real course is
+a labelled practice assumption until they do.
+
+## D3. Localization: route-relative, with landmark corrections, as a real `map` frame
+
+**Proposed.** A `course_matcher` node keeps the car's position as route edge,
+distance along it (`s`), sideways offset (`d`) and heading error.
+
+- `s` advances from odometry.
+- `d` and heading are corrected by the lane tracker when it sees a lane.
+- `s` is *snapped* at known landmarks (stop line, crosswalk, a sign with one
+  matching landmark ahead), with a gate that rejects implausible jumps.
+
+It publishes `map → odom`, and the existing EKF keeps `odom → base_link`
+unchanged. This is the REP-105 layout, in which `map` may jump and `odom`
+doesn't. Corrections are spread over 0.3–0.5 m of travel and frozen during a
+maneuver (parking runs in a bay-relative frame). The run record gets the age and
+size of the last correction.
+
+**Why.** There's no positioning device: TechFest removed BFMC's, and AD used it
+only for the start pose. A LiDAR map is unlikely to work on a flat painted track.
+Drift of up to 4.6 % needs a correction roughly every 5 m. AD does the same
+thing (dead reckoning plus sign and stop-line snaps), which supports the
+approach.
+
+**Rejected.** AMCL or `slam_toolbox` against a LiDAR map (geometry argues
+against it; one real scan would settle it); pure dead reckoning.
+
+**Later increments.** A Semifinal circuit is just more landmarks. A second
+`robot_localization` instance fusing the snaps as absolute poses is a documented
+upgrade if needed. This also fixes "no car pose in the operator view" (G6),
+because the view can draw `map → base_link`.
+
+**On the car.** The real correction rate, and how often a landmark is missed,
+depend on perception on real paint. That's why the plan adds a supervised route
+drive (C4) when the car is back.
+
+## D4. Authority and stopping: generalise the Basic-specific checks, keep the gate
+
+**Proposed.** Before any new behaviour, make authority task-neutral without
+weakening it:
+
+- **Task state.** Replace `BasicStateV2` and the `basic_` boolean with a generic
+  task-state message: task ID, active handler and phase, an `epoch` counter,
+  route edge and `s`, reason. Drop "phase may not go down" in favour of "epoch
+  may not go down", so a roundabout re-yield or a retry can be expressed.
+- **Required inputs per task.** A per-task table of required inputs replaces
+  the boolean.
+- **The lane gate** becomes "a current reference source": the lane where there
+  is paint, the course reference inside a junction, roundabout or bay. The
+  source is checked for freshness the same way.
+- **Stopping assessment** accepts any declared reference source, not only the
+  `"lane_tracker"` literal.
+- **Finish rules become data:** obstacle band (Qualification), marker band
+  (Basic), bay pose, route end.
+- **Reverse** becomes representable: negative speed is allowed only while a
+  parking maneuver is active, with a rear-facing stopping arc.
+
+Qualification and Basic must behave exactly as before. That is the regression
+gate: `test-sim.sh all` and the scorer outputs.
+
+**Why.** The survey found each of these hard-wired to Basic or to a paired lane.
+This also closes the generic task-state item (G6) the way the naming audit asked:
+a new generic interface, not a rename.
+
+**Later increments.** The Semifinal needs one task state across the whole
+circuit and a per-event trace (REQ-COMB-03): the epoch and handler fields give
+both. Moving traffic in the Grand Finale needs nothing new here.
+
+**On the car.** The reverse stopping arc is the first reverse motion the car will
+ever make. It waits for the U4 bench test and a separate reverse bench check (C1).
+
+## D5. Detection: one small detector on the Pi's CPU, plus a separate observation step
+
+**Proposed.**
+
+- **Detector.** A C++17 composable node runs one small detector trained on our
+  classes: the nine signs, the traffic-light housing, the pedestrian doll and the
+  obstacle car. It uses NCNN on the Pi 5 CPU with 2 threads, on 640 × 480
+  frames downscaled to about 416 × 320, at about 7 Hz on the latest frame only.
+  It publishes `vision_msgs/Detection2DArray` with the image's own timestamp.
+- **Model.** YOLOX-nano first (Apache-2.0); YOLO-Fastest v2 or PicoDet-S as
+  backups.
+- **Light state.** Read by brightness and hue inside the detected housing crop,
+  plus lamp position. It is not three detector classes, which handle glare and
+  auto exposure poorly.
+- **Observation node.** A second node votes across frames (signs 3 of 5,
+  pedestrians and cars 2 of 3), gets range from the LiDAR for pedestrians and cars
+  or from known size for signs and lights, and publishes a typed team observation.
+  Mission binds a confirmed sign to the next matching overlay feature on the
+  route; it never uses sign range as a stop distance.
+- **Training data.** Randomised Gazebo frames using the printable sign textures,
+  then 100–300 real images per class from the car (C3), and a hold-out set from
+  a separate session.
+
+**Updated on 2026-12-10 after Q2 ("whatever gives us more options").**
+- **Model-agnostic node.** The detector node takes any model exported to NCNN
+  with a class list and input size, so YOLOX-nano, YOLO-Fastest v2, PicoDet or
+  Ultralytics YOLO are configuration, not code.
+- **Default model.** The default trained model is YOLOX-nano (Apache-2.0),
+  because it keeps every option open. An AGPL model would force the repository
+  and the weights to be published, and that can't be undone.
+- **Training (Q3).** Training runs in a Google Colab notebook kept in the repo.
+  The user imports it, runs it on a free GPU and brings back the NCNN files.
+  The Oracle Always-Free VPS is an ARM CPU machine, which suits dataset
+  generation or conversion, not training.
+
+**Why.** Ultralytics' YOLO is AGPL-3.0, which would require publishing the whole
+repo and the weights (see question Q2). The published Pi 5 speeds give headroom
+at 7 Hz. Estimated CPU is 0.3–0.5 of one core, which T11 in A6-phys can confirm
+against the rest of the stack. AD used YOLO-Fastest v2 on NCNN at 352 plus an
+HSV light classifier, the same shape as this proposal.
+
+**Fallbacks.**
+- The Raspberry Pi AI HAT+ (Hailo-8L, from $70) if the CPU budget fails.
+- Classical colour-and-shape detection plus a tiny classifier if the learned
+  model fails on real props.
+- The Coral USB is rejected (retired).
+
+**Later increments.** The obstacle-car class plus LiDAR range is the
+moving-traffic input the Grand Finale needs. Pedestrians are already covered.
+
+**On the car.** All of it: the domain gap from sim to real props is the largest
+Increment 3 risk (see the risk table in the plan).
+
+## D6. White stop lines and crosswalks: a perception change, separate from the detector
+
+**Proposed.** Replace the rehearsal-colour detection (blue, green, magenta, inside
+the lane node) with white transverse-line detection on the bird's-eye lane image:
+a stop line is a row of white across most of the lane width (AD uses a 75 %
+threshold), and a crosswalk is a run of repeated stripes. Keep the colour
+detector selectable so the old Basic courses and recordings still replay.
+
+**Why.** It blocks Basic on the car (A6-phys D8, G7), and the same events are the
+landmarks D3 snaps to. It costs far less CPU than the learned detector.
+
+**On the car.** Real white paint, glare and seams. The same C3 capture covers it.
+
+## D7. Parking: a geometric maneuver with closed-loop correction
+
+**Updated on 2026-12-10 after the organiser said "forward or reverse parking,
+anything is fine".** A two-arc sweep (rear-axle model, corners only, the
+neighbouring bays' lines off-limits) gives:
+- **Forward entry:** at best **24 mm** clear of the bay's end marks, which is
+  impractical with about 100 mm of encoder error.
+- **Reverse entry:** about **100 mm** clear. The research page's 70 mm used
+  stricter assumptions.
+
+So forward entry works only if the car may cross the lines of an **empty
+neighbouring bay** while it parks. Proposed:
+- Plan both directions with the same tool, and pick forward when the overlay
+  marks the neighbouring bays as usable (it avoids reverse gear entirely).
+  Otherwise pick reverse.
+- Ask the organiser whether crossing an empty neighbouring bay is allowed (Q7).
+- Reverse support (T11) stays, because the Semifinal's continuous circuit
+  probably needs the car to leave the bay.
+
+**Decided on 2026-12-10 (Q7): assume neighbouring bays may be occupied.**
+- **Reverse is the default.** Forward entry is kept only as an overlay option
+  for a course that marks neighbouring bays as free and usable.
+- **Reverse gear is now required for Increment 3,** so the C1 bench check
+  (reverse sequence, steering and odometry sign in reverse) becomes a
+  must-have before any physical parking.
+- **Occupancy checks cover three bays:** the assigned bay and both neighbours.
+
+The sweep script was a throwaway in the session scratchpad and isn't kept.
+T11 repeats the calculation with the full footprint as a test.
+
+**Proposed.**
+- **Path.** A mission-owned parking maneuver plans one reverse move of two arcs
+  into the assigned bay, then makes up to two short corrections, all in a
+  bay-relative frame. The tracker gets single-direction paths: RPP's
+  `allow_reversing` doesn't split at direction changes.
+- **Occupancy.** A bay counts as available only if the LiDAR sees it clear.
+- **Finish.** The run finishes on a bay-pose check (D4): the footprint inside the
+  marks, heading within tolerance, measured standstill.
+
+**Why.** It is a known bay with a known shape, so Smac Hybrid-A* would be
+overkill on a Pi. AD's open-loop S-curve has no pose check, and REQ-ROUTE-04
+needs one. The worst-case encoder error on that arc is about 100 mm, which is
+larger than the 70 mm margin, so the correction moves are necessary.
+
+**On the car.** Reverse gear behaviour (many hobby ESCs need
+brake, neutral, reverse), the slowest steady speed, and real overhangs. C1 and C2
+measure them. The 70 mm margin is the same size as the footprint's 1.5 cm error
+plus encoder error, so parking is the tightest physical item.
+
+## D8. Simulation: build the sim world from the same course model
+
+**Proposed.** The sim world writer draws lanes, junctions, the roundabout, bays,
+stop lines, crosswalks, textured signs and traffic lights from the course
+snapshot (D2), using a section of the real TechFest graph. Traffic lights change
+colour on a schedule given by the scenario.
+
+- **Scorers.** The scorers share a core that checks per-event outcomes by overlay
+  ID, and `score_basic` and `score_practice` become thin users of it.
+- **Old scenes.** The existing Qualification and Basic scenes stay as they are.
+
+**Why.** The survey found the sim can only draw linear chains with no junctions,
+lights, signs or bays. Drawing from the course model means the Semifinal's full
+circuit and the Grand Finale's scene come almost free, and sim, mission and
+scorer can't disagree about where things are. A per-event scorer is also what
+REQ-COMB-03 asks for.
+
+**Spike first (S2).** Whether headless Gazebo renders sign textures, how to
+switch a light's colour on a schedule, and whether the sim camera (0.30 rad down
+at 0.17 m) sees a 24 cm light at all.
+
+**On the car.** Nothing. The sim is where these scenarios are rehearsed.
+
+## D9. Signals, roundabout and junction movement
+
+**Proposed.**
+- **Signal handler.** Holds before the stop line unless the light's state for
+  the route's movement is green *and* the junction exit is clear. Red, yellow,
+  unknown and stale all mean hold (REQ-ROUTE-02).
+- **Junction movement.** The reference through the junction comes from the course
+  model (D2), because there is no lane paint inside a junction.
+- **Roundabout handler.** Waits at the entry while the yield zone on the ring
+  is occupied (LiDAR, or detector cars), then follows the fitted ring arc, then
+  takes the route's exit (REQ-ROUTE-03). Use a 0.3–0.4 m lookahead on the ring.
+- **Organiser signal feed.** On 2026-12-10 the organiser confirmed the car
+  "can technically read traffic-light information over Wi-Fi", and that light
+  timing varies, so the car must detect the change from red to green. The
+  camera stays the primary source. The Wi-Fi feed has no published format yet. It would be a second source behind the same observation
+  type if it ever arrives.
+
+**On the car.** Tight junction turns with no lines, and seeing a small lamp at
+distance.
+
+## D10. Traffic side: a course setting, not code
+
+**Decided by the user on 2026-12-10 (Q6): keep left.** The user read the
+organiser's "Right hand drive" in its standard sense (steering wheel on the
+right, paired with left-hand traffic, as in India). Increment 3 courses
+therefore use the published graph with every edge reversed.
+- **Consequences:**
+  - The roundabout runs clockwise.
+  - Bypass and overtaking depart to the **right**, toward the oncoming lane.
+  - Stop lines, signs and bays sit on the left of each approach.
+- **Existing scenes.** The Qualification and Basic scenes keep their current
+  side (keep-right, bypass to the left) as an explicit setting, so the
+  regression gate stays identical. New courses are keep-left.
+- **Still to confirm with the organiser.** The published graph, and drawings
+  copied from BFMC, are keep-right. Ask whether the physical track is mirrored
+  or re-marked for keep-left; for example, the roundabout sign's arrows run
+  counter-clockwise in the BFMC print file. Since the side is a setting, either
+  answer costs overlay data, not code.
+- **Detector training.** Don't flip images horizontally for signs with a
+  direction: one-way, highway entry and exit, and the roundabout arrows.
+
+**Found on 2026-12-10.**
+- **The graph is keep-right.** The original TechFest GraphML (SHA-256
+  `4e946838…`, the file the racetrack reference checked) has `y` pointing up and
+  drives **on the right**. Every one of the 286 two-way road pairs checked has
+  the opposite lane on the driver's left, and the roundabout nodes 333–341 run
+  counter-clockwise.
+- **AD's copy is mirrored.** AD's `Competition_track_graph_modified_new.graphml`
+  has its `y` axis flipped. Don't mix the two files.
+- **The organiser's phrase is ambiguous.** The organiser wrote "Right hand
+  drive". In Indian and British usage that means the steering wheel is on the
+  right, so traffic keeps **left**, the opposite of the graph. It may instead
+  mean "drive on the right", matching the graph and BFMC. Q6 asks.
+
+**Proposed.** Make the traffic side a course setting.
+- **Keep-left from the same graph.** Reversing every edge of the published graph
+  gives a valid keep-left graph: each lane runs the other way, the roundabout
+  turns clockwise, and every legal route reverses into a legal route.
+- **The overlay is per side.** Stop lines, signs and bays sit on the other side
+  of each approach, so each traffic side needs its own overlay data.
+- **Today's code assumes keep-right.** The Basic bypass departs to the left
+  (survey §9.2, item 12). It becomes "toward the oncoming lane", taken from the
+  course setting.
+
+**Later increments.** Overtaking in the Grand Finale passes on the
+oncoming-lane side, so it uses the same setting.
+
+## D11. A sim truth observer, so behaviour and perception are proven separately
+
+**Proposed on 2026-12-10, in the plan's first review pass.** A sim-only node
+reads the course snapshot and the simulator's true pose (`/sim/truth`). It
+publishes the same typed observations and landmark events the real detectors
+will publish:
+- the light state for each movement;
+- the signs on the approach;
+- bay and ring-zone occupancy;
+- stop lines and crosswalks.
+
+It adds stated noise, delay and dropouts.
+- **Before the detectors are good:** the behaviour tickets (signal, roundabout,
+  parking) and the course matcher use it, so they don't wait for the detectors
+  or inherit their errors.
+- **Afterwards:** the same scenarios run again with the real detectors.
+
+**Why.** Without it, T9–T11 depend on T8, and a perception miss looks like a
+behaviour bug. Autoware's planning simulator works this way. It also lets the
+test suite inject exactly the cases REQ-ROUTE-02 names: red, unknown, stale and
+blocked.
+
+**Guard.** A run with the truth observer records it in `session.json`, and no
+result from it counts as perception evidence. The physical launch can't start
+it.
+
+**Later increments.** Moving-traffic and overtaking scenarios in the Grand
+Finale can be rehearsed with perfect observations first, then real ones.
+
+## D12. Start pose: declared by the task
+
+**Proposed on 2026-12-10, in the plan's first review pass.** Each task declares
+its start as a graph node plus an offset, recorded in the course snapshot and
+in `session.json`. The course matcher initialises `map → odom` from it at Arm.
+The car is placed by hand at the start, as today, and a wrong placement shows up
+as a rejected first snap.
+
+**Why.** Route-relative localization needs a known starting point. The
+organiser hasn't given a start pose, and the arena drawing marks a start spur.
+
+**Later increments.** The arena drawing also flags a "random-start area". If an
+event uses it, the course matcher needs a start-up mode that finds its place
+from the first landmarks. This is new work, listed in the plan's
+later-increments table.
+
+## Organiser information received on 2026-12-10
+
+Forwarded by the user (a chat screenshot):
+- Light timing varies, and the car must detect the change from red to green
+  (D9).
+- The car can read traffic-light information over Wi-Fi (D9).
+- Forward or reverse parking are both fine (D7).
+- Red bus lane and fog zone rules will come the next day. These are course rules
+  for the overlay (lane use, zone type). The overlay format must allow a lane-use
+  rule on an edge and a zone with a type, not only speed zones.
+- "Right hand drive" (D10, Q6).
+
+## Questions for the user
+
+Asked on 2026-12-10. Answers go here with their date.
+
+- **Q1.** Confirm D1, the many-small-state-machines design, over one larger
+  state machine or BehaviorTree.CPP.
+- **Q2.** Is the repository (`jellotheman/uamc-dinoco-car`) public, or will it be?
+  If everything, weights included, will be public, Ultralytics YOLO (AGPL-3.0)
+  is an option. Otherwise D5 uses YOLOX-nano (Apache-2.0).
+- **Q3.** Where should detector training run? The WSL machine has no GPU
+  mentioned and about 5 GB RAM, which is too small to train in reasonable time.
+  Options: a free cloud GPU notebook, another machine you have, or a small model
+  trained on CPU overnight.
+- **Q4.** Is the Pi reachable while the car is packed? Benchmarking the detector
+  on the Pi (S3) needs the Pi powered, not the car.
+- **Answers on 2026-12-10.**
+  - **Q1:** confirmed.
+  - **Q2:** "whatever gives us more options", so D5 uses a model-agnostic node
+    with an Apache-2.0 default.
+  - **Q3:** train in a Colab notebook the user imports later (Oracle VPS
+    available).
+  - **Q4:** the Pi is not powered, so S3 waits, and implementation doesn't.
+  - **Q5:** see the organiser information above.
+- **Q6 (answered 2026-12-10: keep left, D10).** Does "right hand drive" mean the car drives in the right lane, as the
+  published graph does, or keeps left?
+- **Q7 (answered 2026-12-10: assume neighbouring bays may be occupied, D7).**
+  May the car cross the lines of an empty neighbouring bay while it parks? And
+  are neighbouring bays ever occupied?
+- **Q5.** Parking, signal and route criteria from the organiser are still missing:
+  parking tolerance, start pose, whether neighbouring bays are occupied, signal
+  timing. Proposed: labelled practice assumptions until they come. Do you have
+  any organiser information beyond the website and the brief?

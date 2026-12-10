@@ -126,6 +126,7 @@ The inspected graph's SHA-256 is
 | Node data | Numeric-looking IDs range from **1** to **520** with gaps. Nodes carry `x` and `y` doubles. Bounds are **0.33–20.36 m** in X and **0.32–13.45 m** in Y, inside the vector footprint. |
 | Edge data | Edges carry source, target and Boolean `dotted`. There are **167 true** and **389 false** values. The file contains no edge weight, speed restriction, signal association or bay or stop-line identity. |
 | Co-located nodes | **480** distinct coordinate pairs for **505** IDs. For example, IDs **57** and **58** both use **(15.48, 3.83)** and have different directed connections. Coordinate-based deduplication can change legal graph reachability. |
+| Traffic side | Checked on 2026-12-10: with `y` up, the graph drives **on the right**. In all 286 two-way road pairs checked, the opposite lane is on the driver's left, and roundabout nodes 333–341 run counter-clockwise. AD's modified copy of the graph has `y` flipped. On 2026-12-10 the user read the organiser's "right hand drive" note as keep-left, so Increment 3 reverses the graph ([Increment 3 D10](../wiki/2026-12-10-increment-03-decisions.md#d10-traffic-side-a-course-setting-not-code)). |
 | Registration and start | The annotated image shows a lower-left visual origin with X right and Y up. The file has no named start, transform into a ROS frame or control-point data. Establish registration with corresponding surveyed or simulated points and record the transform with the course revision. |
 
 [View the local numbered graph overlay][img-graph]. Use the GraphML as

@@ -6,6 +6,9 @@ sub-folder README carries its own file index.
 - [Pre-Increment 3 physical navigation plan](plans/2026-12-06-pre-increment-03-physical-navigation.md)
   is the common checklist, branch-nesting map, and bookkeeping reference for
   tasks `U1–U4` and `A1–A6` from checkpoint `ec54f18`.
+- [Increment 3 plan](plans/2026-12-10-increment-03-intermediate-heat.md)
+  (refined on 2026-12-10, waiting for the go-ahead) is the umbrella plan for the Intermediate Heat and the
+  foundations Increments 4 and 5 reuse.
 - [Before Increment 3](handoffs/2026-12-04-pre-increment-03-physical-navigation.md)
   lists the physical navigation prerequisites, evidence and open checks.
 - [Plans](plans/README.md) and [reviews](reviews/README.md) index the dated

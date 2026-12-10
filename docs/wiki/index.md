@@ -98,6 +98,13 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
 
 ## Design decisions
 
+- [2026-12-10 Increment 3 decisions](2026-12-10-increment-03-decisions.md)
+  records the proposed behaviour layer, course model, route-relative
+  localization, authority generalisation, detector, parking, sim, traffic-side,
+  truth-observer and start-pose choices (D1–D12) and the user questions Q1–Q7.
+- [2026-12-10 Increment 3 codebase survey](2026-12-10-increment-03-codebase-survey.md)
+  maps the runtime graph, mission, authority, perception, tracking, interfaces
+  and sim at `96c4f69`, and where Increments 3–5 attach or will meet resistance.
 - [2026-12-02 design baseline](2026-12-02-design-baseline.md) records the scope
   of the five design documents and the evidence used to define the first run.
 - [2026-12-02 operator workflow review](2026-12-02-operator-workflow-review.md)
