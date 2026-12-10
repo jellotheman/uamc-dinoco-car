@@ -634,3 +634,68 @@ on top of `6c713b7`. Default behaviour is unchanged: nothing selects the host ye
   snapshot the entry. `uamc_bringup` already `exec_depend`s `uamc_tracking_nav2`.
   Mission then creates the TF listener and uses `/odometry/filtered`; the sim relay
   must be up for the host to become ready.
+
+### 2026-12-10: T4, tracker selection plumbing
+
+On 2026-12-10, T4 added the selection, validation and snapshot (`cd08d99`), `test-sim.sh
+--tracker` with the smoke scripts' `--launch-arg` (`8a92538`) and a mission fix found by the first
+`quick --tracker rpp` runs (`07d52d9`), on top of `68e0651`. With the default tracker nothing
+changed: quick qual clearance 0.211 m, basic progress 5.48 m.
+
+- **Selection.** `practice.launch.py` takes `tracker:=` (default `lane_steering`, no `choices`;
+  the name is validated against `trackers.yaml`). `trackers.yaml` gained a `lane_steering` entry
+  (class only). `effective_session.load(..., trackers=)` is now required and validates the whole
+  file strictly: entry keys per class (`class` for pure pursuit; `class`, `host`, `controller`,
+  `costmap` for the Nav2 host), host keys and types, scalar parameters, no costmap `plugins`,
+  unknown class, unknown tracker name; `tracker_params.parse_trackers` rejects a repeated key.
+  The bypass is `lane_steering` whatever the lane tracker is, until T7.
+- **Snapshot.** `session.json` has `trackers: {lane, bypass}`, each `{selection, entry}`. Mission's
+  `tracker`, `bypass_tracker` and (for the host) `tracker_parameters_file` come from that snapshot;
+  `tracker_lane.yaml` (`write_parameters_file(entry, 'lane', ..., use_sim_time=True)`) is written
+  into the evidence directory. The launch writes the session once, so "session file wins" holds by
+  construction; no later launch argument can disagree.
+- **Recording.** `/odometry/filtered` is in `RECORD_TOPICS` and `OPTIONAL_RECORD_TOPICS`;
+  `session_monitor` requirements are unchanged; `replay.launch.py` plays it. `archive.py` needed no
+  change (it validates only UAMC schemas; a test pins that a `nav_msgs` topic passes).
+  `test-replay.sh` needed no change: its fresh recording now carries the topic.
+- **test-sim.sh.** `--tracker lane_steering|rpp` builds `--launch-arg tracker=NAME` for both smoke
+  scripts, which put any `NAME=VALUE` on the `practice.launch.py` command. T5 adds `--odom-error`
+  as one more validated case in the option parser (`launch_options`).
+- **Root cause of the first rpp failures.** The first `quick --tracker rpp` failed both cases
+  (basic: instant fault "Required camera course or lane evidence lost" at sim 0.09 s; qual: ran
+  39 s instead of 20 s and the lane margin was -3 mm). A diagnostic log of the exact tf2
+  exception over one more rpp quick run gave: every failure (38 in qual, 675 in basic) was
+  "Lookup would require extrapolation into the future" in mission's `odom_from_body` at the
+  image stamp, the stamp leading the newest `odom -> base_link` transform by 2 to 18 ms (images
+  are 10 Hz, odometry about 34 ms). Basic faults on any tick without steering and Qualification
+  holds, which explains both symptoms. Not an odometry age, a missing transform or a plugin error.
+  A second, startup-only cause: the host's costmap activates in the background (about 2.5 s
+  wall), so the first ticks give "tracker costmap not ready", which faulted Basic at once.
+- **Fix at the source (07d52d9).** `odom_from_body` now uses the newest transform when the stamp
+  leads it by at most 50 ms (under 1 cm of pose error at 0.16 m/s); a larger gap is refused.
+  The "hold the last steering for `sensor_timeout_s`" change was tried and dropped, as the
+  failures were not transient noise but a fixable lookup. Basic holds at zero speed (as
+  Qualification does) until the tracker has steered once in a run; afterwards a missing steering
+  is evidence lost as before. Both only act for an odom-frame tracker (body-frame ones never set
+  the gating reason), so the default is unchanged. Tests: `mission_nav2_host_test` gained a lead
+  within and beyond the tolerance (domain 90) and a Basic mission with the host that holds, does
+  not fault before the first steering, and faults afterwards.
+- **Gates.** Clean `./scripts/test-ros.sh`: 891 tests, 0 failures (an incremental run of the
+  bringup tests first saw `mission_authority_contract_test` fail under `--ctest-jobs 4`; it passed
+  twice alone and in the clean run, the known parallel-load sensitivity). Clean `test-sim.sh quick`:
+  qual nominal PASS clearance 0.211 m, basic nominal PASS progress 5.48 m. `quick --tracker rpp`:
+  qual nominal PASS clearance 0.212 m, lane margin +3.4 mm (default +2.9 mm), 20.2 s (default
+  20.3 s); basic nominal PASS progress 5.48 m. `basic --tracker rpp` (incremental build, before
+  the final fix, with a hold-last-steering variant since removed) passed all six cases; rerun it
+  on the final code in T6. `test-replay.sh` PASS.
+- **Deviations.** `quick --tracker rpp` needed the mission fix above, which is T2/T3 territory.
+  The plan's launch `choices` for `tracker:=` are not declared (the file is the source of truth).
+  Mission now logs each change of the cannot-track reason.
+- **For T5 and T6.** `launch_options` in `test-sim.sh` and `--launch-arg` in the smokes take
+  `odom_error=...` with no script change beyond one case. The lane margin of the baseline is only
+  +2.9 mm, so any tracker comparison on `min_lane_margin_lower_bound_m` is at the millimetre
+  level; compare tracks by cross-track error, not by that pass flag. The cannot-track reason lines
+  in `launch.log` give a per-run count of lookup failures. The 50 ms lead tolerance and the
+  startup hold are the only mission behaviours that differ for an odom-frame tracker; T6's
+  car-like odometry runs should check the lead stays under the tolerance with a delayed relay.
+
