@@ -154,7 +154,8 @@ steering code as before, now called through the seam. The sim runs are identical
 within wall-clock jitter (the nominal score matched the earlier baseline to about 1 mm and a
 few hundredths of a second). In detail:
 
-- **Gazebo** shows the same world, car, obstacle and path.
+- **Gazebo** runs as a server only (`gz sim -s` in `practice_sim.launch.py`), so it opens no
+  window, as before. The world, car, obstacle and path are unchanged.
 - **Operator view.** The window and its buttons are the same. One wording change: the
   perception status that said "Basic marking view …" now says "Course marking view …".
 - **RViz.** The project's launches do not start RViz, and A6-sim added no RViz display.
@@ -185,7 +186,10 @@ ros2 launch uamc_bringup practice.launch.py task:=basic_heat odom_error:=car_lik
   - Only tools that compare `odom` with truth see the drift, such as `tracker_benchmark`.
   - The setting is sim-only. The physical launch has no such argument.
 - **Scripted runs.** `./scripts/test-sim.sh basic --tracker rpp --bypass-tracker rpp
-  --odom-error car_like` runs the scored cases with any combination.
+  --odom-error car_like` runs the scored cases with any combination. It opens no window:
+  `basic_smoke` always passes `headless:=true`, so there is no operator view, and neither
+  Gazebo nor the scripts start RViz. To watch a run, use `practice.launch.py` with the same
+  arguments.
   `./scripts/benchmark-trackers.sh` produces the comparison table.
 
 ## Follow-ups
