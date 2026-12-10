@@ -280,6 +280,27 @@ feedback, wiring and independent cutoff. Verify permission before copying
 external code. [Dinoco host sender](https://github.com/iamepic24/dinoco-autonomous-car/blob/8b8262dc1074f3d1216be4f0959e61e6c54dd76f/uamc_pi/esp_link.py) ·
 [Dinoco firmware](https://github.com/iamepic24/dinoco-autonomous-car/blob/8b8262dc1074f3d1216be4f0959e61e6c54dd76f/ESP%20servo%20control)
 
+**Link handshake (drive firmware).** The firmware sends its `READY,UAMC,2,DRIVE` banner once,
+after its startup neutral, and opening the port may not reset it. The host therefore flushes its
+input, sends a `Q` query line at once and every 250 ms, and tolerates a bounded number of
+unknown or partial lines (ESP32 boot text) until the banner arrives. It fails at once on a
+sensors-only banner, the old `LEGACY_PWM` banner, a firmware fault or a line over the length
+limit. After the banner the first frame is the calibrated neutral, and a later banner or fault
+is session loss: the link fails closed and needs a new process. A query never moves the car; the
+firmware answers it with neutral.
+
+**Commissioning exception.** `actuator_sweep` is a supervised commissioning tool that drives
+the backend directly: it opens the ESP32 port itself and sends raw steering and throttle frames
+with no mission, motion authorization or adapter core in the path. Its own rules stand in for
+authorization's checks (throttle within [0, 0.45], steering within [-1, 1], a typed
+confirmation, neutral on any input, signal or end of input, aborts on a telemetry stall, the
+speed cap and the motion-time cap), and the firmware watchdog is the backstop. It never runs
+with mission or authority and is in no launch file. The advisory lock the transport takes on
+the serial device (`flock`, held for the life of the link and effective against root, which
+bypasses the exclusive-open flag) excludes it while `vehicle_link` or `physical_adapter` hold
+the port, and excludes them while it holds it. Its recordings only produce the calibration the
+adapter later loads; a run never uses it.
+
 ### IF-FEEDBACK
 
 **Backend and motion measurement → authorization, mission, view and recorder.**

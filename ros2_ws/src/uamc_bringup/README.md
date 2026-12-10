@@ -479,9 +479,23 @@ when the port opens, `on_line` for every complete line (without the newline, wit
 last byte was read) and `on_link_down` when the link ends. The sink runs on the transport's
 worker thread, so `vehicle_link` only queues the line (bounded to 1024; overflow is dropped and
 shows up as sequence gaps, never as a stalled drive write) and a consumer thread feeds the bridge
-engine and publishes. A telemetry stream no longer waits for the idle 10 ms pause while bytes are
-pending. The diagnostics are named after the node: `vehicle_link: link`,
+engine and publishes. The diagnostics are named after the node: `vehicle_link: link`,
 `vehicle_link: imu topic status`, `vehicle_link: wheel topic status`, `vehicle_link: gyro bias`.
+
+**Idle read timing (T2 change).** The transport's worker alternates between writing a pending
+drive frame and reading the port, and one read pass takes at most 256 bytes (about 22 ms of line
+time at 115200 baud), so it looks for a pending write between passes. When no write is pending
+it used to sleep 10 ms after every pass, whether or not bytes were left. With the telemetry
+stream now the main input (about 150 lines a second), that ceiling of 256 bytes per 10 ms is
+about twice the line rate, enough in steady state but slow for a backlog (after a scheduling
+delay, or while a write held the worker): it drained 256 bytes per 10 ms and every line in it
+got a receipt time later than its arrival, which the bridge's clock mapper turns into the sample
+stamp. The worker now skips the sleep while the last pass stopped at the 256-byte bound
+(`more_rx`), so pending bytes are read at once. The effect on timing: while the line is quiet,
+receipt time is still quantised to the 10 ms poll (a frame is read within 10 ms of its arrival,
+which the clock mapper's lower envelope absorbs, as in A3); a backlog no longer adds to it. A
+drive write is not delayed: `submit` wakes the worker at once and the write goes out between
+passes.
 
 **`/feedback/motion`** (`uamc_interfaces/MotionFeedback`, QoS depth 5, reliable) comes from the
 wheel encoder, never the EKF (IF-FEEDBACK). One message per `/wheel/encoder` sample, about 100 Hz:
