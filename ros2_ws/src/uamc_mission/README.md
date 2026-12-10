@@ -64,6 +64,36 @@ Behaviour that differs only for an odom-frame tracker:
   failure outlasts the hold and faults as before. `BasicCourse` keeps its own hold for
   the bypass, used on the same terms (a failed tick while the lane steering exists).
 
+## Sensor health gate (car)
+
+On the car the odometry is only as good as the sensors behind it, so mission can require the
+bridge's diagnostics before it trusts `/odometry/filtered`. Both parameters default to off, so the
+simulator (which has no bridge) and the current launches behave exactly as before and mission does
+not even subscribe to `/diagnostics`.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `required_diagnostics` | `[]` (off) | Exact `DiagnosticStatus.name` values that must all be healthy, for example `["vehicle_link: imu topic status", "vehicle_link: wheel topic status"]` (standalone `sensor_bridge` publishes `sensor_bridge: ...` instead; the names are configured, never hardcoded). |
+| `diagnostics_max_age_s` | `3.0` | How long ago a required status may last have been received. The bridge's updater reports once a second, so this tolerates two lost reports. |
+
+`TrackerState::odometry_trusted` becomes the odometry's age within `sensor_timeout_s` **and** every
+required status having been seen, its newest report being OK, and that report having been received
+within `diagnostics_max_age_s`. Only OK is trusted: WARN means the stream rate or content is
+outside its limits, ERROR means it is broken, STALE means the reporter lost it, and any of those
+makes the pose a guess. Age is measured from receipt on the node's steady clock, because
+`/diagnostics` carries one array stamp and a status that stops arriving must age out regardless of
+the publisher's clock (the [interface control](../../../docs/design/interface-control.md) rule:
+ROS time for source age, steady clock for local receipt). The newest report of a status wins, so
+trust recovers as soon as fresh OK reports arrive.
+
+When distrusted, an odom-frame tracker takes its existing "pose unavailable" path, and the reason
+names the failing status, for example `Cannot track: odometry not trusted: diagnostic
+'vehicle_link: wheel topic status' is WARN` (`... not received`, `... is too old`). It is shown in
+`MissionStatusV2.reason` like other tracker reasons, and Basic's startup hold and `SteeringHold`
+apply as for any tracker failure. Motion authority is unchanged. A body-frame tracker
+(`lane_steering`, the default pure pursuit) never reads odometry, so this gate does not affect it.
+The decision lives in `DiagnosticTrust` (`diagnostic_trust.hpp`, no ROS).
+
 A body-frame tracker never sets the reason, so the default pure-pursuit path keeps
 its existing texts and timing. `DriveLimits` (`task_policy.hpp`: cruise speed, stop
 distances, standstill speed and dwell) are the speed and stop-hold limits shared by

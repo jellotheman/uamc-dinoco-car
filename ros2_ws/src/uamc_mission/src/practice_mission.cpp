@@ -28,10 +28,12 @@
 #include "uamc_interfaces/srv/cancel_run.hpp"
 #include "uamc_interfaces/srv/complete_run.hpp"
 #include "uamc_interfaces/srv/fault_run.hpp"
+#include "diagnostic_msgs/msg/diagnostic_array.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
 #include "uamc_mission/body_reference.hpp"
+#include "uamc_mission/diagnostic_trust.hpp"
 #include "uamc_mission/reference_adapter.hpp"
 #include "uamc_mission/steering_hold.hpp"
 #include "uamc_tracking/tracker.hpp"
@@ -168,6 +170,22 @@ public:
     odometry_sub_ = create_subscription<nav_msgs::msg::Odometry>(
       "/odometry/filtered", 10,
       [this](nav_msgs::msg::Odometry::ConstSharedPtr message) {odometry_ = message;});
+    // The sensor-health gate for odometry trust (off unless configured, so the sim never
+    // subscribes). Statuses are matched by exact name, so any publisher's naming works.
+    const auto required = declare_parameter("required_diagnostics", std::vector<std::string>{});
+    diagnostics_max_age_s_ = declare_parameter("diagnostics_max_age_s", 3.0);
+    diagnostic_trust_.emplace(required, diagnostics_max_age_s_);
+    if (diagnostic_trust_->enabled()) {
+      diagnostics_sub_ = create_subscription<diagnostic_msgs::msg::DiagnosticArray>(
+        "/diagnostics", 10,
+        [this](diagnostic_msgs::msg::DiagnosticArray::ConstSharedPtr message) {
+          const auto received_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+          for (const auto & status : message->status) {
+            diagnostic_trust_->observe(status.name, status.level, received_ns);
+          }
+        });
+    }
     lane_sub_ = create_subscription<Lane>("/perception/lane", 5, [this](Lane::ConstSharedPtr message) {
       lane_.update(message, message->path.header.stamp);
       if (basic_course_ && lane_.value == message) {
@@ -635,8 +653,25 @@ private:
       state.speed_mps = odometry_->twist.twist.linear.x;
       state.yaw_rate_rps = odometry_->twist.twist.angular.z;
       state.odometry_trusted = current_stamp(odometry_->header.stamp, now_ns, timeout_);
+      // On the car the odometry is only as good as the sensors behind it: distrust it unless
+      // the required diagnostics are OK and recent (a no-op when none are configured).
+      if (const auto distrust = sensor_distrust()) {
+        state.odometry_trusted = false;
+        auto result = tracker.track(*adapted.path, drive_limits_.cruise_speed_mps, state);
+        if (result.failure && result.failure->failure == TrackFailure::PoseUnavailable) {
+          result.failure->reason += ": " + *distrust;
+        }
+        return result;
+      }
     }
     return tracker.track(*adapted.path, drive_limits_.cruise_speed_mps, state);
+  }
+
+  std::optional<std::string> sensor_distrust() const
+  {
+    const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count();
+    return diagnostic_trust_->distrust(now_ns);
   }
 
   // The odom -> base_link pose at an image stamp. Odometry arrives every 34 ms and image stamps
@@ -720,6 +755,9 @@ private:
   std::unique_ptr<tf2_ros::TransformListener> listener_;
   nav_msgs::msg::Odometry::ConstSharedPtr odometry_;
   std::string cannot_track_reason_;
+  std::optional<DiagnosticTrust> diagnostic_trust_;
+  double diagnostics_max_age_s_{3.0};
+  rclcpp::Subscription<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diagnostics_sub_;
   // The tracker has produced a steering angle since this run started.
   bool tracked_this_run_{false};
   SteeringHold steering_hold_;

@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(uamc_mission LANGUAGES CXX)
 
 find_package(ament_cmake REQUIRED)
+find_package(diagnostic_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
@@ -30,7 +31,7 @@ add_library(practice_mission_node STATIC src/basic_course.cpp src/practice_missi
 target_compile_features(practice_mission_node PUBLIC cxx_std_17)
 target_include_directories(practice_mission_node PUBLIC include PRIVATE src)
 ament_target_dependencies(practice_mission_node
-  nav_msgs rclcpp rclcpp_action sensor_msgs tf2_geometry_msgs tf2_ros uamc_interfaces)
+  diagnostic_msgs nav_msgs rclcpp rclcpp_action sensor_msgs tf2_geometry_msgs tf2_ros uamc_interfaces)
 target_link_libraries(practice_mission_node
   practice_driving uamc_perception::sample uamc_tracking::tracker_loader)
 
@@ -47,6 +48,8 @@ if(BUILD_TESTING)
   target_link_libraries(qualification_policy_test practice_driving)
   ament_add_gtest(reference_adapter_test test/test_reference_adapter.cpp)
   target_link_libraries(reference_adapter_test practice_driving)
+  ament_add_gtest(diagnostic_trust_test test/test_diagnostic_trust.cpp)
+  target_include_directories(diagnostic_trust_test PRIVATE include)
   ament_add_gtest(steering_hold_test test/test_steering_hold.cpp)
   target_include_directories(steering_hold_test PRIVATE include)
   ament_add_gtest(task_policy_test test/test_task_policy.cpp)
@@ -71,7 +74,7 @@ if(BUILD_TESTING)
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=90
     TIMEOUT 120)
   target_link_libraries(mission_nav2_host_test practice_mission_node)
-  ament_target_dependencies(mission_nav2_host_test nav_msgs rclcpp rclcpp_action tf2_ros uamc_interfaces)
+  ament_target_dependencies(mission_nav2_host_test diagnostic_msgs nav_msgs rclcpp rclcpp_action tf2_ros uamc_interfaces)
 endif()
 
 install(TARGETS practice_mission DESTINATION lib/${PROJECT_NAME})

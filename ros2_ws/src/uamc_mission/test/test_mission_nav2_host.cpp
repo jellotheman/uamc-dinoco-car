@@ -8,6 +8,8 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <functional>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -15,6 +17,7 @@
 #include <thread>
 #include <vector>
 
+#include "diagnostic_msgs/msg/diagnostic_array.hpp"
 #include "gtest/gtest.h"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -444,6 +447,134 @@ TEST_F(MissionWithHost, PlacesAnImageStampJustAheadOfTheNewestTransform)
   transform_age_ = 240ms;
   ASSERT_TRUE(pump_until(0.3, [this]() {
       return reason() == "Cannot track: odom to base_link transform unavailable at image stamp";
+    })) << "reason: " << reason();
+}
+
+// On the car, the mission distrusts odometry unless the bridge's IMU and wheel topic-status
+// diagnostics are OK and recent (`required_diagnostics`). The sim configures none.
+class MissionWithDiagnostics : public MissionWithHost
+{
+protected:
+  static constexpr const char * IMU = "vehicle_link: imu topic status";
+  static constexpr const char * WHEEL = "vehicle_link: wheel topic status";
+
+  virtual bool configured() const {return true;}
+
+  std::vector<rclcpp::Parameter> extra_parameters(const std::string &) const override
+  {
+    if (!configured()) {
+      return {};
+    }
+    return {
+      {"required_diagnostics", std::vector<std::string>{IMU, WHEEL}},
+      {"diagnostics_max_age_s", 0.5}};
+  }
+
+  void SetUp() override
+  {
+    MissionWithHost::SetUp();
+    diagnostics_ = node_->create_publisher<diagnostic_msgs::msg::DiagnosticArray>("/diagnostics", 10);
+  }
+
+  void publish_diagnostics()
+  {
+    if (!diagnostics_on_) {
+      return;
+    }
+    diagnostic_msgs::msg::DiagnosticArray array;
+    array.header.stamp = node_->now();
+    const std::pair<const char *, unsigned char> statuses[] = {
+      {IMU, imu_level_}, {WHEEL, wheel_level_}};
+    for (const auto & [name, level] : statuses) {
+      diagnostic_msgs::msg::DiagnosticStatus status;
+      status.name = name;
+      status.level = level;
+      array.status.push_back(status);
+    }
+    diagnostics_->publish(array);
+  }
+
+  bool pump_diagnostics_until(const std::function<bool()> & predicate,
+    Clock::duration timeout = 20s)
+  {
+    return pump_until(0.3, [this, &predicate]() {
+        publish_diagnostics();
+        return predicate();
+      }, 0ns, timeout);
+  }
+
+  void start_run()
+  {
+    Drive::Goal goal;
+    goal.session_id = SESSION;
+    goal.task = "obstacle_stop";
+    goal.arm_id = "nav2-diag-arm";
+    auto future = action_->async_send_goal(goal);
+    ASSERT_EQ(future.wait_for(5s), std::future_status::ready);
+    ASSERT_NE(future.get(), nullptr);
+  }
+
+  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diagnostics_;
+  bool diagnostics_on_{true};
+  unsigned char imu_level_{0};
+  unsigned char wheel_level_{0};
+};
+
+TEST_F(MissionWithDiagnostics, DistrustsOdometryUntilBothStatusesAreOkAndSaysWhich)
+{
+  start_run();
+  // No diagnostics yet: nothing is steered and the reason names the first missing status.
+  diagnostics_on_ = false;
+  ASSERT_TRUE(pump_diagnostics_until([this]() {return reason().rfind("Cannot track: odometry not trusted", 0) == 0;}))
+    << "reason: " << reason();
+  EXPECT_EQ(reason(),
+    std::string("Cannot track: odometry not trusted: diagnostic '") + IMU + "' not received");
+  EXPECT_EQ(request_count(), 0);
+
+  // Both OK: tracking starts.
+  diagnostics_on_ = true;
+  ASSERT_TRUE(pump_diagnostics_until([this]() {
+      return reason() == "Tracking camera lane" && steering() > 0.05;
+    })) << "reason: " << reason();
+
+  // A WARN wheel stream distrusts, and the reason names it.
+  wheel_level_ = 1;
+  ASSERT_TRUE(pump_diagnostics_until([this]() {return reason().rfind("Cannot track: odometry not trusted", 0) == 0;}))
+    << "reason: " << reason();
+  EXPECT_EQ(reason(),
+    std::string("Cannot track: odometry not trusted: diagnostic '") + WHEEL + "' is WARN");
+  const int stalled = request_count();
+  pump_diagnostics_until([]() {return false;}, 400ms);
+  EXPECT_EQ(request_count(), stalled);
+
+  // Recovery.
+  wheel_level_ = 0;
+  ASSERT_TRUE(pump_diagnostics_until([this]() {return reason() == "Tracking camera lane";}))
+    << "reason: " << reason();
+  EXPECT_TRUE(pump_diagnostics_until([this, stalled]() {return request_count() > stalled;}));
+
+  // Diagnostics that stop arriving age out.
+  diagnostics_on_ = false;
+  ASSERT_TRUE(pump_diagnostics_until([this]() {return reason().rfind("Cannot track: odometry not trusted", 0) == 0;}))
+    << "reason: " << reason();
+  EXPECT_NE(reason().find("is too old"), std::string::npos) << reason();
+}
+
+// Without `required_diagnostics` (the default) /diagnostics is not consulted: an ERROR status
+// changes nothing, so the sim and current launches behave as before.
+class MissionWithoutDiagnosticGate : public MissionWithDiagnostics
+{
+protected:
+  bool configured() const override {return false;}
+};
+
+TEST_F(MissionWithoutDiagnosticGate, IgnoresDiagnostics)
+{
+  start_run();
+  imu_level_ = 2;
+  wheel_level_ = 2;
+  ASSERT_TRUE(pump_diagnostics_until([this]() {
+      return reason() == "Tracking camera lane" && steering() > 0.05;
     })) << "reason: " << reason();
 }
 
