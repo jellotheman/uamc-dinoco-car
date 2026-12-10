@@ -180,7 +180,7 @@ half), and after T1, T2, T5 and T6.
 | **T2** | **Reference builder.** Build a smooth path per route movement with a curvature check against the 0.411 m radius, and per-point attributes (speed hint, `dotted`, direction). Output the existing `ReferencePath` through the reference adapter. | D2; IF-REFERENCE | T1 | Unit tests over every movement of the real graph: no point under the minimum radius after smoothing, or a named refusal. |
 | **T3a** | **Interface set.** New messages, defined once so that later tickets build against them: generic task state (task ID, active handler and phase, `epoch`, route edge and `s`, reason); route progress; landmark event; typed observations for signal state per movement, sign, bay occupancy, ring-zone occupancy and objects. Field-by-field review against IF-COURSE, IF-STATE and IF-OBSERVATIONS in [interface control](../../design/interface-control.md). | D4; IF-OBSERVATIONS, IF-STATE | — | Messages build; interface README updated; `test-ros.sh`. |
 | **T3b** | **Task-neutral authority and stopping.** Per-task required-input table replacing `basic_`; `epoch` order replacing phase order; "current reference source" replacing the lane gate; stopping assessment for any declared source; finish rules as data. Basic and Qualification ported to the T3a task state with no behaviour change. Closes G6 *Generic task-state interface*. | D4 | T3a | `test-ros.sh`; `test-sim.sh all` passes with unchanged scorer verdicts; `test-replay.sh`. |
-| **T4** | **Behaviour layer.** Run and route machine, rule-handler interface, arbiter, per-tick decision record, and one task registry replacing the task-name checks spread over six places (survey §9.2, item 11). Port Qualification and Basic (stop sign, crosswalk, bypass) to handlers with no behaviour change. The bypass side comes from the course's traffic side (D10). | D1 | T3b | Handler unit tests with injected time; `test-sim.sh all` unchanged; the decision record appears in a recording. |
+| **T4** | **Behaviour layer.** Run and route machine, rule-handler interface, arbiter, per-tick decision record, and one task registry replacing the task-name checks spread over six places (survey §9.2, item 11). Port Qualification and Basic (stop sign, crosswalk, bypass) to handlers with no behaviour change. The bypass side comes from the course's traffic side (D10). | D1 | T1, T3b | Handler unit tests with injected time; `test-sim.sh all` unchanged; the decision record appears in a recording. |
 | **T5** | **Course matcher.** Route-relative localization publishing `map → odom` and route progress, with landmark snaps from T3a landmark events (any source: truth observer, T7, T8), a jump gate and correction age in the record. Starts from the task's declared start pose (D12). | D3, D12 | T1, T2, T3a; T6 for the sim check | Synthetic tests (odometry with drift plus landmark events). In sim with `odom_error:=car_like` over the T6 scene: along-route error at most 0.15 m just after each snap and at most 0.30 m between snaps; a deliberately wrong start is rejected at the first snap. The bounds are provisional until C4. |
 | **T6** | **Course-driven sim and per-event scorer.** World writer from the course snapshot (keep-left, a section of the real graph: junction, roundabout, bays, stop lines, crosswalks, signs, scheduled lights); a shared scorer core keyed by overlay IDs; a **sim truth observer** that publishes T3a observations and landmark events from the course and `/sim/truth`, with stated noise and dropouts (D11). The old scenes stay. | D8, D11; REQ-COMB-03 groundwork | T1, T3a, S2 | The Intermediate scene launches headless. The scorer core reproduces `score_basic` and `score_practice` verdicts on the existing cases. |
 
@@ -218,7 +218,7 @@ Run C1–C3 and C5 whenever the car is next out for Phase B.
 | Stream | Sequence | Notes |
 | --- | --- | --- |
 | Interfaces | T3a | First; everything else builds against it. |
-| Behaviour | T3a → T3b → T4 | Regression-critical: Qualification and Basic must not change. |
+| Behaviour | T3a → T3b → T4 (T4 also needs T1 for the traffic side) | Regression-critical: Qualification and Basic must not change. |
 | Course | S1 → T1 → T2 → T5 (synthetic tests) | T5's sim check waits for T6. |
 | Sim | S2, T1, T3a → T6 → T5 (sim check) | T6 brings the truth observer. |
 | Capabilities | T2, T4, T5, T6 → T9, T10, T11 | Against the truth observer. |
@@ -228,6 +228,11 @@ Run C1–C3 and C5 whenever the car is next out for Phase B.
 
 - **Start in parallel:** T3a, S1 and S2. Only T3a writes code; the spikes are
   throwaway experiments, and only one sim runs at a time.
+- **One owner per idea.** Stage A tickets overlap: the task definition (required
+  inputs, finish rule, reverse flag, start pose, handlers) is one type that T3b
+  creates and T4 and T5 extend; only T1 reads the course files; only T3a defines
+  messages. Later tickets extend the owner rather than adding a second copy
+  (noted on 2026-12-10, at the user's prompt).
 - **Two independent streams after that:** behaviour (T3b, T4, T9–T11) and
   perception (T7, T8). They meet only in T12, because the truth observer stands
   in for perception until then.
