@@ -473,3 +473,82 @@ install reused by the sim and replay):
 Phase A (T1–T6, review, F1, F2) is complete. The step-by-step procedure
 for the car is the [car commissioning runbook](../guides/car-commissioning.md).
 Nothing has run on the car; Phase B waits for the user.
+
+## T7 Pi setup on 2026-12-10 (Pi on `185534a`)
+
+Phase B began with the car on, the cutoff pressed and the Pi on a USB power
+bank. Everything below is **on the car**.
+
+- **Read-only checks first.** The Pi checkout was still on `v2` at
+  `f6b1957`; the container lacked `ros-jazzy-nav2-controller`,
+  `ros-jazzy-nav2-regulated-pure-pursuit-controller` and `ros-jazzy-usb-cam`.
+  The webcam is `/dev/v4l/by-id/usb-Sonix_Technology_Co.__Ltd._Lenovo_FHD_Webcam_Audio_SN0001-video-index0`
+  and offers MJPEG 640 × 480 at up to 30 fps. Opening the ESP32 port does
+  **not** reset the board (no boot text; the stream continued mid-sequence),
+  as in A3, so the host query handshake (F1) is what gets the banner.
+- **Pi checkout** moved to `A6-phys` (`185534a`) by `git fetch` and
+  `git checkout`; no new push was needed.
+- **Container recreated** with the webcam's by-id node mapped to
+  `/dev/video0`, after `docker commit uamc-jazzy uamc-jazzy:configured`
+  (3.27 GB image). The host's `video` group is gid 44, the same as in the
+  image, so it was added by number (`--group-add 44`). Committing took longer
+  than the SSH command's 400 s limit; it completed anyway.
+- **`pi-setup.sh`:** about 16 min in all. The build itself took about 4 min
+  (11 packages; the slowest `uamc_operator` 68 s, `uamc_bringup` 56 s,
+  `uamc_mission` 51 s); the rest was the apt install over the hotspot. It
+  rebuilt everything because it builds with `BUILD_TESTING=OFF` and earlier
+  builds had tests on. All package and device checks passed; the two
+  calibration files are missing, as expected before T9 and T10.
+- **Firmware:** the user flashed the DRIVE build before powering the car. One
+  `Q` line from the Pi was answered with `READY,UAMC,2,DRIVE`.
+- **Sensor probe** (`physical_sensors.launch.py`, which never writes to the
+  port, plus `usb_cam` alone; `car_probe` 20 s; all on domain 78 — a first
+  probe on the unset domain 0 saw only the camera):
+
+  | Stream | Rate | Stamp lag p50 / p95 / max | A3 (p50) |
+  | --- | --- | --- | --- |
+  | `/imu/data_raw` | 50.08 Hz | 8.6 / 9.5 / 33.9 ms | 8.0 ms |
+  | `/wheel/twist` | 100.16 Hz | 1.4 / 4.2 / 28.5 ms | 0.7 ms |
+  | `/scan` | 10.00 Hz | 100.4 / 101.1 / 102.7 ms | 100 ms |
+  | `/odometry/filtered` | 49.9 Hz | 0.7 / 1.1 / 3.7 ms | |
+  | `/camera/image_raw` | 13.8 Hz | **762 / 767 / 768 ms** | |
+
+  All bridge, EKF and scan diagnostics OK; gyro bias learned. CPU of the
+  graph 15.8 % of one core (4 cores), SoC 38 °C. `/feedback/motion` is
+  silent, as expected: only `vehicle_link` publishes it. The `vehicle_link`
+  stamp-lag comparison with A3 (its 10 ms idle-read steps) needs the full
+  physical launch, which refuses to start until T9 and T10 write the
+  calibration files, so it moves to T11.
+- **Found: `usb_cam` 0.8.1 stamps images up to 1 s early.** A first run
+  showed 276 ms of lag, the second 762 ms, constant within a run. Raw V4L2
+  (`v4l2-ctl` against `CLOCK_MONOTONIC`) delivers frames 32–36 ms after
+  their buffer stamp (the inspection saw 36 ms), so the camera is fine. The
+  cause is in `usb_cam`'s `utils.hpp:97`: the realtime clock's `tv_usec` is
+  divided by 1000, so the one-time clock shift loses its sub-second part and
+  every stamp is early by a random 0–1 s fixed at node start. Mission drops a
+  lane observation older than 0.35 s by stamp, so lane following could not
+  have worked on the car. Upstream fixed it in `ee0a2f76`, merged as
+  `501af3d4` (0.8.1 plus that one line); no release has it. Built from source
+  at `501af3d4` on the Pi, the lag was **36.7 ms p50** on two separate starts
+  (14.1 fps). **Supervisor decision:** pin `usb_cam` at `501af3d4` beside
+  `rplidar_ros` and build it on the Pi (fix ticket F3).
+- **Camera rate:** about 14 fps although 30 is requested; the camera is in
+  aperture-priority auto exposure, which lengthens exposure in a dim room.
+  Lane perception runs per frame, so this sets its rate; recheck in the
+  course's light in T11.
+- **Power:** the kernel logged undervoltage 28 times by the end of the probes
+  (first 7 s after boot, then during the install, build and probes);
+  `get_throttled` reads `0x50000` (undervoltage and throttling have
+  occurred, neither active at the time). The Pi's 5 V input read 4.88 V under
+  a light load. The supply is a USB power bank. A dip can drop the USB
+  devices, which the sweep and `vehicle_link` see as a stall and stop the car
+  (safe, but the run is lost). The throttle flags are recorded with each
+  probe from here on.
+- **Build speed (user question).** Building on a faster machine was
+  discussed and not adopted: emulation is slower than the Pi, a
+  cross-compiler must match the Pi container's library versions exactly,
+  and most of the 16 min was the one-time apt install. Cheaper fixes for
+  later: `-j4` and two parallel package jobs on the 8 GB Pi, `ccache`, building
+  only changed packages, keeping `BUILD_TESTING` the same between builds,
+  and a supply that doesn't throttle. An arm64 GitHub Actions build stays an
+  option for Increment 3 if builds still slow work down.
