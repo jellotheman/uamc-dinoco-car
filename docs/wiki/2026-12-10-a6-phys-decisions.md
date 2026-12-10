@@ -231,3 +231,32 @@ Full clean `test-ros.sh`: 1025 tests, 0 failures. `test-sim.sh qual` and
   is unaffected; with `rpp` a failing status gives "Cannot track: odometry
   not trusted: diagnostic '...' is WARN" in `MissionStatusV2.reason`.
 - T6 must set `required_diagnostics` to the two `vehicle_link: ...` names.
+
+## T4 camera on the car on 2026-12-10 (`3e3451c`, `cefe194`, `f778310`)
+
+Full clean `test-ros.sh`: 1170 tests, 0 failures on the second run (see the
+flake below). `test-sim.sh quick` 2 of 2 and `qual` 4 of 4, no reruns.
+
+- **Perception:** `lane_perception` reads `camera_info` through a new camera
+  model, accepts `plumb_bob` and `rational_polynomial`, and projects ground
+  points through `K` and `D`. With `D` = 0 it keeps the old `P` formula; a
+  dense-grid test and the sim gates show no change.
+- **Profile** (`physical-2026-12-10-7`): `mounts.camera_link` (0.235, 0,
+  0.163) with a PROVISIONAL pitch of 0.30 rad until T9; a `camera` group for
+  `usb_cam` (`/dev/video0`; by-id paths are refused because of the `usb_cam`
+  resolver bug) and a `perception` group (rear-axle height 0.042, brightness
+  145 CHOSEN, spacing 0.37). The camera link and optical frame are on
+  `/tf_static`. `camera_calibration.yaml` is not committed until T9, and the
+  loader refuses a missing or mismatched file.
+- **Tools** in `uamc_bringup/scripts/`: `camera_capture`,
+  `camera_intrinsics` (rejects under 10 views or RMS above 1 px) and
+  `camera_mount` (one floor photo; height, pitch and roll come from the
+  floor, forward and lateral offset and yaw only as good as the tape).
+  Command reference: bringup README, "Camera calibration tools".
+- **For T9:** put the board's near edge 0.50–0.60 m ahead, measure to the
+  printed squares, keep it square to the car; take a second floor photo at
+  another spot and compare.
+- **Flake:** the first clean run failed 2 cases in `mission_nav2_host_test`
+  (mission unchanged by T4; one printed a lane-evidence-lost fault). The
+  package passed alone twice and the full rerun passed. Added to the
+  parallel-ctest flakes for the review to look at.

@@ -22,8 +22,11 @@ come from the
    from neutral in small steps and never go below 1500 µs.
 
 One finding changes the plan: **`lane_perception` rejects any `camera_info`
-with a non-zero `D`** (section 1.6). The raw camera needs a rectify step
-before it, or `lane_perception` must change.
+with a non-zero `D`** (section 1.6), as of `3d07578`. The raw camera needs a
+rectify step before it, or `lane_perception` must change. Superseded on
+2026-12-10: A6-phys T4 (`3e3451c`) taught `lane_perception` the plumb-bob
+and rational-polynomial models with `K` and `D`, so a raw calibrated camera
+works without rectification.
 
 ## 1. Camera driver
 
