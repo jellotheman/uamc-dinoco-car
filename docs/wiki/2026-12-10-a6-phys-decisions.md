@@ -294,3 +294,24 @@ usage limit mid-gate and was resumed after the reset.
 - **For T10:** the encoder reads about 13 % short in tight hand-pushed turns
   (A4), which would bias curvature and the radii; the full-lock check against
   the tape shows how much.
+
+## T5b operator-paced sweeps on 2026-12-10 (`5a46abf`)
+
+Full clean `test-ros.sh` passed on the second run; the first failed
+`mission_nav2_host_test` (`ANewRunDoesNotInheritAFailedRunsHold`) again, the
+second time in A6-phys (see T4). The review must look at it.
+
+- `throttle` and `steer` are operator-paced by default: after each step,
+  neutral; wait for rest on the encoder (≤ 0.02 m/s for 0.5 s); print the
+  step's distance and the next step; `n` + Enter runs it (only after the
+  prompt and only at rest), `q`, EOF or a signal ends the run. Any input
+  during a step stops it. Neutral is resent and stall checks run while
+  paused; no rest within 10 s ends the run. `--fixed-schedule` keeps the old
+  behaviour; `bench` is always fixed.
+- Pauses are marked in the recording; `actuator_fit` ignores them and fits
+  the same table.
+- Three of six mutation checks were caught only by a hang, not a failing
+  assertion; the review should check that these tests have timeouts that
+  fail.
+- The session restart interrupted T5b once; the implementer was resumed from
+  its uncommitted edits.
