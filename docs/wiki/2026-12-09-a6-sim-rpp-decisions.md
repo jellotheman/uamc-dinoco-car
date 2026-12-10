@@ -837,3 +837,75 @@ Basic is a straight course; the sim odometry is optimistic even car-like):
   one extra mission fix outside the T6 list; the rpp arms were run twice (pre-fix and final), both kept.
 - **Gates.** Clean `./scripts/test-ros.sh` on `837f69b`: 933 tests, 0 failures. `./scripts/test-scorer-compat.sh`-equivalent
   (`scorer_regression compare` against the `2a07cd1` baseline, run before the mission fix): 13 of 13 matched.
+
+### 2026-12-10: T7, bypass through the seam, and the rename
+
+On 2026-12-10, T7 renamed `BasicBypassReference` and `BasicBypassGeometry` to `BypassReference` and
+`BypassGeometry`, with `basic_bypass.{hpp,cpp}` and its test as `bypass.{hpp,cpp}` and `test_bypass.cpp` (`6e54acc`, `git mv`,
+no behaviour change; the `basic_bypass_*` parameter names and `test_basic_mission_bypass.cpp` keep their names because
+they are Basic course settings, and `basic_course.*` stays Basic-specific). The bypass is now a selection of its own
+(`117cefa` bringup and `test-sim.sh --bypass-tracker`, `9b66e47` mission, `63f1208` benchmark metrics, `0da0c4c` docs), on top of
+`237f01f`.
+
+- **What the seam already did.** T1 and T2 had already put the bypass's tracking points through `Tracker` as a body-frame
+  reference. T7 changes who picks the tracker and which frame it may use. The bypass still builds its candidate, proves the
+  footprint against the scan and checks lane containment and drift in `BasicCourse` before any tracker is asked; only the
+  steering call changed.
+- **Mission.** `PracticeMission` loads the bypass tracker (Basic only; Qualification loads none) from `bypass_tracker`
+  and `bypass_tracker_parameters_file`, as a `TrackerConfig` named `bypass` with the 0.35 m lookahead (the constant moved
+  from `basic_course.cpp`). Its host nodes are `/tracker/bypass` and `/tracker/bypass_costmap`, apart from `/tracker/lane*`. The
+  lane and the bypass share one function, `track_reference(tracker, adapter, points, stamp, now)`, so the adapter, the odometry
+  state, the odom-frame lookup and its 50 ms lead tolerance are the same code, and one TF buffer serves both. The bypass's
+  points are stamped now (they are re-anchored to the current vehicle frame), so the transform is the newest one within the tolerance.
+  `BasicCourse` takes a `BypassTracking` callback in place of owning a tracker.
+- **Odom-tracker handling.** `BasicCourse` keeps its own `SteeringHold` (the T6 class, reused): while driving the bypass, one
+  tick without a steering from an odom-frame bypass tracker keeps the last steering for the sensor timeout; a persistent
+  failure is evidence lost as before (the policy faults on a missing bypass steering). The departure assessment at standstill
+  never uses the hold (a missing steering there only waits). A body-frame bypass tracker never sets the hold, so the default is
+  unchanged. No startup hold is needed for the bypass: its host starts with mission and is ready long before the departure,
+  which comes after 20 s of driving, and a not-ready host in WaitBypass only waits. The cause of a failure is logged once per
+  change ("Bypass cannot track: ...").
+- **Bringup.** `bypass_tracker:=lane_steering|rpp` (default `lane_steering`), validated against `trackers.yaml` with the same strictness as
+  `tracker:` (an unknown name stops the launch with nothing created), recorded in `session.json` as `trackers.bypass`, and for
+  `rpp` the launch writes `tracker_bypass.yaml` (instance `bypass`) beside `tracker_lane.yaml`. Mission is told from the
+  snapshot, so a launch argument cannot disagree with `session.json`. `tracker:=rpp` alone leaves the bypass on pure pursuit.
+  `test-sim.sh --bypass-tracker` and `benchmark-trackers.sh --bypass-tracker` (the arm directory gets `-bypass-NAME`).
+- **Benchmark.** `tracker_benchmark run` now reports, over the requests and statuses inside the bypass window,
+  `bypass_entered`, `bypass_completed`, steering-rate and steering-jerk RMS, saturated and cannot-track ticks and the request
+  count; `compare` groups by bypass tracker and shows four bypass columns. Cross-track against the bypass reference is not measured.
+- **Tests (first).** `bypass_test` (7, renamed, unchanged); `bypass_tracking_test` (5, new, domain 93): the bypass points through the
+  adapter to pure pursuit equal `lane_steering` on the same points exactly (`EXPECT_EQ`, eight progress values, two drifts); the
+  steering signs through the departure and return S-bends; RPP (the host, 0.35 m, odom frame, a vehicle pose away from the origin)
+  is within 0.02 rad of pure pursuit at every progress value (the largest difference seen is 0.0006 rad, at 0.13, -0.14, 0.08 rad
+  steering); the bypass and lane instances are different trackers with different targets; two hosts run as `/tracker/lane*` and
+  `/tracker/bypass*`. `mission_nav2_host_test` gained a Basic mission with both hosts selected (4 tests). Python: bypass selection, its
+  snapshot and its parameters file, unknown names, the declared argument, the benchmark's bypass metrics (21 benchmark tests, 9 more
+  cases in the session tests). The odom-bypass hold is not pinned by a mission-level test (the test course has no features, so Basic
+  faults on those first, as T6 found for the lane); the live runs cover the path.
+- **Gates.** Clean `./scripts/test-ros.sh` on `0da0c4c`: 954 tests, 0 failures. Clean `./scripts/test-sim.sh basic` (default): 6 of 6 PASS, nominal
+  progress 5.48 m; the nominal score matches the T6 baseline (`lane_steering-none/all-1`) except for wall-clock jitter of a few hundredths of a second
+  in event times and about 1 mm in the margins (static obstacle 0.0772 vs 0.0775 m, full return and original lane 0.00031 vs 0.00023 m). `quick`: qual nominal
+  clearance 0.210 m, basic nominal 5.48 m, both PASS. Clean `basic --tracker rpp --bypass-tracker rpp`: 6 of 6 PASS (5.48, 5.48, 0.62, 2.78, 2.78, 1.77 m, the
+  same as the default), first time, no rerun and no failure to diagnose; an earlier incremental run of the same arm also passed 6 of 6.
+  `./scripts/test-replay.sh` (no recorded topic changed, only the `trackers.bypass` selection in `session.json`): passed.
+- **Bypass results per tracker** (`basic:nominal`, n = 3 each, `quick` mode, incremental install, clean odometry; mean ± sample sd; the evidence is in
+  `~/uamc-evidence/2026-12-10-a6-sim-benchmark/t7/benchmark/`, JSON per run and `comparison.md`, no bags committed):
+
+| Lane / bypass | Outcome | Bypass completed | Bypass window (s) | Steer rate RMS (rad/s) | Steer jerk RMS (rad/s²) | Saturated | Cannot-track |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| lane_steering / lane_steering | 3/3 completed, scorer 3/3 | 3/3 | 25.889 ± 0.001 | 0.093 ± 0.002 | 4.37 ± 0.14 | 0 | 0 |
+| rpp / rpp | 3/3 completed, scorer 3/3 | 3/3 | 25.900 ± 0.017 | 0.095 ± 0.003 | 4.44 ± 0.13 | 0 | 0 |
+
+  The RPP bypass steers like pure pursuit on the same geometry (rate 2 % and jerk 2 % higher, inside one sd), which agrees with the unit-level result: at
+  the same lookahead the host's curvature is pure pursuit's to within 0.001 rad. The run's lane metrics are unchanged (cross-track RMS 1.4 mm in both,
+  the rpp arm's 2 cannot-track ticks per run are the startup hold of the lane host). Basic nominal completion time is 50.80 ± 0.01 s against
+  50.96 ± 0.04 s. The result says the seam holds the bypass; it does not say RPP is better for it, and it does not test other geometry, a physical
+  vehicle or tight bends (the bypass bend is gentle: the largest steering is 0.14 rad).
+- **Deviations.** `session.json`-precedence needed no new code: mission reads the snapshot the launch just wrote, as for the lane. The odom lookup
+  stamp for the bypass is "now", not an image stamp. The Basic bypass hold and logging use `BasicCourse`'s own `SteeringHold` instead of the mission's, because
+  the bypass runs inside the course's `step`. The benchmark ran on the incremental install (the clean build gates ran separately on the same
+  commit). Default arm `lane_steering-none` and `rpp-none-bypass-rpp` were run as separate invocations of `benchmark-trackers.sh`.
+- **For T8 (documentation).** The mission README's "Basic bypass tracking" and the bringup README's "Trackers" and "Tracker benchmark" sections are already
+  updated; T8 should check the `uamc_tracking` README (names `bypass_tracker`?), `uamc_tracking_nav2` README (add the instance name `bypass` beside `lane`),
+  the `uamc_sim` README, the design docs, the wiki index and an evidence page. Launch arguments and `test-sim.sh` flags are in `docs/guides/testing.md`.
+  Historical wiki pages and handoffs still use the old `BasicBypassReference` name on purpose.
