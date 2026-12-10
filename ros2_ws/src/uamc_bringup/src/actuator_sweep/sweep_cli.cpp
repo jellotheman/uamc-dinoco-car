@@ -1,0 +1,201 @@
+#include "sweep_cli.hpp"
+
+#include <cmath>
+#include <map>
+#include <set>
+#include <sstream>
+
+namespace uamc::actuator_sweep
+{
+namespace
+{
+
+bool parse_number(const std::string & text, double & out)
+{
+  if (text.empty()) {
+    return false;
+  }
+  try {
+    size_t used = 0;
+    out = std::stod(text, &used);
+    return used == text.size() && std::isfinite(out);
+  } catch (const std::exception &) {
+    return false;
+  }
+}
+
+}  // namespace
+
+std::string usage_text()
+{
+  return
+    "usage: actuator_sweep MODE [options]\n"
+    "\n"
+    "Drives the car with small capped commands and records the encoder and gyro, for\n"
+    "actuator_fit. It owns the ESP32 port (drive firmware): stop vehicle_link first. Never\n"
+    "started by a launch file. It asks you to type 'go' before anything moves.\n"
+    "\n"
+    "MODE\n"
+    "  bench      wheels lifted: steer -0.3, 0, +0.3, then throttle 0.10 .. cap, each held\n"
+    "  throttle   on the ground, straight: throttle steps with neutral between (never below 0)\n"
+    "  steer      on the ground, slow circles: steering steps across [-1, 1] at one throttle\n"
+    "\n"
+    "common options\n"
+    "  --profile PATH          physical profile (default: the installed config)\n"
+    "  --device PATH           ESP32 port (default: the profile's serial.esp32)\n"
+    "  --out FILE              recording, JSON lines; never overwritten\n"
+    "                          (default: actuator-sweep-MODE-<UTC time>.jsonl)\n"
+    "  --note TEXT             surface, battery, anything that matters later; required for\n"
+    "                          throttle and steer (it becomes calibration provenance)\n"
+    "  --hold-s S              seconds per step (bench 3, throttle 2.5, steer 4; 1..10)\n"
+    "  --gap-s S               neutral between steps (default 2, at least 1)\n"
+    "  --arming-s S            neutral before the first move (default and minimum 3)\n"
+    "  --ready-timeout-s S     give up without moving if telemetry is not ready (default 10)\n"
+    "  --handshake-timeout-s S wait for the firmware banner (default 5)\n"
+    "  --stall-ms MS           abort when IMU or wheel telemetry stalls (default 200; lower only,\n"
+    "                          at least 50)\n"
+    "  --max-speed MPS         abort above this wheel speed (default 1.0; lower only, at least 0.1)\n"
+    "  --max-motion-s S        abort when motion lasts longer (default 120, at most 300)\n"
+    "\n"
+    "throttle options\n"
+    "  --start T --stop T --step T   defaults 0.20 0.45 0.025; start above 0, stop at most 0.45\n"
+    "  --straight-steer S            steering for straight driving (default 0, within +/-0.5)\n"
+    "steer options\n"
+    "  --steer-throttle T      throttle of the circles (default 0.30, at most 0.45)\n"
+    "  --steer-points N        odd count across the range, includes 0 (default 9)\n"
+    "  --steer-limit L         largest steering magnitude (default 1.0)\n"
+    "bench options\n"
+    "  --bench-steer S         steering magnitude (default 0.3, at most 0.5)\n"
+    "  --bench-throttle-max T  throttle cap of the bench steps (default 0.25, at most 0.45)\n"
+    "\n"
+    "Stops: Enter, Ctrl-C, SIGTERM and end of input send neutral and exit at once, as do a\n"
+    "telemetry stall, the speed cap and the motion time cap.\n"
+    "Exit codes: 0 completed, 1 aborted, 2 usage error, 3 stopped by the operator,\n"
+    "4 could not start (port, firmware or telemetry).\n";
+}
+
+CliArgs parse_cli(
+  const std::vector<std::string> & args, const std::string & default_profile,
+  const std::string & utc_stamp)
+{
+  CliArgs cli;
+  cli.profile_path = default_profile;
+  auto fail = [&](const std::string & what) {
+      cli.error = what;
+      return cli;
+    };
+
+  if (args.empty()) {
+    return fail("missing MODE (bench, throttle or steer)");
+  }
+  size_t index = 0;
+  if (args[0] == "-h" || args[0] == "--help") {
+    cli.help = true;
+    return cli;
+  }
+  const std::string mode = args[index++];
+  if (mode == "bench") {
+    cli.config.mode = Mode::Bench;
+  } else if (mode == "throttle") {
+    cli.config.mode = Mode::Throttle;
+  } else if (mode == "steer") {
+    cli.config.mode = Mode::Steer;
+  } else {
+    return fail("unknown mode '" + mode + "' (bench, throttle or steer)");
+  }
+
+  const std::map<std::string, std::set<Mode>> numeric = {
+    {"--hold-s", {Mode::Bench, Mode::Throttle, Mode::Steer}},
+    {"--gap-s", {Mode::Bench, Mode::Throttle, Mode::Steer}},
+    {"--arming-s", {Mode::Bench, Mode::Throttle, Mode::Steer}},
+    {"--ready-timeout-s", {Mode::Bench, Mode::Throttle, Mode::Steer}},
+    {"--handshake-timeout-s", {Mode::Bench, Mode::Throttle, Mode::Steer}},
+    {"--stall-ms", {Mode::Bench, Mode::Throttle, Mode::Steer}},
+    {"--max-speed", {Mode::Bench, Mode::Throttle, Mode::Steer}},
+    {"--max-motion-s", {Mode::Bench, Mode::Throttle, Mode::Steer}},
+    {"--start", {Mode::Throttle}}, {"--stop", {Mode::Throttle}}, {"--step", {Mode::Throttle}},
+    {"--straight-steer", {Mode::Throttle}},
+    {"--steer-throttle", {Mode::Steer}}, {"--steer-points", {Mode::Steer}},
+    {"--steer-limit", {Mode::Steer}},
+    {"--bench-steer", {Mode::Bench}}, {"--bench-throttle-max", {Mode::Bench}}};
+  const std::set<std::string> text_options = {"--profile", "--device", "--out", "--note"};
+
+  std::set<std::string> seen;
+  for (; index < args.size(); ++index) {
+    const std::string & name = args[index];
+    if (name == "-h" || name == "--help") {
+      cli.help = true;
+      return cli;
+    }
+    const bool is_text = text_options.count(name) > 0;
+    const auto numeric_it = numeric.find(name);
+    if (!is_text && numeric_it == numeric.end()) {
+      return fail("unknown option '" + name + "'");
+    }
+    if (numeric_it != numeric.end() && numeric_it->second.count(cli.config.mode) == 0) {
+      return fail("option " + name + " does not belong to mode " + mode);
+    }
+    if (!seen.insert(name).second) {
+      return fail("option " + name + " given twice");
+    }
+    if (index + 1 >= args.size()) {
+      return fail("option " + name + " needs a value");
+    }
+    const std::string & value = args[++index];
+    if (is_text) {
+      if (value.empty()) {
+        return fail("option " + name + " needs a non-empty value");
+      }
+      if (name == "--profile") {cli.profile_path = value;}
+      else if (name == "--device") {cli.device = value;}
+      else if (name == "--out") {cli.out_path = value;}
+      else {cli.note = value;}
+      continue;
+    }
+    double number = 0.0;
+    if (!parse_number(value, number)) {
+      return fail("option " + name + " needs a finite number, got '" + value + "'");
+    }
+    SweepConfig & c = cli.config;
+    if (name == "--hold-s") {c.hold_s = number;}
+    else if (name == "--gap-s") {c.gap_s = number;}
+    else if (name == "--arming-s") {c.arming_neutral_s = number;}
+    else if (name == "--ready-timeout-s") {c.ready_timeout_s = number;}
+    else if (name == "--handshake-timeout-s") {
+      if (number <= 0.0 || number > 30.0) {
+        return fail("--handshake-timeout-s must be in (0, 30]");
+      }
+      cli.handshake_timeout = std::chrono::milliseconds(static_cast<int>(number * 1000.0));
+    }
+    else if (name == "--stall-ms") {c.stall_ms = number;}
+    else if (name == "--max-speed") {c.max_speed_mps = number;}
+    else if (name == "--max-motion-s") {c.max_motion_s = number;}
+    else if (name == "--start") {c.throttle_start = number;}
+    else if (name == "--stop") {c.throttle_stop = number;}
+    else if (name == "--step") {c.throttle_step = number;}
+    else if (name == "--straight-steer") {c.straight_steer = number;}
+    else if (name == "--steer-throttle") {c.steer_throttle = number;}
+    else if (name == "--steer-points") {
+      if (number != std::floor(number) || std::fabs(number) > 1000.0) {
+        return fail("--steer-points needs a whole number");
+      }
+      c.steer_points = static_cast<int>(number);
+    }
+    else if (name == "--steer-limit") {c.steer_limit = number;}
+    else if (name == "--bench-steer") {c.bench_steer = number;}
+    else if (name == "--bench-throttle-max") {c.bench_throttle_max = number;}
+  }
+
+  if (cli.config.mode != Mode::Bench && cli.note.size() < 8) {
+    return fail("--note is required for throttle and steer (surface, battery, ...; at least 8 characters)");
+  }
+  if (cli.config.mode == Mode::Bench && cli.note.empty()) {
+    cli.note = "bench check, wheels lifted";
+  }
+  if (cli.out_path.empty()) {
+    cli.out_path = std::string("actuator-sweep-") + mode_name(cli.config.mode) + "-" + utc_stamp + ".jsonl";
+  }
+  return cli;
+}
+
+}  // namespace uamc::actuator_sweep

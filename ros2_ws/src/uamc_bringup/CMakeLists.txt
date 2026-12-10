@@ -3,6 +3,7 @@ project(uamc_bringup)
 
 find_package(ament_cmake REQUIRED)
 find_package(ament_cmake_python REQUIRED)
+find_package(ament_index_cpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
@@ -103,6 +104,32 @@ target_compile_features(vehicle_link PRIVATE cxx_std_17)
 target_compile_options(vehicle_link PRIVATE -Wall -Wextra)
 target_link_libraries(vehicle_link vehicle_link_lib)
 
+# actuator_sweep (A6-phys T5): supervised raw-command sweep that owns the ESP32 port itself. Not in
+# any launch file. calibration_check loads a calibration with the adapter's own loader.
+add_library(actuator_sweep_lib STATIC
+  src/actuator_sweep/sweep_plan.cpp
+  src/actuator_sweep/sweep_safety.cpp
+  src/actuator_sweep/sweep_profile.cpp
+  src/actuator_sweep/sweep_recorder.cpp
+  src/actuator_sweep/sweep_runner.cpp
+  src/actuator_sweep/sweep_cli.cpp
+)
+target_include_directories(actuator_sweep_lib PUBLIC src/actuator_sweep)
+target_compile_features(actuator_sweep_lib PUBLIC cxx_std_17)
+target_compile_options(actuator_sweep_lib PRIVATE -Wall -Wextra)
+target_link_libraries(actuator_sweep_lib PUBLIC sensor_bridge_lib physical_adapter_lib)
+
+add_executable(actuator_sweep src/actuator_sweep/actuator_sweep_main.cpp)
+target_compile_features(actuator_sweep PRIVATE cxx_std_17)
+target_compile_options(actuator_sweep PRIVATE -Wall -Wextra)
+ament_target_dependencies(actuator_sweep ament_index_cpp)
+target_link_libraries(actuator_sweep actuator_sweep_lib)
+
+add_executable(calibration_check src/actuator_sweep/calibration_check_main.cpp)
+target_compile_features(calibration_check PRIVATE cxx_std_17)
+target_compile_options(calibration_check PRIVATE -Wall -Wextra)
+target_link_libraries(calibration_check actuator_sweep_lib)
+
 add_library(sim_odom_relay_lib STATIC
   src/sim_odom_relay/odom_rebaser.cpp
   src/sim_odom_relay/odom_error.cpp
@@ -118,9 +145,9 @@ target_compile_features(sim_odom_relay PRIVATE cxx_std_17)
 target_compile_options(sim_odom_relay PRIVATE -Wall -Wextra)
 target_link_libraries(sim_odom_relay sim_odom_relay_lib)
 
-install(TARGETS sim_odom_relay sim_adapter session_monitor physical_adapter sensor_bridge vehicle_link scan_watchdog DESTINATION lib/${PROJECT_NAME})
+install(TARGETS sim_odom_relay sim_adapter session_monitor physical_adapter sensor_bridge vehicle_link scan_watchdog actuator_sweep calibration_check DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS scripts/score_practice scripts/score_basic scripts/tracker_benchmark
-  scripts/camera_capture scripts/camera_intrinsics scripts/camera_mount DESTINATION lib/${PROJECT_NAME})
+  scripts/camera_capture scripts/camera_intrinsics scripts/camera_mount scripts/actuator_fit DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 ament_python_install_package(${PROJECT_NAME})
 
@@ -133,6 +160,36 @@ if(BUILD_TESTING)
     target_compile_features(test_physical_adapter PRIVATE cxx_std_17)
     target_compile_options(test_physical_adapter PRIVATE -Wall -Wextra)
     target_link_libraries(test_physical_adapter physical_adapter_lib util)
+  endif()
+  ament_add_gtest(test_actuator_sweep test/test_actuator_sweep.cpp TIMEOUT 300)
+  if(TARGET test_actuator_sweep)
+    target_compile_features(test_actuator_sweep PRIVATE cxx_std_17)
+    target_compile_options(test_actuator_sweep PRIVATE -Wall -Wextra)
+    target_compile_definitions(test_actuator_sweep PRIVATE
+      ACTUATOR_SWEEP_PROFILE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/physical_vehicle.yaml")
+    target_link_libraries(test_actuator_sweep actuator_sweep_lib util)
+  endif()
+  ament_add_gtest(test_actuator_sweep_cli test/test_actuator_sweep_cli.cpp TIMEOUT 300)
+  if(TARGET test_actuator_sweep_cli)
+    target_compile_features(test_actuator_sweep_cli PRIVATE cxx_std_17)
+    target_compile_options(test_actuator_sweep_cli PRIVATE -Wall -Wextra)
+    target_compile_definitions(test_actuator_sweep_cli PRIVATE
+      ACTUATOR_SWEEP_PATH="$<TARGET_FILE:actuator_sweep>"
+      BRINGUP_PACKAGE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+      ACTUATOR_SWEEP_PROFILE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/physical_vehicle.yaml")
+    target_link_libraries(test_actuator_sweep_cli actuator_sweep_lib util)
+    add_dependencies(test_actuator_sweep_cli actuator_sweep)
+  endif()
+  ament_add_gtest(test_actuator_fit_loader test/test_actuator_fit_loader.cpp TIMEOUT 300)
+  if(TARGET test_actuator_fit_loader)
+    target_compile_features(test_actuator_fit_loader PRIVATE cxx_std_17)
+    target_compile_options(test_actuator_fit_loader PRIVATE -Wall -Wextra)
+    target_compile_definitions(test_actuator_fit_loader PRIVATE
+      ACTUATOR_FIT_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/scripts/actuator_fit"
+      ACTUATOR_SYNTHETIC_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/test/actuator_synthetic.py"
+      CALIBRATION_CHECK_PATH="$<TARGET_FILE:calibration_check>")
+    target_link_libraries(test_actuator_fit_loader actuator_sweep_lib util)
+    add_dependencies(test_actuator_fit_loader calibration_check)
   endif()
   ament_add_gtest(test_sensor_decoder test/test_sensor_decoder.cpp)
   if(TARGET test_sensor_decoder)
@@ -195,6 +252,9 @@ if(BUILD_TESTING)
   endif()
   ament_add_pytest_test(physical_profile_test test/test_physical_profile.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
+  ament_add_pytest_test(actuator_fit_test test/test_actuator_fit.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/test
+    TIMEOUT 600)
   ament_add_pytest_test(camera_calibration_test test/test_camera_calibration.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   ament_add_pytest_test(camera_tools_test test/test_camera_tools.py

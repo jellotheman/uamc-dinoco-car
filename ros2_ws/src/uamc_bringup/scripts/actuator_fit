@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Fit the actuator calibration from actuator_sweep recordings (see actuator_fit --help)."""
+
+from pathlib import Path
+import sys
+
+# Run from a source checkout without a ROS environment (for example on the Pi).
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from uamc_bringup.actuator_fit import main  # noqa: E402
+
+if __name__ == '__main__':
+    sys.exit(main())

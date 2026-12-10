@@ -52,6 +52,7 @@ public:
   PtyPair & operator=(const PtyPair &) = delete;
 
   const std::string & slave_path() const {return slave_path_;}
+  int master_fd() const {return master_fd_;}
 
   void close_master()
   {

@@ -1,0 +1,276 @@
+// The real actuator_sweep executable as a child process: usage errors, real signals and the real
+// stdin wiring, against the fake car on a PTY. The in-process runner tests are in
+// test_actuator_sweep.cpp; this file checks the program around them.
+#include <gtest/gtest.h>
+
+#include <fcntl.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "fake_car.hpp"
+
+using namespace std::chrono_literals;
+using uamc::test::FakeCar;
+using uamc::test::steady_ns;
+
+namespace
+{
+
+constexpr int64_t kMs = 1'000'000;
+
+struct ChildResult
+{
+  int exit_code{-1};
+  int term_signal{0};
+};
+
+class Child
+{
+public:
+  Child(const std::vector<std::string> & args, const std::string & stdout_path, const std::string & stderr_path)
+  {
+    int pipe_fds[2];
+    EXPECT_EQ(::pipe(pipe_fds), 0);
+    stdin_fd_ = pipe_fds[1];
+    pid_ = ::fork();
+    if (pid_ == 0) {
+      ::dup2(pipe_fds[0], 0);
+      ::close(pipe_fds[0]);
+      ::close(pipe_fds[1]);
+      const int out = ::open(stdout_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+      const int err = ::open(stderr_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+      ::dup2(out, 1);
+      ::dup2(err, 2);
+      std::vector<char *> argv;
+      static const std::string program = ACTUATOR_SWEEP_PATH;
+      argv.push_back(const_cast<char *>(program.c_str()));
+      for (const auto & a : args) {
+        argv.push_back(const_cast<char *>(a.c_str()));
+      }
+      argv.push_back(nullptr);
+      ::execv(program.c_str(), argv.data());
+      ::_exit(127);
+    }
+    ::close(pipe_fds[0]);
+  }
+
+  ~Child()
+  {
+    if (pid_ > 0) {
+      ::kill(pid_, SIGKILL);
+      ::waitpid(pid_, nullptr, 0);
+    }
+    if (stdin_fd_ >= 0) {
+      ::close(stdin_fd_);
+    }
+  }
+
+  void type(const std::string & text)
+  {
+    ASSERT_EQ(::write(stdin_fd_, text.data(), text.size()), static_cast<ssize_t>(text.size()));
+  }
+
+  void close_stdin()
+  {
+    ::close(stdin_fd_);
+    stdin_fd_ = -1;
+  }
+
+  void signal(int number) {::kill(pid_, number);}
+
+  ChildResult wait(std::chrono::milliseconds timeout = 20000ms)
+  {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    int status = 0;
+    while (std::chrono::steady_clock::now() < deadline) {
+      const pid_t done = ::waitpid(pid_, &status, WNOHANG);
+      if (done == pid_) {
+        pid_ = -1;
+        ChildResult result;
+        if (WIFEXITED(status)) {
+          result.exit_code = WEXITSTATUS(status);
+        } else if (WIFSIGNALED(status)) {
+          result.term_signal = WTERMSIG(status);
+        }
+        return result;
+      }
+      std::this_thread::sleep_for(5ms);
+    }
+    ADD_FAILURE() << "the child did not exit in time";
+    return {};
+  }
+
+private:
+  pid_t pid_{-1};
+  int stdin_fd_{-1};
+};
+
+std::string read_file(const std::string & path)
+{
+  std::ifstream in(path);
+  std::stringstream text;
+  text << in.rdbuf();
+  return text.str();
+}
+
+class SweepCli : public ::testing::Test
+{
+protected:
+  void SetUp() override
+  {
+    char path[] = "/tmp/uamc-sweep-cli-XXXXXX";
+    ASSERT_NE(::mkdtemp(path), nullptr);
+    dir_ = path;
+  }
+  void TearDown() override
+  {
+    car_.stop();
+    const std::string command = "rm -rf '" + dir_ + "'";
+    EXPECT_EQ(std::system(command.c_str()), 0);
+  }
+
+  std::string file(const std::string & name) const {return dir_ + "/" + name;}
+
+  // The quick two-step throttle run against the fake car, as the user would type it.
+  std::vector<std::string> run_args() const
+  {
+    return {"throttle", "--profile", ACTUATOR_SWEEP_PROFILE_PATH, "--device", car_.path(),
+            "--out", file("run.jsonl"), "--note", "test run, fake car", "--start", "0.25",
+            "--stop", "0.30", "--step", "0.05", "--hold-s", "1", "--gap-s", "1",
+            "--handshake-timeout-s", "3"};
+  }
+
+  // Types go, waits for the first throttle frame on the wire, and returns.
+  void start_and_wait_for_motion(Child & child)
+  {
+    car_.start();
+    child.type("go\n");
+    ASSERT_TRUE(car_.wait_for_motion(15000ms)) << read_file(file("err")) << read_file(file("out"));
+  }
+
+  FakeCar car_;
+  std::string dir_;
+};
+
+TEST_F(SweepCli, HelpPrintsTheUsageAndExitsZero)
+{
+  Child child({"--help"}, file("out"), file("err"));
+  EXPECT_EQ(child.wait().exit_code, 0);
+  EXPECT_NE(read_file(file("out")).find("Exit codes"), std::string::npos);
+}
+
+TEST_F(SweepCli, UsageErrorsExitTwoWithoutOpeningAnything)
+{
+  const std::string note = "tile floor, full battery";
+  const std::vector<std::vector<std::string>> bad = {
+    {},
+    {"drive"},
+    {"throttle"},
+    {"throttle", "--note", note, "--stop", "0.5"},
+    {"throttle", "--note", note, "--start", "-0.1"},
+    {"throttle", "--note", note, "--start", "0"},
+    {"throttle", "--note", note, "--stall-ms", "300"},
+    {"throttle", "--note", note, "--arming-s", "2"},
+    {"throttle", "--note", note, "--max-speed", "2"},
+    {"throttle", "--note", note, "--max-motion-s", "500"},
+    {"steer", "--note", note, "--steer-limit", "1.5"},
+    {"steer", "--note", note, "--steer-throttle", "0.6"},
+    {"bench", "--bench-throttle-max", "0.5"},
+    {"throttle", "--note", note, "--profile", "/nonexistent/profile.yaml"},
+  };
+  for (const auto & args : bad) {
+    Child child(args, file("out"), file("err"));
+    EXPECT_EQ(child.wait().exit_code, 2) << "args: " << (args.empty() ? "" : args[0]) << " " << read_file(file("err"));
+    EXPECT_FALSE(read_file(file("err")).empty());
+  }
+  // None of them created a recording.
+  EXPECT_NE(::access(file("run.jsonl").c_str(), F_OK), 0);
+}
+
+class SweepCliSignal : public SweepCli, public ::testing::WithParamInterface<int> {};
+
+TEST_P(SweepCliSignal, ASignalDuringMotionSendsNeutralAndExits)
+{
+  Child child(run_args(), file("out"), file("err"));
+  start_and_wait_for_motion(child);
+  std::this_thread::sleep_for(150ms);
+  const int64_t signalled = steady_ns();
+  child.signal(GetParam());
+  const ChildResult result = child.wait();
+  EXPECT_EQ(result.exit_code, 3) << "signal " << GetParam() << " " << read_file(file("err"));
+  EXPECT_EQ(result.term_signal, 0);
+  const int64_t neutral = car_.first_neutral_after(signalled);
+  ASSERT_GT(neutral, 0);
+  EXPECT_LT(neutral - signalled, 300 * kMs);
+  const auto commands = car_.commands();
+  EXPECT_EQ(commands.back().throttle, 0.0);
+  EXPECT_NE(read_file(file("out")).find("Stopped"), std::string::npos);
+  EXPECT_NE(read_file(file("run.jsonl")).find("\"status\":\"aborted\""), std::string::npos);
+}
+
+INSTANTIATE_TEST_SUITE_P(Signals, SweepCliSignal, ::testing::Values(SIGINT, SIGTERM, SIGHUP));
+
+TEST_F(SweepCli, EnterOnStandardInputStopsTheRun)
+{
+  Child child(run_args(), file("out"), file("err"));
+  start_and_wait_for_motion(child);
+  const int64_t pressed = steady_ns();
+  child.type("\n");
+  EXPECT_EQ(child.wait().exit_code, 3);
+  const int64_t neutral = car_.first_neutral_after(pressed);
+  ASSERT_GT(neutral, 0);
+  EXPECT_LT(neutral - pressed, 300 * kMs);
+}
+
+TEST_F(SweepCli, ClosingStandardInputStopsTheRun)
+{
+  Child child(run_args(), file("out"), file("err"));
+  start_and_wait_for_motion(child);
+  const int64_t closed = steady_ns();
+  child.close_stdin();
+  EXPECT_EQ(child.wait().exit_code, 3);
+  const int64_t neutral = car_.first_neutral_after(closed);
+  ASSERT_GT(neutral, 0);
+  EXPECT_LT(neutral - closed, 300 * kMs);
+}
+
+TEST_F(SweepCli, AnythingButGoCancelsBeforeMotion)
+{
+  Child child(run_args(), file("out"), file("err"));
+  car_.start();
+  child.type("yes\n");
+  EXPECT_EQ(child.wait().exit_code, 3);
+  EXPECT_FALSE(car_.moved());
+}
+
+TEST_F(SweepCli, ACompleteRunExitsZeroAndLeavesARecording)
+{
+  Child child(run_args(), file("out"), file("err"));
+  car_.start();
+  child.type("go\n");
+  const ChildResult result = child.wait(30000ms);
+  EXPECT_EQ(result.exit_code, 0) << read_file(file("err")) << read_file(file("out"));
+  const std::string recording = read_file(file("run.jsonl"));
+  EXPECT_NE(recording.find("\"status\":\"completed\""), std::string::npos);
+  EXPECT_NE(recording.find("\"argv\":[\""), std::string::npos);  // the arguments are in the header
+  EXPECT_EQ(car_.commands().back().throttle, 0.0);
+  // The fitter's reader accepts what the C++ recorder wrote, and finds both steps in it.
+  const std::string check = std::string("PYTHONPATH='") + BRINGUP_PACKAGE_DIR + "' python3 -I -c \"" +
+    "import sys; sys.path.insert(0, '" + BRINGUP_PACKAGE_DIR + "');" +
+    "from uamc_bringup import actuator_fit as f;" +
+    "r = f.read_recording('" + file("run.jsonl") + "');" +
+    "assert r.mode == 'throttle' and len(r.wheels) > 300 and len(r.imus) > 100, r.mode;" +
+    "assert len([i for i in r.plan if i['phase'] == 'step']) == 2\"";
+  EXPECT_EQ(std::system(check.c_str()), 0);
+}
+
+}  // namespace
