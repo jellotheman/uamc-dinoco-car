@@ -1,7 +1,7 @@
 # Physical Dinoco sensor profile. Loaded strictly by uamc_bringup.physical_profile
 # and copied into session.json by physical_sensors.launch.py. Every group needs a
 # real provenance string. The simulator profile (uamc_sim/config/profile.yaml) is separate.
-profile_revision: physical-2026-12-09-5
+profile_revision: physical-2026-12-10-6
 
 mounts:
   # Transform base_link -> frame, metres and radians (REP 103: x forward, y left, z up).
@@ -213,6 +213,19 @@ bridge:
     after opening the port every line is dropped: bytes buffered in the USB-serial chip or tty
     from an earlier session otherwise reach the bridge as stale frames (seen on the car,
     2026-12-08).
+
+motion_feedback:
+  # vehicle_link's /feedback/motion (A6-phys D2). Each wheel sample reports itself; this is how
+  # often it reports that the wheel stream has stopped (stale per bridge.stale_timeout_ms, or
+  # the link is down).
+  stale_report_period_ms: 50
+  provenance: >-
+    CHOSEN, not measured, 2026-12-10. motion_authority treats /feedback/motion as stale after
+    sensor_timeout_s = 0.35 s on its own and invalidates a standstill dwell (0.45 s) on any gap
+    over that, so the report is not what stops the car; it makes the reason visible
+    ("Wheel stream stale", "Serial link down") and gives recorders a record of the outage. 50 ms
+    (20 Hz) is five wheel periods: prompt against the 500 ms stale rule, and 7 times faster than
+    the authority's own timeout. It runs only while stale.
 
 lidar:
   enabled: true

@@ -248,11 +248,12 @@ void PosixSerialPort::clear_wake()
 }
 
 SerialTransport::SerialTransport(
-  SerialTransportConfig config, PortFactory port_factory, ClockFn clock)
+  SerialTransportConfig config, PortFactory port_factory, ClockFn clock, LineSink * line_sink)
 : config_(std::move(config)),
   neutral_packet_(encode_drive_command(config_.neutral_steering, config_.neutral_throttle)),
   port_factory_(std::move(port_factory)),
-  clock_(std::move(clock))
+  clock_(std::move(clock)),
+  line_sink_(line_sink)
 {
   if (config_.device.empty()) {
     throw std::invalid_argument("serial device must be non-empty");
@@ -377,6 +378,13 @@ void SerialTransport::close()
   closed_ = true;
 }
 
+void SerialTransport::forward_line(std::string_view line)
+{
+  if (line_sink_ != nullptr) {
+    line_sink_->on_line(line, clock_());
+  }
+}
+
 bool SerialTransport::perform_handshake(SerialPort & port, std::string & error)
 {
   const auto deadline = clock_() + config_.handshake_timeout;
@@ -422,6 +430,7 @@ bool SerialTransport::perform_handshake(SerialPort & port, std::string & error)
 
     if (res.byte == '\n') {
       const auto classified = classify_esp32_line(line);
+      forward_line(std::string_view(line).substr(0, line.size() - 1));
       line.clear();
       switch (classified.kind) {
         case Esp32LineKind::ReadyLegacyPwm:
@@ -465,6 +474,7 @@ bool SerialTransport::drain_active_rx(
 
     if (res.byte == '\n') {
       const auto classified = classify_esp32_line(rx_line);
+      forward_line(rx_line);
       rx_line.clear();
       if (classified.kind == Esp32LineKind::Fault) {
         error = "firmware fault: " + classified.detail;
@@ -561,6 +571,7 @@ void SerialTransport::write_frame(
       }
       if (res.byte == '\n') {
         const auto classified = classify_esp32_line(rx_line);
+        forward_line(rx_line);
         rx_line.clear();
         switch (classified.kind) {
           case Esp32LineKind::Fault:
@@ -613,6 +624,7 @@ void SerialTransport::write_frame(
 void SerialTransport::worker_loop()
 {
   std::string failure_reason;
+  bool link_reported = false;
   try {
     auto opened = port_factory_(config_.device, config_.baud, failure_reason);
     if (!opened) {
@@ -624,6 +636,10 @@ void SerialTransport::worker_loop()
       {
         std::lock_guard<std::mutex> lock(mutex_);
         port_ = std::move(opened);
+      }
+      if (line_sink_ != nullptr) {
+        line_sink_->on_link_up(clock_());
+        link_reported = true;
       }
 
       if (perform_handshake(port, failure_reason)) {
@@ -640,12 +656,15 @@ void SerialTransport::worker_loop()
           }
         }
 
+        // The idle read keeps going without the 10 ms pause while a pass left bytes behind, so
+        // a telemetry stream near the line rate is never read slower than it arrives.
+        bool more_rx = false;
         while (failure_reason.empty()) {
           std::optional<PendingWrite> item;
           {
             std::unique_lock<std::mutex> lock(mutex_);
             wake_cv_.wait_for(
-              lock, std::chrono::milliseconds(10),
+              lock, more_rx ? std::chrono::milliseconds(0) : std::chrono::milliseconds(10),
               [this]() {return closing_ || pending_.has_value();});
             if (closing_ && !pending_) {
               break;
@@ -655,8 +674,9 @@ void SerialTransport::worker_loop()
           }
           if (item) {
             write_frame(port, *item, rx_line, failure_reason);
+            more_rx = false;
           } else {
-            drain_active_rx(port, rx_line, failure_reason);
+            more_rx = !drain_active_rx(port, rx_line, failure_reason);
           }
         }
       }
@@ -665,17 +685,28 @@ void SerialTransport::worker_loop()
     failure_reason = exc.what();
   }
 
-  std::lock_guard<std::mutex> lock(mutex_);
-  ready_ = false;
-  pending_.reset();
-  if (!failure_reason.empty()) {
-    failed_ = true;
-    error_ = "Serial link unavailable: " + failure_reason;
-  } else {
-    error_ = "Serial link closed";
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ready_ = false;
+    pending_.reset();
+    if (!failure_reason.empty()) {
+      failed_ = true;
+      error_ = "Serial link unavailable: " + failure_reason;
+    } else {
+      error_ = "Serial link closed";
+    }
+    // If any bytes of a stale frame were accepted, close without sending even a newline.
+    port_.reset();
   }
-  // If any bytes of a stale frame were accepted, close without sending even a newline.
-  port_.reset();
+
+  // Only after the state above is final: a sink that asks why the link ended gets the answer.
+  if (link_reported) {
+    try {
+      line_sink_->on_link_down();
+    } catch (...) {
+      // The sink must not hide the failure that ended the link.
+    }
+  }
 }
 
 }  // namespace uamc::physical_adapter

@@ -24,6 +24,9 @@ _MAX_QUEUE = 1000
 _MAX_STANDSTILL_DELTA = 10
 _MAX_STANDSTILL_NET = 100
 _MAX_WHEEL_GAP_S = 1.0
+# Longest period of the vehicle_link report that the wheel stream is stale (the node enforces
+# the same cap): the authority treats motion feedback as stale after 0.35 s on its own.
+_MAX_STALE_REPORT_PERIOD_MS = 10000
 # A gyro scale factor outside this range is a typo, not a calibration (the same range the
 # sensor_bridge node enforces).
 _GYRO_SCALE_RANGE = (0.8, 1.25)
@@ -169,7 +172,8 @@ def _device(value, field):
 def validate(data):
     """Return a normalized copy of a parsed profile, or raise ValueError."""
     _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'imu_calibration', 'imu_bias', 'localization', 'serial',
-                 'bridge', 'lidar', 'scan_stale_timeout_s', 'footprint', 'local_costmap'},
+                 'bridge', 'motion_feedback', 'lidar', 'scan_stale_timeout_s', 'footprint',
+                 'local_costmap'},
           'physical profile')
     result = {'profile_revision': _text(data['profile_revision'], 'profile_revision')}
 
@@ -303,6 +307,15 @@ def validate(data):
             bridge['reopen_interval_ms'], 'bridge.reopen_interval_ms', 60000),
         'settle_ms': _bounded_count(bridge['settle_ms'], 'bridge.settle_ms', 10000),
         'provenance': _provenance(bridge['provenance'], 'bridge.provenance'),
+    }
+
+    feedback = data['motion_feedback']
+    _keys(feedback, {'stale_report_period_ms', 'provenance'}, 'motion_feedback')
+    result['motion_feedback'] = {
+        'stale_report_period_ms': _bounded_count(
+            feedback['stale_report_period_ms'], 'motion_feedback.stale_report_period_ms',
+            _MAX_STALE_REPORT_PERIOD_MS),
+        'provenance': _provenance(feedback['provenance'], 'motion_feedback.provenance'),
     }
 
     lidar = data['lidar']

@@ -4,6 +4,7 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -17,6 +18,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -1448,6 +1450,237 @@ TEST(SerialTransportPtyTest, CoreAndTransportEndToEndExpirySendsNeutral)
   EXPECT_TRUE(core.needs_neutral_requalification());
 
   transport.close();
+}
+
+// Records what the transport forwards to the telemetry sink.
+class RecordingLineSink : public LineSink
+{
+public:
+  void on_link_up(SteadyClock::time_point) override
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    events_.push_back("UP");
+  }
+  void on_line(std::string_view line, SteadyClock::time_point receipt) override
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    events_.push_back(std::string(line));
+    receipts_.push_back(receipt);
+  }
+  void on_link_down() override
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    events_.push_back("DOWN");
+  }
+  std::vector<std::string> events() const
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return events_;
+  }
+  size_t count(const std::string & event) const
+  {
+    const auto all = events();
+    return static_cast<size_t>(std::count(all.begin(), all.end(), event));
+  }
+  bool has(const std::string & event) const {return count(event) > 0;}
+  std::vector<SteadyClock::time_point> receipts() const
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return receipts_;
+  }
+
+private:
+  mutable std::mutex mutex_;
+  std::vector<std::string> events_;
+  std::vector<SteadyClock::time_point> receipts_;
+};
+
+// A transport frame without its newline, as the sink sees it.
+std::string bare(const std::string & framed)
+{
+  return framed.substr(0, framed.size() - 1);
+}
+
+SerialTransportConfig sink_config(const PtyPair & pty)
+{
+  SerialTransportConfig cfg;
+  cfg.device = pty.slave_path();
+  cfg.baud = 115200;
+  cfg.handshake_timeout = 1500ms;
+  cfg.write_timeout = 100ms;
+  return cfg;
+}
+
+TEST(TransportLineSinkTest, ForwardsHandshakeAndActiveLinesInOrderBetweenLinkUpAndDown)
+{
+  PtyPair pty;
+  RecordingLineSink sink;
+  const auto w1 = make_crc_frame("W1,0,1000,B,32,2048,0");
+  const auto i1 = make_crc_frame("I1,0,1000,1,0,0,981,0,0,0");
+  const auto w2 = make_crc_frame("W1,1,11000,V,32,2048,0");
+  {
+    SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
+    ASSERT_TRUE(pty.write_all(w1 + i1));
+    ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+    std::string neutral;
+    ASSERT_TRUE(pty.read_line(neutral, 1500ms));
+    ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
+    ASSERT_TRUE(pty.write_all(w2));
+    ASSERT_TRUE(wait_until([&]() {return sink.has(bare(w2));}));
+    transport.close();
+  }
+  const std::vector<std::string> expected = {
+    "UP", bare(w1), bare(i1), "READY,UAMC,1,LEGACY_PWM", bare(w2), "DOWN"};
+  EXPECT_EQ(sink.events(), expected);
+  // Receipt times never go backwards.
+  const auto receipts = sink.receipts();
+  EXPECT_TRUE(std::is_sorted(receipts.begin(), receipts.end()));
+}
+
+TEST(TransportLineSinkTest, TelemetryBehindTheBannerIsForwardedWhileTheNeutralIsWritten)
+{
+  PtyPair pty;
+  RecordingLineSink sink;
+  SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
+  const auto w = make_crc_frame("W1,1,11000,V,32,2048,0");
+  // One chunk: the banner and a frame right behind it, before the neutral write starts.
+  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n" + w));
+  std::string neutral;
+  ASSERT_TRUE(pty.read_line(neutral, 1500ms));
+  ASSERT_TRUE(wait_until([&]() {return sink.has(bare(w));}));
+  ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
+  transport.close();
+}
+
+TEST(TransportLineSinkTest, TelemetryKeepsFlowingWhileDriveFramesAreWritten)
+{
+  PtyPair pty;
+  RecordingLineSink sink;
+  SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
+  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  std::string line;
+  ASSERT_TRUE(pty.read_line(line, 1500ms));
+  ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
+  ASSERT_TRUE(wait_until([&]() {return transport.neutral_written();}));
+
+  size_t sent = 0;
+  for (int i = 0; i < 20; ++i) {
+    // 100 Hz wheel and 50 Hz IMU in the real stream; a drive frame every iteration.
+    const auto frame = make_crc_frame("W1," + std::to_string(i) + ",1000,V,32,2048,0");
+    ASSERT_TRUE(pty.write_all(frame));
+    ++sent;
+    ASSERT_TRUE(transport.submit(0.1, 0.2 + 0.01 * i, SteadyClock::now() + 500ms));
+    ASSERT_TRUE(pty.read_line(line, 1000ms));
+    // The drive frame arrives intact: telemetry never splices into it.
+    char expected[32];
+    std::snprintf(expected, sizeof(expected), "S,0.100,%.3f\n", 0.2 + 0.01 * i);
+    EXPECT_EQ(line, expected);
+    ASSERT_TRUE(wait_until([&]() {return transport.write_epoch() >= static_cast<uint64_t>(i + 2);}));
+  }
+  ASSERT_TRUE(wait_until([&]() {return sink.events().size() >= sent + 2;}));
+  EXPECT_EQ(sink.events().size(), sent + 2);  // UP, banner, 20 frames
+  transport.close();
+}
+
+TEST(TransportLineSinkTest, ALongTelemetryBurstIsForwardedWithoutLoss)
+{
+  PtyPair pty;
+  RecordingLineSink sink;
+  SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
+  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  std::string line;
+  ASSERT_TRUE(pty.read_line(line, 1500ms));
+  ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
+  // Two seconds of the real stream (100 Hz wheel, 50 Hz IMU), as fast as the pty takes it.
+  constexpr int kWheel = 200;
+  for (int i = 0; i < kWheel; ++i) {
+    ASSERT_TRUE(
+      pty.write_all(make_crc_frame("W1," + std::to_string(i) + ",1000,V,32,2048,0")));
+    if (i % 2 == 0) {
+      ASSERT_TRUE(
+        pty.write_all(make_crc_frame("I1," + std::to_string(i / 2) + ",1000,1,0,0,981,0,0,0")));
+    }
+  }
+  const size_t expected = 2 + kWheel + kWheel / 2;  // UP, banner, frames
+  ASSERT_TRUE(wait_until([&]() {return sink.events().size() >= expected;}, 3000ms));
+  EXPECT_EQ(sink.events().size(), expected);
+  EXPECT_FALSE(transport.status().failed);
+  transport.close();
+}
+
+TEST(TransportLineSinkTest, BadCrcAndUnknownActiveLinesAreForwardedForCounting)
+{
+  PtyPair pty;
+  RecordingLineSink sink;
+  SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
+  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  std::string line;
+  ASSERT_TRUE(pty.read_line(line, 1500ms));
+  ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
+  ASSERT_TRUE(pty.write_all("W1,1,1000,V,32,2048,0,0000\nnoise\n"));
+  ASSERT_TRUE(wait_until([&]() {return sink.has("noise");}));
+  EXPECT_TRUE(sink.has("W1,1,1000,V,32,2048,0,0000"));
+  EXPECT_FALSE(transport.status().failed);  // the transport's own rules are unchanged
+  transport.close();
+}
+
+TEST(TransportLineSinkTest, SensorsBannerIsForwardedThenTheLinkFailsAndGoesDown)
+{
+  PtyPair pty;
+  RecordingLineSink sink;
+  SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
+  ASSERT_TRUE(pty.write_all("READY,UAMC,1,SENSORS\n"));
+  ASSERT_TRUE(wait_until([&]() {return transport.status().failed;}));
+  ASSERT_TRUE(wait_until([&]() {return sink.has("DOWN");}));
+  const std::vector<std::string> expected = {"UP", "READY,UAMC,1,SENSORS", "DOWN"};
+  EXPECT_EQ(sink.events(), expected);
+  EXPECT_NE(transport.status_error().find("SENSORS"), std::string::npos);
+  transport.close();
+}
+
+TEST(TransportLineSinkTest, MidStreamBannerIsForwardedThenTheLinkFailsClosed)
+{
+  PtyPair pty;
+  RecordingLineSink sink;
+  SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
+  ASSERT_TRUE(pty.write_all("READY,UAMC,1,LEGACY_PWM\n"));
+  std::string line;
+  ASSERT_TRUE(pty.read_line(line, 1500ms));
+  ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
+  const auto w = make_crc_frame("W1,1,11000,V,32,2048,0");
+  ASSERT_TRUE(pty.write_all(w + "READY,UAMC,1,LEGACY_PWM\n"));
+  ASSERT_TRUE(wait_until([&]() {return transport.status().failed;}));
+  ASSERT_TRUE(wait_until([&]() {return sink.has("DOWN");}));
+  EXPECT_NE(transport.status_error().find("repeated READY"), std::string::npos);
+  EXPECT_EQ(sink.count("READY,UAMC,1,LEGACY_PWM"), 2u);
+  EXPECT_EQ(sink.count(bare(w)), 1u);
+  EXPECT_EQ(sink.events().back(), "DOWN");
+  transport.close();
+}
+
+TEST(TransportLineSinkTest, HandshakeTimeoutAndMissingDeviceReportLinkDownCorrectly)
+{
+  {
+    PtyPair pty;
+    RecordingLineSink sink;
+    auto cfg = sink_config(pty);
+    cfg.handshake_timeout = 150ms;
+    SerialTransport transport(cfg, nullptr, nullptr, &sink);
+    ASSERT_TRUE(wait_until([&]() {return transport.status().failed;}));
+    ASSERT_TRUE(wait_until([&]() {return sink.has("DOWN");}));
+    const std::vector<std::string> expected = {"UP", "DOWN"};
+    EXPECT_EQ(sink.events(), expected);
+    transport.close();
+  }
+  {
+    RecordingLineSink sink;
+    SerialTransportConfig cfg;
+    cfg.device = "/dev/uamc-no-such-device";
+    SerialTransport transport(cfg, nullptr, nullptr, &sink);
+    ASSERT_TRUE(wait_until([&]() {return transport.status().failed;}));
+    transport.close();
+    EXPECT_TRUE(sink.events().empty());  // never opened: never up, never down
+  }
 }
 
 }  // namespace

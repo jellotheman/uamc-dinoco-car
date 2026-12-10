@@ -204,8 +204,10 @@ nothing and report `refused` in diagnostics until a sensors banner arrives.
 
 **Serial ownership.** Only one process may hold the ESP32 port (the open takes
 an exclusive lock). The A2 `physical_adapter` needs the legacy-PWM firmware
-and this bridge needs the sensors-only firmware, so they are mutually
-exclusive until A6-phys merges them into one serial owner.
+and this bridge needs the sensors-only firmware, so the two standalone nodes are mutually
+exclusive. When the car may drive, [`vehicle_link`](#vehicle-link) is the single owner of the port
+instead and runs both on the drive firmware; `sensor_bridge` stays for sessions that must be
+unable to drive.
 
 ### Gyro scale
 
@@ -258,6 +260,66 @@ guard; reported false while the IMU stream is stale), `gyro_bias_windows_learned
 rotation counts once). Level: OK when disabled (message says so), WARN while not learned,
 OK once learned. It does not turn the bridge red: a missing bias is a degraded
 correction, not a failed sensor.
+
+## Vehicle link
+
+`vehicle_link` is the **only** owner of the ESP32 serial port when the car may drive (A6-phys D1).
+It needs the drive firmware (`UAMC_ENABLE_LEGACY_PWM=1`, banner `READY,UAMC,1,LEGACY_PWM`), which
+accepts `S,` drive frames and also streams the `I1`/`W1` telemetry. One node, three jobs, each
+done by the same reviewed code as the standalone node:
+
+| Job | Same as | What it does |
+| --- | --- | --- |
+| Drive | [`physical_adapter`](#physical-actuator-adapter) | The A2 serial transport owns the port; the A2 adapter core drives it from `/drive/authorized` with every handshake, neutral-first, expiry and write-accounting rule unchanged, and publishes `BackendStatus` on `/physical/backend`. |
+| Sensors | [`sensor_bridge`](#physical-sensor-bridge) | Every line the transport reads (telemetry, banners, even lines the transport rejects) is handed to the A3 bridge engine, which publishes `/imu/data_raw`, `/wheel/twist`, `/wheel/encoder` and `/diagnostics` exactly as the bridge does. |
+| Motion | none | `/feedback/motion` from the encoder alone (below). |
+
+How it differs: `sensor_bridge` owns the port itself and refuses the drive firmware;
+`physical_adapter` owns the port and discards the telemetry. `vehicle_link` accepts only the drive
+firmware (a `SENSORS` banner is the wrong firmware: the transport fails the link like the adapter
+does, and the diagnostics report `refused`), and it never reconnects: a repeated banner, a
+firmware fault or a lost link fails closed and needs a new process, as in A2. Telemetry frames
+that arrive before the banner are discarded (counted in `settle_discarded`), because without a
+banner they may be stale bytes of an earlier session.
+
+**Routing.** The transport (`serial_transport.hpp`) takes an optional `LineSink`: `on_link_up`
+when the port opens, `on_line` for every complete line (without the newline, with the time its
+last byte was read) and `on_link_down` when the link ends. The sink runs on the transport's
+worker thread, so `vehicle_link` only queues the line (bounded to 1024; overflow is dropped and
+shows up as sequence gaps, never as a stalled drive write) and a consumer thread feeds the bridge
+engine and publishes. A telemetry stream no longer waits for the idle 10 ms pause while bytes are
+pending. The diagnostics are named after the node: `vehicle_link: link`,
+`vehicle_link: imu topic status`, `vehicle_link: wheel topic status`, `vehicle_link: gyro bias`.
+
+**`/feedback/motion`** (`uamc_interfaces/MotionFeedback`, QoS depth 5, reliable) comes from the
+wheel encoder, never the EKF (IF-FEEDBACK). One message per `/wheel/encoder` sample, about 100 Hz:
+
+- `valid` only for a tracking (`V`) frame with a continuous rate; `speed_mps` is the magnitude of
+  the very speed `/wheel/twist` carries from the same frame (exactly `0.0` at standstill; the
+  authority wants a speed of at least 0). A baseline, error or missing-magnet frame, or a rate
+  broken by a gap, is `valid: false` with the reason (`state B`, `state E`, `state M`, `rate not
+  continuous`) and `speed_mps` 0, which means unknown, not stationary.
+- `header.stamp` is the wheel sample's acquisition stamp (the same one `/wheel/encoder` carries),
+  `frame_id` is `base_link`, and `backend_session_id` is the adapter's, as `motion_authority`
+  requires.
+- While no wheel sample has been published within `stale_timeout_ms`, or the link is down or
+  refused, it publishes `valid: false` stamped now every `motion_feedback_stale_report_period_ms`
+  (reason `Wheel stream stale`, `Serial link down: ...`, `ESP32 firmware refused (...)`).
+
+Per sample (not a fixed rate) because the authority needs a stamp strictly newer than the last, a
+gap of at most 0.35 s and 0.45 s of continuous standstill: every acquisition stamp serves, a fixed
+rate would only repeat or resample them, and the latest speed reaches the authority one wheel
+period (10 ms) after the encoder reads it. A tangled cable can still spin the wheels without the
+encoder turning (A5): the encoder says nothing about that.
+
+Parameters: all the [bridge parameters](#physical-sensor-bridge) (required, from the profile),
+all the [adapter parameters](#physical-actuator-adapter) (`session_id`, `backend_session_id`,
+`calibration_file`, `max_speed`, `max_steering`, the timeouts, `status_topic`; the serial device
+and baud are the bridge's `serial_device` and `serial_baud`), and
+`motion_feedback_stale_report_period_ms` (profile `motion_feedback.stale_report_period_ms`,
+required, in (0, 10000]). `reopen_interval_ms` is not used. Not in any launch yet; run by hand
+with those parameters. Passing its tests proves the routing and the feedback rules on a pseudo
+terminal, not the drive firmware, the cutoff or the wiring.
 
 ## Wheel-plus-IMU EKF
 

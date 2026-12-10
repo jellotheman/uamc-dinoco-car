@@ -159,6 +159,9 @@ void SensorBridgeCore::on_link_down()
   decoder_.reset_baseline();
   mapper_.reset();
   reset_standstill();
+  // A new link has to announce its firmware again (a reset on open prints the banner); what
+  // was learned about the firmware, and a refusal, stay visible in the snapshot meanwhile.
+  banner_seen_ = false;
 }
 
 bool SensorBridgeCore::stream_stale(const StreamStats & stream, int64_t now_ns) const
@@ -207,6 +210,7 @@ void SensorBridgeCore::handle_line(std::string_view line, int64_t receipt_ns, Br
   const DecodeResult result = decoder_.decode(line, receipt_ns);
   if (const auto * banner = std::get_if<BannerEvent>(&result)) {
     ++snapshot_.banners;
+    banner_seen_ = true;
     have_esp32_us_ = false;
     have_imu_seq_ = false;
     have_wheel_seq_ = false;
@@ -214,17 +218,25 @@ void SensorBridgeCore::handle_line(std::string_view line, int64_t receipt_ns, Br
     mapper_.reset();
     snapshot_.mapper_ready = false;
     reset_standstill();
+    const bool drive = config_.expected_firmware == ExpectedFirmware::LegacyPwm;
     switch (banner->kind) {
       case BannerEvent::Kind::Sensors:
         snapshot_.firmware = FirmwareKind::Sensors;
-        snapshot_.refused = false;
+        snapshot_.refused = drive;
+        if (drive) {
+          out.errors.push_back(
+            "ESP32 reports SENSORS firmware; vehicle_link needs the drive firmware "
+            "(READY,UAMC,1,LEGACY_PWM) and publishes nothing");
+        }
         break;
       case BannerEvent::Kind::LegacyPwm:
         snapshot_.firmware = FirmwareKind::LegacyPwm;
-        snapshot_.refused = true;
-        out.errors.push_back(
-          "ESP32 reports LEGACY_PWM firmware; the sensor bridge needs sensors-only firmware "
-          "(READY,UAMC,1,SENSORS) and publishes nothing");
+        snapshot_.refused = !drive;
+        if (!drive) {
+          out.errors.push_back(
+            "ESP32 reports LEGACY_PWM firmware; the sensor bridge needs sensors-only firmware "
+            "(READY,UAMC,1,SENSORS) and publishes nothing");
+        }
         break;
       case BannerEvent::Kind::PwmAttachFault:
         snapshot_.firmware = FirmwareKind::PwmAttachFault;
@@ -243,6 +255,14 @@ void SensorBridgeCore::handle_line(std::string_view line, int64_t receipt_ns, Br
     } else {
       ++snapshot_.other_rejects;
     }
+    return;
+  }
+  const bool data = std::holds_alternative<ImuSample>(result) ||
+    std::holds_alternative<WheelSample>(result);
+  if (data && config_.expected_firmware == ExpectedFirmware::LegacyPwm && !banner_seen_)
+  {
+    // No banner yet on this link: the frame may be stale bytes from an earlier session.
+    ++snapshot_.settle_discarded;
     return;
   }
   if (const auto * imu = std::get_if<ImuSample>(&result)) {

@@ -22,7 +22,7 @@ def test_shipped_profile_carries_measured_values(raw):
     # Literals come from the commissioning and inspection records, not the YAML.
     assert profile['mounts']['imu_link']['rpy'] == [0.0, 0.0, -1.5707963267948966]
     assert profile['mounts']['laser_link']['xyz'] == [0.210, 0.0, 0.133]
-    assert profile['profile_revision'] == 'physical-2026-12-09-5'
+    assert profile['profile_revision'] == 'physical-2026-12-10-6'
     assert profile['wheel']['forward_sign'] == -1
     assert profile['wheel']['m_per_count'] == 1.4551e-5
     assert profile['wheel']['speed_sigma_mps'] == 0.01
@@ -33,6 +33,10 @@ def test_shipped_profile_carries_measured_values(raw):
         'stale_timeout_ms': 500, 'max_line_bytes': 128, 'reopen_interval_ms': 1000,
         'settle_ms': 200,
         'provenance': profile['bridge']['provenance']}
+    assert profile['motion_feedback'] == {
+        'stale_report_period_ms': 50,
+        'provenance': profile['motion_feedback']['provenance']}
+    assert 'CHOSEN' in profile['motion_feedback']['provenance']
     assert profile['imu_bias'] == {
         'enabled': True, 'dwell_s': 1.0, 'window_s': 2.0, 'rotation_guard_rad_s': 0.02,
         'blend': 0.2, 'standstill_max_delta_counts': 1, 'standstill_max_net_counts': 2,
@@ -140,6 +144,8 @@ def test_rejects_unknown_top_level_key(raw):
     ('imu_bias', 'rotation_guard_rad_s'), ('imu_bias', 'blend'), ('imu_bias', 'provenance'),
     ('imu_bias', 'standstill_max_delta_counts'), ('imu_bias', 'standstill_max_net_counts'),
     ('imu_bias', 'max_wheel_gap_s'), ('localization', 'odometry_topic'),
+    ('motion_feedback',), ('motion_feedback', 'stale_report_period_ms'),
+    ('motion_feedback', 'provenance'),
     ('serial', 'lidar'),
     ('serial', 'esp32_baud'),
     ('footprint',), ('footprint', 'front'), ('footprint', 'rear'), ('footprint', 'left'),
@@ -180,6 +186,7 @@ def test_rejects_duplicate_nested_key():
 @pytest.mark.parametrize('group', [
     ('mounts', 'imu_link'), ('mounts', 'laser_link'), ('wheel',), ('imu_noise',),
     ('imu_calibration',), ('serial',), ('lidar',), ('bridge',), ('imu_bias',),
+    ('motion_feedback',),
     ('localization',), ('footprint',), ('local_costmap',),
 ])
 @pytest.mark.parametrize('text', [
@@ -219,6 +226,10 @@ def test_rejects_non_finite_in_yaml_text():
     (lambda r: r['wheel'].update(lateral_sigma_mps=-0.05), 'lateral_sigma_mps'),
     (lambda r: r['wheel'].update(lateral_sigma_mps=float('inf')), 'lateral_sigma_mps'),
     (lambda r: r['wheel'].update(lateral_sigma_mps='0.05'), 'lateral_sigma_mps'),
+    (lambda r: r['motion_feedback'].update(stale_report_period_ms=0), 'stale_report_period_ms'),
+    (lambda r: r['motion_feedback'].update(stale_report_period_ms=10001), 'stale_report_period_ms'),
+    (lambda r: r['motion_feedback'].update(stale_report_period_ms=0.05), 'stale_report_period_ms'),
+    (lambda r: r['motion_feedback'].update(stale_report_period_ms=True), 'stale_report_period_ms'),
     (lambda r: r['bridge'].update(stale_timeout_ms=0), 'stale_timeout_ms'),
     (lambda r: r['bridge'].update(stale_timeout_ms=60001), 'stale_timeout_ms'),
     (lambda r: r['bridge'].update(max_line_bytes=16), 'max_line_bytes'),

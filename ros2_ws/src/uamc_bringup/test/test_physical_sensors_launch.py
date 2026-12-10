@@ -19,7 +19,14 @@ from uamc_bringup.local_costmap import (
 
 BRINGUP = Path(__file__).resolve().parents[1]
 PROFILE = BRINGUP / 'config/physical_vehicle.yaml'
-BRIDGE_SOURCE = BRINGUP / 'src/sensor_bridge/sensor_bridge_node.cpp'
+# The node declares reopen_interval_ms itself; the rest of its parameters and its publishers live
+# in the engine, which vehicle_link shares.
+BRIDGE_SOURCES = [BRINGUP / 'src/sensor_bridge/sensor_bridge_node.cpp',
+                  BRINGUP / 'src/sensor_bridge/sensor_bridge_engine.cpp']
+
+
+def bridge_source_text():
+    return '\n'.join(path.read_text() for path in BRIDGE_SOURCES)
 
 
 @pytest.fixture(scope='module')
@@ -69,7 +76,7 @@ def test_snapshot_is_written_before_any_child(launch, tmp_path):
     assert snapshot['environment'] == 'PhysicalSensors'
     assert snapshot['ros_domain_id'] == '78'
     assert snapshot['session_id'] and snapshot['revision']
-    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-09-5'
+    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-10-6'
     assert [child['name'] for child in recorder.children] == [
         'sensor_bridge', 'static_tf', 'ekf_filter_node', 'scan_watchdog', 'rplidar_node',
         'local_costmap']
@@ -79,7 +86,8 @@ def test_snapshot_is_written_before_any_child(launch, tmp_path):
 def declared_bridge_parameters():
     """Parameter names the node declares, read from its source."""
     names = set(re.findall(
-        r'(?:declare_parameter|require)<[^;]+?>\(\s*"(\w+)"', BRIDGE_SOURCE.read_text()))
+        r'(?:declare_parameter|require_parameter)<[^;]+?>\(\s*(?:\*?\w+,\s*)?"(\w+)"',
+        bridge_source_text()))
     assert len(names) >= 12, names  # guards against the pattern silently matching nothing
     return names
 
@@ -194,7 +202,7 @@ def test_ekf_follows_the_profile_file_and_the_snapshot_wins_over_arguments(
 
 def test_ekf_input_topics_are_the_ones_the_bridge_publishes(launch, tmp_path):
     published = set(re.findall(
-        r'create_publisher<[^;]+?>\(\s*"(/[\w/]+)"', BRIDGE_SOURCE.read_text()))
+        r'create_publisher<[^;]+?>\(\s*"(/[\w/]+)"', bridge_source_text()))
     _, recorder = assemble(launch, tmp_path)
     parameters = recorder.named('ekf_filter_node')['parameters'][0]
     assert {parameters['twist0'], parameters['imu0']} <= published, published

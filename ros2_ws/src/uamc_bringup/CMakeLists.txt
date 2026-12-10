@@ -34,6 +34,14 @@ target_compile_features(physical_adapter_lib PUBLIC cxx_std_17)
 target_compile_options(physical_adapter_lib PRIVATE -Wall -Wextra)
 target_link_libraries(physical_adapter_lib PUBLIC yaml-cpp::yaml-cpp Threads::Threads)
 
+# Adapter parameters from a ROS node (shared by physical_adapter and vehicle_link).
+add_library(physical_adapter_ros_lib STATIC src/physical_adapter/physical_adapter_settings.cpp)
+target_include_directories(physical_adapter_ros_lib PUBLIC src/physical_adapter)
+target_compile_features(physical_adapter_ros_lib PUBLIC cxx_std_17)
+target_compile_options(physical_adapter_ros_lib PRIVATE -Wall -Wextra)
+ament_target_dependencies(physical_adapter_ros_lib PUBLIC rclcpp)
+target_link_libraries(physical_adapter_ros_lib PUBLIC physical_adapter_lib)
+
 add_library(sensor_bridge_lib STATIC
   src/sensor_bridge/telemetry_decoder.cpp
   src/sensor_bridge/clock_mapper.cpp
@@ -45,7 +53,10 @@ target_compile_options(sensor_bridge_lib PRIVATE -Wall -Wextra)
 # The CRC lives in the A2 protocol module; do not duplicate it.
 target_link_libraries(sensor_bridge_lib PUBLIC physical_adapter_lib)
 
-add_library(sensor_bridge_node_lib STATIC src/sensor_bridge/sensor_bridge_node.cpp)
+add_library(sensor_bridge_node_lib STATIC
+  src/sensor_bridge/sensor_bridge_engine.cpp
+  src/sensor_bridge/sensor_bridge_node.cpp
+)
 target_include_directories(sensor_bridge_node_lib PUBLIC src/sensor_bridge)
 target_compile_features(sensor_bridge_node_lib PUBLIC cxx_std_17)
 target_compile_options(sensor_bridge_node_lib PRIVATE -Wall -Wextra)
@@ -73,7 +84,24 @@ add_executable(physical_adapter src/physical_adapter/physical_adapter_node.cpp)
 target_compile_features(physical_adapter PRIVATE cxx_std_17)
 target_compile_options(physical_adapter PRIVATE -Wall -Wextra)
 ament_target_dependencies(physical_adapter rclcpp uamc_interfaces)
-target_link_libraries(physical_adapter physical_adapter_lib)
+target_link_libraries(physical_adapter physical_adapter_ros_lib)
+
+# One owner of the ESP32 port when the car may drive: the A2 transport and adapter core plus the
+# A3 bridge, and /feedback/motion from the encoder.
+add_library(vehicle_link_lib STATIC
+  src/vehicle_link/motion_feedback.cpp
+  src/vehicle_link/vehicle_link_node.cpp
+)
+target_include_directories(vehicle_link_lib PUBLIC src/vehicle_link)
+target_compile_features(vehicle_link_lib PUBLIC cxx_std_17)
+target_compile_options(vehicle_link_lib PRIVATE -Wall -Wextra)
+ament_target_dependencies(vehicle_link_lib PUBLIC rclcpp uamc_interfaces)
+target_link_libraries(vehicle_link_lib PUBLIC sensor_bridge_node_lib physical_adapter_ros_lib)
+
+add_executable(vehicle_link src/vehicle_link/vehicle_link_main.cpp)
+target_compile_features(vehicle_link PRIVATE cxx_std_17)
+target_compile_options(vehicle_link PRIVATE -Wall -Wextra)
+target_link_libraries(vehicle_link vehicle_link_lib)
 
 add_library(sim_odom_relay_lib STATIC
   src/sim_odom_relay/odom_rebaser.cpp
@@ -90,7 +118,7 @@ target_compile_features(sim_odom_relay PRIVATE cxx_std_17)
 target_compile_options(sim_odom_relay PRIVATE -Wall -Wextra)
 target_link_libraries(sim_odom_relay sim_odom_relay_lib)
 
-install(TARGETS sim_odom_relay sim_adapter session_monitor physical_adapter sensor_bridge scan_watchdog DESTINATION lib/${PROJECT_NAME})
+install(TARGETS sim_odom_relay sim_adapter session_monitor physical_adapter sensor_bridge vehicle_link scan_watchdog DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS scripts/score_practice scripts/score_basic scripts/tracker_benchmark DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 ament_python_install_package(${PROJECT_NAME})
@@ -126,6 +154,20 @@ if(BUILD_TESTING)
     target_compile_features(test_sensor_bridge_node PRIVATE cxx_std_17)
     target_compile_options(test_sensor_bridge_node PRIVATE -Wall -Wextra)
     target_link_libraries(test_sensor_bridge_node sensor_bridge_node_lib util)
+  endif()
+  ament_add_gtest(test_motion_feedback test/test_motion_feedback.cpp)
+  if(TARGET test_motion_feedback)
+    target_compile_features(test_motion_feedback PRIVATE cxx_std_17)
+    target_compile_options(test_motion_feedback PRIVATE -Wall -Wextra)
+    target_link_libraries(test_motion_feedback vehicle_link_lib)
+  endif()
+  ament_add_gtest(test_vehicle_link test/test_vehicle_link.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=94
+    TIMEOUT 180)
+  if(TARGET test_vehicle_link)
+    target_compile_features(test_vehicle_link PRIVATE cxx_std_17)
+    target_compile_options(test_vehicle_link PRIVATE -Wall -Wextra)
+    target_link_libraries(test_vehicle_link vehicle_link_lib util)
   endif()
   ament_add_gtest(test_scan_watchdog test/test_scan_watchdog.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=85

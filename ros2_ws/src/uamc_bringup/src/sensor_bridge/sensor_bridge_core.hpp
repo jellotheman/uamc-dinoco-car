@@ -12,6 +12,11 @@
 namespace uamc::sensor_bridge
 {
 
+/// Which firmware's banner the owner of the port expects. The sensors-only firmware is the
+/// stand-alone bridge's; the drive firmware (UAMC_ENABLE_LEGACY_PWM=1) is `vehicle_link`'s: it
+/// streams the same telemetry and also accepts drive frames.
+enum class ExpectedFirmware { Sensors, LegacyPwm };
+
 /// Every value comes from the physical profile (physical_vehicle.yaml, through the launch's
 /// session snapshot). Calibration-type values deliberately have no usable default: an
 /// unset value is rejected by validate() instead of silently using a stale number.
@@ -19,6 +24,10 @@ struct SensorBridgeConfig
 {
   std::string serial_device;
   int serial_baud{0};
+  /// Not a profile value: fixed by the executable that owns the core. With LegacyPwm the
+  /// LEGACY_PWM banner is the expected one, a SENSORS banner refuses, and data frames that
+  /// arrive before any banner are discarded (see SensorBridgeCore).
+  ExpectedFirmware expected_firmware{ExpectedFirmware::Sensors};
   std::string imu_frame_id{"imu_link"};
   std::string base_frame_id{"base_link"};
   /// +1 or -1: sign that makes positive linear.x mean the car rolls forward.
@@ -143,7 +152,7 @@ struct GyroBiasStatus
 struct BridgeSnapshot
 {
   bool link_up{false};
-  bool refused{false};  // legacy-PWM firmware seen; nothing is published
+  bool refused{false};  // wrong firmware (or a PWM fault) seen; nothing is published
   bool mapper_ready{false};
   FirmwareKind firmware{FirmwareKind::Unknown};
   StreamStats imu;
@@ -153,7 +162,9 @@ struct BridgeSnapshot
   uint64_t overlong_lines{0};
   uint64_t banners{0};
   uint64_t refused_frames{0};
-  uint64_t settle_discarded{0};  // lines dropped inside the post-link-up settle window
+  /// Lines dropped inside the post-link-up settle window, and, with ExpectedFirmware::LegacyPwm,
+  /// data frames that arrived before the first banner of a link.
+  uint64_t settle_discarded{0};
   uint64_t resyncs{0};           // ESP32 clock leaps that restarted the clocks and baselines
   GyroBiasStatus gyro_bias;
 };
@@ -221,6 +232,9 @@ private:
   BridgeSnapshot snapshot_;
   std::string line_;
   bool discarding_{false};
+  /// A banner arrived on this link. Data frames before it are discarded when the bridge
+  /// expects the drive firmware (they may be stale bytes of an earlier session).
+  bool banner_seen_{false};
   /// True from link-up until the first complete line has been handled.
   bool first_line_pending_{false};
   int64_t settle_until_ns_{-1};

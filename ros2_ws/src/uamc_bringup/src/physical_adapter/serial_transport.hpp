@@ -61,6 +61,25 @@ private:
   int wake_fd_;
 };
 
+/// Receives what the transport reads from the port, for a second consumer of the same link
+/// (the A3 sensor bridge core inside `vehicle_link`). The transport stays the only owner of
+/// the port: it classifies and enforces its own rules first and then hands every complete line
+/// on. Callbacks run on the transport's worker thread with no transport lock held, so they
+/// must return quickly (the drive write deadlines are running) and must not call back into the
+/// transport. The sink must outlive the transport.
+class LineSink
+{
+public:
+  virtual ~LineSink() = default;
+  /// The port opened. Called once per link, before the first line.
+  virtual void on_link_up(SteadyClock::time_point now) = 0;
+  /// One complete line, without its '\n', including banners and lines the transport itself
+  /// rejects. `receipt` is when its last byte was read.
+  virtual void on_line(std::string_view line, SteadyClock::time_point receipt) = 0;
+  /// The link ended for any reason (failure, EOF, close). Only after on_link_up.
+  virtual void on_link_down() = 0;
+};
+
 struct SerialTransportConfig
 {
   std::string device;
@@ -90,7 +109,8 @@ public:
   explicit SerialTransport(
     SerialTransportConfig config,
     PortFactory port_factory = nullptr,
-    ClockFn clock = nullptr);
+    ClockFn clock = nullptr,
+    LineSink * line_sink = nullptr);
   ~SerialTransport() override;
 
   SerialTransport(const SerialTransport &) = delete;
@@ -124,11 +144,13 @@ private:
   bool drain_active_rx(SerialPort & port, std::string & rx_line, std::string & error);
   void write_frame(
     SerialPort & port, const PendingWrite & item, std::string & rx_line, std::string & error);
+  void forward_line(std::string_view line);
 
   SerialTransportConfig config_;
   std::string neutral_packet_;
   PortFactory port_factory_;
   ClockFn clock_;
+  LineSink * line_sink_;
 
   mutable std::mutex mutex_;
   std::condition_variable wake_cv_;
