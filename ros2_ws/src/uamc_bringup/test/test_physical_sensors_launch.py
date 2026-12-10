@@ -76,7 +76,7 @@ def test_snapshot_is_written_before_any_child(launch, tmp_path):
     assert snapshot['environment'] == 'PhysicalSensors'
     assert snapshot['ros_domain_id'] == '78'
     assert snapshot['session_id'] and snapshot['revision']
-    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-10-6'
+    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-10-7'
     assert [child['name'] for child in recorder.children] == [
         'sensor_bridge', 'static_tf', 'ekf_filter_node', 'scan_watchdog', 'rplidar_node',
         'local_costmap']
@@ -415,15 +415,24 @@ def test_static_tf_matches_the_profile(launch, tmp_path):
     assert tf['package'] == 'robot_state_publisher'
     robot = ET.fromstring(tf['parameters'][0]['robot_description'])
     joints = {joint.find('child').get('link'): joint for joint in robot.findall('joint')}
-    assert set(joints) == {'imu_link', 'laser_link'}
-    for joint in joints.values():
-        assert joint.get('type') == 'fixed' and joint.find('parent').get('link') == 'base_link'
+    assert set(joints) == {'imu_link', 'laser_link', 'camera_link', 'camera_optical_frame'}
+    for name, joint in joints.items():
+        assert joint.get('type') == 'fixed'
+        assert joint.find('parent').get('link') == (
+            'camera_link' if name == 'camera_optical_frame' else 'base_link')
     imu = joints['imu_link'].find('origin')
     assert [float(v) for v in imu.get('xyz').split()] == [0.150, 0.0, 0.083]
     assert [float(v) for v in imu.get('rpy').split()] == [0.0, 0.0, -1.5707963267948966]
     laser = joints['laser_link'].find('origin')
     assert [float(v) for v in laser.get('xyz').split()] == [0.210, 0.0, 0.133]
     assert [float(v) for v in laser.get('rpy').split()] == [0.0, 0.0, 3.141592653589793]
+    camera = joints['camera_link'].find('origin')
+    assert [float(v) for v in camera.get('xyz').split()] == [0.235, 0.0, 0.163]
+    assert [float(v) for v in camera.get('rpy').split()] == [0.0, 0.30, 0.0]
+    # The same static TF owner publishes the camera mount, so a camera launch adds no publisher.
+    optical = joints['camera_optical_frame'].find('origin')
+    assert [float(v) for v in optical.get('rpy').split()] == [
+        -1.5707963267948966, 0.0, -1.5707963267948966]
     owners = [child for child in recorder.children
               if child['package'] == 'robot_state_publisher']
     assert len(owners) == 1

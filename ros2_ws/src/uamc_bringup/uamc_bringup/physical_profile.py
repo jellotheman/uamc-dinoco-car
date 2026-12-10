@@ -6,11 +6,28 @@ import re
 
 import yaml
 
+from uamc_bringup.camera_calibration import read_camera_info
+
 # Provenance that only restates that nothing is known is rejected: say what was measured,
 # when, and what is still provisional.
 _PLACEHOLDER = re.compile(r'\b(todo|tbd|fixme|placeholder|xxx|unknown|n/a)\b', re.IGNORECASE)
 _MIN_PROVENANCE = 12
 _BY_ID = '/dev/serial/by-id/'
+# The camera device is a plain /dev/videoN: usb_cam turns a symlink into "/dev/" + target, so a
+# /dev/v4l/by-id link (target ../../video0) becomes /video0 and fails its own device check.
+_VIDEO_DEVICE = re.compile(r'/dev/video[0-9]+')
+_CAMERA_PIXEL_FORMATS = ('mjpeg2rgb',)
+_CAMERA_FRAME_ID = 'camera_optical_frame'
+_CAMERA_NAME = re.compile(r'[A-Za-z0-9_]+')
+_MAX_IMAGE_SIDE = 8192
+_MAX_CAMERA_FRAMERATE = 120.0
+# Sanity caps for lane perception's parameters (the car is under a metre long, lane paint is
+# well under a metre apart, and the camera sees 8-bit brightness).
+_MAX_REAR_AXLE_HEIGHT_M = 0.5
+_MAX_PAINT_SPACING_M = 1.0
+# REP 103 optical frame (x right, y down, z forward) from the body-aligned camera_link
+# (x forward, y left, z up). The simulator's URDF has the same joint.
+OPTICAL_RPY = (-1.5707963267948966, 0.0, -1.5707963267948966)
 # Sanity caps for the bias learner (the same ones the sensor_bridge node enforces): a longer
 # dwell or window is a typo, and a larger guard would no longer detect rotation.
 _MAX_BIAS_SECONDS = 600.0
@@ -171,14 +188,14 @@ def _device(value, field):
 
 def validate(data):
     """Return a normalized copy of a parsed profile, or raise ValueError."""
-    _keys(data, {'profile_revision', 'mounts', 'wheel', 'imu_noise', 'imu_calibration', 'imu_bias', 'localization', 'serial',
+    _keys(data, {'profile_revision', 'mounts', 'camera', 'perception', 'wheel', 'imu_noise', 'imu_calibration', 'imu_bias', 'localization', 'serial',
                  'bridge', 'motion_feedback', 'lidar', 'scan_stale_timeout_s', 'footprint',
                  'local_costmap'},
           'physical profile')
     result = {'profile_revision': _text(data['profile_revision'], 'profile_revision')}
 
     mounts = data['mounts']
-    _keys(mounts, {'imu_link', 'laser_link'}, 'mounts')
+    _keys(mounts, {'imu_link', 'laser_link', 'camera_link'}, 'mounts')
     result['mounts'] = {}
     for name, mount in mounts.items():
         field = f'mounts.{name}'
@@ -188,6 +205,56 @@ def validate(data):
             'rpy': _vector(mount['rpy'], f'{field}.rpy'),
             'provenance': _provenance(mount['provenance'], f'{field}.provenance'),
         }
+
+    camera = data['camera']
+    _keys(camera, {'device', 'width', 'height', 'pixel_format', 'framerate', 'frame_id',
+                   'camera_name', 'calibration_file', 'provenance'}, 'camera')
+    if (not isinstance(camera['device'], str)
+            or not _VIDEO_DEVICE.fullmatch(camera['device'])):
+        raise ValueError(f'camera.device: expected a plain /dev/videoN path (usb_cam cannot open '
+                         f'a /dev/v4l/by-id link), got {camera["device"]!r}')
+    if camera['pixel_format'] not in _CAMERA_PIXEL_FORMATS:
+        raise ValueError(f'camera.pixel_format: expected one of {_CAMERA_PIXEL_FORMATS}, '
+                         f'got {camera["pixel_format"]!r}')
+    if camera['frame_id'] != _CAMERA_FRAME_ID:
+        raise ValueError(f'camera.frame_id: must be {_CAMERA_FRAME_ID}, '
+                         f'got {camera["frame_id"]!r}')
+    if (not isinstance(camera['camera_name'], str)
+            or not _CAMERA_NAME.fullmatch(camera['camera_name'])):
+        raise ValueError(f'camera.camera_name: expected letters, digits and underscores, '
+                         f'got {camera["camera_name"]!r}')
+    calibration_file = camera['calibration_file']
+    if (not isinstance(calibration_file, str) or '://' in calibration_file
+            or Path(calibration_file).suffix not in ('.yaml', '.yml')):
+        raise ValueError(f'camera.calibration_file: expected a .yaml or .yml file path, '
+                         f'absolute or relative to the profile file, got {calibration_file!r}')
+    result['camera'] = {
+        'device': camera['device'],
+        'width': _bounded_count(camera['width'], 'camera.width', _MAX_IMAGE_SIDE),
+        'height': _bounded_count(camera['height'], 'camera.height', _MAX_IMAGE_SIDE),
+        'pixel_format': camera['pixel_format'],
+        'framerate': _bounded_number(
+            camera['framerate'], 'camera.framerate', _MAX_CAMERA_FRAMERATE),
+        'frame_id': _CAMERA_FRAME_ID,
+        'camera_name': camera['camera_name'],
+        'calibration_file': calibration_file,
+        'provenance': _provenance(camera['provenance'], 'camera.provenance'),
+    }
+
+    perception = data['perception']
+    _keys(perception, {'rear_axle_height', 'lane_min_brightness', 'paint_center_spacing_m',
+                       'provenance'}, 'perception')
+    result['perception'] = {
+        'rear_axle_height': _bounded_number(
+            perception['rear_axle_height'], 'perception.rear_axle_height',
+            _MAX_REAR_AXLE_HEIGHT_M),
+        'lane_min_brightness': _bounded_count(
+            perception['lane_min_brightness'], 'perception.lane_min_brightness', 255),
+        'paint_center_spacing_m': _bounded_number(
+            perception['paint_center_spacing_m'], 'perception.paint_center_spacing_m',
+            _MAX_PAINT_SPACING_M),
+        'provenance': _provenance(perception['provenance'], 'perception.provenance'),
+    }
 
     wheel = data['wheel']
     _keys(wheel, {'forward_sign', 'm_per_count', 'speed_sigma_mps', 'speed_relative_sigma',
@@ -421,6 +488,32 @@ def load_path(path):
         raise ValueError(f'{path}: {error}') from error
 
 
+def camera_calibration_path(profile, profile_path):
+    """The camera calibration file the profile names: absolute, or next to the profile file."""
+    name = Path(profile['camera']['calibration_file'])
+    return name if name.is_absolute() else Path(profile_path).parent / name
+
+
+def load_camera_calibration(profile, profile_path):
+    """Read the calibration the profile names and check it describes this camera.
+
+    The profile loader does not need the file (the sensors-only launch has no camera), so a
+    launch that starts the camera calls this first. Raises ValueError if the file is missing,
+    malformed, for another image size, or for another camera name.
+    """
+    camera = profile['camera']
+    info = read_camera_info(camera_calibration_path(profile, profile_path))
+    if (info['width'], info['height']) != (camera['width'], camera['height']):
+        raise ValueError(
+            f'camera calibration image size {info["width"]}x{info["height"]} does not match '
+            f'camera.width x camera.height {camera["width"]}x{camera["height"]}')
+    if info['camera_name'] != camera['camera_name']:
+        raise ValueError(
+            f'camera calibration camera_name {info["camera_name"]!r} does not match '
+            f'camera.camera_name {camera["camera_name"]!r}')
+    return info
+
+
 def static_tf_urdf(profile):
     """URDF whose fixed joints are the profile's base_link mounts (one static TF owner)."""
     lines = ['<?xml version="1.0"?>', '<robot name="uamc_physical">', '  <link name="base_link"/>']
@@ -433,6 +526,18 @@ def static_tf_urdf(profile):
             '    <parent link="base_link"/>',
             f'    <child link="{name}"/>',
             f'    <origin xyz="{xyz}" rpy="{rpy}"/>',
+            '  </joint>',
+        ]
+    if 'camera_link' in profile['mounts']:
+        # The optical frame is the camera frame lane_perception looks up (REP 103).
+        optical = profile['camera']['frame_id']
+        rpy = ' '.join(repr(value) for value in OPTICAL_RPY)
+        lines += [
+            f'  <link name="{optical}"/>',
+            f'  <joint name="camera_link_to_{optical}" type="fixed">',
+            '    <parent link="camera_link"/>',
+            f'    <child link="{optical}"/>',
+            f'    <origin xyz="0 0 0" rpy="{rpy}"/>',
             '  </joint>',
         ]
     lines.append('</robot>')

@@ -617,7 +617,9 @@ or duplicate keys, wrong types, non-finite numbers and empty or placeholder
 | Field | Meaning |
 | --- | --- |
 | `profile_revision` | Recorded in the snapshot. |
-| `mounts.imu_link`, `mounts.laser_link` | `xyz`, `rpy` of `base_link` to the frame, plus provenance. IMU rpy 0, 0, -pi/2 is measured; IMU xyz (0.150, 0, 0.083) is a rough hand measurement. LiDAR xyz is the inspection estimate; its yaw (pi) is provisional and unverified until the T4 box test. |
+| `mounts.imu_link`, `mounts.laser_link`, `mounts.camera_link` | `xyz`, `rpy` of `base_link` to the frame, plus provenance. IMU rpy 0, 0, -pi/2 is measured; IMU xyz (0.150, 0, 0.083) is a rough hand measurement. LiDAR xyz is the inspection estimate; its yaw (pi) is provisional and unverified until the T4 box test. Camera xyz (0.235, 0, 0.163) is the inspection hand estimate; its pitch 0.30 rad is the simulator's assumption and PROVISIONAL until the [camera mount tool](#camera-calibration-tools) replaces it. `camera_link` is body-aligned (x forward, z up, positive pitch nose down). |
+| `camera` | `usb_cam` settings: `device` (a plain `/dev/videoN`, never a `/dev/v4l/by-id` link: `usb_cam` resolves that to `/video0`), `width` 640, `height` 480, `pixel_format` (`mjpeg2rgb`), `framerate` (30.0, a request above the camera's real 14 fps), `frame_id` (`camera_optical_frame`), `camera_name` (must match the calibration file) and `calibration_file` (camera_info YAML, absolute or relative to the profile file; written by `camera_intrinsics`). The loader checks only the path's form, so the sensors-only launch needs no camera; `physical_profile.load_camera_calibration(profile, profile_path)` reads the file and refuses a missing, malformed or mismatched one (image size, camera name), and the launch that starts the camera must call it first. |
+| `perception` | `lane_perception` parameters on the car: `rear_axle_height` (0.042), `lane_min_brightness` (145, chosen), `paint_center_spacing_m` (0.37). |
 | `wheel` | `forward_sign` (-1), `m_per_count` (1.4551e-5) and the chosen `speed_sigma_mps`, `speed_relative_sigma` and `lateral_sigma_mps` (0.05, the `vy = 0` measurement). |
 | `imu_noise` | Measured 1-sigma gyro and accel, sensor axes. |
 | `imu_calibration` | `gyro_scale`: per-axis gyro scale factor in sensor axes, `[1.0, 1.0, 1.07]`, each in [0.8, 1.25], with provenance (z measured on the car 2026-12-09, x and y chosen). See [Gyro scale](#gyro-scale). |
@@ -631,8 +633,11 @@ or duplicate keys, wrong types, non-finite numbers and empty or placeholder
 | `scan_stale_timeout_s` | Age at which the watchdog reports ERROR. |
 
 **Static TF.** `robot_state_publisher` (node `static_tf`) is the single owner of
-`base_link` to `imu_link` and `base_link` to `laser_link`, from a URDF generated
-from the snapshot. Do not start another publisher for these frames.
+`base_link` to `imu_link`, `laser_link` and `camera_link`, and of `camera_link` to the
+REP 103 optical frame `camera_optical_frame` (the frame the camera image and `lane_perception`
+use), from a URDF generated from the snapshot. Do not start another publisher for these
+frames. This launch publishes the camera frames but does not start the camera driver; the
+physical practice launch (T6) does, with the profile's `camera` and `perception` groups.
 
 **EKF.** `robot_localization`'s `ekf_node` (node name `ekf_filter_node`) is listed after
 `static_tf` (launch starts the children together; the filter waits for the transform by

@@ -22,7 +22,22 @@ def test_shipped_profile_carries_measured_values(raw):
     # Literals come from the commissioning and inspection records, not the YAML.
     assert profile['mounts']['imu_link']['rpy'] == [0.0, 0.0, -1.5707963267948966]
     assert profile['mounts']['laser_link']['xyz'] == [0.210, 0.0, 0.133]
-    assert profile['profile_revision'] == 'physical-2026-12-10-6'
+    assert profile['profile_revision'] == 'physical-2026-12-10-7'
+    camera_mount = profile['mounts']['camera_link']
+    assert camera_mount['xyz'] == [0.235, 0.0, 0.163]
+    # Pitch is the simulator's assumed 0.30 rad until the T9 floor-board measurement replaces it.
+    assert camera_mount['rpy'] == [0.0, 0.30, 0.0]
+    assert 'PROVISIONAL' in camera_mount['provenance']
+    camera = profile['camera']
+    assert {key: value for key, value in camera.items() if key != 'provenance'} == {
+        'device': '/dev/video0', 'width': 640, 'height': 480, 'pixel_format': 'mjpeg2rgb',
+        'framerate': 30.0, 'frame_id': 'camera_optical_frame', 'camera_name': 'uamc_camera',
+        'calibration_file': 'camera_calibration.yaml'}
+    assert 'by-id' in camera['provenance']
+    perception = profile['perception']
+    assert {key: value for key, value in perception.items() if key != 'provenance'} == {
+        'rear_axle_height': 0.042, 'lane_min_brightness': 145, 'paint_center_spacing_m': 0.37}
+    assert type(perception['lane_min_brightness']) is int
     assert profile['wheel']['forward_sign'] == -1
     assert profile['wheel']['m_per_count'] == 1.4551e-5
     assert profile['wheel']['speed_sigma_mps'] == 0.01
@@ -184,7 +199,8 @@ def test_rejects_duplicate_nested_key():
 
 
 @pytest.mark.parametrize('group', [
-    ('mounts', 'imu_link'), ('mounts', 'laser_link'), ('wheel',), ('imu_noise',),
+    ('mounts', 'imu_link'), ('mounts', 'laser_link'), ('mounts', 'camera_link'), ('camera',),
+    ('perception',), ('wheel',), ('imu_noise',),
     ('imu_calibration',), ('serial',), ('lidar',), ('bridge',), ('imu_bias',),
     ('motion_feedback',),
     ('localization',), ('footprint',), ('local_costmap',),
@@ -369,6 +385,41 @@ def test_rejects_non_finite_in_yaml_text():
     (lambda r: r['local_costmap'].update(inflation_radius_m=0.0), 'inflation_radius_m'),
     (lambda r: r['local_costmap'].update(cost_scaling_factor=-1.0), 'cost_scaling_factor'),
     (lambda r: r.update(profile_revision=' '), 'profile_revision'),
+    # The camera driver cannot open a by-id link (usb_cam resolves it to /video0).
+    (lambda r: r['camera'].update(device='/dev/v4l/by-id/usb-Lenovo-video-index0'), 'camera.device'),
+    (lambda r: r['camera'].update(device='/dev/video'), 'camera.device'),
+    (lambda r: r['camera'].update(device='/dev/video0 '), 'camera.device'),
+    (lambda r: r['camera'].update(device='video0'), 'camera.device'),
+    (lambda r: r['camera'].update(device=0), 'camera.device'),
+    (lambda r: r['camera'].update(width=0), 'camera.width'),
+    (lambda r: r['camera'].update(width=640.0), 'camera.width'),
+    (lambda r: r['camera'].update(width=100000), 'camera.width'),
+    (lambda r: r['camera'].update(height=-480), 'camera.height'),
+    (lambda r: r['camera'].update(height=True), 'camera.height'),
+    (lambda r: r['camera'].update(pixel_format='yuyv'), 'camera.pixel_format'),
+    (lambda r: r['camera'].update(pixel_format='mjpeg'), 'camera.pixel_format'),
+    (lambda r: r['camera'].update(framerate=0), 'camera.framerate'),
+    (lambda r: r['camera'].update(framerate=1000.0), 'camera.framerate'),
+    (lambda r: r['camera'].update(framerate=float('nan')), 'camera.framerate'),
+    (lambda r: r['camera'].update(frame_id='camera_link'), 'camera.frame_id'),
+    (lambda r: r['camera'].update(camera_name=''), 'camera.camera_name'),
+    (lambda r: r['camera'].update(camera_name='my camera'), 'camera.camera_name'),
+    (lambda r: r['camera'].update(calibration_file=''), 'camera.calibration_file'),
+    (lambda r: r['camera'].update(calibration_file='calibration.txt'), 'camera.calibration_file'),
+    (lambda r: r['camera'].update(calibration_file='file:///x/camera.yaml'),
+     'camera.calibration_file'),
+    (lambda r: r['camera'].update(calibration_file=3), 'camera.calibration_file'),
+    (lambda r: r['perception'].update(rear_axle_height=0.0), 'perception.rear_axle_height'),
+    (lambda r: r['perception'].update(rear_axle_height=0.6), 'perception.rear_axle_height'),
+    (lambda r: r['perception'].update(lane_min_brightness=0), 'perception.lane_min_brightness'),
+    (lambda r: r['perception'].update(lane_min_brightness=256), 'perception.lane_min_brightness'),
+    (lambda r: r['perception'].update(lane_min_brightness=145.5), 'perception.lane_min_brightness'),
+    (lambda r: r['perception'].update(paint_center_spacing_m=0.0), 'paint_center_spacing_m'),
+    (lambda r: r['perception'].update(paint_center_spacing_m=2.0), 'paint_center_spacing_m'),
+    (lambda r: r['mounts']['camera_link'].update(xyz=[0.235, 0.0]), 'camera_link.xyz'),
+    (lambda r: r['mounts']['camera_link'].update(rpy=[0.0, float('nan'), 0.0]),
+     'camera_link.rpy'),
+    (lambda r: r['mounts'].pop('camera_link'), 'missing keys'),
 ])
 def test_rejects_invalid_values(raw, edit, match):
     edit(raw)
@@ -397,3 +448,27 @@ def test_validate_does_not_mutate_input(raw):
     before = deepcopy(raw)
     validate(raw)
     assert raw == before
+
+
+def test_camera_integers_and_the_optical_frame_in_the_static_tf(raw):
+    raw['camera'].update(framerate=30)
+    assert validate(raw)['camera']['framerate'] == 30.0
+    assert type(validate(raw)['camera']['framerate']) is float
+
+
+def test_static_tf_publishes_camera_link_and_its_optical_frame():
+    import xml.etree.ElementTree as ET
+    from uamc_bringup.physical_profile import static_tf_urdf
+    robot = ET.fromstring(static_tf_urdf(load_path(PROFILE)))
+    joints = {j.find('child').get('link'): j for j in robot.findall('joint')}
+    assert set(joints) == {'imu_link', 'laser_link', 'camera_link', 'camera_optical_frame'}
+    mount = joints['camera_link'].find('origin')
+    assert joints['camera_link'].find('parent').get('link') == 'base_link'
+    assert [float(v) for v in mount.get('xyz').split()] == [0.235, 0.0, 0.163]
+    assert [float(v) for v in mount.get('rpy').split()] == [0.0, 0.30, 0.0]
+    # The REP 103 optical rotation, the same joint the simulator's URDF has.
+    optical = joints['camera_optical_frame']
+    assert optical.find('parent').get('link') == 'camera_link'
+    assert [float(v) for v in optical.find('origin').get('rpy').split()] == [
+        -1.5707963267948966, 0.0, -1.5707963267948966]
+    assert [float(v) for v in optical.find('origin').get('xyz').split()] == [0.0, 0.0, 0.0]

@@ -1,7 +1,7 @@
 # Physical Dinoco sensor profile. Loaded strictly by uamc_bringup.physical_profile
 # and copied into session.json by physical_sensors.launch.py. Every group needs a
 # real provenance string. The simulator profile (uamc_sim/config/profile.yaml) is separate.
-profile_revision: physical-2026-12-10-6
+profile_revision: physical-2026-12-10-7
 
 mounts:
   # Transform base_link -> frame, metres and radians (REP 103: x forward, y left, z up).
@@ -22,6 +22,19 @@ mounts:
       UNVERIFIED. rplidar_ros publishes the datasheet dead-ahead direction along -x of
       its frame, so yaw pi assumes the puck's front faces the car front. The T4 box
       test must confirm or replace it.
+  camera_link:
+    # Body-aligned (x forward, y left, z up). The REP 103 optical frame camera_optical_frame is
+    # a fixed child of it (rotation in uamc_bringup.physical_profile.OPTICAL_RPY), the same pair
+    # the simulator's URDF has. rpy pitch is positive nose down.
+    xyz: [0.235, 0.0, 0.163]
+    rpy: [0.0, 0.30, 0.0]
+    provenance: >-
+      xyz: inspection hand estimate, lens 235 mm ahead of the rear axle, centred, 205 mm above
+      the floor, so 163 mm above base_link (docs/reference/dinoco-vehicle-inspection.md).
+      Rough, about +/-2 cm. pitch 0.30 rad (17 degrees) is PROVISIONAL: the simulator's assumed
+      camera_pitch (uamc_sim/config/profile.yaml), inside the team's 15-30 degree by-eye range.
+      Roll and yaw 0 are assumptions. The T9 floor-board measurement (camera_mount tool)
+      replaces all three angles and the height.
 
 wheel:
   forward_sign: -1
@@ -226,6 +239,46 @@ motion_feedback:
     ("Wheel stream stale", "Serial link down") and gives recorders a record of the outage. 50 ms
     (20 Hz) is five wheel periods: prompt against the 500 ms stale rule, and 7 times faster than
     the authority's own timeout. It runs only while stale.
+
+camera:
+  # usb_cam parameters for the front camera (A6-phys T4); the driver node itself is started by
+  # the physical practice launch (T6).
+  device: /dev/video0
+  width: 640
+  height: 480
+  pixel_format: mjpeg2rgb
+  framerate: 30.0
+  frame_id: camera_optical_frame
+  camera_name: uamc_camera
+  # camera_info YAML written by the camera_intrinsics tool (T9): absolute, or relative to this
+  # file. Not committed until the T9 calibration; load_camera_calibration refuses to run
+  # without it.
+  calibration_file: camera_calibration.yaml
+  provenance: >-
+    device: a plain /dev/videoN on purpose. usb_cam 0.8.1 turns a symlink into
+    "/dev/" + read_symlink(path), so a /dev/v4l/by-id link (target ../../video0) becomes
+    /video0 and fails its own device check (docs/reference/camera-driver-and-esc-research.md
+    section 1.2). The Pi container maps the camera's by-id node to this name (T6 setup
+    script); /dev/video0 is where the Lenovo webcam appeared in the 2026-12-04 inspection. width,
+    height, pixel_format: 640 x 480 MJPEG decoded to rgb8, the size lane perception was tuned
+    on in the simulator; the camera gave 14.2 fps at both 640 x 480 and 1280 x 720
+    (docs/reference/dinoco-vehicle-inspection.md). framerate 30.0 is a request above what the
+    camera delivers, so usb_cam's polling timer never lets frames queue (research section 1.2).
+    camera_name must match the calibration file's camera_name.
+
+perception:
+  # lane_perception parameters on the car (the simulator keeps the node defaults).
+  rear_axle_height: 0.042
+  lane_min_brightness: 145
+  paint_center_spacing_m: 0.37
+  provenance: >-
+    rear_axle_height 0.042 m: the rear hub centre was 42 mm above the floor under the car's
+    weight (docs/reference/dinoco-vehicle-inspection.md); the floor is at z = -0.042 in base_link. paint_center_spacing_m 0.37: 35 cm clear
+    between lines plus 2 cm paint, from the TechFest markings
+    (docs/reference/techfest-racetrack.md); the 37 cm taped practice course uses it too.
+    lane_min_brightness 145 is CHOSEN, not measured: the lane_perception default, tuned on the
+    simulator's rendered paint. Check it against real camera frames of the taped course in the
+    T11 static lane check; auto exposure can move it.
 
 lidar:
   enabled: true

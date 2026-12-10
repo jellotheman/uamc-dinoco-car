@@ -194,6 +194,8 @@ if(BUILD_TESTING)
   endif()
   ament_add_pytest_test(physical_profile_test test/test_physical_profile.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
+  ament_add_pytest_test(camera_calibration_test test/test_camera_calibration.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   ament_add_pytest_test(physical_sensors_launch_test test/test_physical_sensors_launch.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim)
   ament_add_pytest_test(ekf_synthetic_test test/test_ekf_synthetic.py
