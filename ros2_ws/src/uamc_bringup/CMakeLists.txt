@@ -147,7 +147,8 @@ target_link_libraries(sim_odom_relay sim_odom_relay_lib)
 
 install(TARGETS sim_odom_relay sim_adapter session_monitor physical_adapter sensor_bridge vehicle_link scan_watchdog actuator_sweep calibration_check DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS scripts/score_practice scripts/score_basic scripts/tracker_benchmark
-  scripts/camera_capture scripts/camera_intrinsics scripts/camera_mount scripts/actuator_fit DESTINATION lib/${PROJECT_NAME})
+  scripts/camera_capture scripts/camera_intrinsics scripts/camera_mount scripts/actuator_fit
+  scripts/car_probe DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 ament_python_install_package(${PROJECT_NAME})
 
@@ -260,6 +261,11 @@ if(BUILD_TESTING)
   ament_add_pytest_test(camera_tools_test test/test_camera_tools.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/test
     TIMEOUT 300)
+  # car_probe against synthetic publishers (ROS domain 91) and the Pi shell scripts.
+  ament_add_pytest_test(car_probe_test test/test_car_probe.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR} TIMEOUT 180)
+  ament_add_pytest_test(pi_scripts_test test/test_pi_scripts.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   # Runs the three scripts; camera_capture talks to a test publisher, so the domain is pinned.
   ament_add_pytest_test(camera_scripts_test test/test_camera_scripts.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/test
@@ -267,6 +273,10 @@ if(BUILD_TESTING)
     TIMEOUT 300)
   ament_add_pytest_test(physical_sensors_launch_test test/test_physical_sensors_launch.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim)
+  # The physical practice graph; it runs the installed calibration_check and the fitter script.
+  ament_add_pytest_test(physical_practice_launch_test test/test_physical_practice_launch.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/test:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim
+    TIMEOUT 300)
   ament_add_pytest_test(ekf_synthetic_test test/test_ekf_synthetic.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=86

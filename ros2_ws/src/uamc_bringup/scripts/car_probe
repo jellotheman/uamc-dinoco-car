@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+"""car_probe: a headless health probe of the running physical graph, written as one JSON file.
+
+For SECONDS seconds it listens (best effort, so it never disturbs a publisher) to the car's
+topics and reports, per topic, the message rate and the lag between each message's header stamp
+and its receipt here, plus what the car says about itself: `/feedback/motion` validity, the
+`vehicle_link` diagnostics (levels seen and the last counters), the lane observation's validity and
+reasons, the mission's phase and reason. It also samples the CPU and memory of the graph's
+processes from /proc over the same window. It replaces the ad-hoc probe scripts of A3 to A5.
+
+Run it in the same container and ROS domain as the launch (`scripts/car-probe.sh` does that on the
+Pi), after `practice.launch.py environment:=physical` or `physical_sensors.launch.py` is up:
+
+    ros2 run uamc_bringup car_probe --seconds 20 --out probe.json
+
+Lags use this machine's clock for receipt, so they include any clock offset between the stamp
+source and the Pi: IMU and wheel stamps are mapped ESP32 times (about 5 to 10 ms ahead of receipt
+is normal), the LiDAR stamps the start of its rotation (about 100 ms), the camera stamps the start
+of the exposure. Exit code: 0 when the JSON was written, 1 when ROS could not start, 2 on usage.
+With --strict it is 3 if a required stream stayed silent or a diagnostic reported ERROR.
+"""
+
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import json
+import math
+import os
+from pathlib import Path
+import sys
+import time
+
+# Streams whose silence is a failure under --strict, and the ones a physical session must have.
+REQUIRED_STREAMS = ('imu', 'wheel_twist', 'scan', 'camera_image', 'feedback_motion')
+# Command-line fragments of the processes whose CPU is reported (the first match names it).
+PROCESS_KEYWORDS = (
+    'vehicle_link', 'sensor_bridge', 'lane_perception', 'stopping_assessment', 'motion_authority',
+    'practice_mission', 'ekf_node', 'robot_state_publisher', 'scan_watchdog', 'rplidar_node',
+    'nav2_costmap_2d', 'usb_cam_node_exe', 'session_monitor', 'practice_view', 'uamc_recorder',
+)
+LEVELS = {0: 'OK', 1: 'WARN', 2: 'ERROR', 3: 'STALE'}
+MAX_SAMPLES = 200_000
+TOP_REASONS = 8
+
+
+def percentile(values, fraction):
+    """Linear-interpolated percentile of a list; None when it is empty."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    position = fraction * (len(ordered) - 1)
+    low, high = math.floor(position), math.ceil(position)
+    return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
+
+
+def rounded(value, digits=3):
+    return None if value is None else round(value, digits)
+
+
+def spread(values):
+    return {'min': rounded(min(values) if values else None),
+            'p50': rounded(percentile(values, 0.5)), 'p95': rounded(percentile(values, 0.95)),
+            'max': rounded(max(values) if values else None)}
+
+
+def level_of(raw):
+    """A DiagnosticStatus level as an int (rclpy hands a byte back as bytes)."""
+    return raw[0] if isinstance(raw, (bytes, bytearray)) else int(raw)
+
+
+class Stream:
+    """Rate and stamp-to-receipt lag of one topic."""
+
+    def __init__(self, topic, type_name):
+        self.topic, self.type_name = topic, type_name
+        self.count = 0
+        self.lags_ms = []
+        self.receipt_gaps_ms = []
+        self.stamp_gaps_ms = []
+        self.stamp_regressions = 0
+        self.first_receipt_ns = self.last_receipt_ns = self.last_stamp_ns = None
+        self.zero_stamps = 0
+
+    def add(self, stamp_ns, receipt_ns):
+        self.count += 1
+        if stamp_ns <= 0:
+            self.zero_stamps += 1
+        else:
+            if len(self.lags_ms) < MAX_SAMPLES:
+                self.lags_ms.append((receipt_ns - stamp_ns) / 1e6)
+            if self.last_stamp_ns is not None:
+                if stamp_ns < self.last_stamp_ns:
+                    self.stamp_regressions += 1
+                elif len(self.stamp_gaps_ms) < MAX_SAMPLES:
+                    self.stamp_gaps_ms.append((stamp_ns - self.last_stamp_ns) / 1e6)
+            self.last_stamp_ns = stamp_ns
+        if self.last_receipt_ns is not None and len(self.receipt_gaps_ms) < MAX_SAMPLES:
+            self.receipt_gaps_ms.append((receipt_ns - self.last_receipt_ns) / 1e6)
+        if self.first_receipt_ns is None:
+            self.first_receipt_ns = receipt_ns
+        self.last_receipt_ns = receipt_ns
+
+    def summary(self, window_s, end_ns):
+        silent_s = None if self.last_receipt_ns is None else (end_ns - self.last_receipt_ns) / 1e9
+        return {
+            'topic': self.topic, 'type': self.type_name, 'count': self.count,
+            'rate_hz': rounded(self.count / window_s if window_s > 0 else 0.0),
+            'lag_ms': spread(self.lags_ms),
+            'receipt_gap_ms': spread(self.receipt_gaps_ms),
+            'stamp_gap_ms': spread(self.stamp_gaps_ms),
+            'stamp_regressions': self.stamp_regressions, 'zero_stamps': self.zero_stamps,
+            'seconds_since_last': rounded(silent_s),
+        }
+
+
+def top(counter):
+    return [{'text': text, 'count': count} for text, count in counter.most_common(TOP_REASONS)]
+
+
+class Probe:
+    """Collects the streams and what each message says; no ROS types needed to summarise."""
+
+    def __init__(self):
+        self.streams = {}
+        self.motion = {'valid': 0, 'invalid': 0, 'reasons': Counter(), 'max_speed_mps': 0.0,
+                       'last': None}
+        self.diagnostics = {}
+        self.lane = {'valid': 0, 'invalid': 0, 'reasons': Counter(), 'last_reason': None}
+        self.mission = {'phases': Counter(), 'last': None}
+        self.backend = {'ready': 0, 'not_ready': 0, 'reasons': Counter()}
+
+    def stream(self, key, topic, type_name):
+        self.streams[key] = Stream(topic, type_name)
+        return self.streams[key]
+
+    def on_motion(self, message):
+        if message.valid:
+            self.motion['valid'] += 1
+        else:
+            self.motion['invalid'] += 1
+            self.motion['reasons'][message.reason] += 1
+        self.motion['max_speed_mps'] = max(self.motion['max_speed_mps'], message.speed_mps)
+        self.motion['last'] = {'valid': bool(message.valid), 'speed_mps': message.speed_mps,
+                               'reason': message.reason,
+                               'backend_session_id': message.backend_session_id}
+
+    def on_diagnostics(self, message):
+        for status in message.status:
+            entry = self.diagnostics.setdefault(status.name, {
+                'hardware_id': status.hardware_id, 'levels': Counter(), 'last_level': None,
+                'last_message': None, 'last_values': {}})
+            level = LEVELS.get(level_of(status.level), str(level_of(status.level)))
+            entry['levels'][level] += 1
+            entry['last_level'], entry['last_message'] = level, status.message
+            entry['last_values'] = {item.key: item.value for item in status.values}
+
+    def on_lane(self, message):
+        if message.valid:
+            self.lane['valid'] += 1
+        else:
+            self.lane['invalid'] += 1
+            self.lane['reasons'][message.reason] += 1
+        self.lane['last_reason'] = message.reason
+
+    def on_mission(self, message):
+        self.mission['phases'][message.phase] += 1
+        self.mission['last'] = {
+            'phase': message.phase, 'reason': message.reason, 'task': message.task,
+            'outcome': int(message.outcome), 'progress_m': message.progress_m,
+            'run_id': message.identity.run_id}
+
+    def on_backend(self, message):
+        self.backend['ready' if message.ready else 'not_ready'] += 1
+        if not message.ready:
+            self.backend['reasons'][message.reason] += 1
+
+    def report(self, window_s, end_ns):
+        diagnostics = {
+            name: {**entry, 'levels': dict(entry['levels'])}
+            for name, entry in sorted(self.diagnostics.items())}
+        return {
+            'streams': {key: stream.summary(window_s, end_ns)
+                        for key, stream in self.streams.items()},
+            'feedback_motion': {
+                'valid': self.motion['valid'], 'invalid': self.motion['invalid'],
+                'invalid_reasons': top(self.motion['reasons']),
+                'max_speed_mps': rounded(self.motion['max_speed_mps'], 4),
+                'last': self.motion['last']},
+            'diagnostics': diagnostics,
+            'lane': {'valid': self.lane['valid'], 'invalid': self.lane['invalid'],
+                     'invalid_reasons': top(self.lane['reasons']),
+                     'last_reason': self.lane['last_reason']},
+            'mission': {'phases': dict(self.mission['phases']), 'last': self.mission['last']},
+            'backend': {'ready': self.backend['ready'], 'not_ready': self.backend['not_ready'],
+                        'not_ready_reasons': top(self.backend['reasons'])},
+        }
+
+
+def problems_in(report, required=REQUIRED_STREAMS):
+    """What a person should look at first: silent required streams and ERROR/STALE statuses."""
+    found = []
+    for key in required:
+        stream = report['streams'].get(key)
+        if stream is None or stream['count'] == 0:
+            found.append(f'{key}: no messages')
+    for name, entry in report['diagnostics'].items():
+        for level in ('ERROR', 'STALE'):
+            if entry['levels'].get(level):
+                found.append(f'diagnostic {name!r}: {level} x{entry["levels"][level]}')
+    return found
+
+
+# CPU and memory from /proc ------------------------------------------------------------------
+
+def read_process(pid):
+    """(argument list, cpu ticks, rss bytes) of a process, or None if it vanished."""
+    try:
+        raw = Path(f'/proc/{pid}/cmdline').read_bytes()
+        arguments = [item.decode(errors='replace') for item in raw.split(b'\0') if item]
+        stat = Path(f'/proc/{pid}/stat').read_text()
+    except OSError:
+        return None
+    # The command name is in parentheses and may hold spaces; the rest is space separated.
+    fields = stat[stat.rindex(')') + 2:].split()
+    ticks = int(fields[11]) + int(fields[12])  # utime + stime (fields 14 and 15 of stat)
+    rss = int(fields[21]) * os.sysconf('SC_PAGE_SIZE')
+    return arguments, ticks, rss
+
+
+def snapshot_processes(keywords):
+    found = {}
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():
+            continue
+        if int(entry.name) == os.getpid() and 'car_probe' not in keywords:
+            continue  # the probe reports itself only when asked (--process car_probe)
+        info = read_process(int(entry.name))
+        if info is None:
+            continue
+        # A keyword names the program (any argument's last path part), not a word inside a long
+        # shell command that merely mentions it.
+        names = {Path(argument).name for argument in info[0]}
+        name = next((word for word in keywords if word in names), None)
+        if name is not None:
+            found[int(entry.name)] = (name, ' '.join(info[0]), info[1], info[2])
+    return found
+
+
+def read_cpu_total():
+    fields = Path('/proc/stat').read_text().splitlines()[0].split()[1:]
+    values = [int(item) for item in fields]
+    idle = values[3] + (values[4] if len(values) > 4 else 0)
+    return sum(values), idle
+
+
+def system_facts():
+    facts = {'cpu_count': os.cpu_count(), 'load_average': list(os.getloadavg())}
+    try:
+        for line in Path('/proc/meminfo').read_text().splitlines():
+            if line.startswith('MemAvailable:'):
+                facts['mem_available_mb'] = round(int(line.split()[1]) / 1024, 1)
+    except OSError:
+        pass
+    try:
+        facts['soc_temperature_c'] = int(
+            Path('/sys/class/thermal/thermal_zone0/temp').read_text()) / 1000.0
+    except (OSError, ValueError):
+        pass
+    return facts
+
+
+def cpu_report(before, after, elapsed_s, total_before, total_after):
+    ticks_per_s = os.sysconf('SC_CLK_TCK')
+    processes = []
+    for pid, (name, command, ticks, rss) in sorted(after.items()):
+        if pid not in before:
+            continue  # started during the window: no baseline
+        processes.append({
+            'name': name, 'pid': pid, 'command': command[:160],
+            'cpu_percent_of_one_core': rounded(
+                100.0 * (ticks - before[pid][2]) / ticks_per_s / elapsed_s, 1),
+            'rss_mb': round(rss / 1048576, 1)})
+    gone = sorted({name for pid, (name, *_) in before.items() if pid not in after})
+    total = total_after[0] - total_before[0]
+    busy = total - (total_after[1] - total_before[1])
+    return {
+        'window_s': rounded(elapsed_s, 2), 'processes': processes,
+        'processes_gone_during_window': gone,
+        'processes_total_percent_of_one_core': rounded(
+            sum(item['cpu_percent_of_one_core'] for item in processes), 1),
+        'system_busy_percent_of_all_cores': rounded(100.0 * busy / total, 1) if total else None,
+        **system_facts()}
+
+
+# ROS side -----------------------------------------------------------------------------------
+
+def run_probe(seconds, extra_keywords):
+    """Listen for `seconds` and return the report dict. Needs a sourced ROS 2 environment."""
+    import rclpy
+    from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
+    from diagnostic_msgs.msg import DiagnosticArray
+    from nav_msgs.msg import Odometry
+    from sensor_msgs.msg import CameraInfo, Image, Imu, LaserScan
+    from geometry_msgs.msg import TwistWithCovarianceStamped
+    from uamc_interfaces.msg import BackendStatus, LaneObservation, MissionStatusV2, MotionFeedback
+
+    rclpy.init()
+    node = rclpy.create_node('car_probe')
+    probe = Probe()
+    clock = node.get_clock()
+    # Best effort and volatile matches a reliable or a best-effort publisher alike, so the probe
+    # never changes what the car's own subscribers get.
+    qos = QoSProfile(history=HistoryPolicy.KEEP_LAST, depth=50,
+                     reliability=ReliabilityPolicy.BEST_EFFORT)
+
+    def stamp_ns(message):
+        # The lane observation's stamp is its path's: the acquisition time of the image it came from.
+        header = message.path.header if hasattr(message, 'path') else message.header
+        return header.stamp.sec * 1_000_000_000 + header.stamp.nanosec
+
+    def watch(key, topic, message_type, detail=None):
+        stream = probe.stream(key, topic, f'{message_type.__module__.split(".")[0]}/msg/'
+                                          f'{message_type.__name__}')
+
+        def callback(message):
+            stream.add(stamp_ns(message), clock.now().nanoseconds)
+            if detail is not None:
+                detail(message)
+        node.create_subscription(message_type, topic, callback, qos)
+
+    watch('imu', '/imu/data_raw', Imu)
+    watch('wheel_twist', '/wheel/twist', TwistWithCovarianceStamped)
+    watch('scan', '/scan', LaserScan)
+    watch('camera_image', '/camera/image_raw', Image)
+    watch('camera_info', '/camera/camera_info', CameraInfo)
+    watch('feedback_motion', '/feedback/motion', MotionFeedback, probe.on_motion)
+    watch('diagnostics', '/diagnostics', DiagnosticArray, probe.on_diagnostics)
+    watch('lane', '/perception/lane', LaneObservation, probe.on_lane)
+    watch('mission_status', '/mission/status', MissionStatusV2, probe.on_mission)
+    watch('backend', '/physical/backend', BackendStatus, probe.on_backend)
+    watch('odometry', '/odometry/filtered', Odometry)
+
+    keywords = tuple(extra_keywords) + PROCESS_KEYWORDS
+    started_utc = datetime.now(timezone.utc)
+    before, total_before = snapshot_processes(keywords), read_cpu_total()
+    start = time.monotonic()
+    start_ns = clock.now().nanoseconds
+    try:
+        while time.monotonic() - start < seconds:
+            rclpy.spin_once(node, timeout_sec=0.05)
+        elapsed = time.monotonic() - start
+        end_ns = clock.now().nanoseconds
+        after, total_after = snapshot_processes(keywords), read_cpu_total()
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+    report = probe.report(elapsed, end_ns)
+    report['cpu'] = cpu_report(before, after, elapsed, total_before, total_after)
+    report['problems'] = problems_in(report)
+    report['probe'] = {
+        'schema': 'uamc-car-probe/1', 'started_utc': started_utc.isoformat(timespec='seconds'),
+        'seconds_requested': seconds, 'seconds_measured': rounded(elapsed, 3),
+        'ros_domain_id': os.environ.get('ROS_DOMAIN_ID', '0 (unset)'),
+        'clock_start_ns': start_ns}
+    return report
+
+
+def print_summary(report, stream=sys.stderr):
+    print(f'car_probe: {report["probe"]["seconds_measured"]} s, '
+          f'ROS domain {report["probe"]["ros_domain_id"]}', file=stream)
+    for key, item in report['streams'].items():
+        lag = item['lag_ms']
+        print(f'  {key:16s} {item["rate_hz"]:8.2f} Hz  n={item["count"]:<6d} '
+              f'lag p50 {lag["p50"]} ms  p95 {lag["p95"]} ms  max {lag["max"]} ms', file=stream)
+    motion = report['feedback_motion']
+    print(f'  feedback/motion valid {motion["valid"]} invalid {motion["invalid"]}', file=stream)
+    for name, entry in report['diagnostics'].items():
+        print(f'  diagnostic {name}: {entry["levels"]} last {entry["last_level"]}', file=stream)
+    lane = report['lane']
+    print(f'  lane valid {lane["valid"]} invalid {lane["invalid"]} last {lane["last_reason"]!r}',
+          file=stream)
+    last = report['mission']['last']
+    print(f'  mission {last["phase"] + ": " + last["reason"] if last else "no status"}', file=stream)
+    cpu = report['cpu']
+    print(f'  cpu: graph {cpu["processes_total_percent_of_one_core"]} % of one core, '
+          f'system {cpu["system_busy_percent_of_all_cores"]} % of {cpu["cpu_count"]} cores',
+          file=stream)
+    for item in report['problems']:
+        print(f'  PROBLEM: {item}', file=stream)
+
+
+def parse(argv):
+    parser = argparse.ArgumentParser(
+        prog='car_probe', description=__doc__.split('\n\n')[0],
+        epilog='See the bringup README, "Car probe".')
+    parser.add_argument('--seconds', type=float, default=20.0,
+                        help='listening window in seconds (default 20, 1 to 3600)')
+    parser.add_argument('--out', default=None,
+                        help="JSON file to write ('-' for stdout; default "
+                             'car_probe-<UTC time>.json in the current directory)')
+    parser.add_argument('--process', action='append', default=[], metavar='TEXT',
+                        help='also report processes whose command line contains TEXT (repeatable)')
+    parser.add_argument('--strict', action='store_true',
+                        help='exit 3 if a required stream is silent or a diagnostic is ERROR/STALE')
+    arguments = parser.parse_args(argv)
+    if not 1.0 <= arguments.seconds <= 3600.0 or not math.isfinite(arguments.seconds):
+        parser.error('--seconds must be between 1 and 3600')
+    return arguments
+
+
+def main(argv=None):
+    arguments = parse(sys.argv[1:] if argv is None else argv)
+    try:
+        report = run_probe(arguments.seconds, arguments.process)
+    except ImportError as error:
+        print(f'car_probe: ROS 2 is not available ({error}); source /opt/ros/jazzy/setup.bash '
+              'and the workspace install/setup.bash first', file=sys.stderr)
+        return 1
+    text = json.dumps(report, indent=2, allow_nan=False) + '\n'
+    if arguments.out == '-':
+        sys.stdout.write(text)
+    else:
+        path = Path(arguments.out or datetime.now(timezone.utc).strftime(
+            'car_probe-%Y%m%dT%H%M%SZ.json'))
+        path.write_text(text)
+        print(f'car_probe: wrote {path}', file=sys.stderr)
+    print_summary(report)
+    return 3 if arguments.strict and report['problems'] else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
