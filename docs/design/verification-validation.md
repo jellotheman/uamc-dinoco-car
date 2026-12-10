@@ -249,6 +249,20 @@ stopping distance and footprint-to-obstacle separation in a curve. Record
 any failed fit criterion. Apply the relevant checks to the selected
 implementation.
 
+On 2026-12-10 the `A6-sim` branch ran the tracking half of this trial in
+simulation (commits `6b2ddb2`, `5b4de88`, `9b66e47`; results on the
+[decisions page](../wiki/2026-12-09-a6-sim-rpp-decisions.md)): the tracker
+contract suite runs against pure pursuit and the Nav2 host, mission and the host
+run together in a test, and `./scripts/benchmark-trackers.sh` compares the two
+trackers over the Qualification and Basic cases with clean and `car_like`
+simulated odometry. The metrics are cross-track error against the course
+centreline, steering rate and jerk, saturated and cannot-track ticks and
+odometry error against `/sim/truth`. Every case passed with both trackers.
+The simulation has no wheel slip or tilted scan plane, the sim `odom` is
+optimistic even with the preset, and the courses are gentle, so none of this
+shows how a tracker behaves on the car, and compute load and timing on the
+target were not measured. Obstacle filtering is not part of it.
+
 ## v1 lessons carried into these checks
 
 - The v1 practice run reached simulated standstill. The provisional
