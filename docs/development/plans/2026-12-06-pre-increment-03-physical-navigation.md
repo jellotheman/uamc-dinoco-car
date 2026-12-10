@@ -66,6 +66,8 @@ After completing any task (`U1–U4` or `A1–A6`):
    [wiki index](../../wiki/index.md).
 3. Commit scoped changes on the task's branch with verification results noted
    before starting downstream nested tasks.
+4. If that was the last open task (A6-phys, with U4), follow
+   [Closing this plan](#closing-this-plan).
 
 ## Orchestration & skill usage
 
@@ -195,6 +197,57 @@ v2 @ ec54f18 (Checkpoint)
   section, the [mission README](../../../ros2_ws/src/uamc_mission/README.md)
   (lane reference adapter and steering holds) and the
   [Nav2 1.3.14 controller research](../../reference/nav2-jazzy-controller-research.md).
+
+## Closing this plan
+
+Added on 2026-12-10, after A6-sim. Close this plan once A6-phys (and U4) are
+done. Follow the
+[carry-forward rule](README.md#carry-forward-between-plans) into the
+Increment 3 plan: move the open items, write its context packet, list what is
+known for later increments, then archive. The user discussed this on
+2026-12-10 but left the timing open, so confirm the tiers with them before
+writing the packet.
+
+**Candidate material for the Increment 3 context packet.** These are the
+docs this plan produced or changed, as inventoried on 2026-12-10. Files
+marked * are not linked from this plan today.
+
+- **Always read:**
+  - the root README, the docs index and the testing guide;
+  - the [workspace README](../../../ros2_ws/src/README.md);
+  - the [design overview](../../design/README.md) and the design docs that
+    A2–A6 changed: interface control, and *system architecture,
+    *verification and validation, *system requirements and *concept of
+    operations;
+  - the [TechFest racetrack reference](../../reference/techfest-racetrack.md)*,
+    the only page that says what each increment rehearses (3 Intermediate,
+    4 Semifinal, 5 Grand Finale);
+  - the newest handoff.
+- **Read when you touch an area:**
+  - **vehicle and firmware:** the vehicle inspection, the
+    [ESP32 sensor-stream plan](2026-12-05-dinoco-esp32-sensor-streams.md),
+    the firmware README and sensor commissioning;
+  - **sensors:** the A3 decisions and on-car pages;
+  - **odometry:** the A4 decisions and on-car pages;
+  - **costmap:** the A5 decisions and on-car pages;
+  - **tracking:** the A6-sim decisions and evidence, the A6-phys results,
+    the [Nav2 controller research](../../reference/nav2-jazzy-controller-research.md),
+    and the *bringup, *mission and *Nav2 host READMEs;
+  - **actuation:** the A2 adapter page and the *interfaces README;
+  - **test speed:** the test-gate speed page.
+- **History** (open only when a question needs it):
+  - the task plans A2–A6-sim;
+  - the handoffs: Before Increment 3, *A6-sim start, *A6-sim close and the
+    *review-fix rounds;
+  - the *verification retrospective and *review round 4 (launch).
+- **Outside the repo:**
+  - `~/uamc-evidence/` (A6-sim benchmark JSON);
+  - raw recordings on the Pi (`~/uamc-commission/`, A4 CSVs);
+  - the git-ignored `docs/development/pi-sessions/*.jsonl`.
+- **Known for later increments:**
+  - **Grand Finale overtaking** reuses the bypass (G7).
+  - **Intermediate** needs a generic task-state interface (G6).
+  - **A6-phys's tracker choice** sets the default for every heat.
 
 ## Carried-forward open items
 

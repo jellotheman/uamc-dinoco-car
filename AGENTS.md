@@ -74,7 +74,10 @@ establish physical readiness.
   as `YYYY-MM-DD-topic.md`, cite the commit or checkpoint, and link the new
   page under the relevant section of the wiki index.
 - **Development:** Put plans in `docs/development/plans/` and reviews in
-  `docs/development/reviews/`. Use the [development index](docs/development/README.md)
+  `docs/development/reviews/`. When an umbrella plan closes, carry its open
+  items and context packet forward as the
+  [plans README](docs/development/plans/README.md#carry-forward-between-plans)
+  describes. Use the [development index](docs/development/README.md)
   for navigation and its instructions for ignored local Pi session exports.
 - **Current documentation:** Keep package documentation in its package
   README, system contracts in `docs/design/`, runbooks in `docs/guides/`,

@@ -4,6 +4,31 @@ Implementation plans under `docs/development/plans/`. Plans are dated
 `YYYY-MM-DD-topic.md` at the time they are written. Completed plans move
 to the [archive](../../archive/README.md).
 
+## Carry-forward between plans
+
+An umbrella plan (one per increment, or a pre-increment plan such as
+[pre-Increment 3](2026-12-06-pre-increment-03-physical-navigation.md)) holds
+two sections that outlive it:
+
+- **Carried-forward open items:** a grouped overview, then the detailed
+  items under the task that owns them. Each item names its source page.
+- **Context ingestion:** what every session on the plan reads first.
+
+When an umbrella plan closes:
+
+1. Copy every open (☐) carried-forward item into the next umbrella plan, in
+   its owner's group, with a link back to the source. In the closed plan,
+   mark the item "moved to" that plan. An open item lives in one plan only.
+2. Write the next plan's context packet. This is its context-ingestion
+   section, in three tiers:
+   - **always read**;
+   - **read when you touch an area** (for example tracking, odometry,
+     costmap, firmware);
+   - **history:** dated pages to open only when a question needs them.
+3. Add **known for later increments:** a short list of what will matter
+   beyond the next plan, each with its source.
+4. Then archive the closed plan and its finished task plans.
+
 | Plan | Purpose |
 | --- | --- |
 | [2026-12-06-pre-increment-03-physical-navigation.md](2026-12-06-pre-increment-03-physical-navigation.md) | Common checklist and task briefs (`U1–U4`, `A1–A6`) for pre-Increment 3 physical navigation. Currently active. |
