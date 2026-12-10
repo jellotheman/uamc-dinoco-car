@@ -484,8 +484,7 @@ all the [adapter parameters](#physical-actuator-adapter) (`session_id`, `backend
 `calibration_file`, `max_speed`, `max_steering`, the timeouts, `status_topic`; the serial device
 and baud are the bridge's `serial_device` and `serial_baud`), and
 `motion_feedback_stale_report_period_ms` (profile `motion_feedback.stale_report_period_ms`,
-required, in (0, 10000]). `reopen_interval_ms` is not used. Not in any launch yet; run by hand
-with those parameters. Passing its tests proves the routing and the feedback rules on a pseudo
+required, in (0, 10000]). `reopen_interval_ms` is not used. The [physical practice launch](#physical-practice-launch) starts it; `physical_sensors.launch.py` does not. To run it by hand, give it those parameters. Passing its tests proves the routing and the feedback rules on a pseudo
 terminal, not the drive firmware, the cutoff or the wiring.
 
 ## Wheel-plus-IMU EKF
@@ -790,6 +789,7 @@ or duplicate keys, wrong types, non-finite numbers and empty or placeholder
 | `camera` | `usb_cam` settings: `device` (a plain `/dev/videoN`, never a `/dev/v4l/by-id` link: `usb_cam` resolves that to `/video0`), `width` 640, `height` 480, `pixel_format` (`mjpeg2rgb`), `framerate` (30.0, a request above the camera's real 14 fps), `frame_id` (`camera_optical_frame`), `camera_name` (must match the calibration file) and `calibration_file` (camera_info YAML, absolute or relative to the profile file; written by `camera_intrinsics`). The loader checks only the path's form, so the sensors-only launch needs no camera; `physical_profile.load_camera_calibration(profile, profile_path)` reads the file and refuses a missing, malformed or mismatched one (image size, camera name), and the launch that starts the camera must call it first. |
 | `perception` | `lane_perception` parameters on the car: `rear_axle_height` (0.042), `lane_min_brightness` (145, chosen), `paint_center_spacing_m` (0.37). |
 | `vehicle` | Steering geometry for the physical launch (T6): `wheelbase_m` (0.232), the hand-measured full-lock radii of the rear-axle middle `turning_radius_left_m` (0.341) and `turning_radius_right_m` (0.410), `min_turn_radius_m` (0.410, must be the larger radius) and `max_steering_rad` (0.515, must be within 0.001 of atan(`wheelbase_m` / `min_turn_radius_m`) = 0.5149 rad), with provenance. The limit is symmetric and set by the wider right lock (A6-phys D9). The physical launch passes `wheelbase_m` as `wheelbase` and `max_steering_rad` as `max_steering` to mission, authority, the stopping assessment and the adapter; it changes no simulator value. The A2 calibration must span the same range: see [Physical limits and the calibration caps](#physical-limits-and-the-calibration-caps). |
+| `actuator` | `calibration_file` (the A2 actuator calibration YAML, relative to the profile file; written by `actuator_fit`, committed after the T10 measurement) and `max_speed_mps` (0.24, chosen: the speed cap the physical launch hands to `vehicle_link` and `motion_authority`), plus provenance. Used by the physical practice launch only. |
 | `wheel` | `forward_sign` (-1), `m_per_count` (1.4551e-5) and the chosen `speed_sigma_mps`, `speed_relative_sigma` and `lateral_sigma_mps` (0.05, the `vy = 0` measurement). |
 | `imu_noise` | Measured 1-sigma gyro and accel, sensor axes. |
 | `imu_calibration` | `gyro_scale`: per-axis gyro scale factor in sensor axes, `[1.0, 1.0, 1.07]`, each in [0.8, 1.25], with provenance (z measured on the car 2026-12-09, x and y chosen). See [Gyro scale](#gyro-scale). |
@@ -906,6 +906,126 @@ Other shells must use the same `ROS_DOMAIN_ID` (default 78) to see the topics.
   reject, and the first frame only sets the sequence baseline.
 - `rplidar_node` takes more than 5 s to stop on SIGINT; the launch escalates to
   SIGTERM and exits cleanly.
+
+## Physical practice launch
+
+`practice.launch.py` runs the whole driving graph on the car when `environment:=physical` is given.
+The default stays `environment:=simulation`, and every simulator argument and result is unchanged.
+
+```bash
+ros2 launch uamc_bringup practice.launch.py environment:=physical task:=qualification \
+    [tracker:=lane_steering|rpp] [headless:=true] [physical_profile:=/path/to/profile.yaml]
+```
+
+Run it on the Pi in the ROS container (see [On the Pi](#on-the-pi)), with the drive firmware on the
+ESP32. `task:=qualification` (or `obstacle_stop`) is the only task; the session's task is
+`obstacle_stop` in both environments. `tracker:=rpp` runs the `rpp_car` entry of
+[`trackers.yaml`](#trackers); `lane_steering` is unchanged. `physical_profile` (default
+`config/physical_vehicle.yaml`) selects a whole profile file, as `profile` does for the sensors launch. The
+profile is validated and snapshotted into the session first, and every child reads its settings
+back from that snapshot, not from the launch arguments. ROS domain 97 stays reserved for replay.
+
+**What starts** (no simulator node does): `vehicle_link` (the only owner of the ESP32 serial port, drive
+firmware `LEGACY_PWM`), `robot_state_publisher` (static TF including the camera), the
+[EKF](#wheel-plus-imu-ekf), `scan_watchdog`, `rplidar_node`, the [A5 local costmap](#local-costmap) (it
+runs and is recorded; nothing steers from it), `usb_cam_node_exe` (namespace `camera`, with the camera
+calibration as `camera_info_url` and frame `camera_optical_frame`), `lane_perception` (the profile's
+`perception` group), the stopping assessment (the physical footprint), the mission
+(`required_diagnostics` are `vehicle_link: imu topic status` and `vehicle_link: wheel topic
+status`), `motion_authority` bound to `/physical/backend` and `/feedback/motion` with the car's
+`max_steering` and the practice speed limits, `session_monitor`, the operator view (not with
+`headless:=true`) and the recorder. Everything runs on wall time. If `vehicle_link` exits, the launch shuts down.
+
+**Refusals.** Each one stops the launch with a message before any node starts or any session
+directory is written:
+
+| Request | Why |
+| --- | --- |
+| `task:=basic_heat`, or any other task | Basic Heat on the car is Increment 3 (D8). |
+| `odom_error:=` anything but none, `bypass_tracker:=`, Basic options, `camera:=false` or `lidar:=false` | Simulation-only arguments; the car has the real camera and LiDAR. |
+| A camera calibration that is missing, malformed, or for another image size or camera name | `load_camera_calibration`; `camera_intrinsics` writes it. |
+| A missing actuator calibration, or one the C++ loader or its caps check refuses for the profile's `max_speed_mps` and the car's `max_steering` | Run through the installed `calibration_check`. If the measured steering lock is below the car's `vehicle.max_steering_rad` (0.515), the message says to lower `vehicle.max_steering_rad` and `vehicle.min_turn_radius_m` together; the check has no tolerance. |
+| A practice cruise speed below the calibration's minimum moving speed | The car would never move. |
+| `rplidar_ros` or `usb_cam` not installed, or `lidar.enabled` false | Missing driver. |
+| A second session in the same ROS domain, domain 97, or an invalid domain | As in the simulator. |
+
+**What is recorded.** The session directory holds `session.json` (see below), copies of the profile's
+camera and actuator calibration files (`camera_calibration.yaml`, `actuator_calibration.yaml`,
+checked against their SHA-256 before the children start), `tracker_lane.yaml` for `rpp`, and the bag. The bag
+has the perception, mission, authority and session topics, `/feedback/motion`, the physical
+topics (`/imu/data_raw`, `/wheel/twist`, `/wheel/encoder`, `/diagnostics`, `/physical/backend`), the
+camera topics, `/scan`, `/tf`, `/odometry/filtered` and `/local_costmap/costmap`; it has no `/clock`
+and no `/sim/*`.
+
+`session.json` for a physical session has `environment: "Physical"`, `profile_revision`, the whole
+`profile`, `calibration` (path, SHA-256 and check result for the profile, camera file and actuator file,
+the camera name and image size), `trackers`, `limits` and the node `parameters`. A simulator
+session's content is unchanged. The scorers (`score_practice`, `score_basic`, `tracker_benchmark`) need `/sim/truth`, so they refuse a
+physical session with the message "Physical session is not scored"; judge a car run from the recorded topics
+and the tape. [Replay](#isolated-replay) still plays a physical session back, with the physical
+topics added to the played list, and the operator view labels it Physical.
+
+Passing the launch tests proves the assembly, the refusals and the recorded content, not that
+the car is ready to drive: see the [A6-phys decisions](../../../docs/wiki/2026-12-10-a6-phys-decisions.md) for the on-car steps.
+
+### Car probe
+
+`car_probe` is a headless health probe that replaces the ad-hoc probes of A3 to A5. Run it while the
+launch (or the sensors launch) is up, in the same container and ROS domain:
+
+```bash
+ros2 run uamc_bringup car_probe --seconds 20 --out probe.json [--strict] [--process TEXT]
+./scripts/car-probe.sh [--seconds N] [--domain ID] [--out FILE] [--strict] [--dry-run]   # on the Pi host
+```
+
+For the window it reports, as JSON (schema `uamc-car-probe/1`), per stream (`/imu/data_raw`,
+`/wheel/twist`, `/scan`, `/camera/image_raw`, `/camera/camera_info`, `/feedback/motion`,
+`/diagnostics`, `/perception/lane`, `/mission/status`, `/physical/backend`, `/odometry/filtered`) the message count and rate,
+the lag from header stamp to receipt (min, p50, p95, max in ms), stamp and receipt gaps, stamp regressions
+and time since the last message; the `/feedback/motion` valid and invalid counts with reasons;
+every `vehicle_link` diagnostic's levels seen and last values; the lane observation's validity and
+reasons; the mission's last phase and reason; and the CPU (percent of one core) and memory of the
+graph's processes from `/proc`, system load, free memory and SoC temperature. It subscribes best
+effort, so it never disturbs a publisher. Lags use the Pi's clock for receipt, so they include any
+offset of the stamp source. `--strict` exits 3 if a required stream (IMU, wheel, scan, camera, motion
+feedback) was silent or a diagnostic was ERROR or STALE. `test_car_probe.py` checks it against
+synthetic publishers in ROS domain 91.
+
+### Pi scripts
+
+`scripts/pi-setup.sh` (on the Pi host; `--dry-run` prints every command) installs the workspace
+dependencies in the container with `rosdep` (which pulls `ros-jazzy-nav2-controller`,
+`ros-jazzy-nav2-regulated-pure-pursuit-controller` and `ros-jazzy-usb-cam`, all declared in `package.xml`),
+imports `rplidar_ros`, builds with `MAKEFLAGS=-j2` and `--executor sequential` (a Pi 5 neither runs out of memory nor
+throttles), and prints a check list: the `apt-cache policy` of those three packages, that the ROS packages resolve,
+`ls -l /dev/serial/by-id /dev/v4l/by-id` on the host and in the container, whether `/dev/video0` in the
+container is the webcam's by-id node, and whether the two calibration files exist. `--check-only` prints
+only the list. `test_pi_scripts.py` checks both scripts with a fake `docker`.
+
+**The webcam in the container.** `usb_cam` cannot open a `/dev/v4l/by-id` link, so the profile names
+`/dev/video0` and the container maps the webcam's stable node to that name. Add to `docker create` (or `docker run`):
+
+```bash
+--device /dev/v4l/by-id/usb-<camera id>-video-index0:/dev/video0 --group-add video
+```
+
+(`ls -l /dev/v4l/by-id` on the Pi shows the id; the `index0` node is the video capture node.)
+A container's devices bind when it is created, so an existing `uamc-jazzy` must be recreated. That
+destroys no data: the home (`~/uamc-container-home`, mounted as `/home/dinoco123`) and the checkout are host
+directories. Only the packages `rosdep` installed live in the container's own layer, and they are kept by committing
+the container first:
+
+```bash
+docker stop uamc-jazzy
+docker commit uamc-jazzy uamc-jazzy:configured     # keeps the apt packages (about 380; 6 minutes to reinstall)
+docker rm uamc-jazzy
+# then the docker create command of "On the Pi", with --device ...:/dev/video0 --group-add video
+# added and `uamc-jazzy:configured` in place of `ros:jazzy-ros-base`
+docker start uamc-jazzy
+./scripts/pi-setup.sh --check-only
+```
+
+Skipping the commit is also safe: `./scripts/pi-setup.sh` reinstalls everything.
 
 ## Camera calibration tools
 
