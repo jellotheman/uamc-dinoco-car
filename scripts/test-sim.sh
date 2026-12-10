@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-sim.sh [quick|basic|qual|all] [--tracker lane_steering|rpp] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-sim.sh [quick|basic|qual|all] [--tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run live Gazebo simulation smoke scenarios sequentially and immediately score
 each fresh recording against ground truth.
@@ -19,6 +19,12 @@ Options:
                        tracker:=NAME: lane_steering (pure pursuit) or rpp (Nav2
                        Regulated Pure Pursuit). Default: the launch default,
                        lane_steering, so the modes run exactly as without it.
+  --odom-error NAME    Sim-only odometry error in sim_odom_relay, passed to
+                       practice.launch.py as odom_error:=NAME: none (the rebased
+                       measured pose) or car_like (a fit to the A4 hand
+                       measurements: curvature-dependent speed shortfall, yaw-rate
+                       scale and bias). Default: none, so the modes run exactly
+                       as without it.
   --install-base DIR   Prebuilt colcon install directory (default: clean temp build)
   --incremental [DIR]  Development shortcut: bring the persistent test-ros.sh
                        --incremental workspace up to date (default
@@ -68,6 +74,14 @@ while (( $# > 0 )); do
       case "$2" in
         lane_steering|rpp) launch_options+=("tracker=$2") ;;
         *) echo "Unknown --tracker '$2' (expected lane_steering or rpp)." >&2; exit 2 ;;
+      esac
+      shift 2
+      ;;
+    --odom-error)
+      [[ $# -ge 2 ]] || { echo '--odom-error requires none or car_like.' >&2; exit 2; }
+      case "$2" in
+        none|car_like) launch_options+=("odom_error=$2") ;;
+        *) echo "Unknown --odom-error '$2' (expected none or car_like)." >&2; exit 2 ;;
       esac
       shift 2
       ;;
