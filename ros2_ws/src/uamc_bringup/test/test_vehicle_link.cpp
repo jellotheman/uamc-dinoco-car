@@ -776,6 +776,102 @@ TEST_F(VehicleLinkTest, MidStreamBannerFailsTheLinkClosedAndFeedbackGoesInvalid)
   EXPECT_TRUE(wait_diag("link", "serial_connected", "false"));
 }
 
+TEST_F(VehicleLinkTest, AConstructorThatFailsAfterTheLinkStartedTearsDownCleanly)
+{
+  // The status topic is created last, after the transport's worker and the telemetry relay run:
+  // an invalid name fails the constructor with the link already coming up. What is torn down
+  // then must not touch anything already destroyed (the relay used to ask the transport why the
+  // link ended, while the transport was being destroyed).
+  for (int i = 0; i < 25; ++i) {
+    PtyPair pty{true};
+    rclcpp::NodeOptions options;
+    options.parameter_overrides(params(pty, {rclcpp::Parameter("status_topic", "not a valid topic")}));
+    EXPECT_THROW(VehicleLinkNode node(options), rclcpp::exceptions::InvalidTopicNameError) << i;
+  }
+}
+
+TEST_F(VehicleLinkTest, AnExceptionOutOfTheExecutorStillEndsTheLinkInNeutralWithANonZeroResult)
+{
+  PtyPair pty{true};
+  rclcpp::NodeOptions options;
+  options.parameter_overrides(params(pty));
+  auto node = std::make_shared<VehicleLinkNode>(options);
+  // Another node on the same executor stands in for any callback that throws.
+  auto other = std::make_shared<rclcpp::Node>("vehicle_link_thrower");
+  std::atomic<bool> armed{false};
+  auto timer = other->create_wall_timer(10ms, [&armed]() {
+      if (armed) {
+        throw std::runtime_error("injected callback failure");
+      }
+    });
+  auto drive_pub = other->create_publisher<Drive>("/drive/authorized", rclcpp::QoS(1));
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node);
+  executor.add_node(other);
+  std::atomic<int> code{-1};
+  std::thread spinner([&]() {code = uamc::vehicle_link::run_until_stopped(node, executor);});
+
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
+  std::string line;
+  ASSERT_TRUE(pty.read_line(line, 2000ms));
+  ASSERT_EQ(line, kNeutral);
+
+  // Motion renewed every 30 ms by a thread that keeps going after the failure.
+  std::atomic<bool> commanding{true};
+  std::thread commander([&]() {
+      uint64_t seq = 1;
+      auto make = [&](double speed, double steering) {
+          Drive d;
+          d.identity.session_id = "sess-1";
+          d.identity.arm_id = "arm-1";
+          d.identity.run_id = "run-1";
+          d.backend_session_id = "backend-1";
+          d.sequence = seq++;
+          d.command.header.stamp = other->now();
+          d.command.header.frame_id = "base_link";
+          d.command.drive.speed = static_cast<float>(speed);
+          d.command.drive.steering_angle = static_cast<float>(steering);
+          return d;
+        };
+      drive_pub->publish(make(0.0, 0.0));
+      std::this_thread::sleep_for(80ms);
+      while (commanding) {
+        drive_pub->publish(make(0.20, -0.35));
+        std::this_thread::sleep_for(30ms);
+      }
+    });
+  bool moving = false;
+  const auto until = std::chrono::steady_clock::now() + 3000ms;
+  while (!moving && std::chrono::steady_clock::now() < until) {
+    moving = pty.read_line(line, 100ms) && line == kMotion;
+  }
+  ASSERT_TRUE(moving);
+
+  armed = true;   // the next timer tick throws out of the executor
+  const auto stopped_by = std::chrono::steady_clock::now() + 4000ms;
+  while (code == -1 && std::chrono::steady_clock::now() < stopped_by) {
+    std::this_thread::sleep_for(10ms);
+  }
+  EXPECT_EQ(code.load(), 1);
+
+  // The commander keeps publishing; the last frame the car gets must still be neutral.
+  std::vector<std::string> after;
+  const auto read_until = std::chrono::steady_clock::now() + 500ms;
+  while (std::chrono::steady_clock::now() < read_until) {
+    if (pty.read_line(line, 50ms)) {
+      after.push_back(line);
+    }
+  }
+  commanding = false;
+  commander.join();
+  if (code == -1) {
+    executor.cancel();   // the run did not stop: do not hang the test on it
+  }
+  spinner.join();
+  ASSERT_FALSE(after.empty());
+  EXPECT_EQ(after.back(), kNeutral) << "the last frame the car got must be neutral";
+}
+
 TEST_F(VehicleLinkTest, InvalidParametersAreRejectedBeforeAnyPortIsOpened)
 {
   PtyPair pty{true};

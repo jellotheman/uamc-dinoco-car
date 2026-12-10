@@ -34,15 +34,15 @@ public:
   TelemetryRelay(sensor_bridge::SensorBridgeEngine & engine, size_t max_queued_lines);
   ~TelemetryRelay() override;
 
-  /// Starts the consumer thread. `link_error` is asked for the reason when the link ends.
-  void start(std::function<std::string()> link_error);
+  /// Starts the consumer thread.
+  void start();
   /// Drains what is queued, then stops the consumer. Idempotent.
   void stop();
   uint64_t dropped_lines() const;
 
   void on_link_up(physical_adapter::SteadyClock::time_point now) override;
   void on_line(std::string_view line, physical_adapter::SteadyClock::time_point receipt) override;
-  void on_link_down() override;
+  void on_link_down(const std::string & reason) override;
 
 private:
   enum class Kind {Up, Line, Down};
@@ -58,7 +58,6 @@ private:
 
   sensor_bridge::SensorBridgeEngine & engine_;
   const size_t max_queued_lines_;
-  std::function<std::string()> link_error_;
 
   mutable std::mutex mutex_;
   std::condition_variable cv_;
@@ -98,12 +97,6 @@ private:
   std::string backend_session_id_;
 
   std::mutex adapter_mutex_;
-  std::unique_ptr<sensor_bridge::SensorBridgeEngine> engine_;
-  std::unique_ptr<TelemetryRelay> relay_;
-  // Declared after the relay: the transport (and its worker) is destroyed first.
-  std::unique_ptr<physical_adapter::SerialTransport> transport_;
-  std::unique_ptr<physical_adapter::PhysicalAdapterCore> core_;
-
   std::mutex feedback_mutex_;
   rclcpp::Publisher<uamc_interfaces::msg::MotionFeedback>::SharedPtr feedback_;
   rclcpp::Publisher<uamc_interfaces::msg::BackendStatus>::SharedPtr status_;
@@ -111,6 +104,23 @@ private:
   rclcpp::TimerBase::SharedPtr status_timer_;
   rclcpp::TimerBase::SharedPtr stale_timer_;
   bool shut_down_{false};
+
+  // Destruction runs bottom to top, so the threads go first and nothing they use is gone yet:
+  // the core (borrows the transport), the transport and its worker (feeds the relay), the relay
+  // and its consumer (publishes through the engine and the feedback publisher above), then the
+  // engine. The constructor also calls shutdown() when it fails, so that this order is not the
+  // only thing between a failed start and a thread using a destroyed member.
+  std::unique_ptr<sensor_bridge::SensorBridgeEngine> engine_;
+  std::unique_ptr<TelemetryRelay> relay_;
+  std::unique_ptr<physical_adapter::SerialTransport> transport_;
+  std::unique_ptr<physical_adapter::PhysicalAdapterCore> core_;
 };
+
+/// Spins `executor` (which holds `node`) until it is cancelled or shut down, then ends the link:
+/// neutral to the car, port closed. Returns 0 for a normal stop. When anything escapes the
+/// executor (a callback that throws), the link is ended the same way, the failure is logged
+/// and the result is 1; an exception must not reach std::terminate with the port open, where
+/// the firmware watchdog would be the only thing stopping the car.
+int run_until_stopped(const std::shared_ptr<VehicleLinkNode> & node, rclcpp::Executor & executor);
 
 }  // namespace uamc::vehicle_link

@@ -1742,10 +1742,16 @@ public:
     events_.push_back(std::string(line));
     receipts_.push_back(receipt);
   }
-  void on_link_down() override
+  void on_link_down(const std::string & reason) override
   {
     std::lock_guard<std::mutex> lock(mutex_);
     events_.push_back("DOWN");
+    down_reason_ = reason;
+  }
+  std::string down_reason() const
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return down_reason_;
   }
   std::vector<std::string> events() const
   {
@@ -1775,6 +1781,7 @@ private:
   std::vector<std::string> events_;
   std::vector<SteadyClock::time_point> receipts_;
   size_t lines_with_newline_{0};
+  std::string down_reason_;
 };
 
 // A transport frame without its newline, as the sink sees it.
@@ -1918,6 +1925,29 @@ TEST(TransportLineSinkTest, SensorsBannerIsForwardedThenTheLinkFailsAndGoesDown)
   EXPECT_EQ(sink.events(), expected);
   EXPECT_NE(transport.status_error().find("SENSORS"), std::string::npos);
   transport.close();
+}
+
+TEST(TransportLineSinkTest, LinkDownCarriesTheReasonSoTheSinkNeverAsksTheTransport)
+{
+  {
+    PtyPair pty{true};
+    RecordingLineSink sink;
+    SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
+    ASSERT_TRUE(pty.write_all("READY,UAMC,1,SENSORS\n"));
+    ASSERT_TRUE(wait_until([&]() {return sink.has("DOWN");}));
+    EXPECT_EQ(sink.down_reason(), transport.status_error());
+    EXPECT_NE(sink.down_reason().find("SENSORS"), std::string::npos) << sink.down_reason();
+    transport.close();
+  }
+  {
+    PtyPair pty{true};
+    RecordingLineSink sink;
+    SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
+    ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
+    ASSERT_TRUE(wait_until([&]() {return transport.is_ready();}));
+    transport.close();
+    EXPECT_EQ(sink.down_reason(), "Serial link closed");
+  }
 }
 
 TEST(TransportLineSinkTest, MidStreamBannerIsForwardedThenTheLinkFailsClosed)

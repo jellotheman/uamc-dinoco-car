@@ -40,9 +40,8 @@ TelemetryRelay::~TelemetryRelay()
   stop();
 }
 
-void TelemetryRelay::start(std::function<std::string()> link_error)
+void TelemetryRelay::start()
 {
-  link_error_ = std::move(link_error);
   consumer_ = std::thread([this]() {run();});
 }
 
@@ -76,9 +75,9 @@ void TelemetryRelay::on_line(std::string_view line, SteadyClock::time_point rece
   push({Kind::Line, to_ns(receipt), std::move(text)}, true);
 }
 
-void TelemetryRelay::on_link_down()
+void TelemetryRelay::on_link_down(const std::string & reason)
 {
-  push({Kind::Down, 0, {}}, false);
+  push({Kind::Down, 0, reason}, false);
 }
 
 void TelemetryRelay::push(Event event, bool droppable)
@@ -122,7 +121,7 @@ void TelemetryRelay::run()
           engine_.feed(event.text, event.ns);
           break;
         case Kind::Down:
-          engine_.on_link_down(link_error_ ? link_error_() : std::string());
+          engine_.on_link_down(event.text);
           break;
       }
     } catch (const std::exception & error) {
@@ -162,17 +161,25 @@ VehicleLinkNode::VehicleLinkNode(const rclcpp::NodeOptions & options)
   relay_ = std::make_unique<TelemetryRelay>(*engine_, kMaxQueuedLines);
   transport_ = std::make_unique<physical_adapter::SerialTransport>(
     std::move(adapter.transport), nullptr, nullptr, relay_.get());
-  relay_->start([this]() {return transport_->status_error();});
-  core_ = std::make_unique<physical_adapter::PhysicalAdapterCore>(
-    std::move(adapter.core), std::move(adapter.calibration), *transport_);
+  try {
+    relay_->start();
+    core_ = std::make_unique<physical_adapter::PhysicalAdapterCore>(
+      std::move(adapter.core), std::move(adapter.calibration), *transport_);
 
-  status_ = create_publisher<BackendStatus>(adapter.status_topic, rclcpp::QoS(5));
-  commands_ = create_subscription<AuthorizedDriveV2>(
-    "/drive/authorized", rclcpp::QoS(1),
-    [this](AuthorizedDriveV2::ConstSharedPtr message) {receive(*message);});
-  status_timer_ = create_wall_timer(20ms, [this]() {publish_status();});
-  stale_timer_ = create_wall_timer(
-    std::chrono::milliseconds(stale_report_period_ms), [this]() {report_stale_wheel_stream();});
+    status_ = create_publisher<BackendStatus>(adapter.status_topic, rclcpp::QoS(5));
+    commands_ = create_subscription<AuthorizedDriveV2>(
+      "/drive/authorized", rclcpp::QoS(1),
+      [this](AuthorizedDriveV2::ConstSharedPtr message) {receive(*message);});
+    status_timer_ = create_wall_timer(20ms, [this]() {publish_status();});
+    stale_timer_ = create_wall_timer(
+      std::chrono::milliseconds(stale_report_period_ms), [this]() {report_stale_wheel_stream();});
+  } catch (...) {
+    // The destructor does not run for a constructor that throws, and the transport's worker and
+    // the relay's consumer are already running: end them here, with every member still alive
+    // (neutral first, then the port), and let the failure go on.
+    shutdown();
+    throw;
+  }
 }
 
 VehicleLinkNode::~VehicleLinkNode()
@@ -201,6 +208,28 @@ void VehicleLinkNode::shutdown()
   if (relay_) {
     relay_->stop();
   }
+}
+
+int run_until_stopped(const std::shared_ptr<VehicleLinkNode> & node, rclcpp::Executor & executor)
+{
+  const auto logger = rclcpp::get_logger("vehicle_link");
+  int code = 0;
+  try {
+    executor.spin();
+  } catch (const std::exception & error) {
+    RCLCPP_FATAL(logger, "Stopping on an unexpected error: %s", error.what());
+    code = 1;
+  } catch (...) {
+    RCLCPP_FATAL(logger, "Stopping on an unexpected error");
+    code = 1;
+  }
+  // Neutral first (the transport writes calibrated neutral as it closes), whatever ended the spin.
+  try {
+    node->shutdown();
+  } catch (...) {
+    code = 1;
+  }
+  return code;
 }
 
 void VehicleLinkNode::receive(const AuthorizedDriveV2 & message)

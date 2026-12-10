@@ -153,7 +153,7 @@ public:
     }
   }
 
-  void on_link_down() override
+  void on_link_down(const std::string &) override
   {
     std::lock_guard<std::mutex> lock(mutex_);
     core_.on_link_down();

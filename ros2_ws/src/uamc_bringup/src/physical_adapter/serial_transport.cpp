@@ -762,6 +762,7 @@ void SerialTransport::worker_loop()
     failure_reason = exc.what();
   }
 
+  std::string down_reason;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     ready_ = false;
@@ -772,14 +773,16 @@ void SerialTransport::worker_loop()
     } else {
       error_ = "Serial link closed";
     }
+    down_reason = error_;
     // If any bytes of a stale frame were accepted, close without sending even a newline.
     port_.reset();
   }
 
-  // Only after the state above is final: a sink that asks why the link ended gets the answer.
+  // Only after the state above is final, and with its outcome in hand: the sink is told why the
+  // link ended and never has to call back into a transport that may be mid-destruction.
   if (link_reported) {
     try {
-      line_sink_->on_link_down();
+      line_sink_->on_link_down(down_reason);
     } catch (...) {
       // The sink must not hide the failure that ended the link.
     }

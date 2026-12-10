@@ -67,7 +67,8 @@ private:
 /// the port: it classifies and enforces its own rules first and then hands every complete line
 /// on. Callbacks run on the transport's worker thread with no transport lock held, so they
 /// must return quickly (the drive write deadlines are running) and must not call back into the
-/// transport. The sink must outlive the transport.
+/// transport (the reason for the end of the link is passed in, see on_link_down). The sink must
+/// outlive the transport.
 class LineSink
 {
 public:
@@ -77,8 +78,10 @@ public:
   /// One complete line, without its '\n', including banners and lines the transport itself
   /// rejects. `receipt` is when its last byte was read.
   virtual void on_line(std::string_view line, SteadyClock::time_point receipt) = 0;
-  /// The link ended for any reason (failure, EOF, close). Only after on_link_up.
-  virtual void on_link_down() = 0;
+  /// The link ended for any reason (failure, EOF, close). Only after on_link_up. `reason` is the
+  /// transport's final status error ("Serial link unavailable: ..." or "Serial link closed"),
+  /// captured on the worker thread before this call, so a sink never has to ask the transport.
+  virtual void on_link_down(const std::string & reason) = 0;
 };
 
 struct SerialTransportConfig
