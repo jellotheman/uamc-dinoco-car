@@ -9,7 +9,6 @@
 #include <cmath>
 #include <fstream>
 #include <functional>
-#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -642,7 +641,11 @@ protected:
     goal.arm_id = arm;
     auto future = action_->async_send_goal(goal);
     ASSERT_EQ(future.wait_for(5s), std::future_status::ready);
-    ASSERT_NE(future.get(), nullptr);
+    const auto handle = future.get();
+    ASSERT_NE(handle, nullptr);
+    // The run id is the goal's id, as the mission builds it. The registered identity the peer
+    // keeps (run_) is cleared the moment mission faults the run, which can already have happened.
+    started_run_ = rclcpp_action::to_string(handle->get_goal_id());
   }
 
   // Driving on the lane, the course not faulting, for long enough to know it is steady.
@@ -658,6 +661,8 @@ protected:
   {
     pump_until(0.3, []() {return false;}, odometry_age, time);
   }
+
+  std::string started_run_;   // the id of the run the last start_run() began
 };
 
 // One bad tick is not lost evidence. The tracker has steered, then odometry goes stale for less
@@ -749,11 +754,8 @@ TEST_F(BasicDrivingWithHost, ANewRunDoesNotInheritAFailedRunsHold)
   publish_lane_ = false;
   pump_for(500ms);
   start_run("second-arm");
-  std::string run;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    run = run_.run_id;
-  }
+  const std::string run = started_run_;
+  ASSERT_FALSE(run.empty());
   ASSERT_TRUE(pump_until(0.3, [this, &run]() {
       return status_run() == run && phase() == "faulted";
     }, 0ns, 4s))
