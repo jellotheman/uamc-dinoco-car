@@ -197,6 +197,8 @@ v2 @ ec54f18 (Checkpoint)
   section, the [mission README](../../../ros2_ws/src/uamc_mission/README.md)
   (lane reference adapter and steering holds) and the
   [Nav2 1.3.14 controller research](../../reference/nav2-jazzy-controller-research.md).
+  A6-phys runs from the [A6-phys plan](2026-12-10-a6-phys-physical-trial.md)
+  and its [decisions](../../wiki/2026-12-10-a6-phys-decisions.md).
 
 ## Closing this plan
 

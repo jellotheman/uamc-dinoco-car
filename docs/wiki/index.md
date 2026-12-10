@@ -75,6 +75,11 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
   records the costmap launch, sim odometry relay, test-scope and `odom`
   freshness choices, and the `nav2_costmap_2d` 1.3.14 facts (silent
   defaults, stale-scan behaviour) to check on the car.
+- [2026-12-10 A6-phys supervised physical trial decisions](2026-12-10-a6-phys-decisions.md)
+  records the facts found or calculated before the car trial (steering
+  limit, tightest curve, start-board calibration target, legacy run ranges)
+  and the proposed serial-owner, standstill, launch, camera and actuator
+  calibration choices.
 - [2026-12-10 A6-sim Regulated Pure Pursuit evidence](2026-12-10-a6-sim-rpp-evidence.md)
   records the RPP vs `lane_steering` benchmark on Qualification and Basic,
   the car-like odometry arm, the gates, what the sim can't show, and what

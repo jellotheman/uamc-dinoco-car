@@ -1,0 +1,157 @@
+# A6-phys supervised physical trial decisions
+
+2026-12-10 · `v2` at `3d07578` · Task **A6-phys** of the
+[pre-Increment 3 plan](../development/plans/2026-12-06-pre-increment-03-physical-navigation.md).
+Implementation plan and tickets:
+[A6-phys plan](../development/plans/2026-12-10-a6-phys-physical-trial.md).
+This page is the Chief of Staff record for A6-phys. Later findings are added
+as new dated entries. Earlier entries are marked superseded, not rewritten.
+Inputs come from [A6-sim evidence](2026-12-10-a6-sim-rpp-evidence.md),
+[A5 on the car](2026-12-09-a5-costmap-on-car.md),
+[A4 on the car](2026-12-09-a4-ekf-on-car.md),
+[A3 decisions](2026-12-08-a3-sensor-bridge-decisions.md) and the
+[A2 result](2026-12-06-a2-physical-actuator-adapter.md). Code claims cite
+`v2@3d07578`.
+
+## History
+
+- **2026-12-10, session start.** Started from the
+  [A6-sim close handoff](../development/handoffs/2026-12-10-a6-sim-close.md).
+  The Pi was off. The user asked for car-free tickets first, a stop after
+  them, and car tickets later in one sitting if possible.
+- **2026-12-10, context.** The user asked that measurements be looked up or
+  calculated before asking for them. Sources read: the repo, v1
+  (`/home/sreer/projects/uamc`), the pre-v1 team repository
+  `iamepic24/dinoco-autonomous-car` at `8b8262d`, the legacy run archive in
+  `~/.local/state/uamc/rewrite-delivery/increment-02-evidence/`, and the whole
+  TechFest site (unchanged since 2026-10-30, matching the repo's reference).
+- **2026-12-10, user answers.** The course will be taped on a dark sheet or
+  blanket; Basic on the car moves to Increment 3; car tickets wait until the
+  user is back.
+- **2026-12-10, plan written.** The plan and this page were written as
+  proposals. No code had changed.
+- **2026-12-10, decisions confirmed.** The user confirmed D1–D9 as proposed
+  and started Phase A ("go wild").
+
+## Facts found on 2026-12-10
+
+### Already recorded, or calculated
+
+| Need | Value | Source |
+| --- | --- | --- |
+| Steering limit | atan(0.232 / 0.410) = **0.515 rad** (29.5°), symmetric, from the wider (right) lock | Turning radii in [A4 on the car](2026-12-09-a4-ekf-on-car.md) |
+| RPP minimum radius | **0.410 m** | Same |
+| Tightest track curve | 0.665 m to the inner lane centre, needing **0.336 rad** (19°); outer lane 1.035 m, 0.221 rad | TechFest tight-curve drawing |
+| Body clearance on that curve | front outer corner at 0.817 m vs paint edge 0.84 m: **2.3 cm**; rear inner corner about 7 cm | Footprint from U3 (front 0.281 m, sides 0.1025 m) |
+| Lane geometry | 35 cm clear, 2 cm paint, so **0.37 m** between line centres; matches `paint_center_spacing_m` | TechFest markings |
+| Camera calibration target | The start board: **7 × 6 squares of 5 cm** (35 × 30 cm), 6 × 5 inner corners. The site says it is meant for camera calibration | TechFest start drawing |
+| Obstacle visibility ahead | A 160 mm car is in the scan from about **0.17 m to 2 m** ahead; a 120 mm one from about 0.63 m | A5 tilt (175 mm, about 5° down) |
+| Camera access | V4L2, device index 0, MJPEG, 1280 × 720 requested at 30 fps, buffer size 1 | Pre-v1 `run.py`; v1 `uamc_io/camera_capture.py` |
+| Camera mount (estimate) | 235 mm ahead, 0 lateral, 205 mm above the floor; pitch 15–30° by eye | Vehicle inspection |
+| Focal length (rough) | about 700 px at 1280 × 720, set from a sign distance, not a calibration | Pre-v1 `config.py` |
+| Raw actuator range | centre 1500 µs; steering ±400 µs, positive right; ESC ±300 µs; 300 ms watchdog | Firmware README |
+| Standstill from the encoder | reads exactly 0 at rest; one count is ±0.0024 m/s, under authority's 0.015 m/s threshold | [A3 on the car](2026-12-08-a3-sensor-bridge-on-car.md) |
+| Drive firmware streams sensors | the `LEGACY_PWM` build sends `I1`/`W1` frames too | `dinoco_controller.h` at `3d07578` |
+
+### What the pre-v1 run logs show
+
+The archive has 35 run logs and 3 curated copies (`t, state, error,
+confidence, steer, throttle, obstacle_m, sign_m, loop_ms`), from 2026-11-08
+and 2026-11-09:
+
+- **Throttle** 0.30–0.52 moved the car; the best indoor lap used a constant
+  0.40, the outdoor run 0.45–0.52. The team's speed figures (0.12–0.17 m/s)
+  are labelled guesses in their config.
+- **Steering** hit ±1.0 (full command) for up to 54 % of a run, and in 29 % of
+  the final lap.
+- **No speed, position or angle was logged.** So the logs give safe command
+  ranges for the sweep, but no steering-to-angle or throttle-to-speed table.
+  Those need T10.
+
+## Decisions on 2026-12-10
+
+Proposed by the supervisor and confirmed by the user on 2026-12-10.
+
+### D1. One serial owner
+
+**Options.**
+
+1. *A combined `vehicle_link` node.* The A2 serial transport owns the port and
+   forwards telemetry lines to the A3 bridge core.
+2. *The bridge owns the port; the adapter sends drive frames to it over a
+   topic.* Adds a hop and loses the adapter's write-completion accounting,
+   which A2's reviews hardened.
+3. *New firmware* with a combined banner. Not needed: the drive build already
+   streams the sensors.
+
+**Recommendation: 1.** Both reviewed cores stay intact; only the port
+ownership moves. The sensors-only mode stays for sessions that must be
+unable to drive (D1 of A3 holds for them).
+
+### D2. Standstill source
+
+Publish `/feedback/motion` from the encoder in `vehicle_link`: `valid` only
+while the wheel stream is fresh and tracking (`V` state), speed from the
+same speed `/wheel/twist` uses. Not the EKF (IF-FEEDBACK). A tangled cable
+can make the wheels slide without the encoder turning (A5); the cable rule
+stays.
+
+### D3. Input health
+
+- `odometry_trusted` follows the bridge's IMU and wheel topic-status
+  diagnostics (T3). It only matters to `rpp`; `lane_steering` steers in the
+  body frame and doesn't use odometry.
+- The A5 costmap runs and is recorded on the car (CPU measurement, G3) but
+  doesn't steer; the RPP host keeps its empty costmap (A6-sim D2a). Stopping
+  stays with `uamc_assessment`, which checks scan freshness itself. So the
+  "costmap keeps its last obstacles" item has no consumer in A6-phys; it
+  moves to whichever later task first steers from that costmap.
+- A slip check (wheel speed against the IMU) is deferred: it can't see
+  straight-line slip, and the cable rule covers the case seen in A5.
+
+### D4. Physical launch
+
+**Options.** (1) `environment:=physical` in `practice.launch.py`; (2) a
+separate physical practice launch.
+
+**Recommendation: 1.** One session format, so the monitor, operator view,
+recorder and replay work unchanged. `physical_sensors.launch.py` stays for
+sensor-only sessions. Physical accepts only `task:=qualification` for now.
+
+### D5. Camera driver
+
+**Recommendation:** a maintained driver (`usb_cam` or `v4l2_camera`), chosen
+in T1 by MJPEG support, timestamp source and CPU on the Pi 5. Porting v1's
+Python node is the fallback. Resolution 640 × 480, the size perception was
+tuned on in the sim; the camera gave 14.2 fps at both sizes in the
+inspection.
+
+### D6. Camera calibration
+
+- **Intrinsics:** about 20 photos of the printed start board, computed
+  offline in WSL (no window needed on the Pi).
+- **Mount:** one photo of the board lying flat on the floor at a taped spot
+  ahead of the car gives the camera's height, pitch and position. It is
+  compared with the hand estimates.
+- The same board is on the real start line, so Increment 3 can recheck the
+  calibration there.
+
+### D7. Actuator calibration
+
+The run logs give ranges, not a table, so the car measures itself:
+`actuator_sweep` steps throttle on straights and steering in slow circles,
+reading the encoder and gyro over the same serial link. The steering angle
+comes from the circle: κ = yaw rate / speed, angle = atan(0.232 · κ). The
+gyro scale 1.07 (A4) is applied. Full lock is checked against the
+hand-measured radii. The file is committed with its provenance, like the
+physical profile.
+
+### D8. Basic on the car
+
+Moved to Increment 3 (user, 2026-12-10). The real track marks stop lines
+and crosswalks in white; Basic's coloured marks exist only in the sim.
+
+### D9. Tracker on the car
+
+Start with the default `lane_steering`, then repeat with `rpp` on the same
+course (T12). The user chooses the default from the car's results.
