@@ -129,8 +129,18 @@ def compute_metrics(settings, decoded, shared):
     kept = [not excluded(t) for t in times]
     rate_rms, jerk_rms = smoothness(times, steering, kept)
     clamp = profile['max_steering'] - SATURATION_TOLERANCE
-    cannot_track = {m.header.stamp.sec * 1_000_000_000 + m.header.stamp.nanosec
+    cannot_track = {m.header.stamp.sec * 1_000_000_000 + m.header.stamp.nanosec: stamp(m)
                     for m in statuses if m.reason.startswith('Cannot track')}
+
+    # The bypass phase on its own: the same measures over the requests inside its window.
+    # Cross-track against the bypass reference is not measured.
+    inside = [window is not None and excluded(t) for t in times]
+    bypass_rate_rms, bypass_jerk_rms = smoothness(times, steering, inside)
+    bypass_completed = None
+    if window:
+        # Completed: mission left the bypass for another phase that is not a fault.
+        after = [m.phase for m in sorted(statuses, key=stamp) if stamp(m) > window[1]]
+        bypass_completed = any(phase != 'bypass' and not phase.startswith('fault') for phase in after[:1])
 
     lane = settings.get('trackers', {}).get('lane', {})
     bypass_tracker = settings.get('trackers', {}).get('bypass', {})
@@ -146,6 +156,12 @@ def compute_metrics(settings, decoded, shared):
         'steering_rate_rms_rad_s': rate_rms, 'steering_jerk_rms_rad_s2': jerk_rms,
         'saturated_ticks': sum(1 for s, k in zip(steering, kept) if k and abs(s) >= clamp),
         'request_ticks': sum(kept), 'cannot_track_ticks': len(cannot_track),
+        'bypass_entered': window is not None, 'bypass_completed': bypass_completed,
+        'bypass_steering_rate_rms_rad_s': bypass_rate_rms,
+        'bypass_steering_jerk_rms_rad_s2': bypass_jerk_rms,
+        'bypass_saturated_ticks': sum(1 for s, i in zip(steering, inside) if i and abs(s) >= clamp),
+        'bypass_request_ticks': sum(inside),
+        'bypass_cannot_track_ticks': sum(1 for t in cannot_track.values() if excluded(t)),
     }
     metrics.update(odom_error(decoded, truth, stamps, end_s, shared))
     return metrics
@@ -176,6 +192,10 @@ COLUMNS = [
     ('Saturated ticks', 'saturated_ticks', 1.0, 1),
     ('Cannot-track ticks', 'cannot_track_ticks', 1.0, 1),
     ('Odom end error (mm)', 'odom_final_position_error_m', 1000.0, 1),
+    ('Bypass steer rate RMS (rad/s)', 'bypass_steering_rate_rms_rad_s', 1.0, 3),
+    ('Bypass steer jerk RMS (rad/s²)', 'bypass_steering_jerk_rms_rad_s2', 1.0, 2),
+    ('Bypass sat. ticks', 'bypass_saturated_ticks', 1.0, 1),
+    ('Bypass cannot-track ticks', 'bypass_cannot_track_ticks', 1.0, 1),
 ]
 
 
@@ -189,13 +209,14 @@ def cell(runs, key, scale, decimals):
 
 
 def compare_table(runs):
-    """Markdown table, one row per (suite, case, tracker, odometry) over its repeats."""
+    """Markdown table, one row per (suite, case, tracker, odometry, bypass tracker) over its repeats."""
     groups = {}
     for run in runs:
         key = (run.get('suite') or '', run.get('scenario') or '',
-               run.get('tracker') or 'unknown', run.get('odom_error') or 'unknown')
+               run.get('tracker') or 'unknown', run.get('odom_error') or 'unknown',
+               run.get('bypass_tracker') or 'unknown')
         groups.setdefault(key, []).append(run)
-    headers = ['Suite', 'Case', 'Tracker', 'Odom', 'n', 'Completed', 'Scorer pass',
+    headers = ['Suite', 'Case', 'Tracker', 'Odom', 'Bypass', 'n', 'Completed', 'Scorer pass',
                *(column[0] for column in COLUMNS)]
     lines = ['| ' + ' | '.join(headers) + ' |', '| ' + ' | '.join('---' for _ in headers) + ' |']
     for key in sorted(groups):

@@ -136,6 +136,60 @@ def test_the_bypass_phase_is_left_out_of_lane_following_metrics(tool, shared):
     assert metrics['bypass_excluded_s'] == approx(0.2)
 
 
+def bypass_statuses(reason='Tracking the observed-clear departure and return reference'):
+    return [status(0.02), status(1.0, phase='bypass', reason=reason), status(1.1, phase='bypass'),
+            status(1.2, phase='bypass'), status(1.3, phase='verify_lane_return'), status(1.5)]
+
+
+def test_bypass_phase_steering_is_reported_apart_from_lane_following(tool, shared):
+    # 10 Hz requests: lane steering is smooth (0.01 steps), the bypass window (1.0 to 1.2 s) has
+    # 0.5 rad at the clamp then 0.1: rates 0 -4 over the pair inside, and the lane metrics skip it.
+    steering = {0.5: 0.0, 0.6: 0.01, 0.7: 0.02, 0.8: 0.03, 0.9: 0.04, 1.0: 0.5, 1.1: 0.5, 1.2: 0.1,
+                1.3: 0.05, 1.4: 0.06}
+    requests = [request(t, v) for t, v in steering.items()]
+    decoded = decoded_for(truth=straight_run([0.0] * 600), requests=requests,
+                          statuses=bypass_statuses(), results=[result(1.5)])
+    metrics = tool['compute_metrics'](settings_for(), decoded, shared)
+    assert metrics['bypass_entered'] is True
+    assert metrics['bypass_request_ticks'] == 3
+    assert metrics['bypass_saturated_ticks'] == 2
+    # Rates inside the window: (0.5 - 0.5) / 0.1 = 0 and (0.1 - 0.5) / 0.1 = -4 rad/s.
+    assert metrics['bypass_steering_rate_rms_rad_s'] == approx(math.sqrt(16 / 2))
+    # One jerk between those two rates: (-4 - 0) / 0.1 = -40 rad/s^2.
+    assert metrics['bypass_steering_jerk_rms_rad_s2'] == approx(40.0)
+    # Lane metrics keep leaving the window out.
+    assert metrics['saturated_ticks'] == 0
+    assert metrics['steering_rate_rms_rad_s'] < 0.2
+    assert metrics['bypass_completed'] is True
+
+
+def test_bypass_cannot_track_ticks_count_only_inside_the_bypass_window(tool, shared):
+    statuses = bypass_statuses(reason='Cannot track: odometry not trusted')
+    statuses.insert(0, status(0.5, reason='Cannot track: tracker costmap not ready'))
+    decoded = decoded_for(truth=straight_run([0.0] * 600), statuses=statuses, results=[result(1.5)])
+    metrics = tool['compute_metrics'](settings_for(), decoded, shared)
+    assert metrics['bypass_cannot_track_ticks'] == 1
+    assert metrics['cannot_track_ticks'] == 2
+
+
+def test_a_bypass_that_ends_in_a_fault_is_not_completed(tool, shared):
+    statuses = [status(0.02), status(1.0, phase='bypass'), status(1.1, phase='bypass'),
+                status(1.2, phase='faulted')]
+    decoded = decoded_for(truth=straight_run([0.0] * 600), statuses=statuses, results=[result(1.2, outcome=3)])
+    metrics = tool['compute_metrics'](settings_for(), decoded, shared)
+    assert metrics['bypass_entered'] is True
+    assert metrics['bypass_completed'] is False
+
+
+def test_a_run_without_a_bypass_reports_no_bypass_phase_metrics(tool, shared):
+    decoded = decoded_for(truth=straight_run([0.0] * 600), statuses=[status(1.0)], results=[result(1.4)])
+    metrics = tool['compute_metrics'](settings_for(), decoded, shared)
+    assert metrics['bypass_entered'] is False
+    assert metrics['bypass_completed'] is None
+    assert metrics['bypass_request_ticks'] == 0
+    assert metrics['bypass_steering_rate_rms_rad_s'] is None
+
+
 def test_min_lane_margin_agrees_with_the_practice_scorer(tool, shared, monkeypatch):
     scene = json.loads((PACKAGE.parent / 'uamc_sim/config/practice.json').read_text())
     settings = {**settings_for(scene), 'obstacle': 'in_path', 'revision': 'r',
@@ -259,6 +313,18 @@ def test_compare_table_groups_by_tracker_and_odometry_and_skips_missing_values(t
     assert cells[names.index('Odom end error (mm)')] == '14.0 ± 2.8'
     clean = next(line for line in lines if '| lane_steering |' in line)
     assert '| - |' in clean  # no odometry error for a run without one
+
+
+def test_compare_table_keeps_bypass_tracker_arms_apart(tool):
+    runs = [run_json('rpp', 'none', 'basic', 'nominal', bypass_tracker=bypass,
+                     bypass_saturated_ticks=ticks)
+            for bypass, ticks in (('lane_steering', 0), ('rpp', 4))]
+    table = tool['compare_table'](runs)
+    lines = [line for line in table.splitlines() if line.startswith('| basic')]
+    assert len(lines) == 2
+    names = [c.strip() for c in table.splitlines()[0].strip('|').split('|')]
+    rpp = next(line for line in lines if '| rpp | none | rpp |' in line)
+    assert [c.strip() for c in rpp.strip('|').split('|')][names.index('Bypass sat. ticks')] == '4.0'
 
 
 def test_compare_table_marks_unrecorded_selection(tool):
