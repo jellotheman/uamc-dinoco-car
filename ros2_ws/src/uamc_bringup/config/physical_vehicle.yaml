@@ -1,7 +1,7 @@
 # Physical Dinoco sensor profile. Loaded strictly by uamc_bringup.physical_profile
 # and copied into session.json by physical_sensors.launch.py. Every group needs a
 # real provenance string. The simulator profile (uamc_sim/config/profile.yaml) is separate.
-profile_revision: physical-2026-12-10-7
+profile_revision: physical-2026-12-10-8
 
 mounts:
   # Transform base_link -> frame, metres and radians (REP 103: x forward, y left, z up).
@@ -35,6 +35,28 @@ mounts:
       camera_pitch (uamc_sim/config/profile.yaml), inside the team's 15-30 degree by-eye range.
       Roll and yaw 0 are assumptions. The T9 floor-board measurement (camera_mount tool)
       replaces all three angles and the height.
+
+vehicle:
+  # Steering geometry the physical launch passes to mission, authority and the adapter as
+  # wheelbase and max_steering (the simulator's values are untouched, in uamc_sim's profile).
+  wheelbase_m: 0.232
+  # Turning radius of the rear-axle centre at full lock, hand-measured.
+  turning_radius_left_m: 0.341
+  turning_radius_right_m: 0.410
+  # The tighter limit every consumer shares: the wider lock, so the car steers the same both ways.
+  min_turn_radius_m: 0.410
+  # atan(wheelbase_m / min_turn_radius_m), rounded to 3 decimals.
+  max_steering_rad: 0.515
+  provenance: >-
+    MEASURED 2026-12-09 (A4 on the car, docs/wiki/2026-12-09-a4-ekf-on-car.md): taped radius of
+    the rear-axle middle at full lock 0.341 m left (about 34 degrees virtual steer) and 0.410 m
+    right (about 30 degrees), pushed by hand. wheelbase_m 0.232 is the hand-measured wheelbase
+    the simulator and every tracker already use. min_turn_radius_m is the larger radius and
+    max_steering_rad = atan(0.232 / 0.410) = 0.5149 rad, so the limit is symmetric and set by the
+    wider right lock (A6-phys D9). The left lock could reach 0.597 rad but the trackers, the
+    authority and the stopping assessment all treat steering as symmetric. Hand-pushed radii are
+    provisional: the T10 steering sweep (actuator_sweep steer, actuator_fit) measures them under
+    motor drive and the fit report compares them with these.
 
 wheel:
   forward_sign: -1

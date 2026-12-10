@@ -137,6 +137,44 @@ neutral requalification are required; a failed link relies on the firmware
 watchdog and independent cutoff. The adapter does not fabricate
 `/feedback/motion`. Keep drive power disabled pending restrained bench verification.
 
+### Physical limits and the calibration caps
+
+The car's steering limit and RPP's minimum radius live in two places that tests keep
+consistent (A6-phys D9, hand-measured full-lock radii of the rear-axle middle, 0.341 m left and
+0.410 m right):
+
+| Value | Where | Number |
+| --- | --- | --- |
+| Wheelbase | `config/physical_vehicle.yaml` `vehicle.wheelbase_m` | 0.232 m |
+| Steering limit | `vehicle.max_steering_rad` (symmetric, from the wider right lock) | 0.515 rad = atan(0.232 / 0.410) |
+| Minimum turning radius | `vehicle.min_turn_radius_m` | 0.410 m |
+| RPP regulation radius | `config/trackers.yaml` entry `rpp_car`, `regulated_linear_scaling_min_radius` | 0.410 m |
+
+The profile loader rejects a `min_turn_radius_m` that is not the larger lock radius and a
+`max_steering_rad` that is not within 0.001 rad of atan(`wheelbase_m` / `min_turn_radius_m`);
+`test_trackers_config.py` checks `rpp_car` against the profile. The simulator keeps its own 0.50 rad,
+0.425 m and `rpp` entry.
+
+**For the physical launch (T6):** pass `vehicle.wheelbase_m` as `wheelbase` and
+`vehicle.max_steering_rad` as `max_steering` to mission, motion authority, the stopping assessment
+and `physical_adapter`/`vehicle_link`, and select `tracker:=rpp_car` for RPP. The adapter then calls
+`ActuatorCalibration::validate_caps(max_speed, max_steering)` at start-up and refuses to run unless
+all of these hold for the measured calibration file:
+
+- `min_moving_speed` (the first moving speed of the throttle table) <= `max_speed` <=
+  the table's largest measured speed;
+- the steering table's measured angles span **both** `-max_steering` and `+max_steering`
+  (`min_measured_steering <= -max_steering` and `max_steering <= max_measured_steering`).
+
+The second rule is the one to watch. The fit only reports angles the car actually reached, so if
+the measured full lock on either side comes out below 0.515 rad (the right lock is the tighter
+one, so it is the likely side), `actuator_fit` still writes a valid file and warns, and the
+adapter would refuse `max_steering` 0.515. Lower the profile's `min_turn_radius_m` /
+`max_steering_rad` to what the sweep proves (keeping them consistent with each other), or re-measure;
+never widen the calibration by hand. `max_speed` is not a profile value: choose it inside the table.
+The practice cruise speed (`practice_limits.yaml` `cruise_speed_mps` 0.16 m/s) is commanded as
+neutral when it is below `min_moving_speed`, so compare the two after T10.
+
 ## Physical sensor bridge
 
 `sensor_bridge` reads the Dinoco ESP32 `I1`/`W1` telemetry over serial and
@@ -379,7 +417,9 @@ file; `bypass_tracker:=` takes the same names and selects the tracker for the Ba
 only, so `tracker:=rpp` alone leaves the bypass on pure pursuit. An entry has the pluginlib `class` and, for the [Nav2 host](../uamc_tracking_nav2/README.md),
 the `host`, `controller` and `costmap` parameters. `lane_steering` is only the class
 `uamc_tracking/PurePursuitTracker` (its lookahead is `lookahead_m` in `practice_limits.yaml`);
-`rpp` is Regulated Pure Pursuit with the A6-sim plan's values. Wheelbase, `max_steering`, the
+`rpp` is Regulated Pure Pursuit with the A6-sim plan's values; `rpp_car` is the same entry for the
+physical car (regulation radius 0.410 m, the measured outline as costmap footprint), selected by
+the physical launch with `tracker:=rpp_car` and by nothing in the simulator. Wheelbase, `max_steering`, the
 lookahead and the odometry timeout (`sensor_timeout_s`) stay in the sim profile and
 `practice_limits.yaml`, not in this file; `controller.lookahead_dist` and `host.odometry_timeout_s`
 are rejected.
@@ -620,6 +660,7 @@ or duplicate keys, wrong types, non-finite numbers and empty or placeholder
 | `mounts.imu_link`, `mounts.laser_link`, `mounts.camera_link` | `xyz`, `rpy` of `base_link` to the frame, plus provenance. IMU rpy 0, 0, -pi/2 is measured; IMU xyz (0.150, 0, 0.083) is a rough hand measurement. LiDAR xyz is the inspection estimate; its yaw (pi) is provisional and unverified until the T4 box test. Camera xyz (0.235, 0, 0.163) is the inspection hand estimate; its pitch 0.30 rad is the simulator's assumption and PROVISIONAL until the [camera mount tool](#camera-calibration-tools) replaces it. `camera_link` is body-aligned (x forward, z up, positive pitch nose down). |
 | `camera` | `usb_cam` settings: `device` (a plain `/dev/videoN`, never a `/dev/v4l/by-id` link: `usb_cam` resolves that to `/video0`), `width` 640, `height` 480, `pixel_format` (`mjpeg2rgb`), `framerate` (30.0, a request above the camera's real 14 fps), `frame_id` (`camera_optical_frame`), `camera_name` (must match the calibration file) and `calibration_file` (camera_info YAML, absolute or relative to the profile file; written by `camera_intrinsics`). The loader checks only the path's form, so the sensors-only launch needs no camera; `physical_profile.load_camera_calibration(profile, profile_path)` reads the file and refuses a missing, malformed or mismatched one (image size, camera name), and the launch that starts the camera must call it first. |
 | `perception` | `lane_perception` parameters on the car: `rear_axle_height` (0.042), `lane_min_brightness` (145, chosen), `paint_center_spacing_m` (0.37). |
+| `vehicle` | Steering geometry for the physical launch (T6): `wheelbase_m` (0.232), the hand-measured full-lock radii of the rear-axle middle `turning_radius_left_m` (0.341) and `turning_radius_right_m` (0.410), `min_turn_radius_m` (0.410, must be the larger radius) and `max_steering_rad` (0.515, must be within 0.001 of atan(`wheelbase_m` / `min_turn_radius_m`) = 0.5149 rad), with provenance. The limit is symmetric and set by the wider right lock (A6-phys D9). The physical launch passes `wheelbase_m` as `wheelbase` and `max_steering_rad` as `max_steering` to mission, authority, the stopping assessment and the adapter; it changes no simulator value. The A2 calibration must span the same range: see [Physical limits and the calibration caps](#physical-limits-and-the-calibration-caps). |
 | `wheel` | `forward_sign` (-1), `m_per_count` (1.4551e-5) and the chosen `speed_sigma_mps`, `speed_relative_sigma` and `lateral_sigma_mps` (0.05, the `vy = 0` measurement). |
 | `imu_noise` | Measured 1-sigma gyro and accel, sensor axes. |
 | `imu_calibration` | `gyro_scale`: per-axis gyro scale factor in sensor axes, `[1.0, 1.0, 1.07]`, each in [0.8, 1.25], with provenance (z measured on the car 2026-12-09, x and y chosen). See [Gyro scale](#gyro-scale). |

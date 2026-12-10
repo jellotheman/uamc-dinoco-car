@@ -1,6 +1,7 @@
 """Strict loading of the physical vehicle profile."""
 
 from copy import deepcopy
+import math
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,7 @@ def test_shipped_profile_carries_measured_values(raw):
     # Literals come from the commissioning and inspection records, not the YAML.
     assert profile['mounts']['imu_link']['rpy'] == [0.0, 0.0, -1.5707963267948966]
     assert profile['mounts']['laser_link']['xyz'] == [0.210, 0.0, 0.133]
-    assert profile['profile_revision'] == 'physical-2026-12-10-7'
+    assert profile['profile_revision'] == 'physical-2026-12-10-8'
     camera_mount = profile['mounts']['camera_link']
     assert camera_mount['xyz'] == [0.235, 0.0, 0.163]
     # Pitch is the simulator's assumed 0.30 rad until the T9 floor-board measurement replaces it.
@@ -38,6 +39,14 @@ def test_shipped_profile_carries_measured_values(raw):
     assert {key: value for key, value in perception.items() if key != 'provenance'} == {
         'rear_axle_height': 0.042, 'lane_min_brightness': 145, 'paint_center_spacing_m': 0.37}
     assert type(perception['lane_min_brightness']) is int
+    # A6-phys D9: literals from the A4 hand measurements (0.341 m left, 0.410 m right lock radius
+    # of the rear-axle middle) and atan(0.232 / 0.410), not copied from the YAML.
+    vehicle = profile['vehicle']
+    assert {key: value for key, value in vehicle.items() if key != 'provenance'} == {
+        'wheelbase_m': 0.232, 'turning_radius_left_m': 0.341, 'turning_radius_right_m': 0.410,
+        'min_turn_radius_m': 0.410, 'max_steering_rad': 0.515}
+    assert abs(vehicle['max_steering_rad'] - math.atan(0.232 / 0.410)) < 1e-3
+    assert 'MEASURED' in vehicle['provenance']
     assert profile['wheel']['forward_sign'] == -1
     assert profile['wheel']['m_per_count'] == 1.4551e-5
     assert profile['wheel']['speed_sigma_mps'] == 0.01
@@ -151,7 +160,10 @@ def test_rejects_unknown_top_level_key(raw):
 
 @pytest.mark.parametrize('path', [
     ('profile_revision',), ('mounts',), ('mounts', 'laser_link'),
-    ('mounts', 'laser_link', 'xyz'), ('wheel', 'm_per_count'), ('wheel', 'speed_sigma_mps'),
+    ('mounts', 'laser_link', 'xyz'), ('vehicle',), ('vehicle', 'wheelbase_m'),
+    ('vehicle', 'turning_radius_left_m'), ('vehicle', 'turning_radius_right_m'),
+    ('vehicle', 'min_turn_radius_m'), ('vehicle', 'max_steering_rad'), ('vehicle', 'provenance'),
+    ('wheel', 'm_per_count'), ('wheel', 'speed_sigma_mps'),
     ('wheel', 'speed_relative_sigma'), ('wheel', 'lateral_sigma_mps'), ('bridge',), ('bridge', 'stale_timeout_ms'),
     ('bridge', 'max_line_bytes'), ('bridge', 'reopen_interval_ms'), ('bridge', 'settle_ms'),
     ('imu_calibration',), ('imu_calibration', 'gyro_scale'), ('imu_calibration', 'provenance'),
@@ -231,6 +243,29 @@ def test_rejects_non_finite_in_yaml_text():
 
 
 @pytest.mark.parametrize('edit,match', [
+    (lambda r: r['vehicle'].update(extra=1), 'unknown keys'),
+    (lambda r: r['vehicle'].update(wheelbase_m=0.0), 'vehicle.wheelbase_m'),
+    (lambda r: r['vehicle'].update(wheelbase_m=-0.232), 'vehicle.wheelbase_m'),
+    (lambda r: r['vehicle'].update(wheelbase_m=2.0), 'vehicle.wheelbase_m'),
+    (lambda r: r['vehicle'].update(wheelbase_m=float('nan')), 'vehicle.wheelbase_m'),
+    (lambda r: r['vehicle'].update(wheelbase_m='0.232'), 'vehicle.wheelbase_m'),
+    (lambda r: r['vehicle'].update(turning_radius_left_m=0.0), 'turning_radius_left_m'),
+    (lambda r: r['vehicle'].update(turning_radius_right_m=-0.41), 'turning_radius_right_m'),
+    (lambda r: r['vehicle'].update(turning_radius_right_m=float('inf')), 'turning_radius_right_m'),
+    (lambda r: r['vehicle'].update(turning_radius_left_m=50.0), 'turning_radius_left_m'),
+    # The minimum radius is the wider lock, not the tighter one and not any other number.
+    (lambda r: r['vehicle'].update(min_turn_radius_m=0.341), 'min_turn_radius_m'),
+    (lambda r: r['vehicle'].update(min_turn_radius_m=0.5), 'min_turn_radius_m'),
+    (lambda r: r['vehicle'].update(min_turn_radius_m=0.0), 'min_turn_radius_m'),
+    # The steering limit must follow from the wheelbase and the minimum radius.
+    (lambda r: r['vehicle'].update(max_steering_rad=0.60), 'max_steering_rad'),
+    (lambda r: r['vehicle'].update(max_steering_rad=0.50), 'max_steering_rad'),
+    (lambda r: r['vehicle'].update(max_steering_rad=0.0), 'max_steering_rad'),
+    (lambda r: r['vehicle'].update(max_steering_rad=-0.515), 'max_steering_rad'),
+    (lambda r: r['vehicle'].update(max_steering_rad=1.5), 'max_steering_rad'),
+    (lambda r: r['vehicle'].update(max_steering_rad=float('nan')), 'max_steering_rad'),
+    (lambda r: r['vehicle'].update(wheelbase_m=0.30), 'max_steering_rad'),
+    (lambda r: r['vehicle'].update(provenance='TODO'), 'vehicle.provenance'),
     (lambda r: r['wheel'].update(forward_sign=2), 'forward_sign'),
     (lambda r: r['wheel'].update(forward_sign=1.0), 'forward_sign'),
     (lambda r: r['wheel'].update(m_per_count=0.0), 'm_per_count'),
@@ -472,3 +507,17 @@ def test_static_tf_publishes_camera_link_and_its_optical_frame():
     assert [float(v) for v in optical.find('origin').get('rpy').split()] == [
         -1.5707963267948966, 0.0, -1.5707963267948966]
     assert [float(v) for v in optical.find('origin').get('xyz').split()] == [0.0, 0.0, 0.0]
+
+
+def test_the_steering_limit_is_the_wider_locks_and_symmetric(raw):
+    vehicle = validate(raw)['vehicle']
+    assert vehicle['min_turn_radius_m'] == max(
+        vehicle['turning_radius_left_m'], vehicle['turning_radius_right_m'])
+    # The tighter (left) lock would allow more, but the limit is what both sides can do.
+    assert vehicle['max_steering_rad'] < math.atan(
+        vehicle['wheelbase_m'] / vehicle['turning_radius_left_m'])
+
+
+def test_a_different_wheelbase_needs_a_matching_limit(raw):
+    raw['vehicle'].update(wheelbase_m=0.30, max_steering_rad=round(math.atan(0.30 / 0.410), 3))
+    assert validate(raw)['vehicle']['wheelbase_m'] == 0.30

@@ -1,6 +1,6 @@
 """Strict loader for the physical vehicle sensor profile."""
 
-from math import isfinite
+from math import atan, isfinite
 from pathlib import Path
 import re
 
@@ -25,6 +25,13 @@ _MAX_CAMERA_FRAMERATE = 120.0
 # well under a metre apart, and the camera sees 8-bit brightness).
 _MAX_REAR_AXLE_HEIGHT_M = 0.5
 _MAX_PAINT_SPACING_M = 1.0
+# Sanity caps for the steering geometry: the car is under a metre long, and the nodes that take
+# max_steering refuse values at or above 1.4 rad. The limit must match the geometry this closely
+# (it is stored rounded to three decimals).
+_MAX_WHEELBASE_M = 1.0
+_MAX_TURN_RADIUS_M = 10.0
+_MAX_STEERING_RAD = 1.4
+_STEERING_LIMIT_TOLERANCE_RAD = 1.0e-3
 # REP 103 optical frame (x right, y down, z forward) from the body-aligned camera_link
 # (x forward, y left, z up). The simulator's URDF has the same joint.
 OPTICAL_RPY = (-1.5707963267948966, 0.0, -1.5707963267948966)
@@ -186,9 +193,42 @@ def _device(value, field):
     return path
 
 
+def _vehicle(vehicle):
+    """The steering geometry group. The limit must follow from the wheelbase and the wider lock."""
+    _keys(vehicle, {'wheelbase_m', 'turning_radius_left_m', 'turning_radius_right_m',
+                    'min_turn_radius_m', 'max_steering_rad', 'provenance'}, 'vehicle')
+    result = {
+        'wheelbase_m': _bounded_number(
+            vehicle['wheelbase_m'], 'vehicle.wheelbase_m', _MAX_WHEELBASE_M),
+        'turning_radius_left_m': _bounded_number(
+            vehicle['turning_radius_left_m'], 'vehicle.turning_radius_left_m',
+            _MAX_TURN_RADIUS_M),
+        'turning_radius_right_m': _bounded_number(
+            vehicle['turning_radius_right_m'], 'vehicle.turning_radius_right_m',
+            _MAX_TURN_RADIUS_M),
+        'min_turn_radius_m': _bounded_number(
+            vehicle['min_turn_radius_m'], 'vehicle.min_turn_radius_m', _MAX_TURN_RADIUS_M),
+        'max_steering_rad': _bounded_number(
+            vehicle['max_steering_rad'], 'vehicle.max_steering_rad', _MAX_STEERING_RAD),
+        'provenance': _provenance(vehicle['provenance'], 'vehicle.provenance'),
+    }
+    widest = max(result['turning_radius_left_m'], result['turning_radius_right_m'])
+    if abs(result['min_turn_radius_m'] - widest) > 1e-9:
+        raise ValueError(
+            f'vehicle.min_turn_radius_m: must be the larger of the two lock radii ({widest:g}), '
+            f'got {vehicle["min_turn_radius_m"]!r}')
+    limit = atan(result['wheelbase_m'] / result['min_turn_radius_m'])
+    if abs(result['max_steering_rad'] - limit) > _STEERING_LIMIT_TOLERANCE_RAD:
+        raise ValueError(
+            f'vehicle.max_steering_rad: must be atan(wheelbase_m / min_turn_radius_m) = '
+            f'{limit:.4f} within {_STEERING_LIMIT_TOLERANCE_RAD:g}, '
+            f'got {vehicle["max_steering_rad"]!r}')
+    return result
+
+
 def validate(data):
     """Return a normalized copy of a parsed profile, or raise ValueError."""
-    _keys(data, {'profile_revision', 'mounts', 'camera', 'perception', 'wheel', 'imu_noise', 'imu_calibration', 'imu_bias', 'localization', 'serial',
+    _keys(data, {'profile_revision', 'mounts', 'camera', 'perception', 'vehicle', 'wheel', 'imu_noise', 'imu_calibration', 'imu_bias', 'localization', 'serial',
                  'bridge', 'motion_feedback', 'lidar', 'scan_stale_timeout_s', 'footprint',
                  'local_costmap'},
           'physical profile')
@@ -255,6 +295,8 @@ def validate(data):
             _MAX_PAINT_SPACING_M),
         'provenance': _provenance(perception['provenance'], 'perception.provenance'),
     }
+
+    result['vehicle'] = _vehicle(data['vehicle'])
 
     wheel = data['wheel']
     _keys(wheel, {'forward_sign', 'm_per_count', 'speed_sigma_mps', 'speed_relative_sigma',

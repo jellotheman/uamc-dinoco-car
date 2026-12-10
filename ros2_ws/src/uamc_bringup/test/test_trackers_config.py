@@ -9,6 +9,7 @@ localhost-only discovery and dies with the test; CMake registers the same domain
 
 import ctypes
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -18,6 +19,7 @@ import subprocess
 from ament_index_python.packages import PackageNotFoundError, get_package_prefix
 import pytest
 
+from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import (
     load_trackers, parameters_file_content, write_parameters_file,
 )
@@ -74,6 +76,16 @@ HOST = {
 @pytest.fixture(scope='module')
 def rpp():
     return load_trackers(TRACKERS)['rpp']
+
+
+@pytest.fixture(scope='module')
+def rpp_car():
+    return load_trackers(TRACKERS)['rpp_car']
+
+
+@pytest.fixture(scope='module')
+def vehicle():
+    return load_physical_profile(BRINGUP / 'config/physical_vehicle.yaml')
 
 
 def test_the_file_has_the_rpp_entry():
@@ -159,3 +171,63 @@ def test_the_host_ends_up_with_the_plan_table(rpp, tmp_path):
     assert effective == pytest.approx({**NAV2_DEFAULTS, **PLAN_TABLE})
     for name, value in HOST.items():
         assert dumped[name] == pytest.approx(value)
+
+
+def test_the_sim_rpp_entry_keeps_the_sim_clamp():
+    # A6-phys must not change a sim value: 0.232 / tan(0.50 rad).
+    rpp = load_trackers(TRACKERS)['rpp']
+    assert rpp['controller']['regulated_linear_scaling_min_radius'] == 0.425
+    assert rpp['costmap']['footprint'] == '[[-0.1,-0.125],[0.3,-0.125],[0.3,0.125],[-0.1,0.125]]'
+
+
+def test_rpp_car_is_the_sim_entry_with_the_cars_radius_and_footprint(rpp, rpp_car):
+    assert set(rpp_car) == {'class', 'host', 'controller', 'costmap'}
+    assert rpp_car['class'] == rpp['class']
+    assert rpp_car['host'] == rpp['host']
+    controller = dict(rpp_car['controller'])
+    # A6-phys D9: the tightest circle the car can drive, 0.410 m (the wider, right lock).
+    assert controller.pop('regulated_linear_scaling_min_radius') == 0.410
+    expected = dict(rpp['controller'])
+    expected.pop('regulated_linear_scaling_min_radius')
+    assert controller == expected
+    costmap = dict(rpp_car['costmap'])
+    footprint = costmap.pop('footprint')
+    sim_costmap = dict(rpp['costmap'])
+    sim_costmap.pop('footprint')
+    assert costmap == sim_costmap
+
+
+def test_rpp_car_radius_is_the_physical_profiles_and_its_steering_limit(rpp_car, vehicle):
+    limits = vehicle['vehicle']
+    radius = rpp_car['controller']['regulated_linear_scaling_min_radius']
+    assert radius == limits['min_turn_radius_m'] == 0.410
+    # The radius is the steering limit seen through the wheelbase, to the profile's rounding.
+    assert abs(limits['wheelbase_m'] / math.tan(limits['max_steering_rad']) - radius) < 1e-3
+
+
+def test_rpp_car_footprint_is_the_physical_profiles_outline(rpp_car, vehicle):
+    outline = vehicle['footprint']
+    # Nav2 footprint order: the rectangle around base_link, rear axle at the origin.
+    corners = [[-outline['rear'], -outline['right']], [outline['front'], -outline['right']],
+               [outline['front'], outline['left']], [-outline['rear'], outline['left']]]
+    assert json.loads(rpp_car['costmap']['footprint']) == corners
+
+
+def test_the_host_ends_up_with_the_cars_table(rpp_car, tmp_path):
+    try:
+        probe = Path(get_package_prefix('uamc_tracking_nav2')) / \
+            'lib/uamc_tracking_nav2/tracker_probe'
+    except PackageNotFoundError as error:
+        pytest.fail(f'{error}: uamc_tracking_nav2 is an exec dependency of uamc_bringup')
+    parameters = tmp_path / 'tracker.yaml'
+    write_parameters_file(rpp_car, 'tracker', parameters)
+    result = subprocess.run(
+        [str(probe), str(parameters), '--dump', '--lookahead', '0.6'],
+        env=forced_environment(os.environ), capture_output=True, text=True, timeout=60,
+        preexec_fn=die_with_parent)
+    assert result.returncode == 0, result.stdout + result.stderr
+    dumped = json.loads(next(line for line in result.stdout.splitlines() if line.startswith('{')))
+    effective = {name[len('FollowPath.'):]: value for name, value in dumped.items()
+                 if name.startswith('FollowPath.')}
+    assert effective == pytest.approx(
+        {**NAV2_DEFAULTS, **PLAN_TABLE, 'regulated_linear_scaling_min_radius': 0.410})

@@ -58,3 +58,45 @@ rpp:
     initial_transform_timeout: 30.0
     # Sim profile footprint (uamc_sim/config/profile.yaml): front 0.300, rear 0.100, half width 0.125.
     footprint: "[[-0.1,-0.125],[0.3,-0.125],[0.3,0.125],[-0.1,0.125]]"
+
+# `rpp_car` is `rpp` for the physical car (A6-phys D9): the same Nav2 RPP parameters with the car's
+# own numbers. The regulation radius is the car's minimum turning radius, 0.410 m (the wider, right
+# lock; physical_vehicle.yaml `vehicle.min_turn_radius_m`, which the profile test pins), and the
+# costmap footprint is the measured outline (`footprint`: front 0.281, rear 0.049, half width
+# 0.1025). Nothing in the simulator selects it: the physical launch (T6) names it with
+# `tracker:=rpp_car`. The sim's `rpp` above is unchanged.
+rpp_car:
+  class: uamc_tracking_nav2/Nav2ControllerTracker
+  host:
+    controller_class: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
+    controller_name: FollowPath
+    controller_frequency: 33.3
+    min_tracking_speed: 0.05
+  controller:
+    desired_linear_vel: 0.16
+    use_velocity_scaled_lookahead_dist: false
+    use_rotate_to_heading: false
+    allow_reversing: false
+    use_collision_detection: false
+    use_cost_regulated_linear_velocity_scaling: false
+    use_regulated_linear_velocity_scaling: true
+    regulated_linear_scaling_min_radius: 0.410 # 0.232 / tan(0.515 rad), the car's tightest circle
+    regulated_linear_scaling_min_speed: 0.10
+    use_fixed_curvature_lookahead: false
+    approach_velocity_scaling_dist: 0.05
+    min_approach_linear_velocity: 0.05
+    interpolate_curvature_after_goal: false
+    transform_tolerance: 0.1
+  costmap:
+    global_frame: odom
+    robot_base_frame: base_link
+    rolling_window: true
+    width: 3
+    height: 3
+    resolution: 0.1
+    update_frequency: 10.0
+    publish_frequency: 0.0
+    track_unknown_space: false
+    initial_transform_timeout: 30.0
+    # Physical profile footprint (physical_vehicle.yaml): front 0.281, rear 0.049, half width 0.1025.
+    footprint: "[[-0.049,-0.1025],[0.281,-0.1025],[0.281,0.1025],[-0.049,0.1025]]"

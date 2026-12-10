@@ -629,6 +629,15 @@ def test_rpp_selects_the_nav2_host_entry_for_the_lane_only(inputs):
     assert snapshot['bypass'] == LANE_STEERING_SNAPSHOT['bypass']  # a separate selection
 
 
+def test_rpp_car_is_a_selectable_entry_with_the_cars_radius(inputs):
+    inputs['overrides']['tracker'] = 'rpp_car'
+    lane = load(**inputs).tracker_snapshot()['lane']
+    assert lane['selection'] == 'rpp_car'
+    assert lane['entry']['controller']['regulated_linear_scaling_min_radius'] == 0.410
+    # The simulator's entry is a different one, with the sim's clamp.
+    assert inputs['trackers']['rpp']['controller']['regulated_linear_scaling_min_radius'] == 0.425
+
+
 def test_the_bypass_tracker_is_a_separate_selection(inputs):
     inputs['overrides']['bypass_tracker'] = 'rpp'
     snapshot = load(**inputs).tracker_snapshot()
@@ -704,9 +713,9 @@ def test_duplicate_keys_in_trackers_yaml_are_rejected():
         parse_trackers('rpp: {class: a, class: b}\n')
 
 
-def test_trackers_yaml_holds_both_selectable_entries():
+def test_trackers_yaml_holds_its_selectable_entries():
     trackers = load_trackers(BRINGUP / 'config/trackers.yaml')
-    assert set(trackers) == {'lane_steering', 'rpp'}
+    assert set(trackers) == {'lane_steering', 'rpp', 'rpp_car'}
     assert trackers['lane_steering'] == {'class': 'uamc_tracking/PurePursuitTracker'}
 
 
