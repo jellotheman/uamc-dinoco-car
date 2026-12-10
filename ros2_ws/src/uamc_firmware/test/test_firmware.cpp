@@ -501,16 +501,30 @@ void testHandshakeQuery() {
     CHECK(pins[18].last_us == 1400);
     CHECK(pins[19].last_us == 1650);
 
-    // CRLF framing works, repeated queries each answer once.
+    // CRLF framing works. A later query is answered again.
+    runSteps(ctrl, plat, 200, 1000);
     plat.injectRx("Q\r\n");
     ctrl.step();
     plat.drainTx();
     CHECK(pins[18].last_us == 1500);
     CHECK(pins[19].last_us == 1500);
+    runSteps(ctrl, plat, 5, 1000);
+    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 3);
+
+    // A query right behind a banner (the host has not read it yet) still holds neutral but is
+    // not answered twice: a second banner would read as a firmware reset.
+    plat.injectRx("S,0.5,0.5\n");
+    runSteps(ctrl, plat, 10, 1000);
+    CHECK(pins[18].last_us == 1700);
+    plat.injectRx("Q\n");
+    runSteps(ctrl, plat, 5, 1000);
+    CHECK(pins[18].last_us == 1500);
+    CHECK(pins[19].last_us == 1500);
+    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 3);
+    runSteps(ctrl, plat, 150, 1000);
     plat.injectRx("Q\nQ\n");
     runSteps(ctrl, plat, 5, 1000);
-    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) >= 4);
-    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) <= 5);
+    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 4);
   }
 
   // 3. Malformed lines that resemble the query keep their old behaviour:

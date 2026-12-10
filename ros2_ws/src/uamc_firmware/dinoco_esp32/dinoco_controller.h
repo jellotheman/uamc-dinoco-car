@@ -136,8 +136,12 @@ class DinocoController {
       }
     }
     if (legacy_pwm_enabled_ && platform_.takePwmQuery()) {
-      // The query already forced neutral. Answer with the banner below.
-      banner_wanted_ = true;
+      // The query already forced neutral. Answer with the banner below, unless one went out
+      // within the last 100 ms: the host that sent this query has not read it yet, and a second
+      // banner would read as a firmware reset.
+      if (!announced_ready_ || platform_.nowUs() - last_banner_us_ >= kBannerCoalesceUs) {
+        banner_wanted_ = true;
+      }
     }
     if (legacy_pwm_enabled_ && platform_.pwmReady() &&
         (!announced_ready_ || banner_wanted_)) {
@@ -145,6 +149,7 @@ class DinocoController {
       if (sendFrame(kBanner, static_cast<int>(sizeof(kBanner) - 1))) {
         announced_ready_ = true;
         banner_wanted_ = false;
+        last_banner_us_ = platform_.nowUs();
       }
     }
   }
@@ -160,6 +165,8 @@ class DinocoController {
   bool legacy_pwm_enabled_ = false;
   bool announced_ready_ = false;
   bool banner_wanted_ = false;
+  int64_t last_banner_us_ = 0;
+  static constexpr int64_t kBannerCoalesceUs = 100000;
 };
 
 }  // namespace dinoco
