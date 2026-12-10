@@ -353,3 +353,54 @@ build, after the review.
   `regulated_linear_scaling_min_speed` 0.10 vs the measured minimum moving
   speed; the operator view has no car pose on the car; raw 640 × 480 RGB
   recording load on the Pi.
+
+## Code review on 2026-12-10 (`3d07578..b982e52`)
+
+Two Opus reviewers ran the `code-review` skill, one on standards and one on
+the plan. The reports are supervisor notes and aren't committed. Accepted
+findings, by severity:
+
+- **Blocker for the car: the drive firmware's banner.** In `LEGACY_PWM`
+  mode the firmware sends `READY,UAMC,1,LEGACY_PWM` once, 3 s after boot,
+  while telemetry starts at once. The A3 run showed that opening the port
+  may not reset the ESP32, and a reset prints boot lines the strict A2
+  handshake rejects. So `vehicle_link` and `actuator_sweep` would likely
+  time out or fail at the handshake. **Supervisor decision:** the firmware
+  answers a query line with its banner (and holds neutral), and the host
+  handshake flushes, sends the query until the banner arrives, and tolerates
+  a bounded number of unknown or partial lines while still failing on
+  `FAULT` or `SENSORS`. The user reflashes in T7 anyway; this adds
+  `test-firmware.sh` to the gates.
+- **Steering limit rounded up.** atan(0.232 / 0.410) = 0.51493 rad, so 0.515
+  is tighter than the measured lock. Refusing in `validate_caps` is correct
+  (no tolerance: the authority must never command past the measured
+  envelope). Profile becomes 0.514 rad with a 0.411 m minimum radius (also
+  `rpp_car`); after T10 both come from the smaller measured lock, rounded
+  down and up respectively.
+- **Sweep tests hang instead of failing** (unbounded joins, a 300 s
+  confirmation timeout equal to the ctest timeout, a non-atomic stop flag),
+  which also leaves `/tmp/uamc-sweep-*` folders behind.
+- **No neutral on the exception path** of `actuator_sweep` and
+  `vehicle_link` (an escaped exception reaches `std::terminate`; only the
+  firmware watchdog would stop the car).
+- **Constructor-failure race in `vehicle_link`:** the relay's thread can
+  call into the transport while it is destroyed.
+- **Root bypasses the port's exclusive open** (`TIOCEXCL`), and the README
+  documents `docker exec -u 0`; add an advisory lock on the port in the
+  transport.
+- **Flake root cause:** `ANewRunDoesNotInheritAFailedRunsHold` (added in
+  A6-sim, `c225f7d`) reads the run id after mission may already have faulted
+  the run and the test peer cleared it. A test race made likelier by
+  parallel load, not a mission bug; take the id from the goal handle.
+- **Smaller:** `LineSink::on_line` gets a trailing newline on one path;
+  duplicated drive-message mapping between `vehicle_link` and
+  `physical_adapter`; missing includes; a boolean flag argument; a doubled
+  include; IF-ACTUATION should record the commissioning tool's exception;
+  the idle-read timing change in the transport needs its reason stated.
+- **Closed, not a problem:** RPP's `regulated_linear_scaling_min_speed`
+  (0.10) vs cruise 0.16. The host turns RPP's output into curvature, so its
+  speed cancels; mission alone sets speed.
+- **Noted for T10:** `actuator.max_speed_mps` 0.24 is chosen, not measured;
+  if the sweep's top speed is lower, the launch refuses and the profile is
+  edited. The encoder reads short in tight turns, which makes measured locks
+  look larger; the taped radii decide.
