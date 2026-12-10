@@ -13,8 +13,8 @@ namespace
 constexpr float PI = 3.14159265358979323846F;
 constexpr auto NO_RETURN = std::numeric_limits<float>::infinity();
 constexpr auto INVALID_RETURN = std::numeric_limits<float>::quiet_NaN();
-constexpr Footprint PRACTICE_FOOTPRINT{0.30, 0.10, 0.125};
-constexpr double PRACTICE_HORIZON = 0.85;
+constexpr Footprint TEST_FOOTPRINT{0.30, 0.10, 0.125};
+constexpr double TEST_HORIZON = 0.85;
 constexpr double SHORT_HORIZON = 0.50;
 
 Scan full_scan()
@@ -50,11 +50,11 @@ double practice_left_curvature()
 
 TEST(SweptAssessment, FullClearScanCoversTheStraightHorizon)
 {
-  const auto result = assess(full_scan(), practice_transform(), PRACTICE_FOOTPRINT,
-    0.0, PRACTICE_HORIZON);
+  const auto result = assess(full_scan(), practice_transform(), TEST_FOOTPRINT,
+    0.0, TEST_HORIZON);
 
   EXPECT_EQ(result.coverage, Coverage::Clear);
-  EXPECT_DOUBLE_EQ(result.horizon_m, PRACTICE_HORIZON);
+  EXPECT_DOUBLE_EQ(result.horizon_m, TEST_HORIZON);
   EXPECT_EQ(result.contact_travel_m, std::numeric_limits<double>::infinity());
   EXPECT_EQ(result.nearest_separation_m, std::numeric_limits<double>::infinity());
 }
@@ -65,8 +65,8 @@ TEST(SweptAssessment, AdjacentReturnLeavesStraightPathClear)
   // The return is about 0.275 m to the left of the scan origin.
   scan.ranges[beam_at(scan, 30.0F)] = 0.55F;
 
-  const auto result = assess(scan, practice_transform(), PRACTICE_FOOTPRINT,
-    0.0, PRACTICE_HORIZON);
+  const auto result = assess(scan, practice_transform(), TEST_FOOTPRINT,
+    0.0, TEST_HORIZON);
 
   EXPECT_EQ(result.coverage, Coverage::Clear);
   EXPECT_EQ(result.nearest_separation_m, std::numeric_limits<double>::infinity());
@@ -77,11 +77,11 @@ TEST(SweptAssessment, ForwardReturnReportsContactAndInitialClearance)
   auto scan = full_scan();
   scan.ranges[beam_at(scan, 0.0F)] = 0.75F;
 
-  const auto result = assess(scan, practice_transform(), PRACTICE_FOOTPRINT,
-    0.0, PRACTICE_HORIZON);
+  const auto result = assess(scan, practice_transform(), TEST_FOOTPRINT,
+    0.0, TEST_HORIZON);
 
   ASSERT_EQ(result.coverage, Coverage::Occupied);
-  EXPECT_DOUBLE_EQ(result.horizon_m, PRACTICE_HORIZON);
+  EXPECT_DOUBLE_EQ(result.horizon_m, TEST_HORIZON);
   EXPECT_NEAR(result.nearest_separation_m, 0.555, 0.0001);
   EXPECT_GT(result.contact_travel_m, SHORT_HORIZON);
   EXPECT_LE(result.contact_travel_m, result.nearest_separation_m + 0.0001);
@@ -92,7 +92,7 @@ TEST(SweptAssessment, ForwardReturnBeyondShortHorizonLeavesPathClear)
   auto scan = full_scan();
   scan.ranges[beam_at(scan, 0.0F)] = 0.75F;
 
-  const auto result = assess(scan, practice_transform(), PRACTICE_FOOTPRINT,
+  const auto result = assess(scan, practice_transform(), TEST_FOOTPRINT,
     0.0, SHORT_HORIZON);
 
   EXPECT_EQ(result.coverage, Coverage::Clear);
@@ -101,7 +101,7 @@ TEST(SweptAssessment, ForwardReturnBeyondShortHorizonLeavesPathClear)
 
 TEST(SweptAssessment, HugeFiniteHorizonCannotEstablishCoverage)
 {
-  const auto result = assess(full_scan(), practice_transform(), PRACTICE_FOOTPRINT,
+  const auto result = assess(full_scan(), practice_transform(), TEST_FOOTPRINT,
     0.0, std::numeric_limits<double>::max());
 
   EXPECT_EQ(result.coverage, Coverage::Unknown);
@@ -112,7 +112,7 @@ TEST(SweptAssessment, HorizonAtTheStepLimitCannotEstablishCoverage)
 {
   constexpr double step_size_m = 0.01;
   constexpr double horizon = std::numeric_limits<unsigned>::max() * step_size_m;
-  const auto result = assess(full_scan(), practice_transform(), PRACTICE_FOOTPRINT, 0.0, horizon);
+  const auto result = assess(full_scan(), practice_transform(), TEST_FOOTPRINT, 0.0, horizon);
 
   EXPECT_EQ(result.coverage, Coverage::Unknown);
   EXPECT_EQ(result.reason, "Assessment horizon yields an invalid sample count");
@@ -120,8 +120,8 @@ TEST(SweptAssessment, HorizonAtTheStepLimitCannotEstablishCoverage)
 
 TEST(SweptAssessment, FullClearScanCoversTheLeftTurn)
 {
-  const auto result = assess(full_scan(), practice_transform(), PRACTICE_FOOTPRINT,
-    practice_left_curvature(), PRACTICE_HORIZON);
+  const auto result = assess(full_scan(), practice_transform(), TEST_FOOTPRINT,
+    practice_left_curvature(), TEST_HORIZON);
 
   EXPECT_EQ(result.coverage, Coverage::Clear);
 }
@@ -131,8 +131,8 @@ TEST(SweptAssessment, MissingRearFlankRayLeavesTheStraightPathClear)
   auto scan = full_scan();
   scan.ranges[beam_at(scan, -120.0F)] = INVALID_RETURN;
 
-  const auto result = assess(scan, practice_transform(), PRACTICE_FOOTPRINT,
-    0.0, PRACTICE_HORIZON);
+  const auto result = assess(scan, practice_transform(), TEST_FOOTPRINT,
+    0.0, TEST_HORIZON);
 
   EXPECT_EQ(result.coverage, Coverage::Clear);
 }
@@ -142,8 +142,8 @@ TEST(SweptAssessment, LeftTurnNeedsTheRearFlankRay)
   auto scan = full_scan();
   scan.ranges[beam_at(scan, -120.0F)] = INVALID_RETURN;
 
-  const auto result = assess(scan, practice_transform(), PRACTICE_FOOTPRINT,
-    practice_left_curvature(), PRACTICE_HORIZON);
+  const auto result = assess(scan, practice_transform(), TEST_FOOTPRINT,
+    practice_left_curvature(), TEST_HORIZON);
 
   EXPECT_EQ(result.coverage, Coverage::Unknown);
   EXPECT_EQ(result.reason, "Invalid beam inside swept footprint");
@@ -158,7 +158,7 @@ TEST(SweptAssessment, ReturnInTurnInteriorOccludesTheFarSideOfTheSweep)
   auto transform = practice_transform();
   transform.origin_x = 0.05;
 
-  const auto result = assess(scan, transform, PRACTICE_FOOTPRINT, 2.0, 1.60);
+  const auto result = assess(scan, transform, TEST_FOOTPRINT, 2.0, 1.60);
 
   EXPECT_EQ(result.coverage, Coverage::Unknown);
   EXPECT_EQ(result.reason, "Occluded swept footprint");
@@ -169,11 +169,11 @@ TEST(SweptAssessment, PartialAzimuthCannotEstablishCoverage)
   auto scan = full_scan();
   scan.ranges.resize(700);
 
-  const auto result = assess(scan, practice_transform(), PRACTICE_FOOTPRINT,
-    0.0, PRACTICE_HORIZON);
+  const auto result = assess(scan, practice_transform(), TEST_FOOTPRINT,
+    0.0, TEST_HORIZON);
 
   EXPECT_EQ(result.coverage, Coverage::Unknown);
-  EXPECT_EQ(result.reason, "Practice requires a full azimuth scan with valid range and angular geometry");
+  EXPECT_EQ(result.reason, "Assessment requires a full azimuth scan with valid range and angular geometry");
 }
 
 TEST(SweptAssessment, FiniteSensorRangeMustReachTheSweptFootprint)
@@ -181,8 +181,8 @@ TEST(SweptAssessment, FiniteSensorRangeMustReachTheSweptFootprint)
   auto scan = full_scan();
   scan.range_max = 0.40F;
 
-  const auto result = assess(scan, practice_transform(), PRACTICE_FOOTPRINT,
-    0.0, PRACTICE_HORIZON);
+  const auto result = assess(scan, practice_transform(), TEST_FOOTPRINT,
+    0.0, TEST_HORIZON);
 
   EXPECT_EQ(result.coverage, Coverage::Unknown);
   EXPECT_EQ(result.reason, "Swept footprint extends outside scan ranges");
@@ -193,8 +193,8 @@ TEST(SweptAssessment, VerticalScanPlaneCannotEstablishCoverage)
   auto transform = practice_transform();
   transform.rotation = {{{1.0, 0.0, 0.0}, {0.0, 0.0, -1.0}, {0.0, 1.0, 0.0}}};
 
-  const auto result = assess(full_scan(), transform, PRACTICE_FOOTPRINT,
-    0.0, PRACTICE_HORIZON);
+  const auto result = assess(full_scan(), transform, TEST_FOOTPRINT,
+    0.0, TEST_HORIZON);
 
   EXPECT_EQ(result.coverage, Coverage::Unknown);
   EXPECT_EQ(result.reason, "Scan plane is not horizontal");
@@ -205,8 +205,8 @@ TEST(SweptAssessment, ScannerOriginMustLieInsideTheFootprint)
   auto transform = practice_transform();
   transform.origin_y = 0.20;
 
-  const auto result = assess(full_scan(), transform, PRACTICE_FOOTPRINT,
-    0.0, PRACTICE_HORIZON);
+  const auto result = assess(full_scan(), transform, TEST_FOOTPRINT,
+    0.0, TEST_HORIZON);
 
   EXPECT_EQ(result.coverage, Coverage::Unknown);
   EXPECT_EQ(result.reason, "Scan origin must lie inside the practice footprint");
@@ -217,8 +217,8 @@ TEST(SweptAssessment, NonOrthonormalRotationCannotEstablishCoverage)
   auto transform = practice_transform();
   transform.rotation[0][0] = 2.0;
 
-  const auto result = assess(full_scan(), transform, PRACTICE_FOOTPRINT,
-    0.0, PRACTICE_HORIZON);
+  const auto result = assess(full_scan(), transform, TEST_FOOTPRINT,
+    0.0, TEST_HORIZON);
 
   EXPECT_EQ(result.coverage, Coverage::Unknown);
   EXPECT_EQ(result.reason, "Invalid horizontal scan transform");
@@ -229,8 +229,8 @@ TEST(SweptAssessment, LeftHandedRotationCannotEstablishCoverage)
   auto transform = practice_transform();
   transform.rotation = {{{1.0, 0.0, 0.0}, {0.0, -1.0, 0.0}, {0.0, 0.0, 1.0}}};
 
-  const auto result = assess(full_scan(), transform, PRACTICE_FOOTPRINT,
-    0.0, PRACTICE_HORIZON);
+  const auto result = assess(full_scan(), transform, TEST_FOOTPRINT,
+    0.0, TEST_HORIZON);
 
   EXPECT_EQ(result.coverage, Coverage::Unknown);
   EXPECT_EQ(result.reason, "Invalid horizontal scan transform");
@@ -239,14 +239,14 @@ TEST(SweptAssessment, LeftHandedRotationCannotEstablishCoverage)
 TEST(SweptAssessment, NonFiniteCurvatureCannotEstablishCoverage)
 {
   const auto reason =
-    "Practice requires a valid footprint and finite curvature and horizon";
-  const auto nan_curvature = assess(full_scan(), practice_transform(), PRACTICE_FOOTPRINT,
-    std::numeric_limits<double>::quiet_NaN(), PRACTICE_HORIZON);
+    "Assessment requires a valid footprint and finite curvature and horizon";
+  const auto nan_curvature = assess(full_scan(), practice_transform(), TEST_FOOTPRINT,
+    std::numeric_limits<double>::quiet_NaN(), TEST_HORIZON);
   EXPECT_EQ(nan_curvature.coverage, Coverage::Unknown);
   EXPECT_EQ(nan_curvature.reason, reason);
 
-  const auto infinite_curvature = assess(full_scan(), practice_transform(), PRACTICE_FOOTPRINT,
-    std::numeric_limits<double>::infinity(), PRACTICE_HORIZON);
+  const auto infinite_curvature = assess(full_scan(), practice_transform(), TEST_FOOTPRINT,
+    std::numeric_limits<double>::infinity(), TEST_HORIZON);
   EXPECT_EQ(infinite_curvature.coverage, Coverage::Unknown);
   EXPECT_EQ(infinite_curvature.reason, reason);
 }
@@ -254,22 +254,22 @@ TEST(SweptAssessment, NonFiniteCurvatureCannotEstablishCoverage)
 TEST(SweptAssessment, InvalidFootprintCannotEstablishCoverage)
 {
   const auto reason =
-    "Practice requires a valid footprint and finite curvature and horizon";
+    "Assessment requires a valid footprint and finite curvature and horizon";
   const Footprint non_positive{0.0, 0.10, 0.125};
   const auto zero_extent = assess(full_scan(), practice_transform(), non_positive,
-    0.0, PRACTICE_HORIZON);
+    0.0, TEST_HORIZON);
   EXPECT_EQ(zero_extent.coverage, Coverage::Unknown);
   EXPECT_EQ(zero_extent.reason, reason);
 
   const Footprint non_finite{std::numeric_limits<double>::quiet_NaN(), 0.10, 0.125};
   const auto nan_extent = assess(full_scan(), practice_transform(), non_finite,
-    0.0, PRACTICE_HORIZON);
+    0.0, TEST_HORIZON);
   EXPECT_EQ(nan_extent.coverage, Coverage::Unknown);
   EXPECT_EQ(nan_extent.reason, reason);
 
   const Footprint infinite_extent{std::numeric_limits<double>::infinity(), 0.10, 0.125};
   const auto inf_extent = assess(full_scan(), practice_transform(), infinite_extent,
-    0.0, PRACTICE_HORIZON);
+    0.0, TEST_HORIZON);
   EXPECT_EQ(inf_extent.coverage, Coverage::Unknown);
   EXPECT_EQ(inf_extent.reason, reason);
 }
@@ -282,11 +282,11 @@ TEST(SweptAssessment, YawRotationAndCurvatureStillCoverTheHorizon)
   transform.rotation = {{{std::cos(yaw), -std::sin(yaw), 0.0},
     {std::sin(yaw), std::cos(yaw), 0.0}, {0.0, 0.0, 1.0}}};
 
-  const auto result = assess(scan, transform, PRACTICE_FOOTPRINT,
-    practice_left_curvature(), PRACTICE_HORIZON);
+  const auto result = assess(scan, transform, TEST_FOOTPRINT,
+    practice_left_curvature(), TEST_HORIZON);
 
   EXPECT_EQ(result.coverage, Coverage::Clear);
-  EXPECT_DOUBLE_EQ(result.horizon_m, PRACTICE_HORIZON);
+  EXPECT_DOUBLE_EQ(result.horizon_m, TEST_HORIZON);
 }
 
 TEST(SweptAssessment, UsesScanYawToLocateForwardReturn)
@@ -296,7 +296,7 @@ TEST(SweptAssessment, UsesScanYawToLocateForwardReturn)
   auto transform = practice_transform();
   transform.rotation = {{{0.0, -1.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}}};
 
-  const auto result = assess(scan, transform, PRACTICE_FOOTPRINT, 0.0, PRACTICE_HORIZON);
+  const auto result = assess(scan, transform, TEST_FOOTPRINT, 0.0, TEST_HORIZON);
 
   ASSERT_EQ(result.coverage, Coverage::Occupied);
   EXPECT_NEAR(result.nearest_separation_m, 0.555, 0.0001);
@@ -355,10 +355,10 @@ TEST(SampledPathCoverage, NearClearanceDoesNotProveTheReturnIsObserved)
   const auto visible = scan_with_box(1.10, -0.195);
   const auto shadowed = scan_with_box(1.10, -0.148);
 
-  EXPECT_EQ(assess(shadowed, transform, PRACTICE_FOOTPRINT, 0.0, 0.50).coverage, Coverage::Clear);
-  const auto clear = assess_path(visible, transform, PRACTICE_FOOTPRINT, path);
+  EXPECT_EQ(assess(shadowed, transform, TEST_FOOTPRINT, 0.0, 0.50).coverage, Coverage::Clear);
+  const auto clear = assess_path(visible, transform, TEST_FOOTPRINT, path);
   EXPECT_EQ(clear.coverage, Coverage::Clear) << clear.reason;
-  const auto unknown = assess_path(shadowed, transform, PRACTICE_FOOTPRINT, path);
+  const auto unknown = assess_path(shadowed, transform, TEST_FOOTPRINT, path);
   EXPECT_EQ(unknown.coverage, Coverage::Unknown);
   EXPECT_EQ(unknown.reason, "Observed return occludes requested geometry");
 }
@@ -384,7 +384,7 @@ TEST(ConflictRegionCoverage, OccupiedOrHiddenCrossingRequiresObservedClearance)
 TEST(SampledPathCoverage, AReturnInThePathDeniesCoverage)
 {
   const auto centered = scan_with_box(1.10, 0.0);
-  const auto result = assess_path(centered, practice_transform(), PRACTICE_FOOTPRINT, out_and_back());
+  const auto result = assess_path(centered, practice_transform(), TEST_FOOTPRINT, out_and_back());
   EXPECT_EQ(result.coverage, Coverage::Occupied);
 }
 
@@ -407,7 +407,7 @@ TEST(SampledPathCoverage, IncludesContactBetweenSuppliedPoses)
     {std::sin(yaw), std::cos(yaw), 0.0}, {0.0, 0.0, 1.0}}};
   scan.ranges[i] = static_cast<float>(std::hypot(target_x - transform.origin_x, target_y));
 
-  const auto result = assess_path(scan, transform, PRACTICE_FOOTPRINT, path);
+  const auto result = assess_path(scan, transform, TEST_FOOTPRINT, path);
   EXPECT_EQ(result.coverage, Coverage::Occupied);
 }
 
@@ -416,7 +416,7 @@ TEST(SampledPathCoverage, RejectsMalformedOrGappedGeometry)
   const auto scan = full_scan();
   const auto transform = practice_transform();
   const auto status = [&](const std::vector<PathSample> & path) {
-      return assess_path(scan, transform, PRACTICE_FOOTPRINT, path).coverage;
+      return assess_path(scan, transform, TEST_FOOTPRINT, path).coverage;
     };
   EXPECT_EQ(status({}), Coverage::Unknown);
   EXPECT_EQ(status({{0.0, 0.0, 0.0, 0.0}, {0.02, 0.02, 0.0, 0.0}}), Coverage::Unknown);
@@ -439,7 +439,7 @@ TEST(SampledPathCoverage, CannotClaimBeyondRemainingScanRange)
 {
   auto scan = full_scan();
   scan.range_max = 2.0F;
-  const auto result = assess_path(scan, practice_transform(), PRACTICE_FOOTPRINT, out_and_back());
+  const auto result = assess_path(scan, practice_transform(), TEST_FOOTPRINT, out_and_back());
   EXPECT_EQ(result.coverage, Coverage::Unknown);
   EXPECT_EQ(result.reason, "Requested geometry extends outside scan ranges");
 }
@@ -462,10 +462,10 @@ TEST(SampledPathCoverage, UsesTheAcquisitionTransformInThePathFrame)
   transform.rotation = {{{c, -s, 0.0}, {s, c, 0.0}, {0.0, 0.0, 1.0}}};
 
   auto scan = scan_with_box(1.10, -0.195);
-  const auto clear = assess_path(scan, transform, PRACTICE_FOOTPRINT, path);
+  const auto clear = assess_path(scan, transform, TEST_FOOTPRINT, path);
   ASSERT_EQ(clear.coverage, Coverage::Clear) << clear.reason;
   scan.ranges[beam_at(scan, 0.0F)] = INVALID_RETURN;
-  const auto dropout = assess_path(scan, transform, PRACTICE_FOOTPRINT, path);
+  const auto dropout = assess_path(scan, transform, TEST_FOOTPRINT, path);
   EXPECT_EQ(dropout.coverage, Coverage::Unknown);
   EXPECT_EQ(dropout.reason, "Invalid beam intersects requested geometry");
 }
