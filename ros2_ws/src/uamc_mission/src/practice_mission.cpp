@@ -55,6 +55,10 @@ using Request = uamc_interfaces::msg::DriveRequestV2;
 using Status = uamc_interfaces::msg::MissionStatusV2;
 using GoalHandle = rclcpp_action::ServerGoalHandle<Drive>;
 
+// How far an image stamp may lead the newest odom -> base_link transform (about 1.5 odometry
+// periods) and still be placed with that transform.
+constexpr std::int64_t ODOM_LEAD_TOLERANCE_NS = 50'000'000;
+
 class PracticeMission : public rclcpp::Node
 {
 public:
@@ -312,6 +316,7 @@ private:
     assessment_ = Sample<Assessment>{};
     recent_motion_ = 0;
     last_speed_ = 0.0;
+    tracked_this_run_ = false;
     if (basic_course_) {
       basic_course_->start();
     } else {
@@ -396,16 +401,30 @@ private:
         const auto tracked = track_lane(lane, stamp_ns(lane_.stamp), now_ns);
         if (tracked.steering) {
           desired = tracked.steering->steering_rad;
+          tracked_this_run_ = true;
           if (!cannot_track_reason_.empty() && state_.reason == cannot_track_reason_) {
             state_.reason = "Tracking camera lane";
           }
           cannot_track_reason_.clear();
         } else if (tracker_->reference_frame() == ReferenceFrame::Odom && tracked.failure) {
           // Body-frame trackers keep today's status texts.
-          cannot_track_reason_ = "Cannot track: " + tracked.failure->reason;
+          const auto reason = "Cannot track: " + tracked.failure->reason;
+          if (reason != cannot_track_reason_) {
+            RCLCPP_INFO(get_logger(), "%s", reason.c_str());
+          }
+          cannot_track_reason_ = reason;
           state_.reason = cannot_track_reason_;
         }
       }
+    }
+    if (basic_course_ && !desired && !tracked_this_run_ && !cannot_track_reason_.empty()) {
+      // An odom-frame tracker (the Nav2 host starts its costmap in the background) is not
+      // ready for the first moments of a run. Qualification holds on a missing steering; Basic
+      // would fault on it at once, so it holds (zero speed, as Qualification does) until the
+      // tracker has steered once. After that a missing steering is evidence lost, as before.
+      publish_intent(ros_now, true, 0.0);
+      publish_request(ros_now, 0.0, 0.0);
+      return;
     }
     if (basic_course_) {
       const auto command = basic_course_->step(ros_now, state_, lane_, desired, fresh_motion(now_ns));
@@ -554,18 +573,33 @@ private:
     return tracker_->track(*adapted.path, qualification_limits_.cruise_speed_mps, state);
   }
 
+  // The odom -> base_link pose at an image stamp. Odometry arrives every 34 ms and image stamps
+  // fall between samples, so a stamp a few milliseconds newer than the newest transform is
+  // routine (every 10 Hz image has some chance); the newest transform stands in for it within
+  // `ODOM_LEAD_TOLERANCE_NS` (at 0.16 m/s that is under 1 cm). Anything older than the buffer
+  // or further ahead than that is a real gap and is refused.
   std::optional<OdomFromBody> odom_from_body(std::int64_t stamp_ns)
   {
-    try {
-      const auto transform = transforms_->lookupTransform(
-        "odom", "base_link", tf2::TimePoint(std::chrono::nanoseconds(stamp_ns)));
+    const auto pose = [](const geometry_msgs::msg::TransformStamped & transform) {
       const auto & q = transform.transform.rotation;
       return OdomFromBody{
         transform.transform.translation.x, transform.transform.translation.y,
         std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))};
+    };
+    try {
+      return pose(transforms_->lookupTransform(
+        "odom", "base_link", tf2::TimePoint(std::chrono::nanoseconds(stamp_ns))));
     } catch (const tf2::TransformException &) {
-      return std::nullopt;
     }
+    try {
+      const auto latest = transforms_->lookupTransform("odom", "base_link", tf2::TimePointZero);
+      const auto lead = stamp_ns - rclcpp::Time(latest.header.stamp).nanoseconds();
+      if (lead > 0 && lead <= ODOM_LEAD_TOLERANCE_NS) {
+        return pose(latest);
+      }
+    } catch (const tf2::TransformException &) {
+    }
+    return std::nullopt;
   }
 
   void finish_authoritative()
@@ -617,6 +651,8 @@ private:
   std::unique_ptr<tf2_ros::TransformListener> listener_;
   nav_msgs::msg::Odometry::ConstSharedPtr odometry_;
   std::string cannot_track_reason_;
+  // The tracker has produced a steering angle since this run started.
+  bool tracked_this_run_{false};
   QualificationLimits qualification_limits_{};
   std::optional<QualificationPolicy> qualification_;
   std::unique_ptr<BasicCourse> basic_course_;

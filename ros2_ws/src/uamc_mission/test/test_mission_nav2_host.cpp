@@ -88,12 +88,14 @@ const auto * const environment = ::testing::AddGlobalTestEnvironment(new RclcppE
 class MissionWithHost : public ::testing::Test
 {
 protected:
+  virtual const char * task() const {return "obstacle_stop";}
+
   void SetUp() override
   {
     const std::string file = "/tmp/uamc_mission_nav2_host_params.yaml";
     std::ofstream(file) << PARAMETERS;
     auto options = rclcpp::NodeOptions().parameter_overrides(
-      {{"session_id", SESSION}, {"tracker", "uamc_tracking_nav2/Nav2ControllerTracker"},
+      {{"session_id", SESSION}, {"task", task()}, {"tracker", "uamc_tracking_nav2/Nav2ControllerTracker"},
         {"tracker_parameters_file", file}});
     mission_ = uamc::make_practice_mission(options);
     node_ = std::make_shared<rclcpp::Node>("nav2_host_test_peer");
@@ -120,6 +122,7 @@ protected:
       [this](const Status & status) {
         std::lock_guard<std::mutex> lock(mutex_);
         reason_ = status.reason;
+        phase_ = status.phase;
       });
     action_ = rclcpp_action::create_client<Drive>(node_, "/mission/drive_practice");
     executor_ = std::make_unique<rclcpp::executors::MultiThreadedExecutor>(
@@ -144,7 +147,7 @@ protected:
   {
     const auto now = node_->now();
     geometry_msgs::msg::TransformStamped transform;
-    transform.header.stamp = now;
+    transform.header.stamp = now - rclcpp::Duration(transform_age_);
     transform.header.frame_id = "odom";
     transform.child_frame_id = "base_link";
     transform.transform.translation.x = X;
@@ -221,6 +224,11 @@ protected:
     std::lock_guard<std::mutex> lock(mutex_);
     return reason_;
   }
+  std::string phase()
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return phase_;
+  }
   int request_count()
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -244,6 +252,8 @@ protected:
   uamc_interfaces::msg::RunIdentity run_;
   Request last_request_;
   std::string reason_;
+  std::string phase_;
+  std::chrono::nanoseconds transform_age_{0ns};
   int request_count_{0};
 };
 
@@ -283,5 +293,69 @@ TEST_F(MissionWithHost, SteersThroughTheHostAndSaysWhyItCannot)
   ASSERT_TRUE(pump_until(0.3, [this]() {return reason() == "Tracking camera lane";}))
     << "reason: " << reason();
   EXPECT_TRUE(pump_until(0.3, [this, stalled]() {return request_count() > stalled;}));
+}
+
+// Image stamps fall between odometry samples: one a few milliseconds newer than the newest
+// transform is placed with that transform, one well ahead of it is refused.
+TEST_F(MissionWithHost, PlacesAnImageStampJustAheadOfTheNewestTransform)
+{
+  Drive::Goal goal;
+  goal.session_id = SESSION;
+  goal.task = "obstacle_stop";
+  goal.arm_id = "nav2-lead-arm";
+  auto future = action_->async_send_goal(goal);
+  ASSERT_EQ(future.wait_for(5s), std::future_status::ready);
+  ASSERT_NE(future.get(), nullptr);
+
+  // The lane is stamped 40 ms ago, so the newest transform is 10 ms older than it.
+  transform_age_ = 50ms;
+  ASSERT_TRUE(pump_until(0.3, [this]() {
+      return steering() > 0.05 && reason() == "Tracking camera lane";
+    })) << "reason: " << reason();
+  // Held for a while, so a transform that was merely late would show.
+  pump_until(0.3, []() {return false;}, 0ns, 500ms);
+  EXPECT_EQ(reason(), "Tracking camera lane");
+
+  // 200 ms ahead of the newest transform is a gap, not jitter.
+  transform_age_ = 240ms;
+  ASSERT_TRUE(pump_until(0.3, [this]() {
+      return reason() == "Cannot track: odom to base_link transform unavailable at image stamp";
+    })) << "reason: " << reason();
+}
+
+// Basic faults at once on a missing steering. The host is not ready for the first moments of a
+// run, so Basic holds until the tracker has steered once rather than faulting.
+class BasicMissionWithHost : public MissionWithHost
+{
+protected:
+  const char * task() const override {return "basic_heat";}
+};
+
+TEST_F(BasicMissionWithHost, HoldsWhileTheTrackerHasNotYetSteered)
+{
+  Drive::Goal goal;
+  goal.session_id = SESSION;
+  goal.task = "basic_heat";
+  goal.arm_id = "nav2-basic-arm";
+  auto future = action_->async_send_goal(goal);
+  ASSERT_EQ(future.wait_for(5s), std::future_status::ready);
+  ASSERT_NE(future.get(), nullptr);
+
+  // Odometry too old to trust: no steering yet. The course would fault; mission holds.
+  ASSERT_TRUE(pump_until(0.3, [this]() {return reason() == "Cannot track: odometry not trusted";},
+    1s))
+    << "reason: " << reason() << " phase: " << phase();
+  pump_until(0.3, []() {return false;}, 1s, 600ms);
+  EXPECT_EQ(reason(), "Cannot track: odometry not trusted");
+  EXPECT_NE(phase(), "faulted");
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    EXPECT_EQ(last_request_.command.drive.speed, 0.0);
+  }
+
+  // Once it steers, a missing steering is evidence lost again (the course has no features here,
+  // so it faults on those).
+  ASSERT_TRUE(pump_until(0.3, [this]() {return phase().rfind("fault", 0) == 0;}))
+    << "reason: " << reason() << " phase: " << phase();
 }
 }  // namespace
