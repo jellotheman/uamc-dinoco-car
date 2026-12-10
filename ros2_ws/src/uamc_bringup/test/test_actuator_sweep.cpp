@@ -18,6 +18,7 @@
 #include <mutex>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -1008,6 +1009,58 @@ TEST_F(SweepRun, TheMotionTimeCapAbortsToNeutral)
   EXPECT_EQ(result.exit_code, kExitAborted);
   EXPECT_NE(result.reason.find("motion time exceeded"), std::string::npos) << result.reason;
   expect_commands_safe();
+}
+
+// An output stream that throws once armed: an exception from the middle of the run, injected where
+// the program writes to it (the program prints at every step).
+class ThrowingStream : public std::ostream
+{
+public:
+  ThrowingStream() : std::ostream(&buffer_) {exceptions(std::ios_base::badbit);}
+  void arm() {buffer_.armed = true;}
+
+private:
+  class Buffer : public std::streambuf
+  {
+  public:
+    std::atomic<bool> armed{false};
+
+  protected:
+    int_type overflow(int_type c) override
+    {
+      if (armed) {
+        throw std::runtime_error("injected output failure");
+      }
+      return traits_type::not_eof(c);
+    }
+    std::streamsize xsputn(const char *, std::streamsize n) override
+    {
+      if (armed) {
+        throw std::runtime_error("injected output failure");
+      }
+      return n;
+    }
+  } buffer_;
+};
+
+TEST_F(SweepRun, AnExceptionMidRunStillEndsInNeutralWithANonZeroExit)
+{
+  ThrowingStream out;
+  io_.out = &out;
+  start(quick_throttle());
+  ASSERT_TRUE(confirm_and_wait_for_motion());
+  const int64_t thrown = steady_ns();
+  out.arm();   // the next line the program prints (the next step) throws
+  const RunResult result = finish();
+  EXPECT_EQ(result.exit_code, kExitAborted);
+  EXPECT_NE(result.reason.find("injected output failure"), std::string::npos) << result.reason;
+  EXPECT_TRUE(result.moved);
+  EXPECT_NE(err_.str().find("ABORT"), std::string::npos) << err_.str();
+  // Neutral reached the car, and it is the last thing it got.
+  const int64_t neutral = car_.first_neutral_after(thrown);
+  ASSERT_GT(neutral, 0);
+  expect_commands_safe();
+  EXPECT_NE(read_file(options_.out_path).find("\"status\":\"aborted\""), std::string::npos);
 }
 
 TEST_F(SweepRun, NoTelemetryMeansNoMotionEvenAfterTheGo)

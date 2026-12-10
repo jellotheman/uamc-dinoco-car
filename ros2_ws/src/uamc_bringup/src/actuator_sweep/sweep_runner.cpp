@@ -212,6 +212,9 @@ public:
   }
 
   RunResult run();
+  /// For an exception that escaped run(): neutral first, then the record, then the port. Never
+  /// throws, whatever state the session was in.
+  RunResult abort_on_exception(const std::string & what) noexcept;
 
 private:
   std::ostream & out() {return *io_.out;}
@@ -616,6 +619,36 @@ RunResult Session::finish(Stop cause, const std::string & reason, int exit_code)
   return RunResult{exit_code, reason, moved_};
 }
 
+RunResult Session::abort_on_exception(const std::string & what) noexcept
+{
+  const std::string reason = "unexpected error: " + what;
+  // Each step guarded on its own: a failure of one (a closed output stream, a full disk) must not
+  // keep the car from neutral or the port from closing.
+  try {
+    if (transport_) {
+      send_neutral_burst();   // goes out only if the link can still take a whole frame
+    }
+  } catch (...) {
+  }
+  try {
+    if (recorder_ && header_written_) {
+      recorder_->end(steady_ns(), "aborted", reason);
+    }
+  } catch (...) {
+  }
+  try {
+    if (transport_) {
+      transport_->close();   // sends neutral once more, then closes the port
+    }
+  } catch (...) {
+  }
+  try {
+    err() << "\nABORT: " << reason << ". Neutral sent where the link allowed, port closed.\n";
+  } catch (...) {
+  }
+  return RunResult{kExitAborted, reason, moved_};
+}
+
 RunResult Session::run()
 {
   try {
@@ -751,7 +784,15 @@ RunResult run_sweep(
   const RunOptions & options, RunIo & io)
 {
   Session session(config, plan, profile, options, io);
-  return session.run();
+  // An exception must never reach std::terminate with the port open: the firmware watchdog would
+  // be the only thing left to stop the car.
+  try {
+    return session.run();
+  } catch (const std::exception & error) {
+    return session.abort_on_exception(error.what());
+  } catch (...) {
+    return session.abort_on_exception("unknown exception");
+  }
 }
 
 }  // namespace uamc::actuator_sweep

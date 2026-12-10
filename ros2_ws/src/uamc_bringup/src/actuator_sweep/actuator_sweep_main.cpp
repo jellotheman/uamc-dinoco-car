@@ -58,7 +58,31 @@ std::string default_profile()
 
 }  // namespace
 
+namespace
+{
+
+int run_program(int argc, char ** argv);
+
+}  // namespace
+
 int main(int argc, char ** argv)
+{
+  // run_sweep ends a run that throws in neutral; this is the net for everything around it (the
+  // arguments, the profile, the plan), so that nothing leaves main as an uncaught exception.
+  try {
+    return run_program(argc, argv);
+  } catch (const std::exception & error) {
+    std::cerr << "actuator_sweep: unexpected error: " << error.what() << "\n";
+  } catch (...) {
+    std::cerr << "actuator_sweep: unexpected error\n";
+  }
+  return uamc::actuator_sweep::kExitAborted;
+}
+
+namespace
+{
+
+int run_program(int argc, char ** argv)
 {
   using namespace uamc::actuator_sweep;
   const std::vector<std::string> args(argv + 1, argv + argc);
@@ -103,3 +127,5 @@ int main(int argc, char ** argv)
   io.stop_requested = []() {return static_cast<int>(g_stop_signal);};
   return run_sweep(cli.config, plan, profile, options, io).exit_code;
 }
+
+}  // namespace
