@@ -15,8 +15,8 @@ class DinocoController {
  public:
   explicit DinocoController(Platform& platform) : platform_(platform) {}
 
-  void setup(bool legacy_pwm_enabled) {
-    legacy_pwm_enabled_ = legacy_pwm_enabled;
+  void setup(bool drive_enabled) {
+    drive_enabled_ = drive_enabled;
     announced_ready_ = false;
     banner_wanted_ = false;
     wheel_sequence_ = 0;
@@ -25,9 +25,9 @@ class DinocoController {
     next_imu_us_ = 0;
     wheel_.reset();
 
-    if (legacy_pwm_enabled_) {
+    if (drive_enabled_) {
       if (!platform_.beginPwm()) {
-        constexpr char kFaultBanner[] = "FAULT,UAMC,1,PWM_ATTACH\n";
+        constexpr char kFaultBanner[] = "FAULT,UAMC,2,PWM_ATTACH\n";
         sendFrame(kFaultBanner, static_cast<int>(sizeof(kFaultBanner) - 1));
       }
     } else {
@@ -131,11 +131,11 @@ class DinocoController {
       if (value < 0) {
         break;
       }
-      if (legacy_pwm_enabled_) {
+      if (drive_enabled_) {
         platform_.receivePwmByte(static_cast<char>(value));
       }
     }
-    if (legacy_pwm_enabled_ && platform_.takePwmQuery()) {
+    if (drive_enabled_ && platform_.takePwmQuery()) {
       // The query already forced neutral. Answer with the banner below, unless one went out
       // within the last 100 ms: the host that sent this query has not read it yet, and a second
       // banner would read as a firmware reset.
@@ -143,9 +143,9 @@ class DinocoController {
         banner_wanted_ = true;
       }
     }
-    if (legacy_pwm_enabled_ && platform_.pwmReady() &&
+    if (drive_enabled_ && platform_.pwmReady() &&
         (!announced_ready_ || banner_wanted_)) {
-      constexpr char kBanner[] = "READY,UAMC,1,LEGACY_PWM\n";
+      constexpr char kBanner[] = "READY,UAMC,2,DRIVE\n";
       if (sendFrame(kBanner, static_cast<int>(sizeof(kBanner) - 1))) {
         announced_ready_ = true;
         banner_wanted_ = false;
@@ -162,7 +162,7 @@ class DinocoController {
   uint32_t imu_sequence_ = 0;
   int64_t next_wheel_us_ = 0;
   int64_t next_imu_us_ = 0;
-  bool legacy_pwm_enabled_ = false;
+  bool drive_enabled_ = false;
   bool announced_ready_ = false;
   bool banner_wanted_ = false;
   int64_t last_banner_us_ = 0;

@@ -60,7 +60,7 @@ void testBusStartupFailureAndRecovery() {
   plat.setImuSamples(10, -20, 981, 5, -5, 0);
 
   dinoco::DinocoController<sim::SimPlatform> ctrl(plat);
-  ctrl.setup(UAMC_ENABLE_LEGACY_PWM != 0);
+  ctrl.setup(UAMC_ENABLE_DRIVE != 0);
 
   CHECK(!ctrl.busState().ready());
   CHECK(ctrl.busState().state() == dinoco::BusState::State::retry_wait);
@@ -322,15 +322,15 @@ void testUartTxFullDropsNonBlockingAndExposesSequenceGap() {
   CHECK(lines.front().rfind("W1,0,", 0) != 0);
 }
 
-void testLegacyPwmAndWatchdog() {
-#if UAMC_ENABLE_LEGACY_PWM
-  // 1. Attach failure emits FAULT,UAMC,1,PWM_ATTACH and detaches any attached pin.
+void testDriveAndWatchdog() {
+#if UAMC_ENABLE_DRIVE
+  // 1. Attach failure emits FAULT,UAMC,2,PWM_ATTACH and detaches any attached pin.
   {
     sim::SimPlatform plat;
     mock_servo::registry().fail_pin = 19;
     dinoco::DinocoController<sim::SimPlatform> ctrl(plat);
     ctrl.setup(true);
-    CHECK(plat.tx_transcript.find("FAULT,UAMC,1,PWM_ATTACH\n") != std::string::npos);
+    CHECK(plat.tx_transcript.find("FAULT,UAMC,2,PWM_ATTACH\n") != std::string::npos);
     CHECK(!mock_servo::registry().pins[18].attached);
     CHECK(!mock_servo::registry().pins[19].attached);
   }
@@ -358,13 +358,13 @@ void testLegacyPwmAndWatchdog() {
     CHECK(mock_servo::registry().pins[18].last_us == 1500);
     CHECK(mock_servo::registry().pins[19].last_us == 1500);
 
-    // Advance past 3000 ms -> READY,UAMC,1,LEGACY_PWM banner emitted.
+    // Advance past 3000 ms -> READY,UAMC,2,DRIVE banner emitted.
     while (plat.nowUs() < 3050000) {
       ctrl.step();
       plat.drainTx();
       mock_arduino::advanceUs(1000);
     }
-    CHECK(plat.tx_transcript.find("READY,UAMC,1,LEGACY_PWM\n") != std::string::npos);
+    CHECK(plat.tx_transcript.find("READY,UAMC,2,DRIVE\n") != std::string::npos);
 
     // Let bus recover during active PWM operation.
     plat.bus_begin_succeeds = true;
@@ -432,8 +432,8 @@ std::size_t countOccurrences(const std::string& text, const std::string& needle)
 // never move an actuator, never keep a previous command alive, and make the
 // banner come again once the startup neutral is over.
 void testHandshakeQuery() {
-  constexpr char kLegacyBanner[] = "READY,UAMC,1,LEGACY_PWM\n";
-#if UAMC_ENABLE_LEGACY_PWM
+  constexpr char kDriveBanner[] = "READY,UAMC,2,DRIVE\n";
+#if UAMC_ENABLE_DRIVE
   auto& pins = mock_servo::registry().pins;
   // 1. A query during the startup neutral holds neutral; the one banner
   //    still comes only once startup completes.
@@ -444,7 +444,7 @@ void testHandshakeQuery() {
     runSteps(ctrl, plat, 500, 1000);
     plat.injectRx("Q\n");
     runSteps(ctrl, plat, 100, 1000);
-    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 0);
+    CHECK(countOccurrences(plat.tx_transcript, kDriveBanner) == 0);
     CHECK(pins[18].last_us == 1500);
     CHECK(pins[19].last_us == 1500);
     while (plat.nowUs() < 3100000) {
@@ -452,7 +452,7 @@ void testHandshakeQuery() {
       plat.drainTx();
       mock_arduino::advanceUs(1000);
     }
-    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 1);
+    CHECK(countOccurrences(plat.tx_transcript, kDriveBanner) == 1);
   }
 
   // 2. After startup: the query ends motion, repeats the banner, and a
@@ -466,7 +466,7 @@ void testHandshakeQuery() {
       plat.drainTx();
       mock_arduino::advanceUs(1000);
     }
-    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 1);
+    CHECK(countOccurrences(plat.tx_transcript, kDriveBanner) == 1);
 
     plat.injectRx("S,0.5,0.5\n");
     runSteps(ctrl, plat, 20, 1000);
@@ -479,7 +479,7 @@ void testHandshakeQuery() {
     CHECK(pins[18].last_us == 1500);
     CHECK(pins[19].last_us == 1500);
     runSteps(ctrl, plat, 5, 1000);
-    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 2);
+    CHECK(countOccurrences(plat.tx_transcript, kDriveBanner) == 2);
 
     // Neutral stays through the old command's watchdog window, and no
     // write ever moves off neutral after the query.
@@ -509,7 +509,7 @@ void testHandshakeQuery() {
     CHECK(pins[18].last_us == 1500);
     CHECK(pins[19].last_us == 1500);
     runSteps(ctrl, plat, 5, 1000);
-    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 3);
+    CHECK(countOccurrences(plat.tx_transcript, kDriveBanner) == 3);
 
     // A query right behind a banner (the host has not read it yet) still holds neutral but is
     // not answered twice: a second banner would read as a firmware reset.
@@ -520,11 +520,11 @@ void testHandshakeQuery() {
     runSteps(ctrl, plat, 5, 1000);
     CHECK(pins[18].last_us == 1500);
     CHECK(pins[19].last_us == 1500);
-    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 3);
+    CHECK(countOccurrences(plat.tx_transcript, kDriveBanner) == 3);
     runSteps(ctrl, plat, 150, 1000);
     plat.injectRx("Q\nQ\n");
     runSteps(ctrl, plat, 5, 1000);
-    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 4);
+    CHECK(countOccurrences(plat.tx_transcript, kDriveBanner) == 4);
   }
 
   // 3. Malformed lines that resemble the query keep their old behaviour:
@@ -541,7 +541,7 @@ void testHandshakeQuery() {
     plat.injectRx("S,0.5,0.5\n");
     runSteps(ctrl, plat, 10, 1000);
     CHECK(pins[18].last_us == 1700);
-    const std::size_t banners = countOccurrences(plat.tx_transcript, kLegacyBanner);
+    const std::size_t banners = countOccurrences(plat.tx_transcript, kDriveBanner);
     plat.injectRx("QQ\n");
     plat.injectRx("q\n");
     plat.injectRx("Q,1\n");
@@ -551,7 +551,7 @@ void testHandshakeQuery() {
     runSteps(ctrl, plat, 10, 1000);
     CHECK(pins[18].last_us == 1700);
     CHECK(pins[19].last_us == 1650);
-    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == banners);
+    CHECK(countOccurrences(plat.tx_transcript, kDriveBanner) == banners);
     // Not refreshed: the watchdog still fires about 300 ms after the command.
     runSteps(ctrl, plat, 320, 1000);
     CHECK(pins[18].last_us == 1500);
@@ -568,7 +568,7 @@ void testHandshakeQuery() {
       plat.drainTx();
       mock_arduino::advanceUs(1000);
     }
-    const std::size_t banners = countOccurrences(plat.tx_transcript, kLegacyBanner);
+    const std::size_t banners = countOccurrences(plat.tx_transcript, kDriveBanner);
     plat.injectRx("Q\n");
     for (int i = 0; i < 50; ++i) {  // never drained: the queue fills
       ctrl.step();
@@ -580,7 +580,7 @@ void testHandshakeQuery() {
       ctrl.step();
       mock_arduino::advanceUs(1000);
     }
-    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == banners + 1);
+    CHECK(countOccurrences(plat.tx_transcript, kDriveBanner) == banners + 1);
   }
 #else
   // The sensors-only build has no outputs and no banner to repeat: the query
@@ -592,7 +592,7 @@ void testHandshakeQuery() {
   plat.injectRx("Q\n");
   runSteps(ctrl, plat, 3500, 1000);
   CHECK(countOccurrences(plat.tx_transcript, "READY,UAMC,1,SENSORS\n") == 1);
-  CHECK(plat.tx_transcript.find(kLegacyBanner) == std::string::npos);
+  CHECK(plat.tx_transcript.find(kDriveBanner) == std::string::npos);
   CHECK(mock_servo::registry().pins.empty());
 #endif
 }
@@ -708,7 +708,7 @@ int emitScenarios(const std::string& dir) {
   {
     sim::SimPlatform plat;
     dinoco::DinocoController<sim::SimPlatform> ctrl(plat);
-    ctrl.setup(UAMC_ENABLE_LEGACY_PWM != 0);
+    ctrl.setup(UAMC_ENABLE_DRIVE != 0);
     runSteps(ctrl, plat, 3100, 1000);
     writeFile(dir + "/banner_variant.txt", plat.tx_transcript);
   }
@@ -763,7 +763,7 @@ int main(int argc, char** argv) {
   testImuBoundedOneStepPerLoopAndRecovery();
   testWheelEncoderWrapFaultsHalfTurnGapAndClockReset();
   testUartTxFullDropsNonBlockingAndExposesSequenceGap();
-  testLegacyPwmAndWatchdog();
+  testDriveAndWatchdog();
   testHandshakeQuery();
   testSampleCadenceHoldsUnderLoopOverhead();
   testCadenceResyncsAfterStallWithoutBurst();
@@ -772,7 +772,7 @@ int main(int argc, char** argv) {
     std::cerr << g_failures << " firmware test assertion(s) failed.\n";
     return 1;
   }
-  std::cout << "All C++ firmware tests passed (UAMC_ENABLE_LEGACY_PWM="
-            << UAMC_ENABLE_LEGACY_PWM << ").\n";
+  std::cout << "All C++ firmware tests passed (UAMC_ENABLE_DRIVE="
+            << UAMC_ENABLE_DRIVE << ").\n";
   return 0;
 }

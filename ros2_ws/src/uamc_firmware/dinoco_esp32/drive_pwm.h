@@ -2,13 +2,13 @@
 
 #include <Arduino.h>
 
-#if UAMC_ENABLE_LEGACY_PWM
+#if UAMC_ENABLE_DRIVE
 #include <ESP32Servo.h>
 #include <cmath>
 #include <cstdlib>
 
 // These are the legacy Dinoco settings. Qualify them with drive power isolated.
-class LegacyPwm {
+class DrivePwm {
  public:
   bool begin() {
     steering_.setPeriodHertz(50);

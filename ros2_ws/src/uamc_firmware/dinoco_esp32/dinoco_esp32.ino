@@ -4,7 +4,7 @@
 
 #include "config.h"
 #include "dinoco_controller.h"
-#include "legacy_pwm.h"
+#include "drive_pwm.h"
 
 namespace {
 
@@ -15,13 +15,13 @@ class ArduinoPlatform {
   int64_t nowUs() const { return esp_timer_get_time(); }
 
   void checkWatchdog() {
-#if UAMC_ENABLE_LEGACY_PWM
+#if UAMC_ENABLE_DRIVE
     pwm_.checkWatchdog();
 #endif
   }
 
   bool beginPwm() {
-#if UAMC_ENABLE_LEGACY_PWM
+#if UAMC_ENABLE_DRIVE
     return pwm_.begin();
 #else
     return true;
@@ -29,7 +29,7 @@ class ArduinoPlatform {
   }
 
   bool pwmReady() const {
-#if UAMC_ENABLE_LEGACY_PWM
+#if UAMC_ENABLE_DRIVE
     return pwm_.ready();
 #else
     return false;
@@ -37,7 +37,7 @@ class ArduinoPlatform {
   }
 
   bool takePwmQuery() {
-#if UAMC_ENABLE_LEGACY_PWM
+#if UAMC_ENABLE_DRIVE
     return pwm_.takeQuery();
 #else
     return false;
@@ -45,7 +45,7 @@ class ArduinoPlatform {
   }
 
   void receivePwmByte(char byte) {
-#if UAMC_ENABLE_LEGACY_PWM
+#if UAMC_ENABLE_DRIVE
     pwm_.receive(byte);
 #else
     (void)byte;
@@ -85,8 +85,8 @@ class ArduinoPlatform {
  private:
   Adafruit_I2CDevice wheel_{0x36, &Wire};
   Adafruit_I2CDevice imu_{kImuAddress, &Wire};
-#if UAMC_ENABLE_LEGACY_PWM
-  LegacyPwm pwm_;
+#if UAMC_ENABLE_DRIVE
+  DrivePwm pwm_;
 #endif
 };
 
@@ -98,7 +98,7 @@ dinoco::DinocoController<ArduinoPlatform> controller(platform);
 void setup() {
   Serial.setTxBufferSize(256);
   Serial.begin(kBaud);
-  controller.setup(UAMC_ENABLE_LEGACY_PWM != 0);
+  controller.setup(UAMC_ENABLE_DRIVE != 0);
 }
 
 void loop() {

@@ -12,7 +12,7 @@
 #include "Arduino.h"
 #include "ESP32Servo.h"
 #include "../dinoco_esp32/config.h"
-#include "../dinoco_esp32/legacy_pwm.h"
+#include "../dinoco_esp32/drive_pwm.h"
 
 namespace sim {
 
@@ -105,13 +105,13 @@ class SimPlatform {
 
   void checkWatchdog() {
     watchdog_checks.push_back(mock_arduino::clockUs());
-#if UAMC_ENABLE_LEGACY_PWM
+#if UAMC_ENABLE_DRIVE
     pwm_.checkWatchdog();
 #endif
   }
 
   bool beginPwm() {
-#if UAMC_ENABLE_LEGACY_PWM
+#if UAMC_ENABLE_DRIVE
     return pwm_.begin();
 #else
     return true;
@@ -119,7 +119,7 @@ class SimPlatform {
   }
 
   bool pwmReady() const {
-#if UAMC_ENABLE_LEGACY_PWM
+#if UAMC_ENABLE_DRIVE
     return pwm_.ready();
 #else
     return false;
@@ -127,7 +127,7 @@ class SimPlatform {
   }
 
   bool takePwmQuery() {
-#if UAMC_ENABLE_LEGACY_PWM
+#if UAMC_ENABLE_DRIVE
     return pwm_.takeQuery();
 #else
     return false;
@@ -135,7 +135,7 @@ class SimPlatform {
   }
 
   void receivePwmByte(char byte) {
-#if UAMC_ENABLE_LEGACY_PWM
+#if UAMC_ENABLE_DRIVE
     pwm_.receive(byte);
 #else
     (void)byte;
@@ -225,8 +225,8 @@ class SimPlatform {
   }
 
  private:
-#if UAMC_ENABLE_LEGACY_PWM
-  LegacyPwm pwm_;
+#if UAMC_ENABLE_DRIVE
+  DrivePwm pwm_;
 #endif
 };
 

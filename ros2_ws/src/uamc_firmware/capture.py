@@ -15,8 +15,8 @@ MAX_WHEEL_GAP_US = 30_000
 COUNTS_PER_REV = 4096
 BANNERS = {
     b"READY,UAMC,1,SENSORS": "sensors",
-    b"READY,UAMC,1,LEGACY_PWM": "legacy_pwm",
-    b"FAULT,UAMC,1,PWM_ATTACH": "pwm_attach_fault",
+    b"READY,UAMC,2,DRIVE": "drive",
+    b"FAULT,UAMC,2,PWM_ATTACH": "pwm_attach_fault",
 }
 
 

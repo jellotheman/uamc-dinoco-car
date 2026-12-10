@@ -210,11 +210,11 @@ class DecoderUnitTests(unittest.TestCase):
         self.assertIsNone(decoder.previous_wheel)
 
         self.assertEqual(
-            decoder.decode(b"READY,UAMC,1,LEGACY_PWM\n"),
-            {"stream": "controller", "event": "legacy_pwm"},
+            decoder.decode(b"READY,UAMC,2,DRIVE\n"),
+            {"stream": "controller", "event": "drive"},
         )
         self.assertEqual(
-            decoder.decode(b"FAULT,UAMC,1,PWM_ATTACH\n"),
+            decoder.decode(b"FAULT,UAMC,2,PWM_ATTACH\n"),
             {"stream": "controller", "event": "pwm_attach_fault"},
         )
 
@@ -270,8 +270,8 @@ class FirmwareTranscriptEndToEndTests(unittest.TestCase):
             root = Path(cls._temp_dir.name)
             cls.transcript_dir = root / "transcripts"
             (cls.transcript_dir / "default").mkdir(parents=True)
-            (cls.transcript_dir / "legacy").mkdir(parents=True)
-            for variant, macro in (("default", "0"), ("legacy", "1")):
+            (cls.transcript_dir / "drive").mkdir(parents=True)
+            for variant, macro in (("default", "0"), ("drive", "1")):
                 bin_path = root / f"test_fw_{variant}"
                 subprocess.run(
                     [
@@ -280,7 +280,7 @@ class FirmwareTranscriptEndToEndTests(unittest.TestCase):
                         "-Wall",
                         "-Wextra",
                         "-Werror",
-                        f"-DUAMC_ENABLE_LEGACY_PWM={macro}",
+                        f"-DUAMC_ENABLE_DRIVE={macro}",
                         "-I",
                         str(TEST_DIR / "mocks"),
                         str(TEST_DIR / "test_firmware.cpp"),
@@ -383,16 +383,16 @@ class FirmwareTranscriptEndToEndTests(unittest.TestCase):
         default_records = self._decode_transcript(
             self.transcript_dir / "default" / "banner_variant.txt"
         )
-        legacy_records = self._decode_transcript(
-            self.transcript_dir / "legacy" / "banner_variant.txt"
+        drive_records = self._decode_transcript(
+            self.transcript_dir / "drive" / "banner_variant.txt"
         )
         self.assertEqual(
             [r["event"] for r in default_records if r["stream"] == "controller"],
             ["sensors"],
         )
         self.assertEqual(
-            [r["event"] for r in legacy_records if r["stream"] == "controller"],
-            ["legacy_pwm"],
+            [r["event"] for r in drive_records if r["stream"] == "controller"],
+            ["drive"],
         )
 
         # Also stream real bytes over a Linux PTY into capture.capture().

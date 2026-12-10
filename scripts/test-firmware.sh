@@ -7,7 +7,7 @@ Usage: ./scripts/test-firmware.sh [--skip-arduino] [--require-arduino] [--help]
 
 Run the host C++17 firmware simulation suite and Python telemetry
 decoder/transcript/PTY tests, then compile both ESP32 sketch variants
-(UAMC_ENABLE_LEGACY_PWM=0 and UAMC_ENABLE_LEGACY_PWM=1) when arduino-cli
+(UAMC_ENABLE_DRIVE=0 and UAMC_ENABLE_DRIVE=1) when arduino-cli
 is available.
 
 Options:
@@ -95,11 +95,11 @@ trap 'rm -rf "$build_dir"' EXIT
 sketch_dir="$firmware_dir/dinoco_esp32"
 echo "==> Compiling ESP32 sketch using $arduino_cli"
 for variant in 0 1; do
-  echo "--- Variant UAMC_ENABLE_LEGACY_PWM=$variant (esp32:esp32:esp32)"
+  echo "--- Variant UAMC_ENABLE_DRIVE=$variant (esp32:esp32:esp32)"
   "$arduino_cli" compile \
     --fqbn esp32:esp32:esp32 \
     --build-path "$build_dir/pwm_${variant}" \
-    --build-property "compiler.cpp.extra_flags=-DUAMC_ENABLE_LEGACY_PWM=${variant}" \
+    --build-property "compiler.cpp.extra_flags=-DUAMC_ENABLE_DRIVE=${variant}" \
     "$sketch_dir"
 done
 
