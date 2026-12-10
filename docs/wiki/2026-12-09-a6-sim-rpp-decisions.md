@@ -553,3 +553,84 @@ bug and fixed in `d9769d4`.
   pre-fix scorers (`33a89b8`): 13 of 13 archived cases matched. Re-scoring the
   failing bags (`/tmp/uamc-sim.te7wnwiW`, `/tmp/a6ev-2`, `/tmp/a6ev-4`) and the
   six passing ones: all 9 pass.
+
+### 2026-12-09: T3, Nav2 controller host
+
+On 2026-12-09, T3 added the shared contract suite (`3dda729`), the
+`uamc_tracking_nav2` package (`6b2ddb2`), mission's `tracker_parameters_file`
+and the mission+host test (`5133bde`), and the first `trackers.yaml` (`d614f27`),
+on top of `6c713b7`. Default behaviour is unchanged: nothing selects the host yet.
+
+- **Class.** `uamc_tracking_nav2/Nav2ControllerTracker` implements `Tracker`
+  (`reference_frame() == Odom`). It loads any `nav2_core::Controller` by class
+  name, owns a `rclcpp_lifecycle::LifecycleNode` `/tracker/<name>` and an empty
+  in-process `Costmap2DROS` `/tracker/<name>_costmap`, spun on one executor
+  thread. `steering_from_twist` is the only place with `atan(` for this; it
+  clamps and sets `saturated`. A goal checker that never succeeds is passed to
+  the plugin; speed is `max(setpoint, min_tracking_speed)` through
+  `setSpeedLimit`, and only `omega / v` is read.
+- **Parameter passing (for T4).** `TrackerConfig` gained one field,
+  `parameters_file`: a ROS 2 parameters file. Mission reads it from the new
+  parameter `tracker_parameters_file`. The file has a section per node
+  (`/tracker/<name>` with `controller_class`, `controller_name`,
+  `controller_frequency`, `min_tracking_speed`, `odometry_timeout_s`,
+  `<controller_name>: {plugin parameters}`, and `/tracker/<name>_costmap`). The
+  nodes get only that file (`use_global_arguments(false)`), so `use_sim_time`
+  must be in it for both. `lookahead_dist` is overridden from
+  `TrackerConfig::lookahead_m`, so the bypass instance differs by configuration.
+  `uamc_bringup/config/trackers.yaml` holds the entry (`class`, `host`,
+  `controller`, `costmap`) and `uamc_bringup.tracker_params.write_parameters_file`
+  turns it into that file.
+- **Tests.** The T1 contract suite moved to
+  `uamc_tracking/testing/tracker_contract.hpp` and runs against both
+  implementations. `nav2_host_test` (domain 89, 24 tests): arc `atan(L/R)` in
+  a moved odom frame, clamp and `saturated`, zero/negative/NaN setpoint, no
+  rotate in place, endless goal checker, distrusted and stale odometry, NaN
+  input, RPP under a second instance name and controller name, unknown class,
+  teardown, not-ready start. `nav2_host_process_test` (domain 89, 8 tests, child
+  `tracker_probe`, `PR_SET_PDEATHSIG`): 100 cycles, effective parameters, exit
+  status. `mission_nav2_host_test` (domain 90): odom path end to end, steering
+  both ways, `Cannot track: odometry not trusted`, recovery. `trackers_config_test`
+  (bringup, domain 92): pins `trackers.yaml` against the plan table and runs the
+  host on the generated file, comparing effective parameters with the table plus
+  the 1.3.14 defaults.
+- **Shutdown measurement.** Measured with a real `practice_mission` process
+  hosting the costmap (static `odom -> base_link`), SIGINT after 4 s: 10 of 10
+  exit 0 (no SIGSEGV). `tracker_probe` with `--hold` and SIGINT: 8 of 8 exit 0.
+  So the A5 `~Costmap2DROS` crash did not reproduce for the host, and no
+  mitigation (core dumps off, leaking the costmap) was adopted. A different
+  crash did appear first, and was my ordering bug, not upstream: destroying the
+  plugin loader before the host node unloaded the RPP library while the node
+  still held lifecycle publishers, segfaulting in `~LifecycleNodeInterfaceImpl`
+  (6 of 6 mission SIGINTs, and in the mission test). The loader is now destroyed
+  last. A SIGINT already deactivates and cleans the costmap (Nav2 pre-shutdown
+  hook), so `stop()` checks the state before each transition. Mission's exit
+  status stayed 0. `test_host_process.py` keeps watching it.
+- **Found while testing.** RPP turns a NaN lookahead point into curvature 0
+  (`calculateCurvature` gates on `> 0.001`), which would drive a non-finite
+  reference straight; the host rejects non-finite poses and state first. A
+  parameters file cannot hold `plugins: []` (declaring the override fails), so the
+  host sets the costmap's `plugins` to none itself.
+- **Gates.** Incremental `--packages-above uamc_tracking --ctest-jobs 4`:
+  773 tests, 0 failures. Clean `./scripts/test-ros.sh`: 856 tests, 0 failures.
+  Clean `./scripts/test-sim.sh quick` (default tracker, evidence
+  `/tmp/uamc-sim.wPgiaFF1`): qual nominal PASS clearance 0.210 m, basic nominal PASS
+  progress 5.48 m, unchanged. An earlier quick run was cut off by a session restart
+  and was rerun from scratch.
+- **Deviations.** The costmap and host names derive from `TrackerConfig::name`
+  (`/tracker/lane_costmap` under mission) instead of the plan's fixed
+  `/tracker/tracker_costmap`, so a second instance cannot collide; a host named
+  `tracker` gets the plan's name. The costmap footprint is a literal copy of the
+  sim profile's outline in `trackers.yaml`. The host's wait for the transform
+  never blocks mission. `odometry_timeout_s` is checked against the
+  `odom -> base_link` transform's age, since the state carries no odometry stamp.
+  The mission test uses the default rclcpp context because the host's nodes do.
+- **For T4.** Add a mission parameter set from the launch: `tracker:=
+  uamc_tracking_nav2/Nav2ControllerTracker` and `tracker_parameters_file:=<file>`,
+  the file written from the `trackers.yaml` entry with
+  `write_parameters_file(entry, 'lane', path, use_sim_time=True)` (node names must
+  match mission's `TrackerConfig::name`, `lane`), validate `trackers.yaml` strictly
+  (its keys are `class`, `host`, `controller`, `costmap`; no `plugins`), and
+  snapshot the entry. `uamc_bringup` already `exec_depend`s `uamc_tracking_nav2`.
+  Mission then creates the TF listener and uses `/odometry/filtered`; the sim relay
+  must be up for the host to become ready.
