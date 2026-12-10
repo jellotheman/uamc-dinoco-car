@@ -119,7 +119,8 @@ target_compile_options(sim_odom_relay PRIVATE -Wall -Wextra)
 target_link_libraries(sim_odom_relay sim_odom_relay_lib)
 
 install(TARGETS sim_odom_relay sim_adapter session_monitor physical_adapter sensor_bridge vehicle_link scan_watchdog DESTINATION lib/${PROJECT_NAME})
-install(PROGRAMS scripts/score_practice scripts/score_basic scripts/tracker_benchmark DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/score_practice scripts/score_basic scripts/tracker_benchmark
+  scripts/camera_capture scripts/camera_intrinsics scripts/camera_mount DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 ament_python_install_package(${PROJECT_NAME})
 
@@ -196,6 +197,14 @@ if(BUILD_TESTING)
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   ament_add_pytest_test(camera_calibration_test test/test_camera_calibration.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
+  ament_add_pytest_test(camera_tools_test test/test_camera_tools.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/test
+    TIMEOUT 300)
+  # Runs the three scripts; camera_capture talks to a test publisher, so the domain is pinned.
+  ament_add_pytest_test(camera_scripts_test test/test_camera_scripts.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/test
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=96
+    TIMEOUT 300)
   ament_add_pytest_test(physical_sensors_launch_test test/test_physical_sensors_launch.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim)
   ament_add_pytest_test(ekf_synthetic_test test/test_ekf_synthetic.py

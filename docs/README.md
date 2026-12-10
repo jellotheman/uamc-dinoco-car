@@ -11,6 +11,8 @@
   (`tracker:=`, `bypass_tracker:=`, `odom_error:=`, `./scripts/benchmark-trackers.sh`).
 - [Run Basic Heat](../ros2_ws/src/uamc_bringup/README.md#basic-heat-practice)
   or [replay a recording](../ros2_ws/src/uamc_bringup/README.md#isolated-replay).
+- [Calibrate the car's camera offline](../ros2_ws/src/uamc_bringup/README.md#camera-calibration-tools)
+  (`camera_capture`, `camera_intrinsics`, `camera_mount`).
 - [Build the Dinoco ESP32 firmware and capture sensor data](../ros2_ws/src/uamc_firmware/README.md).
 
 ## Understand the system

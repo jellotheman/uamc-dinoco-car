@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Save frames from /camera/image_raw as PNG files, headless, for camera calibration.
+
+Press Enter to save the latest frame, or use --every SECONDS to save automatically. Each saved
+frame is checked for the 6 x 5 calibration board and the result is printed. Writes capture.json
+(camera_info and image size) next to the frames. See the uamc_bringup README, "Camera
+calibration tools". Needs a sourced ROS 2 environment (rclpy), python3, OpenCV and numpy.
+"""
+
+from argparse import ArgumentParser
+import os
+from pathlib import Path
+import select
+import sys
+import time
+
+try:
+    from uamc_bringup import camera_tools
+except ImportError:  # run from a source checkout: the package directory is next to scripts/
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from uamc_bringup import camera_tools
+
+
+def main(argv=None):
+    parser = ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('--output', type=Path, required=True, help='directory for the PNG frames')
+    parser.add_argument('--every', type=float, metavar='SECONDS',
+                        help='save a frame every SECONDS instead of waiting for Enter')
+    parser.add_argument('--count', type=int, metavar='N', help='stop after N saved frames')
+    parser.add_argument('--image-topic', default='/camera/image_raw')
+    parser.add_argument('--info-topic', default='/camera/camera_info')
+    parser.add_argument('--no-board-check', action='store_true',
+                        help='do not look for the calibration board in saved frames')
+    parser.add_argument('--max-frame-age', type=float, default=1.0, metavar='SECONDS',
+                        help='refuse to save a frame older than this (default %(default)s)')
+    args = parser.parse_args(argv)
+    if (args.every is not None and args.every <= 0) or (args.count is not None and args.count <= 0):
+        parser.error('--every and --count must be positive')
+
+    import rclpy
+    from rclpy.qos import qos_profile_sensor_data
+    from sensor_msgs.msg import CameraInfo, Image
+
+    rclpy.init()
+    node = rclpy.create_node('camera_capture')
+    latest = {'image': None, 'received': 0.0, 'info': None}
+
+    def on_image(message):
+        latest['image'], latest['received'] = message, time.monotonic()
+
+    def on_info(message):
+        latest['info'] = message
+
+    node.create_subscription(Image, args.image_topic, on_image, qos_profile_sensor_data)
+    node.create_subscription(CameraInfo, args.info_topic, on_info, qos_profile_sensor_data)
+    saver = camera_tools.FrameSaver(
+        args.output, image_topic=args.image_topic, info_topic=args.info_topic,
+        check_board=not args.no_board_check)
+    saved = 0
+
+    def save_now():
+        nonlocal saved
+        message = latest['image']
+        if message is None:
+            print('no image received yet; is the camera running?')
+            return
+        age = time.monotonic() - latest['received']
+        if age > args.max_frame_age:
+            print(f'last image is {age:.1f} s old; is the camera still publishing?')
+            return
+        try:
+            image = camera_tools.image_message_to_bgr(message)
+            info = camera_tools.camera_info_summary(latest['info']) if latest['info'] else None
+            entry = saver.save(image, stamp_s=message.header.stamp.sec + message.header.stamp.nanosec * 1e-9,
+                               camera_info=info)
+        except (OSError, ValueError) as error:
+            print(f'could not save: {error}')
+            return
+        saved += 1
+        board = {True: 'board found', False: 'board NOT found, retake', None: ''}[
+            entry.get('board_found')]
+        print(f'saved {entry["file"]} ({entry["width"]}x{entry["height"]}) {board}', flush=True)
+
+    if args.every is None:
+        print(f'Enter saves a frame to {args.output}; q then Enter, or Ctrl-C, finishes.',
+              flush=True)
+    else:
+        print(f'Saving a frame every {args.every:g} s to {args.output}; Ctrl-C finishes.',
+              flush=True)
+    next_save = time.monotonic() + (args.every or 0.0)
+    pending = b''
+    stdin_open = args.every is None
+    done = False
+    try:
+        while rclpy.ok() and (args.count is None or saved < args.count):
+            rclpy.spin_once(node, timeout_sec=0.05)
+            if args.every is not None:
+                if time.monotonic() >= next_save:
+                    next_save += args.every
+                    save_now()
+            elif stdin_open and select.select([0], [], [], 0)[0]:
+                # Read the descriptor, not sys.stdin: a buffered reader would hide the second of
+                # two lines that arrive together from select.
+                chunk = os.read(0, 4096)
+                if not chunk:
+                    break
+                pending += chunk
+                while b'\n' in pending and not done:
+                    line, pending = pending.split(b'\n', 1)
+                    if line.strip().lower() == b'q':
+                        done = True
+                    elif args.count is None or saved < args.count:
+                        save_now()
+                if done:
+                    break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+    print(f'{saved} frames saved to {args.output}')
+    return 0 if saved else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

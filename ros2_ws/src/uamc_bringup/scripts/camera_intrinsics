@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Camera intrinsics from a directory of photos of the 6 x 5 inner-corner start board.
+
+Writes a camera_info YAML that usb_cam reads (``camera_info_url``) and lane_perception projects
+through, plus a JSON report. See the uamc_bringup README, "Camera calibration tools".
+Needs python3, OpenCV, numpy and PyYAML only.
+"""
+
+from argparse import ArgumentParser
+import json
+from pathlib import Path
+import sys
+
+try:
+    from uamc_bringup import camera_tools
+except ImportError:  # run from a source checkout: the package directory is next to scripts/
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from uamc_bringup import camera_tools
+from uamc_bringup.camera_calibration import write_camera_info
+
+
+def main(argv=None):
+    parser = ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('image_dir', type=Path, help='directory of board photos (png, jpg, bmp)')
+    parser.add_argument('--output', type=Path,
+                        help='camera_info YAML to write (default IMAGE_DIR/camera_calibration.yaml)')
+    parser.add_argument('--report', type=Path,
+                        help='JSON report (default: the output path with .json)')
+    parser.add_argument('--camera-name', default='uamc_camera',
+                        help='camera_name in the file; must match the profile (default %(default)s)')
+    parser.add_argument('--min-views', type=int, default=10,
+                        help='fewest photos with the board found (default %(default)s)')
+    parser.add_argument('--max-rms', type=float, default=1.0,
+                        help='highest accepted RMS reprojection error in pixels (default %(default)s)')
+    parser.add_argument('--free-k3', action='store_true',
+                        help='also fit the k3 radial term (default: fixed at 0)')
+    parser.add_argument('--debug-dir', type=Path,
+                        help='write each photo with its detected corners drawn here')
+    args = parser.parse_args(argv)
+
+    output = args.output or args.image_dir / 'camera_calibration.yaml'
+    report_path = args.report or output.with_suffix('.json')
+    try:
+        report = camera_tools.calibrate_intrinsics(
+            args.image_dir, min_views=args.min_views, max_rms=args.max_rms, free_k3=args.free_k3)
+        if args.debug_dir:
+            args.debug_dir.mkdir(parents=True, exist_ok=True)
+            import cv2
+            for path in camera_tools.list_images(args.image_dir):
+                image = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
+                found = None if image is None else camera_tools.find_board(image)
+                if found:
+                    cv2.imwrite(str(args.debug_dir / path.name),
+                                camera_tools.draw_detection(image, *found))
+        report['camera_name'] = args.camera_name
+        if report['accepted']:
+            write_camera_info(
+                output, width=report['image_size'][0], height=report['image_size'][1],
+                camera_name=args.camera_name, k=report['camera_matrix'], d=report['distortion'])
+            report['output'] = str(output)
+        report_path.write_text(json.dumps(report, indent=2) + '\n')
+    except (OSError, ValueError) as error:
+        print(f'camera_intrinsics: {error}', file=sys.stderr)
+        return 2
+
+    print(f'{len(report["views_used"])} of {report["images_found"]} images used '
+          f'(board not found in {len(report["views_rejected"])})')
+    for item in report['views_rejected']:
+        print(f'  skipped {item["file"]}: {item["reason"]}')
+    if 'rms_px' in report:
+        print(f'RMS reprojection error {report["rms_px"]:.3f} px (limit {args.max_rms:g})')
+        print(f'fx {report["fx"]:.2f}  fy {report["fy"]:.2f}  cx {report["cx"]:.2f}  '
+              f'cy {report["cy"]:.2f}')
+        print('D (k1 k2 p1 p2 k3) ' + ' '.join(f'{v:.5f}' for v in report['distortion']))
+        for view in sorted(report['views_used'], key=lambda v: -v['rms_px'])[:3]:
+            print(f'  worst: {view["file"]} {view["rms_px"]:.3f} px')
+    for warning in report['warnings']:
+        print(f'WARNING: {warning}')
+    print(f'report: {report_path}')
+    if report['accepted']:
+        print(f'ACCEPTED. Wrote {output}')
+        return 0
+    for reason in report['reasons']:
+        print(f'REJECTED: {reason}')
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

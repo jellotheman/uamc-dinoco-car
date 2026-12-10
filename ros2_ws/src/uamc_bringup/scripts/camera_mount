@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Camera mount (base_link to camera) from one photo of the start board lying on the floor.
+
+Needs the camera_info YAML from camera_intrinsics and the board's measured position. Prints the
+pose, the values for mounts.camera_link in config/physical_vehicle.yaml, and a comparison with
+the hand estimates. See the uamc_bringup README, "Camera calibration tools".
+Needs python3, OpenCV, numpy and PyYAML only.
+"""
+
+from argparse import ArgumentParser
+import json
+import math
+from pathlib import Path
+import sys
+
+try:
+    from uamc_bringup import camera_tools
+except ImportError:  # run from a source checkout: the package directory is next to scripts/
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from uamc_bringup import camera_tools
+from uamc_bringup.camera_calibration import read_camera_info
+
+
+def main(argv=None):
+    parser = ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('image', type=Path, help='photo with the whole board on the floor')
+    parser.add_argument('--intrinsics', type=Path, required=True,
+                        help='camera_info YAML written by camera_intrinsics')
+    parser.add_argument('--near-edge-x', type=float, required=True, metavar='METRES',
+                        help='distance forward from the rear-axle centre to the board\'s near edge '
+                             '(the edge of the squares, not the paper)')
+    parser.add_argument('--center-y', type=float, default=0.0, metavar='METRES',
+                        help='lateral offset of the board centre, left of the car positive '
+                             '(default %(default)s)')
+    parser.add_argument('--six-square-side', choices=('across', 'along'), default='across',
+                        help='"across": the 6-square (30 cm) side lies across the car and the '
+                             '7-square (35 cm) side runs away from it; "along": the reverse '
+                             '(default %(default)s)')
+    parser.add_argument('--rear-axle-height', type=float, default=0.042, metavar='METRES',
+                        help='height of the rear-axle centre above the floor; the same as '
+                             'perception.rear_axle_height in the profile (default %(default)s)')
+    parser.add_argument('--max-rms', type=float, default=1.5,
+                        help='highest accepted RMS reprojection error in pixels (default %(default)s)')
+    parser.add_argument('--report', type=Path, help='write the result as JSON')
+    parser.add_argument('--debug-image', type=Path,
+                        help='write the photo with detected (green) and fitted (red) corners')
+    args = parser.parse_args(argv)
+
+    try:
+        import cv2
+        import numpy as np
+        info = read_camera_info(args.intrinsics)
+        image = cv2.imread(str(args.image), cv2.IMREAD_UNCHANGED)
+        if image is None:
+            raise ValueError(f'{args.image}: not a readable image')
+        if (image.shape[1], image.shape[0]) != (info['width'], info['height']):
+            raise ValueError(
+                f'image is {image.shape[1]}x{image.shape[0]} but the intrinsics are for '
+                f'{info["width"]}x{info["height"]}')
+        found = camera_tools.find_board(image)
+        if found is None:
+            raise ValueError('the 6 x 5 inner corners were not found: the whole board must be '
+                             'in view, evenly lit, with white paper around it')
+        pattern, corners = found
+        k = np.array(info['k']).reshape(3, 3)
+        d = np.array(info['d'])
+        result = camera_tools.solve_mount(
+            corners, pattern, k, d, near_edge_x=args.near_edge_x, centre_y=args.center_y,
+            six_square_side=args.six_square_side, rear_axle_height=args.rear_axle_height,
+            max_rms=args.max_rms)
+        result['comparison'] = camera_tools.compare_with_hand_estimate(result)
+        result['inputs'] = {
+            'image': str(args.image), 'intrinsics': str(args.intrinsics),
+            'near_edge_x_m': args.near_edge_x, 'center_y_m': args.center_y,
+            'six_square_side': args.six_square_side, 'rear_axle_height_m': args.rear_axle_height}
+        if args.debug_image:
+            args.debug_image.parent.mkdir(parents=True, exist_ok=True)
+            cv2.imwrite(str(args.debug_image), camera_tools.draw_reprojection(
+                image, corners, result['fitted_corners_px']))
+        if args.report:
+            args.report.write_text(json.dumps(result, indent=2) + '\n')
+    except (OSError, ValueError) as error:
+        print(f'camera_mount: {error}', file=sys.stderr)
+        return 1
+
+    x, y, z = result['camera_in_base_link']
+    roll, pitch, yaw = result['camera_link']['rpy']
+    print(f'board corners fitted with {result["rms_px"]:.3f} px RMS reprojection error')
+    print(f'camera lens in base_link: x {x:.4f} m  y {y:.4f} m  z {z:.4f} m '
+          f'({result["height_above_floor_m"] * 1000:.0f} mm above the floor)')
+    print(f'camera_link: roll {math.degrees(roll):.2f}  pitch {math.degrees(pitch):.2f} (down)  '
+          f'yaw {math.degrees(yaw):.2f} degrees')
+    optical = result['camera_optical']['rpy']
+    print('base_link -> camera_optical_frame: xyz '
+          f'{x:.4f} {y:.4f} {z:.4f}  rpy {optical[0]:.4f} {optical[1]:.4f} {optical[2]:.4f} rad')
+    print('\nProfile values for mounts.camera_link (config/physical_vehicle.yaml):')
+    print(f'    xyz: [{x:.4f}, {y:.4f}, {z:.4f}]')
+    print(f'    rpy: [{roll:.4f}, {pitch:.4f}, {yaw:.4f}]')
+    print('\nAgainst the hand estimates:')
+    for row in result['comparison']:
+        flag = 'ok       ' if row['consistent'] else 'DIFFERENT'
+        print(f'  {flag} {row["quantity"]:<26} measured {row["measured"]:>9}   '
+              f'hand estimate {row["hand_estimate"]}')
+    print('\nThe floor plane fixes the height, pitch and roll. Forward and lateral offset and yaw '
+          'are only as good as the tape measurements of the board position.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

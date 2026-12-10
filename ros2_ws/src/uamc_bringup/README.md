@@ -737,6 +737,76 @@ Other shells must use the same `ROS_DOMAIN_ID` (default 78) to see the topics.
 - `rplidar_node` takes more than 5 s to stop on SIGINT; the launch escalates to
   SIGTERM and exits cleanly.
 
+## Camera calibration tools
+
+Three Python scripts calibrate the car's camera offline. They need only `python3`, OpenCV
+(`cv2`), numpy and PyYAML (the package declares them as `exec_depend`s, so
+`rosdep install` provides them); only `camera_capture` also needs a sourced ROS 2 environment. They live
+in `scripts/`, are installed with the package, and run either way:
+
+```bash
+ros2 run uamc_bringup camera_capture --output DIR        # in the ROS environment
+python3 ros2_ws/src/uamc_bringup/scripts/camera_intrinsics IMAGE_DIR   # from a checkout, no ROS
+```
+
+The target is the TechFest start board: 7 x 6 squares of 5 cm, so 6 x 5 inner corners
+(35 x 30 cm), printed flat on white paper with a margin. The step-by-step procedure at the car
+is a separate runbook; this is the command reference. The camera must be running at the
+profile's 640 x 480 mode: a calibration is valid only for the mode it was taken in.
+
+**`camera_capture`** subscribes to `/camera/image_raw` and `/camera/camera_info` (override with
+`--image-topic`, `--info-topic`) and saves each frame as `frame-NNNN.png` in `--output`, with no
+window. Press Enter to save the latest frame (`q` then Enter, or Ctrl-C, finishes), or give
+`--every SECONDS` to save automatically; `--count N` stops after N frames. It refuses a frame older
+than `--max-frame-age` (1 s). Each saved frame is checked for the board and the line says
+`board found` or `board NOT found, retake` (`--no-board-check` turns that off). `capture.json`
+beside the frames keeps the image size, the last `camera_info` and each frame's stamp and result;
+rerunning into the same directory continues the numbering.
+
+**`camera_intrinsics IMAGE_DIR`** finds the 6 x 5 corners in every `png`, `jpg` or `bmp` in the
+directory (sector-based detector, classic detector as fallback, sub-pixel refinement) and fits a
+plumb-bob model with `cv2.calibrateCamera` (k3 fixed at 0 unless `--free-k3`). It writes
+`IMAGE_DIR/camera_calibration.yaml`, the camera_info file `usb_cam` reads and `lane_perception`
+projects through (`--output` to place it, `--camera-name`, default `uamc_camera`, must match the
+profile's `camera.camera_name`), and `camera_calibration.json` (images used, per-view RMS, `fx fy
+cx cy`, `D`, coverage, board tilt, warnings; `--report`). `--debug-dir DIR` saves the photos with
+the corners drawn. It **rejects** the run, writes no YAML and exits 1 if fewer than `--min-views`
+(10) photos have the board, the images differ in size, the overall RMS reprojection error is
+above `--max-rms` (1.0 px; a good 640 x 480 calibration fits its corners to a few tenths of a
+pixel, and 1 px of intrinsics error is already centimetres on the ground at 1 m), `fx` and `fy`
+differ by more than 10%, `fx` is implausible for the image width or the principal point is more
+than 20% from the centre. The report names the three worst photos so they can be retaken.
+Warnings (not rejections) say the corners cover less than 70% of the frame or fewer than three
+views have the board tilted more than 15 degrees. The YAML's projection matrix is `K` padded with
+a zero column: `lane_perception` uses `P` when `D` is zero and `K` otherwise, so the two agree.
+
+**`camera_mount IMAGE --intrinsics YAML --near-edge-x M [--center-y M] [--six-square-side
+across|along]`** takes one photo of the board lying flat on the floor and the intrinsics file
+and solves the camera pose in `base_link` with `solvePnP`, the 30 corners placed on the floor
+plane `z = -rear_axle_height` (`--rear-axle-height`, default 0.042). Measure to the **edge of the
+printed squares**, not the paper: `--near-edge-x` is the distance forward from the rear-axle
+centre to the board's near edge, `--center-y` the board centre's offset to the left of the car
+(negative right), and the board's sides must be parallel to the car's axes. `across` (the
+default) means the 6-square (30 cm) side lies across the car and the 7-square (35 cm) side runs
+away from it; `along` is the other way round. The detector's start corner and direction are not
+trusted: all four layouts are solved and only the one that puts the camera above the floor
+looking within 45 degrees of forward is kept. It prints the pose, the values for
+`mounts.camera_link` in the profile (`xyz` with `z` relative to `base_link`, and `rpy` of the
+body-aligned frame; paste them and rewrite the provenance), the equivalent
+`base_link` to `camera_optical_frame` transform, and a comparison with the hand estimates (235 mm
+ahead, centred, 205 mm above the floor, pitched 15 to 30 degrees down; differences beyond 4 cm
+forward, 3 cm sideways or in height, or a pitch outside 10 to 35 degrees are flagged, not rejected). It exits 1, with a reason, when the board is
+not found, the image size differs from the intrinsics, no physical pose fits, two do, or the
+reprojection RMS is above `--max-rms` (1.5 px). `--report FILE` writes JSON; `--debug-image FILE`
+draws detected (green) and fitted (red) corners. The floor plane alone fixes height, pitch and
+roll; forward offset, lateral offset and yaw are only as good as the tape measurements (5 mm of
+board placement is 5 mm of `x`), so take a second photo with the board somewhere else and
+compare the two reports.
+
+The tests (`camera_tools_test`, `camera_scripts_test`, `camera_calibration_test`) render the board
+through a known distorted camera and check that intrinsics and mount are recovered, that corrupt
+inputs are rejected, and run the three scripts end to end (`camera_scripts_test` uses domain 96).
+
 ## Launch checks and simulation smoke tests
 
 The registered Ament checks require no archived recordings. In `uamc_bringup`,
@@ -748,7 +818,7 @@ behavior with scripted backpressure, a short write, and controller reset.
 saved settings and simulator artifacts for conflicting include inputs, and read-only
 replay action assembly and rejection paths using synthetic metadata.
 `basic_effective_session_test` checks Basic variant rendering and validation;
-`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `localization`, `footprint` and `local_costmap` groups) and launch assembly (snapshot first, TF, EKF parameters and remap, costmap parameters, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `costmap_synthetic_test` (domain 87, about 12 s) runs the installed `nav2_costmap_2d` node with the launch's parameter dict against a synthetic `/scan` and `odom` to `base_link`, and fails (it does not skip) if nav2 is not installed; `test_odom_rebaser` (ROS-free) and `test_sim_odom_relay` (domain 88) check the simulation odometry relay, including dropping non-finite samples and the off-by-default error injection (speed scale, curvature shortfall, yaw-rate scale and bias, each by its integrated pose); `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner and the gyro scale; `archive_test` checks type/hash validation and in-memory CDR decoding.
+`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `camera`, `perception`, `localization`, `footprint` and `local_costmap` groups) and launch assembly (snapshot first, TF, EKF parameters and remap, costmap parameters, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `costmap_synthetic_test` (domain 87, about 12 s) runs the installed `nav2_costmap_2d` node with the launch's parameter dict against a synthetic `/scan` and `odom` to `base_link`, and fails (it does not skip) if nav2 is not installed; `test_odom_rebaser` (ROS-free) and `test_sim_odom_relay` (domain 88) check the simulation odometry relay, including dropping non-finite samples and the off-by-default error injection (speed scale, curvature shortfall, yaw-rate scale and bias, each by its integrated pose); `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner and the gyro scale; `archive_test` checks type/hash validation and in-memory CDR decoding.
 `basic_score_test` exercises offline scorer checks, and
 `scorer_regression_test` checks the regression runner with synthetic inputs.
 `replay_launch_test` runs independent launch subprocesses with a test-local lock,
