@@ -162,7 +162,7 @@ BasicCourse::BasicCourse(
     !(paint_clear_half_width_m_ > footprint_.half_width + RETURN_CLEARANCE_M) ||
     !(corridor > geometry_.offset_m + footprint_.half_width) ||
     !(pair_skew_s_ > 0.0 && pair_skew_s_ <= std::min(sensor_timeout_, 0.10)) ||
-    !BasicBypassReference::make(
+    !BypassReference::make(
       {0.0, 0.0}, std::tan(tracking_.max_steering_rad) / tracking_.wheelbase_m, geometry_))
   {
     throw std::invalid_argument("Invalid Basic mission course or vehicle profile");
@@ -403,7 +403,7 @@ void BasicCourse::assess_departure(
       return;
     }
     // Axle creep or an aged checked lane observation also restart the check.
-    if (auto reference = BasicBypassReference::make(
+    if (auto reference = BypassReference::make(
         selected_lane->alignment,
         std::tan(tracking_.max_steering_rad) / tracking_.wheelbase_m, geometry_))
     {

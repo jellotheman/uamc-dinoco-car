@@ -14,7 +14,7 @@ find_package(uamc_perception REQUIRED)
 find_package(uamc_tracking REQUIRED)
 
 add_library(practice_driving STATIC
-  src/basic_bypass.cpp
+  src/bypass.cpp
   src/basic_policy.cpp
   src/qualification_policy.cpp
   src/reference_adapter.cpp
@@ -38,8 +38,8 @@ target_link_libraries(practice_mission practice_mission_node)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
-  ament_add_gtest(basic_bypass_test test/test_basic_bypass.cpp)
-  target_link_libraries(basic_bypass_test practice_driving)
+  ament_add_gtest(bypass_test test/test_bypass.cpp)
+  target_link_libraries(bypass_test practice_driving)
   ament_add_gtest(basic_policy_test test/test_basic_policy.cpp)
   target_link_libraries(basic_policy_test practice_driving)
   ament_add_gtest(qualification_policy_test test/test_qualification_policy.cpp)

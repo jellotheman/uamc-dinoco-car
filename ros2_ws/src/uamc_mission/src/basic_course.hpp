@@ -15,7 +15,7 @@
 #include "uamc_interfaces/msg/lane_observation.hpp"
 #include "uamc_interfaces/msg/mission_status_v2.hpp"
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
-#include "uamc_mission/basic_bypass.hpp"
+#include "uamc_mission/bypass.hpp"
 #include "uamc_mission/basic_policy.hpp"
 #include "uamc_mission/qualification_policy.hpp"
 #include "uamc_perception/sample.hpp"
@@ -67,7 +67,7 @@ private:
   // candidate was built. Steering in WaitBypass and Bypass uses this value.
   struct BypassCandidate
   {
-    BasicBypassReference reference;
+    BypassReference reference;
     LaneAlignment checked_alignment;
     Time lane_stamp;
     Time scan_stamp;
@@ -95,7 +95,7 @@ private:
   LaneTracking lane_tracking_;
   std::shared_ptr<Tracker> bypass_tracker_;
   BasicLimits limits_;
-  BasicBypassGeometry geometry_;
+  BypassGeometry geometry_;
   uamc_assessment::Footprint footprint_;
   double sensor_timeout_;
   double pair_skew_s_{};

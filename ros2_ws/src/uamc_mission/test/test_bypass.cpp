@@ -4,7 +4,7 @@
 
 #include <gtest/gtest.h>
 
-#include "uamc_mission/basic_bypass.hpp"
+#include "uamc_mission/bypass.hpp"
 
 namespace uamc
 {
@@ -43,9 +43,9 @@ Scan post_scan(double center_y)
   return scan;
 }
 
-TEST(BasicBypassReference, SamplesTheDeclaredOutboundPlateauAndReturnWithinArcBounds)
+TEST(BypassReference, SamplesTheDeclaredOutboundPlateauAndReturnWithinArcBounds)
 {
-  const auto reference = BasicBypassReference::make({0.0, 0.0}, 1.0);
+  const auto reference = BypassReference::make({0.0, 0.0}, 1.0);
   ASSERT_TRUE(reference);
   const auto & path = reference->path();
   ASSERT_GT(path.size(), 255U);
@@ -72,9 +72,9 @@ TEST(BasicBypassReference, SamplesTheDeclaredOutboundPlateauAndReturnWithinArcBo
   }
 }
 
-TEST(BasicBypassReference, DepartureScanDistinguishesNominalFromOccludedReturn)
+TEST(BypassReference, DepartureScanDistinguishesNominalFromOccludedReturn)
 {
-  const auto reference = BasicBypassReference::make({0.0, 0.0}, 2.35);
+  const auto reference = BypassReference::make({0.0, 0.0}, 2.35);
   ASSERT_TRUE(reference);
   const ScanTransform transform{LASER_X_M, 0.0};
   const auto nominal = post_scan(-0.112);
@@ -86,14 +86,14 @@ TEST(BasicBypassReference, DepartureScanDistinguishesNominalFromOccludedReturn)
   EXPECT_NE(blocked.coverage, Coverage::Clear) << blocked.reason;
 }
 
-TEST(BasicBypassReference, TracksRelativeToTheNewLaneFrameAndDeniesInfeasibleDeparture)
+TEST(BypassReference, TracksRelativeToTheNewLaneFrameAndDeniesInfeasibleDeparture)
 {
-  EXPECT_FALSE(BasicBypassReference::make({0.0, 0.0}, 0.5));
-  EXPECT_FALSE(BasicBypassReference::make({0.15, 0.0}, 2.35));
-  EXPECT_FALSE(BasicBypassReference::make(
-    {0.0, 0.0}, 2.35, BasicBypassGeometry{0.10, 2.55, 0.83, 0.80}));
+  EXPECT_FALSE(BypassReference::make({0.0, 0.0}, 0.5));
+  EXPECT_FALSE(BypassReference::make({0.15, 0.0}, 2.35));
+  EXPECT_FALSE(BypassReference::make(
+    {0.0, 0.0}, 2.35, BypassGeometry{0.10, 2.55, 0.83, 0.80}));
 
-  const auto reference = BasicBypassReference::make({-0.02, 0.04}, 2.35);
+  const auto reference = BypassReference::make({-0.02, 0.04}, 2.35);
   ASSERT_TRUE(reference);
   EXPECT_DOUBLE_EQ(reference->path().front().x_m, 0.0);
   EXPECT_DOUBLE_EQ(reference->path().front().y_m, 0.0);
@@ -110,9 +110,9 @@ TEST(BasicBypassReference, TracksRelativeToTheNewLaneFrameAndDeniesInfeasibleDep
   EXPECT_GT(points.back().x, 0.6);
 }
 
-TEST(BasicBypassReference, CheckedPathTrackingIsExpressedAtTheProgressPose)
+TEST(BypassReference, CheckedPathTrackingIsExpressedAtTheProgressPose)
 {
-  const auto reference = BasicBypassReference::make({0.0, 0.0}, 1.0);
+  const auto reference = BypassReference::make({0.0, 0.0}, 1.0);
   ASSERT_TRUE(reference);
   const auto & path = reference->path();
   const auto pose = std::find_if(path.begin(), path.end(),
@@ -127,9 +127,9 @@ TEST(BasicBypassReference, CheckedPathTrackingIsExpressedAtTheProgressPose)
   EXPECT_NEAR(points.front().y, 0.0, 1e-9);
 }
 
-TEST(BasicBypassReference, LivePoseTransformsTheSameCheckedLaneFramePoints)
+TEST(BypassReference, LivePoseTransformsTheSameCheckedLaneFramePoints)
 {
-  const auto reference = BasicBypassReference::make({0.0, 0.0}, 1.0);
+  const auto reference = BypassReference::make({0.0, 0.0}, 1.0);
   ASSERT_TRUE(reference);
   const double progress = 0.50;
   const LaneAlignment a{-0.03, -0.12};
@@ -151,10 +151,10 @@ TEST(BasicBypassReference, LivePoseTransformsTheSameCheckedLaneFramePoints)
   }
 }
 
-TEST(BasicBypassReference, ExpectedAlignmentFollowsTheCheckedPathAndItsDeparturePose)
+TEST(BypassReference, ExpectedAlignmentFollowsTheCheckedPathAndItsDeparturePose)
 {
   const LaneAlignment checked{-0.02, 0.04};
-  const auto reference = BasicBypassReference::make(checked, 2.35);
+  const auto reference = BypassReference::make(checked, 2.35);
   ASSERT_TRUE(reference);
 
   // At the departure pose the checked path reproduces its own build alignment.
@@ -165,7 +165,7 @@ TEST(BasicBypassReference, ExpectedAlignmentFollowsTheCheckedPathAndItsDeparture
 
   // Tracking the reference at the plateau offset observes the lane shifted
   // by the offset, and clamped progress observes the path's end alignment.
-  const auto nominal = BasicBypassReference::make({0.0, 0.0}, 1.0);
+  const auto nominal = BypassReference::make({0.0, 0.0}, 1.0);
   ASSERT_TRUE(nominal);
   const auto plateau = nominal->expected_alignment(1.0);
   ASSERT_TRUE(plateau);
@@ -179,18 +179,18 @@ TEST(BasicBypassReference, ExpectedAlignmentFollowsTheCheckedPathAndItsDeparture
   EXPECT_FALSE(nominal->expected_alignment(std::numeric_limits<double>::quiet_NaN()));
 }
 
-TEST(BasicBypassReference, RealignedCandidateRechecksItsOwnPathAgainstTheSameScan)
+TEST(BypassReference, RealignedCandidateRechecksItsOwnPathAgainstTheSameScan)
 {
   // The review's reproduced scenario at standstill: the checked candidate
   // stays Clear while the lane alignment shifts, and the realigned path
   // against the same obstacle scan does not clear, so the departure holds.
-  const auto checked = BasicBypassReference::make({0.0, 0.0}, 2.35);
+  const auto checked = BypassReference::make({0.0, 0.0}, 2.35);
   ASSERT_TRUE(checked);
   const ScanTransform transform{LASER_X_M, 0.0};
   const auto clearance = post_scan(-0.060);
   EXPECT_EQ(uamc_assessment::assess_path(clearance, transform, CAR, checked->path()).coverage,
     Coverage::Clear);
-  const auto realigned = BasicBypassReference::make({-0.02, 0.0}, 2.35);
+  const auto realigned = BypassReference::make({-0.02, 0.0}, 2.35);
   ASSERT_TRUE(realigned);
   const auto blocked = uamc_assessment::assess_path(clearance, transform, CAR, realigned->path());
   EXPECT_NE(blocked.coverage, Coverage::Clear) << blocked.reason;
