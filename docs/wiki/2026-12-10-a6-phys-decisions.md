@@ -315,3 +315,41 @@ second time in A6-phys (see T4). The review must look at it.
   fail.
 - The session restart interrupted T5b once; the implementer was resumed from
   its uncommitted edits.
+
+## T6 physical launch on 2026-12-10 (`94af84a`, `b3d2677`, `f6db460`)
+
+The implementer lost its API connection twice and was resumed each time from
+its committed work. Full clean `test-ros.sh`: 1418 tests, 2 failures, both
+`mission_nav2_host_test` `ANewRunDoesNotInheritAFailedRunsHold` (the third
+time in A6-phys); the mission package alone passed. `test-sim.sh quick`
+2 of 2. Supervisor decision: `qual`, `basic` and replay run once, from one
+build, after the review.
+
+- **Gate builds.** On 2026-12-10 the user questioned repeated builds. Each
+  ticket had ended with a full clean `test-ros.sh`, and every `test-sim.sh`
+  call builds again. From now on: `--incremental` during tickets, and one
+  clean build at the end of Phase A, reused by every sim mode and replay.
+- **Graph:** `practice.launch.py environment:=physical task:=qualification`
+  starts `vehicle_link`, static TF, the EKF, `scan_watchdog`, the LiDAR, the
+  A5 costmap, `usb_cam`, lane perception, stopping assessment, mission
+  (`tracker:=rpp` runs `rpp_car`), `motion_authority` bound to
+  `/physical/backend` and `/feedback/motion`, the session monitor, operator
+  view and recorder. No sim nodes.
+- **Refusals before any node starts:** Basic, sim-only options, missing or
+  mismatched camera or actuator calibration, a steering lock below
+  `max_steering` (with the advice to lower both vehicle limits), cruise speed
+  below the minimum moving speed, domain 97, a second session in the domain.
+- **Profile `-9`:** an `actuator` group (calibration file, `max_speed_mps`
+  0.24, chosen). `session.json` records the environment, profile, both
+  calibration files with SHA-256, and the actuator check. Scorers refuse a
+  physical session ("not scored"); replay plays it.
+- **Scripts:** `car_probe` / `scripts/car-probe.sh` (rates, stamp lags,
+  `/feedback/motion`, diagnostics, lane and mission status, CPU) and
+  `scripts/pi-setup.sh` (rosdep, build, check list). The webcam needs the
+  container recreated with the by-id node mapped to `/dev/video0` (bringup
+  README).
+- **Open for the review and Phase B:** `validate_caps` has no tolerance, so a
+  measured right lock of 0.5149 rad is refused against 0.515; RPP's
+  `regulated_linear_scaling_min_speed` 0.10 vs the measured minimum moving
+  speed; the operator view has no car pose on the car; raw 640 × 480 RGB
+  recording load on the Pi.
