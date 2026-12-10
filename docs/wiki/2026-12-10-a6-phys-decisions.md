@@ -457,3 +457,19 @@ All accepted findings fixed, each with a test that failed first at runtime
   1.5 s injected delay reproduced the old failure and passes now.
 - **Docs:** IF-ACTUATION records the commissioning tool's exception and the
   port lock; the bringup README states the idle-read timing change.
+
+## Phase A gates on 2026-12-10 (`d4b14a1`)
+
+Run once, one after another, from a single clean build (the `test-ros.sh`
+install reused by the sim and replay):
+
+| Gate | Result |
+| --- | --- |
+| `./scripts/test-ros.sh` (clean) | 1462 tests, 0 failures, 2 skipped |
+| `./scripts/test-sim.sh all --install-base` | 10 of 10, first run |
+| `./scripts/test-replay.sh --install-base` | passed |
+| `./scripts/test-firmware.sh` | host tests and both ESP32 builds passed |
+
+Phase A (T1–T6, review, F1, F2) is complete. The step-by-step procedure
+for the car is the [car commissioning runbook](../guides/car-commissioning.md).
+Nothing has run on the car; Phase B waits for the user.
