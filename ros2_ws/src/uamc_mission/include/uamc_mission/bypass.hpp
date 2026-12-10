@@ -32,7 +32,7 @@ struct BypassGeometry
 class BypassReference
 {
 public:
-  // This practice candidate departs left, passes the obstacle, and returns to
+  // This bypass candidate departs left, passes the obstacle, and returns to
   // the same straight lane. Supply the vehicle curvature limit in inverse metres.
   static std::optional<BypassReference> make(
     LaneAlignment lane, double max_curvature, BypassGeometry geometry = {});

@@ -41,7 +41,7 @@ struct CourseMarkings
   CourseMark finish;
 };
 
-// Expected Basic practice colors in a BGR image. A valid view may contain no mark.
+// Expected course-mark colors in a BGR image. A valid view may contain no mark.
 CourseMarkings observe_course_markings(const cv::Mat & bgr, const GroundProjection & projection);
 
 bool course_pair_matches(const Time & camera_stamp, const Time & scan_stamp, double max_skew_s);
