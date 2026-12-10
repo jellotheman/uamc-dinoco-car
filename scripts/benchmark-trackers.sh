@@ -6,12 +6,13 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 Usage: ./scripts/benchmark-trackers.sh --out DIR --tracker lane_steering|rpp [--odom-error none|car_like]
-         [--mode quick|basic|qual|all] [--repeat N] [--tag NAME] [--install-base DIR | --incremental [DIR]]
+         [--bypass-tracker lane_steering|rpp] [--mode quick|basic|qual|all] [--repeat N] [--tag NAME] [--install-base DIR | --incremental [DIR]]
          [--domain ID]
        ./scripts/benchmark-trackers.sh --out DIR --compare
 
 Runs `test-sim.sh MODE --tracker T --odom-error E` N times (default 1), one after another, each
-into DIR/T-E/TAG-k (TAG defaults to MODE). Each case directory then holds benchmark.json (the
+into DIR/T-E/TAG-k (TAG defaults to MODE). With --bypass-tracker B the Basic bypass tracker is
+selected too (--bypass-tracker B on test-sim.sh) and the arm directory is DIR/T-E-bypass-B. Each case directory then holds benchmark.json (the
 tracker_benchmark metrics) beside score.json. The test-sim.sh output is kept as test-sim.log.
 A run directory whose name ends in -failed is kept but left out of the table. After the repeats,
 DIR/comparison.md is rewritten from every benchmark.json under DIR. Run arms one after another,
@@ -24,6 +25,7 @@ EOF
 out=''
 tracker=''
 odom_error='none'
+bypass_tracker=''
 mode='quick'
 repeat=1
 tag=''
@@ -38,6 +40,7 @@ while (( $# > 0 )); do
     --out) out=$2; shift 2 ;;
     --tracker) tracker=$2; shift 2 ;;
     --odom-error) odom_error=$2; shift 2 ;;
+    --bypass-tracker) bypass_tracker=$2; shift 2 ;;
     --mode) mode=$2; shift 2 ;;
     --repeat) repeat=$2; shift 2 ;;
     --tag) tag=$2; shift 2 ;;
@@ -57,6 +60,7 @@ done
 [[ -n "$out" ]] || { echo '--out is required.' >&2; usage >&2; exit 2; }
 if (( ! compare_only )); then
   case "$tracker" in lane_steering|rpp) ;; *) echo '--tracker lane_steering or rpp is required.' >&2; exit 2 ;; esac
+  case "$bypass_tracker" in ''|lane_steering|rpp) ;; *) echo '--bypass-tracker must be lane_steering or rpp.' >&2; exit 2 ;; esac
   case "$odom_error" in none|car_like) ;; *) echo '--odom-error must be none or car_like.' >&2; exit 2 ;; esac
   case "$mode" in quick|basic|qual|all) ;; *) echo '--mode must be quick, basic, qual or all.' >&2; exit 2 ;; esac
   [[ "$repeat" =~ ^[1-9][0-9]*$ ]] || { echo '--repeat must be a positive integer.' >&2; exit 2; }
@@ -114,13 +118,17 @@ write_comparison() {
 if (( ! compare_only )); then
   arm_dir="$out/$tracker-$odom_error"
   declare -a sim_args=("$mode" --tracker "$tracker" --odom-error "$odom_error")
+  if [[ -n "$bypass_tracker" ]]; then
+    arm_dir="$arm_dir-bypass-$bypass_tracker"
+    sim_args+=(--bypass-tracker "$bypass_tracker")
+  fi
   [[ -n "$install_base" ]] && sim_args+=(--install-base "$install_base")
   [[ -n "$domain" ]] && sim_args+=(--domain "$domain")
   status=0
   for (( k = 1; k <= repeat; k++ )); do
     run_dir="$arm_dir/$tag-$k"
     mkdir -p "$run_dir"
-    echo "==> $tracker / $odom_error / $mode, repeat $k of $repeat -> $run_dir"
+    echo "==> $tracker / $odom_error / ${bypass_tracker:+bypass $bypass_tracker / }$mode, repeat $k of $repeat -> $run_dir"
     rc=0
     "$repo_root/scripts/test-sim.sh" "${sim_args[@]}" --evidence-dir "$run_dir" \
       2>&1 | tee "$run_dir/test-sim.log" || rc=$?

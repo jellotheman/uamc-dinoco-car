@@ -12,7 +12,8 @@
 #
 # `lane_steering` is the pure-pursuit tracker the car has always used (its lookahead is
 # `lookahead_m` in practice_limits.yaml), so its entry holds only the class. The launch selects it
-# unless `tracker:=rpp` is given; the Basic bypass is pure pursuit whatever is selected.
+# unless `tracker:=rpp` is given. The Basic bypass is a selection of its own (`bypass_tracker:=`,
+# default `lane_steering`) with its own instance, named `bypass`, and a 0.35 m lookahead.
 #
 # Values follow the A6-sim RPP plan, "RPP parameters in the sim"; the plan
 # gives the reason for each. Parameters not listed stay at their Nav2 1.3.14

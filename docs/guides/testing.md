@@ -55,7 +55,7 @@ Qualification, `score_basic` for Basic Heat). Prints a per-case `PASS`/`FAIL`
 summary table and exits non-zero if any case fails.
 
 ```bash
-./scripts/test-sim.sh [quick|basic|qual|all] [--tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
+./scripts/test-sim.sh [quick|basic|qual|all] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Modes:**
@@ -71,6 +71,10 @@ summary table and exits non-zero if any case fails.
     `quick --tracker rpp` runs both quick cases with Nav2's Regulated Pure
     Pursuit; the scores are the same scorers' and can differ from the default's.
     The smoke scripts take any launch argument as `--launch-arg NAME=VALUE`.
+  - `--bypass-tracker lane_steering|rpp`: Basic bypass tracker, a selection apart
+    from `--tracker`, passed as `bypass_tracker=`. Without it the bypass stays pure
+    pursuit at its 0.35 m lookahead whatever `--tracker` is. Only the Basic cases
+    use it; it is recorded in `session.json`.
   - `--odom-error none|car_like`: Sim-only odometry error in `sim_odom_relay`,
     passed to `practice.launch.py` as `odom_error:=`. Without it (or `none`) the
     relay rebases the measured pose and every mode is unchanged. `car_like`

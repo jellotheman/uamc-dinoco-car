@@ -27,8 +27,9 @@ measurements in the bag for that claim. The recorder uses the simulation clock
 and starts writing after its first clock sample.
 
 Pass `tracker:=lane_steering|rpp` to choose the lane tracker (default `lane_steering`, the
-pure pursuit the car has always used; `rpp` is Nav2's Regulated Pure Pursuit). See
-[Trackers](#trackers).
+pure pursuit the car has always used; `rpp` is Nav2's Regulated Pure Pursuit) and
+`bypass_tracker:=lane_steering|rpp` to choose the Basic bypass tracker separately (default
+`lane_steering` at the bypass's 0.35 m lookahead). See [Trackers](#trackers).
 
 Pass `odom_error:=none|car_like` to inject sim-only odometry error (default `none`). See
 [Simulation costmap and odometry relay](#simulation-costmap-and-odometry-relay).
@@ -312,7 +313,8 @@ by roughly 8 to 15 %. The process-noise values are starting points.
 
 `config/trackers.yaml` holds one entry per selectable tracker. `practice.launch.py` takes
 `tracker:=lane_steering` (the default) or `tracker:=rpp`, and the name must be an entry of that
-file. An entry has the pluginlib `class` and, for the [Nav2 host](../uamc_tracking_nav2/README.md),
+file; `bypass_tracker:=` takes the same names and selects the tracker for the Basic bypass state
+only, so `tracker:=rpp` alone leaves the bypass on pure pursuit. An entry has the pluginlib `class` and, for the [Nav2 host](../uamc_tracking_nav2/README.md),
 the `host`, `controller` and `costmap` parameters. `lane_steering` is only the class
 `uamc_tracking/PurePursuitTracker` (its lookahead is `lookahead_m` in `practice_limits.yaml`);
 `rpp` is Regulated Pure Pursuit with the A6-sim plan's values. Wheelbase, `max_steering` and the
@@ -324,14 +326,16 @@ list in a costmap, or an unknown `tracker:=` name all stop the launch with nothi
 `uamc_bringup.tracker_params` turns an entry into the ROS parameters file the host reads.
 
 The launch records what ran. `session.json` has `trackers`: `lane` and `bypass`, each with the
-`selection` (a name in the file) and the `entry` as run. The bypass is `lane_steering` whatever
-the lane tracker is (its 0.35 m lookahead is fixed in mission until the bypass is a selection).
+`selection` (a name in the file) and the `entry` as run; the bypass is `lane_steering` unless
+`bypass_tracker:=` says otherwise (its 0.35 m lookahead is fixed in mission). An unknown
+`bypass_tracker:=` name stops the launch like an unknown `tracker:=`.
 Mission's parameters come from that snapshot: `tracker` and `bypass_tracker` are the entries'
 classes, and for `rpp` `tracker_parameters_file` names `tracker_lane.yaml` in the evidence
-directory (the entry as sim-time ROS parameters for the host instance `lane`). The session
+directory (the entry as sim-time ROS parameters for the host instance `lane`);
+`bypass_tracker_parameters_file` likewise names `tracker_bypass.yaml` for the instance `bypass`. The session
 snapshot is written once by the launch, so a recording and the processes that made it agree; a
 `tracker:=` argument cannot disagree with `session.json`. `./scripts/test-sim.sh --tracker NAME`
-passes the argument to every case. `test_trackers_config.py` pins the values against the plan and
+passes the argument to every case, and `--bypass-tracker NAME` the bypass's. `test_trackers_config.py` pins the values against the plan and
 runs the host on the generated file (ROS domain 92).
 
 ## Local costmap
@@ -476,11 +480,15 @@ against the course centreline (RMS and max, by `course_position`), the minimum l
 not surface that reason, so it reads 0 there) and, when `/odometry/filtered` was recorded, the
 final and maximum `odom` position error and final heading error against truth. The `odom`
 frame is placed at the relay's rebase origin, the first `/sim/odometry` pose. The Basic bypass
-(status phase `bypass`) is left out of every lane-following metric, because the bypass steers
-with `lane_steering` whichever tracker is selected. The lane margin of the baseline is a few
+(status phase `bypass`) is left out of every lane-following metric, because the bypass has a
+tracker of its own (`bypass_tracker` in the JSON). It gets metrics of its own, over the requests
+and statuses inside the bypass window: `bypass_entered`, `bypass_completed` (mission left the
+bypass for a phase that is not a fault), `bypass_steering_rate_rms_rad_s`,
+`bypass_steering_jerk_rms_rad_s2`, `bypass_saturated_ticks`, `bypass_request_ticks` and
+`bypass_cannot_track_ticks`. Cross-track error against the bypass reference is not measured. The lane margin of the baseline is a few
 millimetres, so compare trackers by cross-track error, not by the scorer's pass flag.
 
-`compare` groups runs by suite, case, tracker and odometry and prints the mean and sample
+`compare` groups runs by suite, case, tracker, odometry and bypass tracker and prints the mean and sample
 standard deviation over the repeats, with the completed and scorer-pass counts.
 
 `./scripts/benchmark-trackers.sh` runs one arm through `test-sim.sh` and keeps each run:

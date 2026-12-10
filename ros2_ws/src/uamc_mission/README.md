@@ -32,10 +32,21 @@ The mission retains the clearance-checked lane-frame path and departure anchor.
 It checks a fresh lane fit against the path's expected alignment and transforms
 those same path points into the observed vehicle frame only inside the existing
 drift bounds. Measured rear-axle travel approximates progress along the path;
-it is not a global pose estimate. For the supported Basic practice profile the
-bypass uses a fixed 0.35 m pure-pursuit lookahead; the shared lane and
-Qualification lookahead remains unchanged. This simulation setting does not
-validate other geometry or physical operation.
+it is not a global pose estimate. The bypass plans its swerve and proves the
+footprint and lane containment (`BypassReference`, `bypass.hpp`) before any
+tracker is asked. Its re-anchored points then go through the same reference
+adapter as the lane path to the tracker selected for the bypass: parameter
+`bypass_tracker` (a pluginlib class, default `uamc_tracking/PurePursuitTracker`),
+with `bypass_tracker_parameters_file` for the Nav2 host. It is a separate
+instance from the lane's (named `bypass`, so a host runs as `/tracker/bypass`
+and `/tracker/bypass_costmap`) with a fixed 0.35 m lookahead for the supported
+Basic practice profile; the shared lane and Qualification lookahead remains
+unchanged. An odom-frame bypass tracker reads the same odometry and transform
+tolerance as the lane tracker, and a single missed tick while driving the
+bypass keeps the last steering for the sensor timeout (`SteeringHold`); a
+persistent failure is still lost evidence. Qualification loads no bypass
+tracker. This simulation setting does not validate other geometry or physical
+operation.
 
 The first bypass state preserves the checked lane image and scan for departure
 proof. Later bypass states reference independently current course-feature and
