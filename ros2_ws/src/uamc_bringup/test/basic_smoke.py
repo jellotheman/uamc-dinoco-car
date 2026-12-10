@@ -245,11 +245,25 @@ def trial(probe, scenario, launch_log, destination, trace):
     trace['observed_neutral_until_s'] = probe.sim_time()
 
 
+def launch_arguments(parser, items):
+    """The repeatable --launch-arg NAME=VALUE options as a dict; the last of a name wins."""
+    result = {}
+    for item in items:
+        name, separator, value = item.partition('=')
+        if not name or not separator:
+            parser.error(f'--launch-arg expects NAME=VALUE, got {item!r}')
+        result[name] = value
+    return result
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('scenario', choices=CASES)
     parser.add_argument('evidence', type=Path, help='Parent of a fresh per-case evidence directory')
+    parser.add_argument('--launch-arg', action='append', default=[], metavar='NAME=VALUE',
+                        help='Extra practice.launch.py argument (repeatable), e.g. tracker=rpp')
     args = parser.parse_args()
+    extra_launch_args = launch_arguments(parser, args.launch_arg)
     destination = args.evidence.resolve() / args.scenario
     destination.mkdir(parents=True, exist_ok=False)
     os.environ.setdefault('ROS_DOMAIN_ID', '78')
@@ -259,6 +273,7 @@ def main():
         'obstacle': 'in_path', 'basic_intersection_allowed': 'true',
         'basic_bypass_allowed': 'true', 'record_root': str(destination), **CASES[args.scenario],
     }
+    launch_args.update(extra_launch_args)
     command = ['ros2', 'launch', 'uamc_bringup', 'practice.launch.py']
     command.extend(f'{name}:={value}' for name, value in launch_args.items())
     trace = {'case': args.scenario, 'launch': command, 'ros_domain_id': os.environ['ROS_DOMAIN_ID']}

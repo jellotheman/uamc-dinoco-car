@@ -55,7 +55,7 @@ Qualification, `score_basic` for Basic Heat). Prints a per-case `PASS`/`FAIL`
 summary table and exits non-zero if any case fails.
 
 ```bash
-./scripts/test-sim.sh [quick|basic|qual|all] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
+./scripts/test-sim.sh [quick|basic|qual|all] [--tracker lane_steering|rpp] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Modes:**
@@ -65,6 +65,12 @@ summary table and exits non-zero if any case fails.
   - `qual`: Qualification `nominal`, `operator_stop`, `adjacent`, `input_loss`
   - `all`: `qual` + `basic`
 - **Options:**
+  - `--tracker lane_steering|rpp`: Lane tracker for every case of the mode, passed
+    to `practice.launch.py` as `tracker:=`. Without it the launch default
+    (`lane_steering`) runs, so `quick`, `basic` and `qual` are unchanged.
+    `quick --tracker rpp` runs both quick cases with Nav2's Regulated Pure
+    Pursuit; the scores are the same scorers' and can differ from the default's.
+    The smoke scripts take any launch argument as `--launch-arg NAME=VALUE`.
   - `--install-base DIR`: Reuse a prebuilt colcon install directory (for
     example `<jazzy-run-dir>/install`) instead of building a clean temp workspace.
   - `--incremental [DIR]`: Development shortcut. Brings the persistent

@@ -26,6 +26,10 @@ session has no inferred terminal outcome. Use the mission result and independent
 measurements in the bag for that claim. The recorder uses the simulation clock
 and starts writing after its first clock sample.
 
+Pass `tracker:=lane_steering|rpp` to choose the lane tracker (default `lane_steering`, the
+pure pursuit the car has always used; `rpp` is Nav2's Regulated Pure Pursuit). See
+[Trackers](#trackers).
+
 Pass `headless:=true` to omit the operator view; Gazebo still runs and
 renders the sensors. Camera, LiDAR and recorder fault overrides and
 adjacent/absent obstacle scenes are for verification. See the
@@ -67,6 +71,11 @@ saved parameters enable course observation, this also recomputes camera markings
 on `/recomputed/perception/course_features`. Recorded diagnostics are not replaced.
 The launch starts neither a mission nor any command sink. Jazzy can publish
 recorded service events as observations; replay does not issue those requests.
+
+`/odometry/filtered` (the sim odometry relay's output) is recorded when it is published, but
+`session_monitor` does not require it, and replay plays it back with the other recorded inputs. It
+lets a recording be compared with `/sim/truth`. The archive check ignores it: the topic is a
+`nav_msgs` type, not a UAMC schema.
 
 Replay and offline scoring verify each recorded UAMC topic's complete type hash
 and CDR encoding against the installed interface descriptions before decoding or
@@ -298,14 +307,29 @@ by roughly 8 to 15 %. The process-noise values are starting points.
 
 ## Trackers
 
-`config/trackers.yaml` holds one entry per selectable tracker: its pluginlib `class` and, for the
-[Nav2 host](../uamc_tracking_nav2/README.md), the host, controller and costmap parameters. The
-first entry is `rpp` (Regulated Pure Pursuit, the A6-sim plan's values). Wheelbase, `max_steering`
-and the lookahead stay in the sim profile and `practice_limits.yaml`. `uamc_bringup.tracker_params`
-turns an entry into the ROS parameters file the host reads. The launch does not select a tracker
-yet: `practice.launch.py` still runs the default pure pursuit, and the `tracker:=` argument comes
-with the selection ticket. `test_trackers_config.py` pins the values against the plan and runs the
-host on the generated file (ROS domain 92).
+`config/trackers.yaml` holds one entry per selectable tracker. `practice.launch.py` takes
+`tracker:=lane_steering` (the default) or `tracker:=rpp`, and the name must be an entry of that
+file. An entry has the pluginlib `class` and, for the [Nav2 host](../uamc_tracking_nav2/README.md),
+the `host`, `controller` and `costmap` parameters. `lane_steering` is only the class
+`uamc_tracking/PurePursuitTracker` (its lookahead is `lookahead_m` in `practice_limits.yaml`);
+`rpp` is Regulated Pure Pursuit with the A6-sim plan's values. Wheelbase, `max_steering` and the
+lookahead stay in the sim profile and `practice_limits.yaml`, not in this file.
+
+`uamc_bringup.effective_session.load` validates the whole file before the launch creates a session:
+a key that is unknown, missing or repeated, a class it does not know, a bad value, a `plugins`
+list in a costmap, or an unknown `tracker:=` name all stop the launch with nothing created.
+`uamc_bringup.tracker_params` turns an entry into the ROS parameters file the host reads.
+
+The launch records what ran. `session.json` has `trackers`: `lane` and `bypass`, each with the
+`selection` (a name in the file) and the `entry` as run. The bypass is `lane_steering` whatever
+the lane tracker is (its 0.35 m lookahead is fixed in mission until the bypass is a selection).
+Mission's parameters come from that snapshot: `tracker` and `bypass_tracker` are the entries'
+classes, and for `rpp` `tracker_parameters_file` names `tracker_lane.yaml` in the evidence
+directory (the entry as sim-time ROS parameters for the host instance `lane`). The session
+snapshot is written once by the launch, so a recording and the processes that made it agree; a
+`tracker:=` argument cannot disagree with `session.json`. `./scripts/test-sim.sh --tracker NAME`
+passes the argument to every case. `test_trackers_config.py` pins the values against the plan and
+runs the host on the generated file (ROS domain 92).
 
 ## Local costmap
 
@@ -406,8 +430,9 @@ the car run one set; only the footprint differs: the simulation profile's
 `footprint_front`, `footprint_rear` and `footprint_half_width` (read-only for this
 purpose). Both are recorded in `session.json` as `local_costmap`, `local_costmap_source`
 (the physical profile revision) and `costmap_footprint`. The costmap is not started with
-`lidar:=false`. Neither node's topics are in `RECORD_TOPICS`, so `session_monitor` does not
-require them, and the recording only gains the `/tf` odom edge. The nominal Qualification
+`lidar:=false`. The costmap's topics are not in `RECORD_TOPICS`; the relay's `/odometry/filtered`
+is, as an optional topic, so `session_monitor` does not require it, and the recording also gains
+the `/tf` odom edge. The nominal Qualification
 smoke checks that `/local_costmap/costmap` arrives in `odom` with a lethal cell for the
 in-path obstacle. The simulated scan plane is 0.215 m above `base_link`, inside the
 -0.1 to 2.0 m height window.
