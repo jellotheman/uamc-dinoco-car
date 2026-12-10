@@ -260,3 +260,37 @@ flake below). `test-sim.sh quick` 2 of 2 and `qual` 4 of 4, no reruns.
   (mission unchanged by T4; one printed a lane-evidence-lost fault). The
   package passed alone twice and the full rerun passed. Added to the
   parallel-ctest flakes for the review to look at.
+
+## T5 actuator sweep and limits on 2026-12-10 (`cc1f38a`, `711b661`, `c52b7af`)
+
+Full clean `test-ros.sh` passed. `test-sim.sh quick`: the first run failed
+`basic nominal` with the known `local_costmap` SIGSEGV at shutdown (exit -11,
+the A5 upstream bug); the rerun passed both cases. The implementer hit the
+usage limit mid-gate and was resumed after the reset.
+
+- **Limits** (profile `physical-2026-12-10-8`, new `vehicle:` group):
+  wheelbase 0.232, measured lock radii 0.341 / 0.410, `min_turn_radius_m`
+  0.410, `max_steering_rad` 0.515. `trackers.yaml` gained `rpp_car` (radius
+  0.410); the sim's `rpp` stays at 0.425.
+- **`actuator_sweep`** (`bench`, `throttle`, `steer`): caps of throttle
+  [0, 0.45] and steering ±1 checked at plan time and per send; typed `go`;
+  at least 3 s of neutral after the handshake; resend every 50 ms; neutral
+  within about 250 ms on Enter, EOF or a signal; aborts on wheel or IMU stall
+  (200 ms), overspeed, motion-time cap, firmware reset or cable pull. Mutation
+  checks: breaking the resend, Enter, guard and overspeed rules made the right
+  tests fail.
+- **`actuator_fit`** writes the A2 calibration file and a report; a real-loader
+  test accepts its output. Steering sign comes from the data. Full-lock radii
+  are compared with the hand measurements. Many named rejection codes; no
+  extrapolation.
+- **Supervisor decision on 2026-12-10 (T5b):** the sweeps ran every step back
+  to back, up to about 2 m each, which one person can't manage on a blanket
+  course. T5b adds operator-paced steps (neutral, wait for standstill,
+  reposition, confirm the next step), keeping every abort rule.
+- **For T6:** if the measured right lock is under 0.515 rad, the adapter
+  refuses the profile limit, so `max_steering_rad` and `min_turn_radius_m`
+  are lowered together; the practice cruise speed (0.16 m/s) must be at least
+  the measured minimum moving speed.
+- **For T10:** the encoder reads about 13 % short in tight hand-pushed turns
+  (A4), which would bias curvature and the radii; the full-lock check against
+  the tape shows how much.
