@@ -25,6 +25,18 @@ See [practice interfaces](../uamc_interfaces/README.md) for message bindings and
 [Basic scene geometry](../uamc_sim/README.md#basic-practice-scene) for dimensions.
 
 
+## Camera model
+
+Lane perception reads `/camera/camera_info` and projects ground points into the
+image as captured; it never rectifies a frame. With every `D` entry zero (the
+simulator) it is a pinhole camera taken from `P`, as before. With a non-zero
+`D` it uses `K` and projects through the distortion model, the same model as
+`cv::projectPoints`: `plumb_bob` with 4 or 5 coefficients, or
+`rational_polynomial` with 8. Any other model or size is refused, and the lane
+observation says why ("Unsupported camera distortion: ..."). The frame id,
+image size, stamp skew and acquisition-time transform checks are unchanged. The
+course-mark observations share the projection, so they use the same model.
+
 Lane perception projects paired camera paint into a body-relative path.
 The [practice launch](../uamc_bringup/README.md) starts lane perception and
 stopping assessment. Isolated replay can also recompute the lane observation.

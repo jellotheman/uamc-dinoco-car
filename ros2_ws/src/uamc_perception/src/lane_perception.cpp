@@ -21,6 +21,7 @@
 #include "uamc_interfaces/msg/course_features.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
 
+#include "camera_model.hpp"
 #include "course_observations.hpp"
 
 namespace uamc
@@ -52,7 +53,10 @@ public:
     }
     lane_ = create_publisher<LaneObservation>("/perception/lane", 5);
     camera_info_ = create_subscription<CameraInfo>("/camera/camera_info", rclcpp::SensorDataQoS(),
-        [this](CameraInfo::ConstSharedPtr info) {calibration_ = std::move(info);});
+        [this](CameraInfo::ConstSharedPtr info) {
+          camera_ = read_camera_calibration(*info);
+          calibration_ = std::move(info);
+        });
     camera_image_ = create_subscription<Image>("/camera/image_raw", rclcpp::SensorDataQoS(),
         [this](Image::ConstSharedPtr image) {process(image);});
   }
@@ -71,14 +75,11 @@ private:
     if (!calibration_ || image_time <= 0 || info_time <= 0 ||
       std::abs(skew) > calibration_timeout_ ||
       calibration_->header.frame_id != image->header.frame_id ||
-      calibration_->width != image->width || calibration_->height != image->height ||
-      !(calibration_->p[0] > 0.0 && calibration_->p[5] > 0.0) ||
-      !std::all_of(calibration_->p.begin(), calibration_->p.end(),
-        [](double value) {return std::isfinite(value);}) ||
-      std::any_of(calibration_->d.begin(), calibration_->d.end(),
-        [](double value) {return !std::isfinite(value) || std::abs(value) > 1e-8;}))
+      calibration_->width != image->width || calibration_->height != image->height)
     {
-      result.reason = "Waiting for matching rectified camera calibration";
+      result.reason = "Waiting for matching camera calibration";
+    } else if (!camera_.calibration) {
+      result.reason = camera_.reason;
     } else {
       try {
         const auto transform = transforms_.lookupTransform(
@@ -86,9 +87,10 @@ private:
         tf2::Transform camera_from_body;
         tf2::fromMsg(transform.transform, camera_from_body);
         const auto gray = cv_bridge::toCvShare(image, sensor_msgs::image_encodings::MONO8);
-        const auto & p = calibration_->p;
+        const auto & model = *camera_.calibration;
         const GroundProjection projection{
-          camera_from_body, p[0], p[5], p[2], p[6], rear_axle_height_};
+          camera_from_body, model.fx, model.fy, model.cx, model.cy, rear_axle_height_,
+          model.distortion};
         const auto centers = paired_centers(gray->image, projection);
         result.valid = fit_reference(centers, result.path);
         result.reason = result.valid ? "Paired white lane markings" : "Insufficient paired lane markings";
@@ -240,6 +242,7 @@ private:
   tf2_ros::Buffer transforms_;
   tf2_ros::TransformListener listener_;
   CameraInfo::ConstSharedPtr calibration_;
+  CameraCalibrationResult camera_;
   rclcpp::Subscription<CameraInfo>::SharedPtr camera_info_;
   rclcpp::Subscription<Image>::SharedPtr camera_image_;
   rclcpp::Publisher<LaneObservation>::SharedPtr lane_;

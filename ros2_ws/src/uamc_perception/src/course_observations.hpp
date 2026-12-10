@@ -2,6 +2,7 @@
 #define UAMC_PERCEPTION__COURSE_OBSERVATIONS_HPP_
 
 #include <optional>
+#include <vector>
 
 #include "opencv2/core.hpp"
 #include "tf2/LinearMath/Transform.hpp"
@@ -21,6 +22,9 @@ struct GroundProjection
   double cx;
   double cy;
   double rear_axle_height_m;
+  // OpenCV-ordered k1 k2 p1 p2 [k3 [k4 k5 k6]]; empty means a pinhole camera. Ground points are
+  // projected through the model, so the image is used as captured.
+  std::vector<double> distortion{};
 
   std::optional<cv::Point> pixel(const cv::Mat & image, double forward, double left) const;
 };

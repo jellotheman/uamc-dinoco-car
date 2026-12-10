@@ -4,7 +4,7 @@ project(uamc_perception LANGUAGES CXX)
 find_package(ament_cmake REQUIRED)
 find_package(builtin_interfaces REQUIRED)
 find_package(cv_bridge REQUIRED)
-find_package(OpenCV REQUIRED COMPONENTS core)
+find_package(OpenCV REQUIRED COMPONENTS core calib3d)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
@@ -28,11 +28,16 @@ target_include_directories(course_observations PUBLIC src)
 ament_target_dependencies(course_observations tf2)
 target_link_libraries(course_observations sample uamc_assessment::uamc_assessment ${OpenCV_LIBS})
 
+add_library(camera_model STATIC src/camera_model.cpp)
+target_include_directories(camera_model PUBLIC src)
+target_compile_features(camera_model PUBLIC cxx_std_17)
+ament_target_dependencies(camera_model sensor_msgs)
+
 add_executable(lane_perception src/lane_perception.cpp)
 target_compile_features(lane_perception PRIVATE cxx_std_17)
 ament_target_dependencies(lane_perception
   cv_bridge geometry_msgs nav_msgs rclcpp sensor_msgs tf2 tf2_geometry_msgs tf2_ros uamc_interfaces)
-target_link_libraries(lane_perception course_observations)
+target_link_libraries(lane_perception course_observations camera_model)
 
 add_executable(stopping_assessment src/stopping_assessment.cpp)
 ament_target_dependencies(stopping_assessment
@@ -45,6 +50,13 @@ if(BUILD_TESTING)
   target_link_libraries(sample_freshness_test sample)
   ament_add_gtest(course_observations_test test/test_course_observations.cpp)
   target_link_libraries(course_observations_test course_observations)
+  ament_add_gtest(camera_model_test test/test_camera_model.cpp)
+  target_link_libraries(camera_model_test course_observations camera_model)
+  find_package(ament_cmake_pytest REQUIRED)
+  # Runs the installed lane_perception against rendered images; the ROS domain is pinned.
+  ament_add_pytest_test(lane_perception_node_test test/test_lane_perception_node.py
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=95
+    TIMEOUT 120)
 endif()
 
 install(DIRECTORY include/ DESTINATION include)
