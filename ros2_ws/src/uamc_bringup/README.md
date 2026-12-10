@@ -211,7 +211,8 @@ ros2 run uamc_bringup actuator_sweep MODE [options]    # MODE: bench | throttle 
 ```
 
 It owns the ESP32 port (drive firmware, `DRIVE` banner) through the A2 serial transport
-(exclusive open: if `vehicle_link` or anything else holds the port it refuses to start) and decodes
+(exclusive open plus an advisory `flock` on the device, which also binds root: if `vehicle_link` or
+anything else holds the port it refuses to start) and decodes
 telemetry with the A3 bridge core and the physical profile (gyro bias, 1.07 gyro scale, IMU mount,
 wheel sign). Stop `vehicle_link` first. Run `actuator_sweep --help` for every option.
 
@@ -395,7 +396,8 @@ nothing and report `refused` in diagnostics until a good banner arrives. A `READ
 banner is accepted and shown as firmware `DRIVE`.
 
 **Serial ownership.** Only one process may hold the ESP32 port (the open takes
-an exclusive lock). The A2 `physical_adapter` needs the DRIVE firmware
+an exclusive lock, `TIOCEXCL`, and an advisory `flock(LOCK_EX | LOCK_NB)` held for the life of the
+link; root bypasses the first but not the second, so `docker exec -u 0` cannot open a second owner). The A2 `physical_adapter` needs the DRIVE firmware
 and this bridge reads either, but only one of them can hold the port, so the two standalone nodes
 are mutually exclusive. When the car may drive, [`vehicle_link`](#vehicle-link) is the single owner of the port
 instead and runs both on the drive firmware; `sensor_bridge` stays for sessions that must be
@@ -475,8 +477,9 @@ that arrive before the banner are discarded (counted in `settle_discarded`), bec
 banner they may be stale bytes of an earlier session.
 
 **Routing.** The transport (`serial_transport.hpp`) takes an optional `LineSink`: `on_link_up`
-when the port opens, `on_line` for every complete line (without the newline, with the time its
-last byte was read) and `on_link_down` when the link ends. The sink runs on the transport's
+when the port opens, `on_line` for every complete line (without the newline on every path, with
+the time its last byte was read) and `on_link_down(reason)` when the link ends, with the
+transport's final status error, so the sink never has to call back into the transport. The sink runs on the transport's
 worker thread, so `vehicle_link` only queues the line (bounded to 1024; overflow is dropped and
 shows up as sequence gaps, never as a stalled drive write) and a consumer thread feeds the bridge
 engine and publishes. The diagnostics are named after the node: `vehicle_link: link`,
