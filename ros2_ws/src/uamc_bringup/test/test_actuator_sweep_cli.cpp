@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "fake_car.hpp"
+#include "test_temp_dir.hpp"
 
 using namespace std::chrono_literals;
 using uamc::test::FakeCar;
@@ -125,20 +126,12 @@ std::string read_file(const std::string & path)
 class SweepCli : public ::testing::Test
 {
 protected:
-  void SetUp() override
-  {
-    char path[] = "/tmp/uamc-sweep-cli-XXXXXX";
-    ASSERT_NE(::mkdtemp(path), nullptr);
-    dir_ = path;
-  }
   void TearDown() override
   {
     car_.stop();
-    const std::string command = "rm -rf '" + dir_ + "'";
-    EXPECT_EQ(std::system(command.c_str()), 0);
   }
 
-  std::string file(const std::string & name) const {return dir_ + "/" + name;}
+  std::string file(const std::string & name) const {return dir_.file(name);}
 
   // The quick two-step throttle run against the fake car, as the user would type it.
   std::vector<std::string> run_args() const
@@ -183,8 +176,9 @@ protected:
     ASSERT_TRUE(car_.wait_for_motion(15000ms)) << read_file(file("err")) << read_file(file("out"));
   }
 
+  // Removed with the fixture on every way out, under $TMPDIR or the test's working directory.
+  uamc::test::TempDir dir_{"uamc-sweep-cli"};
   FakeCar car_;
-  std::string dir_;
 };
 
 TEST_F(SweepCli, HelpPrintsTheUsageAndExitsZero)

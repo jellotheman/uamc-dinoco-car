@@ -13,6 +13,7 @@
 #include <cmath>
 #include <csignal>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <mutex>
 #include <random>
@@ -27,6 +28,7 @@
 #include "sweep_profile.hpp"
 #include "sweep_runner.hpp"
 #include "sweep_safety.hpp"
+#include "test_temp_dir.hpp"
 
 using namespace std::chrono_literals;
 using namespace uamc::actuator_sweep;
@@ -424,25 +426,77 @@ TEST(SweepProfile, TheImuMountTurnsGyroAxesIntoBaseLinkAxes)
 
 // ---------------------------------------------------------------- the whole run on a PTY
 
-class TempDir
+// The scratch directory of one run (see test_temp_dir.hpp: removed on every way out).
+class TempDir : public uamc::test::TempDir
 {
 public:
-  TempDir()
+  TempDir() : uamc::test::TempDir("uamc-sweep-test") {}
+};
+
+// A run on its own thread that can be waited for with a deadline. A test that waits for a run
+// that never ends must fail, not hang until ctest's timeout: the caller that sees the deadline
+// pass makes the run end (see end_run) and still reports the failure.
+class RunThread
+{
+public:
+  RunThread() = default;
+  RunThread(const RunThread &) = delete;
+  RunThread & operator=(const RunThread &) = delete;
+  ~RunThread()
   {
-    char path[] = "/tmp/uamc-sweep-test-XXXXXX";
-    EXPECT_NE(::mkdtemp(path), nullptr);
-    path_ = path;
+    // A joinable thread here would be std::terminate with no message: say what happened.
+    if (thread_.joinable()) {
+      std::fprintf(stderr, "test bug: a run thread outlived its test\n");
+      std::_Exit(2);
+    }
   }
-  ~TempDir()
+
+  void start(std::function<void()> body)
   {
-    const std::string command = "rm -rf '" + path_ + "'";
-    EXPECT_EQ(std::system(command.c_str()), 0);
+    std::packaged_task<void()> task(std::move(body));
+    done_ = task.get_future();
+    thread_ = std::thread(std::move(task));
   }
-  std::string file(const std::string & name) const {return path_ + "/" + name;}
+
+  /// True when the run returned within `limit` (the thread is then joined); also true when
+  /// nothing was started.
+  bool join_within(std::chrono::milliseconds limit)
+  {
+    if (!thread_.joinable()) {
+      return true;
+    }
+    if (done_.wait_for(limit) != std::future_status::ready) {
+      return false;
+    }
+    thread_.join();
+    done_.get();   // rethrows what the run threw
+    return true;
+  }
 
 private:
-  std::string path_;
+  std::thread thread_;
+  std::future<void> done_;
 };
+
+constexpr auto kRunDeadline = 30s;   // the longest honest run in this file takes about 15 s
+constexpr auto kStopDeadline = 8s;   // an input or a stall must end a run within a second or two
+constexpr auto kEndGrace = 10s;      // after a stop and end of input, a run must return this fast
+
+// Makes a run that overran its deadline end: the stop flag set, standard input closed, and then
+// the process ends at once when it still does not return, which is a bug in the runner (a thread
+// that never returns can neither be joined nor safely abandoned).
+void end_run(RunThread & run, std::atomic<int> & stop, int & stdin_write_fd)
+{
+  stop = SIGTERM;
+  if (stdin_write_fd >= 0) {
+    ::close(stdin_write_fd);
+    stdin_write_fd = -1;
+  }
+  if (!run.join_within(kEndGrace)) {
+    std::fprintf(stderr, "the run ignored the stop flag and end of input; ending the test program\n");
+    std::_Exit(3);
+  }
+}
 
 std::string read_file(const std::string & path)
 {
@@ -539,6 +593,22 @@ private:
   } buffer_;
 };
 
+// Ends a run and closes its input pipe when the scope ends, however it ends.
+struct PipeRunGuard
+{
+  RunThread & run;
+  std::atomic<int> & stop;
+  int * fds;
+  ~PipeRunGuard()
+  {
+    end_run(run, stop, fds[1]);
+    if (fds[0] >= 0) {
+      ::close(fds[0]);
+      fds[0] = -1;
+    }
+  }
+};
+
 class SweepRun : public ::testing::Test
 {
 protected:
@@ -557,21 +627,24 @@ protected:
     options_.profile_path = kProfilePath;
     options_.argv = {"actuator_sweep", "test"};
     options_.handshake_timeout = 2000ms;
+    // Short, so that a run the test no longer answers ends well before the test's own limits.
+    options_.confirm_timeout = 10s;
     io_.stdin_fd = stdin_pipe_[0];
     io_.out = &out_;
     io_.err = &err_;
-    io_.stop_signal = &stop_;
+    io_.stop_requested = [this]() {return stop_.load();};
   }
 
   void TearDown() override
   {
+    // Whatever the test did or did not get to, the run is told to stop and its input ends before
+    // anything waits for it.
+    end_run(runner_, stop_, stdin_pipe_[1]);
     car_.stop();
-    if (runner_.joinable()) {
-      runner_.join();
-    }
-    for (int fd : stdin_pipe_) {
+    for (int & fd : stdin_pipe_) {
       if (fd >= 0) {
         ::close(fd);
+        fd = -1;
       }
     }
   }
@@ -596,7 +669,7 @@ protected:
     config_ = config;
     plan_ = plan.empty() ? build_plan(config) : plan;
     car_.start();
-    runner_ = std::thread([this]() {result_ = run_sweep(config_, plan_, profile_, options_, io_);});
+    runner_.start([this]() {result_ = run_sweep(config_, plan_, profile_, options_, io_);});
   }
 
   void type(const std::string & text)
@@ -610,9 +683,19 @@ protected:
     stdin_pipe_[1] = -1;
   }
 
-  RunResult finish()
+  // The run's result once it has returned. A run that overruns the deadline is ended and reported
+  // as a failure (exit code -1), not waited for.
+  RunResult finish(std::chrono::milliseconds limit = kRunDeadline)
   {
-    runner_.join();
+    if (!runner_.join_within(limit)) {
+      end_run(runner_, stop_, stdin_pipe_[1]);
+      ADD_FAILURE() << "the run did not finish within " << limit.count() << " ms; it was stopped\n"
+                    << "stdout: " << out_.str() << "\nstderr: " << err_.str();
+      RunResult overran;
+      overran.exit_code = -1;
+      overran.reason = "the run did not finish in time";
+      return overran;
+    }
     return result_;
   }
 
@@ -646,9 +729,9 @@ protected:
   RunIo io_;
   LockedStream out_;
   LockedStream err_;
-  volatile std::sig_atomic_t stop_{0};
+  std::atomic<int> stop_{0};
   int stdin_pipe_[2]{-1, -1};
-  std::thread runner_;
+  RunThread runner_;
   RunResult result_;
 };
 
@@ -1030,8 +1113,7 @@ TEST_F(SweepRun, ABadPlanNeverOpensThePortOrCreatesARecording)
 {
   auto plan = build_plan(quick_throttle());
   plan[2].throttle = -0.1;
-  std::thread runner([&]() {result_ = run_sweep(quick_throttle(), plan, profile_, options_, io_);});
-  runner.join();
+  result_ = run_sweep(quick_throttle(), plan, profile_, options_, io_);
   EXPECT_EQ(result_.exit_code, kExitUsage);
   EXPECT_NE(::access(options_.out_path.c_str(), F_OK), 0);
   plan = build_plan(quick_throttle());
@@ -1301,7 +1383,12 @@ TEST_F(PacedRun, AnyInputDuringAStepStopsEverything)
     const auto plan = build_plan(config);
     car.start();
     RunResult result;
-    std::thread runner([&]() {result = run_sweep(config, plan, profile_, options, io);});
+    std::atomic<int> stop{0};
+    io.stop_requested = [&stop]() {return stop.load();};
+    RunThread runner;
+    runner.start([&]() {result = run_sweep(config, plan, profile_, options, io);});
+    // Whichever way this iteration ends, the run is stopped and joined before its locals go.
+    PipeRunGuard guard{runner, stop, pipe_fds};
     ASSERT_EQ(::write(pipe_fds[1], "go\n", 3), 3);
     ASSERT_TRUE(out.wait_for("Type n + Enter", 1, 20000ms));
     ASSERT_EQ(::write(pipe_fds[1], "n\n", 2), 2);
@@ -1312,15 +1399,17 @@ TEST_F(PacedRun, AnyInputDuringAStepStopsEverything)
     if (input == "x") {
       ASSERT_EQ(::write(pipe_fds[1], "\n", 1), 1);  // the line is complete a moment later
     }
-    runner.join();
+    if (!runner.join_within(kStopDeadline)) {
+      end_run(runner, stop, pipe_fds[1]);
+      ADD_FAILURE() << "the run did not stop on input " << input << "\nstdout: " << out.str();
+      continue;
+    }
     EXPECT_EQ(result.exit_code, kExitOperatorStop) << "input " << input;
     const int64_t neutral = car.first_neutral_after(pressed);
     ASSERT_GT(neutral, 0) << input;
     EXPECT_LT(neutral - pressed, 250 * kMs) << input;
     EXPECT_EQ(car.commands().back().throttle, 0.0);
     car.stop();
-    ::close(pipe_fds[0]);
-    ::close(pipe_fds[1]);
   }
 }
 
@@ -1360,20 +1449,27 @@ TEST_F(PacedRun, AStallWhilePausedEndsTheRunWithoutMotion)
     const auto plan = build_plan(config);
     car.start();
     RunResult result;
-    std::thread runner([&]() {result = run_sweep(config, plan, profile_, options, io);});
+    std::atomic<int> stop{0};
+    io.stop_requested = [&stop]() {return stop.load();};
+    RunThread runner;
+    runner.start([&]() {result = run_sweep(config, plan, profile_, options, io);});
+    PipeRunGuard guard{runner, stop, pipe_fds};
     ASSERT_EQ(::write(pipe_fds[1], "go\n", 3), 3);
     ASSERT_TRUE(out.wait_for("Type n + Enter", 1, 20000ms));
     const int64_t stalled = steady_ns();
     (wheel ? car.stall_wheel : car.stall_imu) = true;
-    runner.join();
+    if (!runner.join_within(kStopDeadline)) {
+      end_run(runner, stop, pipe_fds[1]);
+      ADD_FAILURE() << "a stall while paused did not end the run (" << (wheel ? "wheel" : "imu")
+                    << ")\nstdout: " << out.str();
+      continue;
+    }
     EXPECT_EQ(result.exit_code, kExitAborted) << wheel;
     EXPECT_NE(result.reason.find(wheel ? "wheel telemetry stalled" : "IMU telemetry stalled"), std::string::npos) << result.reason;
     EXPECT_FALSE(car.moved());
     EXPECT_LT(car.commands().back().ns - stalled, 1000 * kMs);
     EXPECT_EQ(car.commands().back().throttle, 0.0);
     car.stop();
-    ::close(pipe_fds[0]);
-    ::close(pipe_fds[1]);
   }
 }
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <chrono>
-#include <csignal>
+#include <functional>
 #include <iosfwd>
 #include <string>
 #include <vector>
@@ -38,8 +38,10 @@ struct RunIo
   int stdin_fd{0};           // read for the confirmation and for Enter/EOF during the run
   std::ostream * out{nullptr};
   std::ostream * err{nullptr};
-  /// Set non-zero by a signal handler; checked every 10 ms.
-  const volatile std::sig_atomic_t * stop_signal{nullptr};
+  /// Asked every 10 ms: a non-zero value (the signal number) ends the run with neutral. Empty
+  /// means never. The program backs it with the flag its signal handler sets; a test backs it
+  /// with a std::atomic it sets from its own thread.
+  std::function<int()> stop_requested;
 };
 
 struct RunResult

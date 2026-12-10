@@ -216,6 +216,7 @@ public:
 private:
   std::ostream & out() {return *io_.out;}
   std::ostream & err() {return *io_.err;}
+  int stop_signal() const {return io_.stop_requested ? io_.stop_requested() : 0;}
 
   bool open_link();
   void write_header();
@@ -278,7 +279,7 @@ bool Session::open_link()
       stop_reason_ = status.error;
       return false;
     }
-    if (io_.stop_signal != nullptr && *io_.stop_signal != 0) {
+    if (stop_signal() != 0) {
       stop_reason_ = "stopped by signal while connecting";
       return false;
     }
@@ -437,8 +438,8 @@ Stop Session::tick(const PlanItem & item, bool allow_enter_stop)
 
   process_samples();
 
-  if (io_.stop_signal != nullptr && *io_.stop_signal != 0) {
-    stop_reason_ = "stopped by signal " + std::to_string(*io_.stop_signal);
+  if (const int signal_number = stop_signal(); signal_number != 0) {
+    stop_reason_ = "stopped by signal " + std::to_string(signal_number);
     return Stop::Operator;
   }
   if (allow_enter_stop) {

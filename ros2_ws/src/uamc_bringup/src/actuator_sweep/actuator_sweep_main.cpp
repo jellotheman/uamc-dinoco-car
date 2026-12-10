@@ -100,6 +100,6 @@ int main(int argc, char ** argv)
   io.stdin_fd = 0;
   io.out = &std::cout;
   io.err = &std::cerr;
-  io.stop_signal = &g_stop_signal;
+  io.stop_requested = []() {return static_cast<int>(g_stop_signal);};
   return run_sweep(cli.config, plan, profile, options, io).exit_code;
 }
