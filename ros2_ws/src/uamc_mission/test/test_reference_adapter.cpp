@@ -6,7 +6,6 @@
 
 #include <gtest/gtest.h>
 
-#include "uamc_mission/body_reference.hpp"
 #include "uamc_mission/reference_adapter.hpp"
 
 namespace uamc
@@ -28,11 +27,12 @@ TEST(ReferenceAdapter, BodyFrameIsTheInputUnchanged)
   ReferenceAdapter adapter(ReferenceFrame::Body, 0.35, nullptr);
   const auto adapted = adapter.adapt(LANE, 5 * SECOND, 100 * SECOND);  // stale, still passed
   ASSERT_TRUE(adapted.path);
-  const auto expected = body_reference(LANE, 5 * SECOND, [](const auto & p) -> const auto & {return p;});
-  ASSERT_EQ(adapted.path->poses.size(), expected.poses.size());
-  for (std::size_t i = 0; i < expected.poses.size(); ++i) {
-    EXPECT_EQ(adapted.path->poses[i].x, expected.poses[i].x);
-    EXPECT_EQ(adapted.path->poses[i].y, expected.poses[i].y);
+  // The lane above, written out; orientations are not known and stay zero.
+  const double expected[][2] = {{0.35, 0.0}, {0.6, 0.05}, {1.0, 0.2}};
+  ASSERT_EQ(adapted.path->poses.size(), 3u);
+  for (std::size_t i = 0; i < 3; ++i) {
+    EXPECT_EQ(adapted.path->poses[i].x, expected[i][0]);
+    EXPECT_EQ(adapted.path->poses[i].y, expected[i][1]);
     EXPECT_EQ(adapted.path->poses[i].yaw, 0.0);
   }
   EXPECT_EQ(adapted.path->stamp_ns, 5 * SECOND);
