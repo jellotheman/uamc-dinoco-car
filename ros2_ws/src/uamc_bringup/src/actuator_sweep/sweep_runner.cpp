@@ -627,7 +627,7 @@ RunResult Session::run()
 
   if (!open_link()) {
     std::string why = stop_reason_;
-    if (why.find("TIOCEXCL") != std::string::npos || why.find("busy") != std::string::npos ||
+    if (why.find("TIOCEXCL") != std::string::npos || why.find("busy") != std::string::npos || why.find("locked") != std::string::npos ||
       why.find("Device or resource busy") != std::string::npos)
     {
       why += " (the port is held by another program: stop vehicle_link, sensor_bridge or any serial monitor)";

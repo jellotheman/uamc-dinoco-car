@@ -1,6 +1,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <pty.h>
+#include <sys/file.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -9,6 +10,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -1734,6 +1736,9 @@ public:
   void on_line(std::string_view line, SteadyClock::time_point receipt) override
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (line.find('\n') != std::string_view::npos) {
+      ++lines_with_newline_;
+    }
     events_.push_back(std::string(line));
     receipts_.push_back(receipt);
   }
@@ -1753,6 +1758,12 @@ public:
     return static_cast<size_t>(std::count(all.begin(), all.end(), event));
   }
   bool has(const std::string & event) const {return count(event) > 0;}
+  /// Lines that reached the sink with a '\n' in them: the contract says none do.
+  size_t lines_with_newline() const
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return lines_with_newline_;
+  }
   std::vector<SteadyClock::time_point> receipts() const
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -1763,6 +1774,7 @@ private:
   mutable std::mutex mutex_;
   std::vector<std::string> events_;
   std::vector<SteadyClock::time_point> receipts_;
+  size_t lines_with_newline_{0};
 };
 
 // A transport frame without its newline, as the sink sees it.
@@ -1928,6 +1940,34 @@ TEST(TransportLineSinkTest, MidStreamBannerIsForwardedThenTheLinkFailsClosed)
   transport.close();
 }
 
+TEST(TransportLineSinkTest, NoPathForwardsALineWithItsNewline)
+{
+  // Handshake path, idle read path and the path that completes a firmware control record while a
+  // drive frame waits to be written: each hands the sink the line without its '\n'.
+  PtyPair pty{true};
+  RecordingLineSink sink;
+  SerialTransport transport(sink_config(pty), nullptr, nullptr, &sink);
+  const auto w = make_crc_frame("W1,1,11000,V,32,2048,0");
+  ASSERT_TRUE(pty.write_all("noise before the banner\n" "READY,UAMC,2,DRIVE\n"));
+  std::string line;
+  ASSERT_TRUE(pty.read_line(line, 1500ms));
+  ASSERT_TRUE(wait_until([&]() {return transport.neutral_written();}));
+  ASSERT_TRUE(pty.write_all(w));
+  ASSERT_TRUE(wait_until([&]() {return sink.has(bare(w));}));
+  // Half a banner is read while idle; the next drive frame then waits for the record to end.
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2"));
+  std::this_thread::sleep_for(60ms);
+  ASSERT_TRUE(transport.submit(0.0, 0.1, SteadyClock::now() + 500ms));
+  std::this_thread::sleep_for(30ms);   // the write is now waiting inside the record (100 ms budget)
+  ASSERT_TRUE(pty.write_all(",DRIVE\n"));
+  ASSERT_TRUE(wait_until([&]() {return sink.has("DOWN");}));
+  EXPECT_NE(transport.status_error().find("repeated READY"), std::string::npos);
+  EXPECT_TRUE(sink.has("READY,UAMC,2,DRIVE"));
+  EXPECT_TRUE(sink.has("noise before the banner"));
+  EXPECT_EQ(sink.lines_with_newline(), 0U);
+  transport.close();
+}
+
 TEST(TransportLineSinkTest, HandshakeTimeoutAndMissingDeviceReportLinkDownCorrectly)
 {
   {
@@ -1951,6 +1991,89 @@ TEST(TransportLineSinkTest, HandshakeTimeoutAndMissingDeviceReportLinkDownCorrec
     transport.close();
     EXPECT_TRUE(sink.events().empty());  // never opened: never up, never down
   }
+}
+
+// ---------------------------------------------------------------- the advisory port lock
+// TIOCEXCL does not stop root. An advisory flock on the device, held while the port is open,
+// makes vehicle_link, physical_adapter and actuator_sweep exclude each other whoever runs them.
+
+// Another program that holds only the lock (no TIOCEXCL), as root would be able to.
+class LockHolder
+{
+public:
+  explicit LockHolder(const std::string & path)
+  {
+    fd_ = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
+    if (fd_ >= 0 && ::flock(fd_, LOCK_EX | LOCK_NB) != 0) {
+      ::close(fd_);
+      fd_ = -1;
+    }
+  }
+  ~LockHolder() {release();}
+  bool holds() const {return fd_ >= 0;}
+  void release()
+  {
+    if (fd_ >= 0) {
+      ::close(fd_);
+      fd_ = -1;
+    }
+  }
+
+private:
+  int fd_{-1};
+};
+
+TEST(PortLockTest, AProgramHoldingTheLockKeepsTheTransportOffTheDevice)
+{
+  PtyPair pty{true};
+  LockHolder other(pty.slave_path());
+  ASSERT_TRUE(other.holds());
+  SerialTransport transport(sink_config(pty), nullptr, nullptr, nullptr);
+  ASSERT_TRUE(wait_until([&]() {return transport.status().failed;}));
+  const auto status = transport.status();
+  EXPECT_NE(status.error.find("locked"), std::string::npos) << status.error;
+  EXPECT_FALSE(status.ready);
+  EXPECT_EQ(pty.queries(), 0) << "nothing may be written to a port another program holds";
+  transport.close();
+}
+
+TEST(PortLockTest, TheLockIsHeldForTheLifeOfTheLinkAndReleasedAtClose)
+{
+  PtyPair pty{true};
+  // An open descriptor from before the link (TIOCEXCL only stops new opens, and a pty keeps the
+  // flag after its last close), used to ask whether the lock is held.
+  const int probe = ::open(pty.slave_path().c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
+  ASSERT_GE(probe, 0);
+  SerialTransport first(sink_config(pty), nullptr, nullptr, nullptr);
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
+  std::string line;
+  ASSERT_TRUE(pty.read_line(line, 1500ms));
+  ASSERT_TRUE(wait_until([&]() {return first.is_ready();}));
+
+  // Whoever else asks, as root or not, is refused while the link lives.
+  EXPECT_NE(::flock(probe, LOCK_EX | LOCK_NB), 0);
+  EXPECT_EQ(errno, EWOULDBLOCK);
+  std::string error;
+  EXPECT_EQ(PosixSerialPort::open(pty.slave_path(), 115200, error), nullptr);
+  EXPECT_FALSE(error.empty());
+
+  first.close();
+  EXPECT_EQ(::flock(probe, LOCK_EX | LOCK_NB), 0) << "the lock must go with the port";
+  ::close(probe);
+}
+
+TEST(PortLockTest, TwoTransportsOnOneDeviceExcludeEachOther)
+{
+  PtyPair pty{true};
+  SerialTransport first(sink_config(pty), nullptr, nullptr, nullptr);
+  ASSERT_TRUE(pty.write_all("READY,UAMC,2,DRIVE\n"));
+  ASSERT_TRUE(wait_until([&]() {return first.is_ready();}));
+  SerialTransport second(sink_config(pty), nullptr, nullptr, nullptr);
+  ASSERT_TRUE(wait_until([&]() {return second.status().failed;}));
+  EXPECT_FALSE(second.status().ready);
+  EXPECT_TRUE(first.is_ready()) << "the second open must not disturb the first link";
+  second.close();
+  first.close();
 }
 
 }  // namespace

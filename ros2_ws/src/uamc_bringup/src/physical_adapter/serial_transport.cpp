@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/eventfd.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
@@ -88,6 +89,19 @@ std::unique_ptr<PosixSerialPort> PosixSerialPort::open(
   if (::isatty(fd) != 1) {
     ::close(fd);
     error = "device is not a TTY";
+    return nullptr;
+  }
+
+  // TIOCEXCL does not stop root, so the device is also locked advisorily. The lock lives as long
+  // as the descriptor, that is, as long as the link. Every program that opens the car's port
+  // (vehicle_link, physical_adapter, actuator_sweep) takes it, so they exclude each other.
+  if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+    const int err = errno;
+    ::close(fd);
+    error = (err == EWOULDBLOCK) ?
+      "serial device is locked by another program (flock): stop vehicle_link, physical_adapter, "
+      "actuator_sweep or any other program using " + device :
+      errno_message("lock serial device (flock)", err);
     return nullptr;
   }
 
@@ -623,12 +637,15 @@ void SerialTransport::write_frame(
         error = res.error.empty() ? "serial read error" : res.error;
         return;
       }
-      rx_line.push_back(static_cast<char>(res.byte));
-      if (rx_line.size() > kMaxLineLength) {
-        error = "oversized active serial line";
-        return;
-      }
-      if (res.byte == '\n') {
+      if (res.byte != '\n') {
+        rx_line.push_back(static_cast<char>(res.byte));
+        if (rx_line.size() > kMaxLineLength) {
+          error = "oversized active serial line";
+          return;
+        }
+      } else {
+        // The line is complete: every path hands the sink and the classifier the line without
+        // its '\n' (see LineSink::on_line).
         const auto classified = classify_esp32_line(rx_line);
         forward_line(rx_line);
         rx_line.clear();
