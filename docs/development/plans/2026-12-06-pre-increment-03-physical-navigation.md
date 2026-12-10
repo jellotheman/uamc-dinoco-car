@@ -210,7 +210,7 @@ update its row here too.
 | **G3. Before the car drives itself** | **One serial owner**; **Physical launch**; **A2 bench gates (U4)**; **No physical standstill source**; **Costmap CPU load on the Pi** | U4, then A6-phys | Run the U4 bench test, then combine the serial owners. Add the physical launch mode, qualify a standstill source and measure CPU. |
 | **G4. Odometry accuracy under real driving** | **Encoder in tight turns**; **Gyro scale under drive**; **Encoder speed limit**; **Turning radius** (A6-sim) | A6-phys (radius: A6-sim) | Recheck distance and heading on a driven loop, and keep speeds under 2.48 m/s. Use 0.410 m as RPP's minimum radius. |
 | **G5. Simulation realism** | **A6-sim: sim `odom` is ground truth**; **Practice launch loads the physical profile** | A6-sim | Add noise or drift (or a sim EKF) before trusting sim benchmarks. Decide whether the sim needs its own costmap settings. |
-| **G6. Housekeeping and test debt** | **Test debt from A3**; **`ekf_synthetic_test` under parallel ctest**; **LiDAR stamps mark scan start**; **`nav2_costmap_2d` SIGSEGV on SIGINT**; **`rplidar_node` shutdown**; **Uncommitted raw data on the Pi** | Any later task | None blocks a trial. Fix when convenient. |
+| **G6. Housekeeping and test debt** | **Test debt from A3**; **`ekf_synthetic_test` under parallel ctest**; **LiDAR stamps mark scan start**; **`nav2_costmap_2d` SIGSEGV on SIGINT**; **`rplidar_node` shutdown**; **Uncommitted raw data on the Pi**; **Generic task-state interface** | Any later task | None blocks a trial. Fix when convenient. |
 
 **Why G4 isn't the turn geometry.** The encoder reads the rear differential
 input. An open differential turns its input at the average of the two rear
@@ -389,3 +389,9 @@ drivetrain when the car is pushed by hand.
   profile fails the practice launch. Revisit if A6-sim needs the sim
   independent of it
   ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
+
+- ☐ **Generic task-state interface (2026-12-10).**
+  `/mission/basic_state`/`BasicStateV2` and the authority's `basic_` join tie
+  mission state to the Basic heat. When the Intermediate heat needs mission
+  state, add a generic task-state interface rather than renaming the Basic
+  one (naming audit 2026-12-10).
