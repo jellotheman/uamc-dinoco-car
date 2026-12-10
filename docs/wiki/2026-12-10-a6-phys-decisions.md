@@ -643,3 +643,17 @@ Car on a box, wheels lifted. The user released the cutoff and ran
   in the `uamc-jazzy` container (not in the repo) and runs on port 8080
   (`/stream_viewer?topic=/camera/image_raw`) so the user can aim the camera
   from a browser. Remove it (`apt-get remove`) after T9.
+
+## Bookkeeping after Phase A on 2026-12-10
+
+At the user's request, the pre-Increment 3 plan was updated without waiting
+for the close:
+
+- its task tables show U4 and A6-phys as open, with the Phase B state;
+- a status note says the plan stays open and **doesn't block Increment 3**,
+  whose software can be built and verified in simulation and replay. What
+  Increment 3 can't claim is on-car evidence until A6-phys closes;
+- the grouped overview (G1–G7) and the detailed items are ticked or annotated
+  with Phase A's commits, and the new items from A6-phys are added.
+
+The close (evidence page, merge, Increment 3 packet) still follows T12.

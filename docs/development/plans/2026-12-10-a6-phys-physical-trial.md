@@ -9,6 +9,12 @@ Orchestrated with the `chief-of-staff` skill: one Sonnet implementer
 subagent per ticket, one after another, test first; then an Opus review with
 the `code-review` skill.
 
+**Status on 2026-12-10.** Phase A (T1–T6, the review, fixes F1 and F2) is
+done and its gates passed. Phase B: T7 is done; T8 is blocked because the drive
+battery is flat; T9 has started; T10–T12 wait for T8. The plan stays open; see
+the pre-Increment 3 plan's
+[status note](2026-12-06-pre-increment-03-physical-navigation.md#status-on-2026-12-10-open-and-not-blocking-increment-3).
+
 The tickets come in two phases, at the user's request:
 
 - **Phase A (T1–T6): no car.** Everything that can be built, tested and

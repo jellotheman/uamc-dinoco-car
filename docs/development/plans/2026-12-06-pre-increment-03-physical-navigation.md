@@ -111,7 +111,7 @@ After completing any task (`U1–U4` or `A1–A6`):
 | **U1** | Confirm BNO055 wiring/pins in `config.h`, flash default `dinoco_esp32.ino` with drive power isolated, and connect ESP32 to the Pi. | **A1** | **A1** can capture live IMU readings. | ☑ ([2026-12-08](../../wiki/2026-12-08-sensor-commissioning.md)) |
 | **U2** | Mount AS5600 + magnet (fitted inside the differential, about 4.5 magnet turns per wheel turn); record standstill, then roll forward and reverse over a measured floor distance. | **A1** | **A1** / **A4** get encoder direction, m/rev, and standstill noise. | ☑ ([2026-12-08](../../wiki/2026-12-08-sensor-commissioning.md)) |
 | **U3** | Measure the car's outline from above relative to the rear-axle centre (forward, backward, left, right, including tires and bumpers). | **A5** | **A5** can configure and verify the costmap footprint. | ☑ ([330 × 205 mm](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md#u3-outline-on-2026-12-09)) |
-| **U4** | Be at the car for a restrained bench test once the adapter is ready (physical cutoff, steering sign, neutral on command expiry, serial check). | **A2** (then **A6-phys**) | **A2** bench acceptance and **A6-phys** track trial. | ☐ |
+| **U4** | Be at the car for a restrained bench test once the adapter is ready (physical cutoff, steering sign, neutral on command expiry, serial check). | **A2** (then **A6-phys**) | **A2** bench acceptance and **A6-phys** track trial. | ☐ (tools and [runbook](../../guides/car-commissioning.md) ready; first bench attempt on 2026-12-10 blocked: no drive power) |
 
 ### Agent tasks (`A1–A6`)
 
@@ -123,7 +123,7 @@ After completing any task (`U1–U4` or `A1–A6`):
 | **A4** | Configure wheel-plus-IMU EKF (`uamc_localization` / `robot_localization`) from **A3** inputs and **U2** wheel constants, publishing `odom -> base_link` on `/tf` and filtered `nav_msgs/Odometry` (no global `map` frame yet); verify time alignment, covariance, and drift. | **A3** + **U2** (wheel constants) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☑ ([plan](2026-12-09-a4-wheel-imu-ekf.md); [on car](../../wiki/2026-12-09-a4-ekf-on-car.md)) |
 | **A5** | Configure rolling local costmap (`nav2_costmap_2d`, no global costmap) with **A3** stamped LiDAR, **U3** measured footprint, and **A4** continuous odometry; verify obstacle marking/clearing while keeping `uamc_assessment` stopping independent. | **A3** + **A4** + **U3** | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☑ ([plan](2026-12-09-a5-rolling-local-costmap.md); [on car](../../wiki/2026-12-09-a5-costmap-on-car.md)) |
 | **A6-sim** | Integrate Nav2 `nav2_controller` (**RPP**) consuming feasible stamped `nav_msgs/Path` and emitting Ackermann requests **upstream of `motion_authority`**; benchmark against `uamc_tracking::lane_steering` on Qualification/Basic in Gazebo. | `ec54f18` (or **A5** for costmap-aware RPP) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh basic` / `qual` | ☑ ([plan](2026-12-09-a6-sim-rpp.md); [evidence](../../wiki/2026-12-10-a6-sim-rpp-evidence.md)) |
-| **A6-phys** | Run supervised physical Qualification/Basic trial (no Increment 3 routing/signs/parking) with **A6-sim** RPP + **A5** costmap + **A4** EKF + **A2** physical adapter. | **A2/U4** + **A4** + **A5** + **A6-sim** | Supervised track evidence in wiki | ☐ |
+| **A6-phys** | Run supervised physical Qualification/Basic trial (no Increment 3 routing/signs/parking) with **A6-sim** RPP + **A5** costmap + **A4** EKF + **A2** physical adapter. | **A2/U4** + **A4** + **A5** + **A6-sim** | Supervised track evidence in wiki | ☐ ([plan](2026-12-10-a6-phys-physical-trial.md); Phase A done; Phase B: T7 done, T8 blocked, T9 started; Basic on the car moved to Increment 3) |
 
 ---
 
@@ -200,6 +200,40 @@ v2 @ ec54f18 (Checkpoint)
   A6-phys runs from the [A6-phys plan](2026-12-10-a6-phys-physical-trial.md)
   and its [decisions](../../wiki/2026-12-10-a6-phys-decisions.md).
 
+## Status on 2026-12-10: open, and not blocking Increment 3
+
+Recorded on 2026-12-10 on branch `A6-phys`, after A6-phys Phase A, at the
+user's request.
+
+- **Still open:** A6-phys and U4, the last two tasks. This plan stays open
+  until they pass.
+- **Done:** A6-phys **Phase A**, the car-free half: one serial owner and the
+  DRIVE firmware, the encoder standstill source, odometry trust from the
+  bridge diagnostics, the camera on the car, the actuator sweep and fit, the
+  physical launch, the code review and its fixes. All gates passed
+  ([A6-phys decisions](../../wiki/2026-12-10-a6-phys-decisions.md), "Phase A
+  gates").
+- **Phase B, on the car** ([runbook](../../guides/car-commissioning.md),
+  [handoff](../handoffs/2026-12-10-a6-phys-phase-b-part-01.md)):
+  - T7 Pi setup: done. It found the `usb_cam` timestamp bug, fixed in F3.
+  - T8 bench test (U4): **blocked**. The sweep ran, but nothing moved: the
+    drive battery is most likely flat, and charging waits for a 2S balance
+    charger.
+  - T9 camera calibration: started. The hand-drawn board wasn't detected.
+  - T10–T12 (actuator sweep, Qualification runs, tracker comparison): not
+    started; all wait for T8.
+- **Increment 3 is not blocked.** What's open is on-car evidence: hardware,
+  calibration and the driven trial. No Increment 3 software depends on it.
+  Increment 3 can be designed, built and verified in simulation and replay
+  now: traffic lights, roundabouts, parking, sign detection, GraphML
+  routing, and the white stop-line and crosswalk perception that Basic on
+  the car needs (D8).
+- **What Increment 3 can't claim until A6-phys closes:** anything on the
+  car, meaning physical driving, the default tracker, measured calibration,
+  and stopping and lane keeping on a real surface. Its plan must say so,
+  carry the open items below, and keep driving changes behind the same
+  physical gates.
+
 ## Closing this plan
 
 Added on 2026-12-10, after A6-sim. Close this plan once A6-phys (and U4) are
@@ -250,6 +284,10 @@ marked * are not linked from this plan today.
   - **Grand Finale overtaking** reuses the bypass (G7).
   - **Intermediate** needs a generic task-state interface (G6).
   - **A6-phys's tracker choice** sets the default for every heat.
+  - **Basic on the car** needs white stop-line and crosswalk perception
+    (A6-phys D8).
+  - **A6-phys's open on-car work** (U4, T8–T12) may still be open when
+    Increment 3 starts; see [Status on 2026-12-10](#status-on-2026-12-10-open-and-not-blocking-increment-3).
 
 ## Carried-forward open items
 
@@ -269,15 +307,21 @@ update its row here too.
 Updated on 2026-12-10 after A6-sim: the turning radius moved to A6-phys,
 sim `odom` error closed, and G7 added for the later heats.
 
+Updated on 2026-12-10 after A6-phys Phase A (branch `A6-phys`): the serial
+owner, physical launch and `usb_cam` timestamp bug closed; standstill,
+odometry trust and the turning radius done in code but waiting for the car;
+car power and calibration added; items with no consumer moved to "Any later
+task"; Basic on the car moved to Increment 3.
+
 | Group | Open items (detail below) | Owner | Next step |
 | --- | --- | --- | --- |
-| **G1. What the LiDAR can see** | **Low obstacles are invisible to the LiDAR**, including the floor-return check about 2–2.5 m ahead (A6-phys); **Scan resolution** (Any later task) | A6-phys | Get the real obstacle heights. Then lower or tilt the LiDAR, or add a camera obstacle source. Check floor returns on the track surface. |
-| **G2. Stale or wrong inputs go unnoticed** | **The EKF coasts after input loss**; **Costmap keeps its last obstacles when scans stop**; **Wheel slip hides in `odom`**; **Stale-start guard** | A6-phys | Gate consumers on the bridge topic-status diagnostics and `scan_watchdog`; feed the tracker's `odometry_trusted` from them (always true in A6-sim). Consider a slip check (wheel speed against IMU yaw rate). Watch the resync counters. |
-| **G3. Before the car drives itself** | **One serial owner**; **Physical launch**; **A2 bench gates (U4)**; **No physical standstill source**; **Costmap CPU load on the Pi** | U4, then A6-phys | Run the U4 bench test, then combine the serial owners. Add the physical launch mode, qualify a standstill source and measure CPU. |
-| **G4. Odometry accuracy under real driving** | **Encoder in tight turns**; **Gyro scale under drive**; **Encoder speed limit**; **Turning radius on the car** | A6-phys | Recheck distance and heading on a driven loop, and keep speeds under 2.48 m/s. Set the physical steering limit and RPP's minimum radius from the measured 0.410 m (the sim uses 0.425 m from its own clamp). |
+| **G1. What the LiDAR can see** | **Low obstacles are invisible to the LiDAR**, including the floor-return check about 2–2.5 m ahead (A6-phys); **Scan resolution** (Any later task) | A6-phys, then Increment 3 | Computed on 2026-12-10: a 16 cm obstacle car is in the scan from about 0.17 m to 2 m straight ahead, enough for Qualification. Check floor returns on the course in T11. Lowering or tilting the LiDAR, or a camera obstacle source, is an Increment 3 decision. |
+| **G2. Stale or wrong inputs go unnoticed** | **Stale-start guard**; closed for the tracker: **The EKF coasts after input loss**; moved to Any later task: **Costmap keeps its last obstacles when scans stop**, **Wheel slip hides in `odom`** | A6-phys | `odometry_trusted` follows the bridge diagnostics (`9fc1cf5`); `lane_steering` doesn't use odometry. `car_probe` reports the resync counters: watch them in T11. Nothing steers from the A5 costmap yet. |
+| **G3. Before the car drives itself** | **A2 bench gates (U4)**; **Drive power**; **Pi power supply**; **No physical standstill source** (done in code); **Costmap CPU load on the Pi**; closed: one serial owner, physical launch, `usb_cam` timestamps | U4, then A6-phys | Charge the 2S drive battery and run T8. Give the Pi a supply that doesn't undervolt. Verify `/feedback/motion` on the car and measure CPU with the full launch in T11. |
+| **G4. Odometry accuracy under real driving** | **Encoder in tight turns**; **Gyro scale under drive**; **Encoder speed limit**; **Turning radius on the car** (set in config) | A6-phys | The limit is 0.514 rad and the radius 0.411 m, rounded the safe way. T10's sweep measures the real locks; T10 and T11 recheck the encoder and heading under drive. Trial speed is capped at 0.24 m/s, well under 2.48. |
 | **G5. Simulation realism** | **Practice launch loads the physical profile**; **Sim courses don't stress odometry** | Any later task | Sim `odom` error is now injectable (`odom_error:=car_like`, A6-sim). Add a tight-turn sim course if a later benchmark needs the drift to bite. A6-sim didn't need sim-only costmap settings. |
-| **G6. Housekeeping and test debt** | **Test debt from A3**; **`ekf_synthetic_test` under parallel ctest**; **`mission_authority_contract_test` under parallel ctest**; **Sim scorer flakes**; **LiDAR stamps mark scan start**; **`nav2_costmap_2d` SIGSEGV on SIGINT**; **`rplidar_node` shutdown**; **Uncommitted raw data on the Pi**; **Generic task-state interface**; **Duplicate yaw helpers** | Any later task | None blocks a trial. Fix when convenient. |
-| **G7. Later heats reusing A6-sim** | **Grand Finale overtaking**; **Tracker comparison on the car** | Increment 3 and later (comparison: A6-phys) | Reuse the bypass reference and `bypass_tracker:=` for the overtake; repeat the RPP vs `lane_steering` comparison on the car. |
+| **G6. Housekeeping and test debt** | **Test debt from A3**; **`ekf_synthetic_test` under parallel ctest**; **`mission_authority_contract_test` under parallel ctest**; **Sim scorer flakes**; **LiDAR stamps mark scan start**; **`nav2_costmap_2d` SIGSEGV on SIGINT**; **`rplidar_node` shutdown**; **Uncommitted raw data on the Pi**; **Generic task-state interface**; **Duplicate yaw helpers**; new from A6-phys: **`physical_adapter` exception path**, **Sweep test runtime**, **Late banner ends the link**, **No car pose in the operator view**, **Camera on the Pi**, **`usb_cam` dependencies on a fresh Pi**, **Leftovers on the Pi**, **Costmap keeps its last obstacles**, **Wheel slip** | Any later task | None blocks a trial. Fix when convenient. Closed in A6-phys: the `mission_nav2_host_test` flake (a test race, `d4811ab`). |
+| **G7. Later heats reusing A6-sim and A6-phys** | **Grand Finale overtaking**; **Tracker comparison on the car**; **Basic on the car** | Increment 3 and later (comparison: A6-phys T12) | Reuse the bypass reference and `bypass_tracker:=` for the overtake. Repeat the RPP vs `lane_steering` comparison on the car. Basic on the car needs white stop-line and crosswalk perception (Increment 3). |
 
 **Why G4 isn't the turn geometry.** The encoder reads the rear differential
 input. An open differential turns its input at the average of the two rear
@@ -332,40 +376,63 @@ drivetrain when the car is pushed by hand.
   30°). The locks are asymmetric; set the physical `max_steering` and RPP's
   minimum radius from the larger radius
   ([A4 on car](../../wiki/2026-12-09-a4-ekf-on-car.md)).
+  Set in config on 2026-12-10 (A6-phys `cc1f38a`, rounding fixed in
+  `bfe58d7`): `vehicle.max_steering_rad` 0.514 (atan(0.232 / 0.410) rounded
+  down), `min_turn_radius_m` and `rpp_car` 0.411 (rounded up). Open until
+  T10's sweep confirms the real locks.
 - ☐ **Tracker comparison on the car.** A6-sim found RPP and `lane_steering`
   equal on tracking, with RPP smoother on the arc. Repeat on the car before
   choosing a default; feed `TrackerState::odometry_trusted` from the bridge
   diagnostics (always true in the sim), and check the 50 ms transform lead
   tolerance and the steering holds against the Pi's timing
   ([A6-sim evidence](../../wiki/2026-12-10-a6-sim-rpp-evidence.md)).
+  `odometry_trusted` now follows the diagnostics (`9fc1cf5`); the runs are
+  T12.
 
-- ☐ **One serial owner.** The A2 adapter expects the legacy-PWM firmware and
+- ☑ **One serial owner.** The A2 adapter expects the legacy-PWM firmware and
   locks the port; the A3 bridge owns it with sensors-only firmware. Combine
   telemetry and drive commands in one owner after the U4 bench test
   ([A3 decisions](../../wiki/2026-12-08-a3-sensor-bridge-decisions.md)).
-- ☐ **Physical launch.** A physical mode in `practice.launch.py`, and the
+  Closed on 2026-12-10 by `vehicle_link` (`cb5debc`) with the DRIVE firmware,
+  its query handshake and the port lock (F1, F2;
+  [A6-phys decisions](../../wiki/2026-12-10-a6-phys-decisions.md)). Confirmed
+  on the car in T7: one `Q` drew `READY,UAMC,2,DRIVE`.
+- ☑ **Physical launch.** A physical mode in `practice.launch.py`, and the
   session consumers (monitor, viewer, replay, scorers), wait for A6-phys
   ([A3 decisions](../../wiki/2026-12-08-a3-sensor-bridge-decisions.md)).
+  Closed on 2026-12-10: `practice.launch.py environment:=physical
+  task:=qualification` (`94af84a`); scorers refuse a physical session,
+  replay plays it.
 - ☐ **A2 bench gates (U4).** Cutoff, steering sign, neutral on command
   expiry and serial check on the restrained car. The `/physical/backend`
   status topic needs an explicit authority binding in the physical launch
   ([A2 result](../../wiki/2026-12-06-a2-physical-actuator-adapter.md)).
-- ☐ **The EKF coasts after input loss.** `robot_localization` keeps
+  The binding is in the physical launch (`94af84a`). The first bench attempt
+  on 2026-12-10 ran correctly on the host but nothing moved: no drive power
+  (see **Drive power** below).
+- ☑ **The EKF coasts after input loss.** `robot_localization` keeps
   predicting at the last velocity and has no input-timeout diagnostic. Gate
   `odom` consumers on the bridge's `sensor_bridge: imu topic status` and
   `sensor_bridge: wheel topic status` diagnostics. Deferred from A5 to the
   first consumer that moves the car
   ([A4 decisions](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md);
   [A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
+  Closed for A6-phys on 2026-12-10: mission's `odometry_trusted` needs both
+  bridge statuses OK and recent (`9fc1cf5`). The EKF itself still coasts;
+  any new `odom` consumer must gate the same way.
 - ☐ **Costmap keeps its last obstacles when scans stop.** It only logs a
   WARN past `expected_update_rate`. The A6-phys consumer must gate on
   `scan_watchdog` (A6-sim's RPP host uses its own empty costmap, so it doesn't
   read this one)
   ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
+  Moved on 2026-12-10 to the first task that steers from the A5 costmap:
+  in A6-phys nothing does (D3).
 - ☐ **No physical standstill source.** Nothing publishes
   `/feedback/motion` on the car. The EKF must not be that source
   (IF-FEEDBACK); qualify one before the trial
   ([A4 decisions](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md)).
+  Done in code on 2026-12-10: `vehicle_link` publishes `/feedback/motion`
+  from the encoder (`cb5debc`, D2). Verify on the car in T11.
 - ☐ **Encoder in tight turns.** Hand-pushed at full lock, the encoder read
   about 13 % short of the taped path (straight-line calibration was exact).
   Recheck under motor drive and revisit the wheel speed sigma
@@ -413,8 +480,30 @@ drivetrain when the car is pushed by hand.
   Keep cables clear, and consider a slip check (wheel speed against IMU
   yaw rate) before trusting `odom` for stopping
   ([A5 on car](../../wiki/2026-12-09-a5-costmap-on-car.md)).
+  Deferred on 2026-12-10 (A6-phys D3): a slip check can't see straight-line
+  slip, and nothing stops on `odom` yet; keep cables clear.
 - ☐ **Costmap CPU load on the Pi** wasn't recorded in A5 T5. Measure it
-  with the full A6 graph.
+  with the full A6 graph. On 2026-12-10 the sensor graph alone used 15.8 % of
+  one core; `car_probe` measures the full launch in T11.
+- ☐ **Drive power (2026-12-10).** In the first bench attempt nothing moved.
+  The 2S 18650 drive battery behind the cutoff is most likely flat (the car
+  last drove in November). Charge it with a 2S balance charger, then run T8
+  from step 1. If a charged pack still gives nothing, try the ESC's button
+  and check the cutoff's contact block. Unplug the battery whenever the car
+  is put away ([A6-phys decisions](../../wiki/2026-12-10-a6-phys-decisions.md),
+  "T8 bench attempt").
+- ☐ **Pi power supply (2026-12-10).** On a USB power bank the Pi logged
+  undervoltage 28 times (5 V input about 4.88 V). A dip can drop the USB
+  devices, which stops the car safely but loses the run. Use a supply that
+  holds 5 V under load.
+- ☐ **Camera calibration board (2026-12-10).** A hand-drawn pencil board
+  wasn't detected. The lens photos can use a full-screen board on the laptop;
+  the floor photos need a solid 5 cm board, printed or inked, flat, with a
+  white margin.
+- ☑ **`usb_cam` timestamps (2026-12-10).** The apt `usb_cam` 0.8.1 stamps
+  images up to 1 s early, which would have made every lane observation
+  stale. F3 pinned upstream `501af3d4`, built on the Pi (`39f4d6a`); the
+  measured lag is 36.7 ms.
 
 ### U3 · footprint
 
@@ -494,7 +583,38 @@ drivetrain when the car is pushed by hand.
 - ☐ **Duplicate yaw helpers.** Quaternion-to-yaw and yaw-to-quaternion are
   written out in both `practice_mission.cpp` and `nav2_controller_tracker.cpp`;
   use `tf2::getYaw` and `tf2::Quaternion::setRPY` (review finding S4, skipped).
+- ☑ **`mission_nav2_host_test` flake (2026-12-10).** A race in the test,
+  not in mission: it read the run id after the fault handler had cleared it.
+  Fixed in the test (A6-phys `d4811ab`).
+- ☐ **`physical_adapter` exception path (2026-12-10).** Its `main` doesn't
+  send neutral on an escaped exception. It isn't used on the car
+  (`vehicle_link` replaced it); fix or retire it.
+- ☐ **Sweep test runtime (2026-12-10).** `test_actuator_sweep` takes about
+  195 s of its 300 s ctest limit, so it may time out on a loaded machine.
+- ☐ **Late banner ends the link (2026-12-10).** If a DRIVE banner reaches the
+  host more than about 150 ms after a query, a later query can draw a second
+  banner, which ends the session. This fails safe: restart the link.
+- ☐ **No car pose in the operator view (2026-12-10).** The view draws the car
+  from `/sim/truth`, which the car doesn't have.
+- ☐ **Camera on the Pi (2026-12-10).**
+  - Recording raw 640 × 480 RGB costs CPU and disk; measure in T11.
+  - `usb_cam` throws if the camera disconnects.
+  - It measures its clock shift only once, so a clock step after start
+    offsets every later stamp.
+  - The camera runs at about 14 fps under auto exposure.
+- ☐ **`usb_cam` dependencies on a fresh Pi (2026-12-10).** `pi-setup.sh`
+  imports the pinned source after `rosdep install`, so on a first run its own
+  dependencies aren't resolved (F3).
+- ☐ **Leftovers on the Pi (2026-12-10).**
+  - The temporary `ros-jazzy-web-video-server`: remove it after T9.
+  - A 299 MB `core.3293` from the 2026-12-09 costmap crash: delete it with
+    the user's OK.
+
 - ☐ **Grand Finale overtaking.** `BypassReference`, `BypassGeometry` and the
   `bypass_tracker:=` selection are heat-neutral so the finale's overtake of a
   moving obstacle can reuse them; the Basic course state (`basic_course.*`)
   is not ([A6-sim decisions](../../wiki/2026-12-09-a6-sim-rpp-decisions.md), D4b).
+- ☐ **Basic on the car (2026-12-10).** Moved to Increment 3 (A6-phys D8).
+  The real track marks stop lines and crosswalks in white; the sim's blue,
+  green and magenta marks are rehearsal labels, so physical Basic needs
+  white-mark perception.
