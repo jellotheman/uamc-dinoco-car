@@ -81,6 +81,10 @@ public:
     drive_limits_.cruise_speed_mps = declare_parameter("cruise_speed_mps", 0.16);
     tracking_config_.max_steering_rad = declare_parameter("max_steering", 0.5);
     timeout_ = declare_parameter("sensor_timeout_s", 0.35);
+    // The Nav2 host's costmap activates in the background in about 2.5 s; 10 s is four times that
+    // and still short of the costmap's own 30 s transform wait, so a host that never comes up
+    // faults the run in a few seconds, not at zero speed for half a minute.
+    startup_hold_s_ = declare_parameter("tracker_startup_hold_s", 10.0);
     tracking_config_.max_reference_age_s = timeout_;
     drive_limits_.stop_target_m = declare_parameter("stop_target_m", 0.22);
     drive_limits_.stop_near_m = declare_parameter("stop_near_m", 0.12);
@@ -92,7 +96,7 @@ public:
       drive_limits_.cruise_speed_mps, tracking_config_.max_steering_rad, timeout_,
       drive_limits_.stop_near_m, drive_limits_.stop_target_m,
       drive_limits_.stop_far_m, drive_limits_.standstill_speed_mps,
-      drive_limits_.standstill_dwell_s
+      drive_limits_.standstill_dwell_s, startup_hold_s_
     };
     if (state_.identity.session_id.empty() ||
       !std::all_of(std::begin(positive_limits), std::end(positive_limits),
@@ -348,6 +352,8 @@ private:
     last_speed_ = 0.0;
     tracked_this_run_ = false;
     steering_hold_.reset();
+    cannot_track_reason_.clear();
+    run_started_ns_ = now().nanoseconds();
     if (basic_course_) {
       basic_course_->start();
     } else {
@@ -426,6 +432,7 @@ private:
   {
     const auto now_ns = ros_now.nanoseconds();
     std::optional<double> desired;
+    bool tracker_failed = false;
     if (lane_.current(now_ns, timeout_)) {
       const auto & lane = **lane_.value;
       if (lane.valid && lane.path.header.frame_id == "base_link") {
@@ -446,23 +453,35 @@ private:
           }
           cannot_track_reason_ = reason;
           state_.reason = cannot_track_reason_;
+          tracker_failed = true;
         }
       }
     }
-    if (basic_course_ && !desired && tracked_this_run_ && !cannot_track_reason_.empty()) {
-      // One tick without a steering from an odom-frame tracker (the transform not yet covering a
-      // fresh lane) is not lost evidence: keep the last steering for the sensor timeout. A
-      // persistent failure outlasts it and is evidence lost, as before.
-      desired = steering_hold_.hold(now_ns, timeout_);
-    }
-    if (basic_course_ && !desired && !tracked_this_run_ && !cannot_track_reason_.empty()) {
-      // An odom-frame tracker (the Nav2 host starts its costmap in the background) is not
-      // ready for the first moments of a run. Qualification holds on a missing steering; Basic
-      // would fault on it at once, so it holds (zero speed, as Qualification does) until the
-      // tracker has steered once. After that a missing steering is evidence lost, as before.
-      publish_intent(ros_now, true, 0.0);
-      publish_request(ros_now, 0.0, 0.0);
-      return;
+    if (basic_course_ && !desired && tracker_failed) {
+      // The tracker failed this tick on a lane that is current and valid: an odom-frame tracker
+      // whose transform has not caught up, or whose host is still starting. A stale or invalid
+      // lane never gets here and goes the way it always did (lane evidence lost).
+      if (tracked_this_run_) {
+        // One tick without a steering is not lost evidence: keep the last steering for the
+        // sensor timeout. A persistent failure outlasts it and is evidence lost, as before.
+        desired = steering_hold_.hold(now_ns, timeout_);
+      } else {
+        // Not steered yet in this run (the Nav2 host starts its costmap in the background).
+        // Qualification holds on a missing steering; Basic would fault on it at once, so it holds
+        // at zero speed, but only until the startup deadline: a tracker that never becomes ready
+        // is a fault with its reason, not a silent hold.
+        if (static_cast<double>(now_ns - run_started_ns_) > startup_hold_s_ * 1e9) {
+          state_.phase = "faulting";
+          state_.reason = "Tracker not ready at the startup deadline: " + cannot_track_reason_;
+          publish_intent(ros_now, true, 0.0);
+          publish_request(ros_now, 0.0, 0.0);
+          request_terminal(Terminal::Fault, state_.reason);
+          return;
+        }
+        publish_intent(ros_now, true, 0.0);
+        publish_request(ros_now, 0.0, 0.0);
+        return;
+      }
     }
     if (basic_course_) {
       const auto command = basic_course_->step(ros_now, state_, lane_, desired, fresh_motion(now_ns));
@@ -704,6 +723,10 @@ private:
   // The tracker has produced a steering angle since this run started.
   bool tracked_this_run_{false};
   SteeringHold steering_hold_;
+  // When the run was admitted, and how long Basic holds at zero speed for a tracker that has not
+  // yet steered (see `drive`).
+  std::int64_t run_started_ns_{0};
+  double startup_hold_s_{10.0};
   DriveLimits drive_limits_{};
   std::optional<QualificationPolicy> qualification_;
   std::unique_ptr<BasicCourse> basic_course_;
