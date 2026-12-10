@@ -699,3 +699,45 @@ changed: quick qual clearance 0.211 m, basic progress 5.48 m.
   startup hold are the only mission behaviours that differ for an odom-frame tracker; T6's
   car-like odometry runs should check the lead stays under the tolerance with a delayed relay.
 
+### 2026-12-10: T5, sim odometry error injection
+
+On 2026-12-10, T5 added the relay's error parameters and the `odom_error:=none|car_like` launch
+preset (`0e48bbb`), `test-sim.sh --odom-error` (`4f6a89e`) and the README and testing-guide
+updates (`665a74f`).
+
+- **Relay.** `sim_odom_relay` declares `speed_scale`, `curvature_speed_shortfall` (0.13 in the
+  preset), `shortfall_curvature_gain` (0.410, the plan's constant made a parameter),
+  `yaw_rate_scale` and `yaw_rate_bias_rps`, all defaulting to no error. The core is
+  `OdomErrorParameters` and `OdomDeadReckoner` in `odom_error.{hpp,cpp}`, ROS-free. With any
+  option on, the relay dead-reckons from the perturbed twist over the header-stamp interval
+  (midpoint heading), takes curvature as measured yaw rate over measured speed, publishes the
+  perturbed twist, and publishes TF and `/odometry/filtered` from the same sample. With none on it
+  takes the old rebase path, so the existing relay tests are unchanged. Invalid values stop the
+  node at start. It still never subscribes to `/sim/truth` (tested with the error on too).
+- **Launch.** `ODOM_ERROR_PRESETS` in `effective_session.py` holds `none` (empty) and `car_like`.
+  `load` rejects an unknown name; `session.json` gains `odom_error: {selection, parameters}`
+  (present for `none` too, with empty parameters, so every new session records it); the relay gets
+  the snapshot's parameters. The launch writes the session once, so precedence is as for the other
+  selections. The new key is the only change to the default session file; no recorded topic
+  changed.
+- **Tests.** Speed scale 0.87 gives 87 % of the distance over 10 s; the curvature shortfall is
+  zero straight, half at half saturation and 0.87 beyond saturation in either direction; the yaw
+  scale and the 0.002 rad/s bias integrate to the expected heading (0.02 rad in 10 s, lateral
+  drift v*b*t^2/2); a perturbed arc follows the analytic circle; a repeated or backwards stamp
+  does not advance the pose; the node publishes odom and TF consistently.
+- **Gates.** Clean `./scripts/test-ros.sh`: 911 tests, 0 failures. `./scripts/test-sim.sh quick`
+  (default): qual clearance 0.211 m, basic progress 5.48 m, unchanged. `quick --odom-error
+  car_like`: qual PASS clearance 0.211 m, basic PASS progress 5.48 m. `quick --tracker rpp
+  --odom-error car_like`: qual PASS clearance 0.212 m, basic PASS progress 5.48 m.
+  `./scripts/test-replay.sh` passes.
+- **Finding.** The car-like preset does not move either benchmark case. That is what the plan's
+  limitation predicted: the course is gentle and short, so 0.002 rad/s over about 30 s is about
+  0.06 rad at most and the scorers, which use truth, show no change at this resolution. The
+  scorers do not yet measure odom against truth; I did not extract the drift from the bags.
+- **Deviations.** Added `shortfall_curvature_gain` as a parameter beyond the four the plan
+  names (the plan asked for the coefficient to be a parameter). The default session file now
+  has an `odom_error` key.
+- **For T6.** Odom-versus-truth drift needs `/odometry/filtered` against `/sim/truth` in the
+  recorded bag (both are recorded since T4). Expect the effect in lateral error and heading, not
+  in pass/fail; a larger yaw bias or a longer course would be needed to stress the trackers.
+
