@@ -51,12 +51,18 @@ Behaviour that differs only for an odom-frame tracker:
   "Tracking camera lane" on recovery. The Basic course does not surface it
   (`decision.reason` is authoritative there); mission logs each change.
 - **Startup hold (Basic).** The host's costmap activates in the background (about
-  2.5 s), so the first ticks have no steering. Basic holds at zero speed until the
-  tracker has steered once in a run; afterwards a missing steering is evidence lost.
-- **`SteeringHold`.** One tick without a steering after the tracker has steered
-  (a transform that has not caught up with a fresh lane) keeps the last steering
-  for `sensor_timeout_s`; a persistent failure outlasts it and faults as before.
-  `BasicCourse` keeps its own hold for the bypass.
+  2.5 s), so the first ticks of a run can have no steering. While the tracker fails
+  on a lane that is current and valid and has not steered yet in this run, Basic
+  holds at zero speed. The hold ends at `tracker_startup_hold_s` (default 10 s) after
+  the run was admitted: the run then faults with `Tracker not ready at the startup
+  deadline: <reason>`. A new run starts with no hold and no cannot-track reason from
+  the one before.
+- **`SteeringHold`.** After the tracker has steered, a tick on which it fails (a
+  transform that has not caught up with a fresh lane) keeps the last steering for
+  `sensor_timeout_s`, but only while the lane is current and valid. A stale or invalid
+  lane is never held: it is lost evidence at once, as on `lane_steering`. A persistent
+  failure outlasts the hold and faults as before. `BasicCourse` keeps its own hold for
+  the bypass, used on the same terms (a failed tick while the lane steering exists).
 
 A body-frame tracker never sets the reason, so the default pure-pursuit path keeps
 its existing texts and timing. `DriveLimits` (`task_policy.hpp`: cruise speed, stop

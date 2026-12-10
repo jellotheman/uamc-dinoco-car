@@ -802,7 +802,8 @@ transform reaching mission lagged more than the 50 ms lead tolerance for one lan
 the tf2 exception, so "late delivery of one transform under load" is the best explanation, not a proven cause.
 Whatever the cause, one tick without a steering faulted Basic at once, whereas a body-frame tracker survives a missing
 lane for `sensor_timeout_s`. Fix (`a4a5b49`): `SteeringHold` keeps the last odom-tracker steering for the sensor
-timeout; Basic uses it when the tracker has already steered and then fails. A persistent failure outlasts the hold
+timeout; Basic uses it when the tracker has already steered and then fails (**superseded on 2026-12-10: the hold now
+applies only when this tick's tracker call failed on a current, valid lane; see "2026-12-10: A6-sim code review"**). A persistent failure outlasts the hold
 and faults as before; body-frame trackers never set the reason, so the default is unchanged. Test: `steering_hold_test`
 (4); the mission-level behaviour could not be pinned (the host-test course has no features, so Basic faults for that
 reason either way). After the fix the whole rpp arm was rerun: `all` 10/10, quick x2 and car-like quick x3 all
