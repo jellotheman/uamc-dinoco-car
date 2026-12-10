@@ -188,3 +188,32 @@ package sources at their Jazzy release tags. Details and citations:
   neutral (the first reverse pulse only brakes), expect a dead band, step in
   small increments with neutral between steps. Our ESC's dead band and mode
   are unknown; the sweep measures them.
+
+## T2 vehicle_link on 2026-12-10 (`cb5debc`)
+
+A Sonnet implementer built `vehicle_link`. Full clean `test-ros.sh`: 1015
+tests, 0 failures. Details are in the
+[bringup README](../../ros2_ws/src/uamc_bringup/README.md) "Vehicle link"
+section.
+
+- **Seam:** the A2 transport gained an optional line sink that sees every
+  complete line after its own A2 rules. `vehicle_link` queues the lines
+  (1024, drops overflow) and a consumer thread feeds the A3 bridge core, so
+  publishing never delays a drive write. The bridge's ROS side moved into a
+  `SensorBridgeEngine` shared by `sensor_bridge` and `vehicle_link`.
+- **Firmware:** in `vehicle_link` the bridge expects the `LEGACY_PWM` banner;
+  a `SENSORS` or repeated banner fails the link with no reconnect (the A2
+  rule).
+- **`/feedback/motion`:** one message per wheel sample (about 100 Hz), valid
+  only on a tracking `V` sample with a continuous rate, speed the absolute
+  `/wheel/twist` speed, stamp the wheel sample's. While the wheel stream is
+  stale or the link is down it publishes `valid: false` every 50 ms
+  (`motion_feedback.stale_report_period_ms`, profile revision
+  `physical-2026-12-10-6`).
+- **Diagnostics are named after the node:** `vehicle_link: imu topic
+  status`. Supervisor decision: T3 takes the status names as parameters, so
+  either node name works.
+- **To watch on the car:** while idle the transport waits in 10 ms steps, so
+  telemetry receipt times are quantised to 10 ms; the clock mapper's lower
+  envelope should absorb it. T7 compares stamp lags with A3's.
+- **Process note:** the red step was compile-level for most tests.
