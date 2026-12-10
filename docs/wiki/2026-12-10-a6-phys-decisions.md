@@ -404,3 +404,29 @@ findings, by severity:
   if the sweep's top speed is lower, the launch refuses and the profile is
   edited. The encoder reads short in tight turns, which makes measured locks
   look larger; the taped radii decide.
+
+## F1 drive firmware handshake on 2026-12-10 (`90d72b7`, `ffb215f`, `404dc5a`, `b242987`, `3ed4bab`)
+
+**User decisions on 2026-12-10:** rename the drive build from "legacy PWM"
+to DRIVE (the old name described the command format, not old firmware), and
+make DRIVE the default upload, so the repo's firmware is what the car runs.
+
+- **Firmware:** `UAMC_ENABLE_DRIVE`, default 1 (`run_tests.sh` fails if it
+  isn't); banner `READY,UAMC,2,DRIVE`, fault `FAULT,UAMC,2,PWM_ATTACH`. A
+  `Q` line forces neutral, ends any motion without refreshing the watchdog,
+  and resends the banner; it is ignored during the 3 s startup neutral, and a
+  query within 100 ms of a banner isn't answered twice. The sensors-only
+  build (switch 0) ignores it.
+- **Host handshake:** flush, send `Q` at once and every 250 ms; tolerate up
+  to 32 unknown, partial or bad-CRC lines (ESP32 boot text is about 10);
+  fail at once on SENSORS, FAULT, an oversized line or the old
+  `LEGACY_PWM` banner (with "reflash the DRIVE build"). No query after the
+  banner; every A2 rule unchanged.
+- **`sensor_bridge`** reads DRIVE firmware with or without a banner and never
+  writes a byte (PTY-tested), so the sensors-only launch still works and still
+  can't drive.
+- **Tests:** runtime red seen for every new handshake, sweep and
+  `vehicle_link` test before the fix; `test-firmware.sh` passes both builds.
+- **Fail-safe edge case:** if a banner reached the host more than about
+  150 ms after a query was answered, a later query could draw a second banner,
+  which ends the session. The link then refuses to drive; restart it.
