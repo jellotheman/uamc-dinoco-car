@@ -23,7 +23,8 @@ public:
     bag_path_ = declare_parameter("bag_path", "");
     recorder_name_ = declare_parameter("recorder_name", "uamc_recorder");
     required_topics_ = declare_parameter<std::vector<std::string>>("required_topics", std::vector<std::string>{});
-    setup_.environment = "Simulation";
+    // Simulation unless the launch says the session is on the car.
+    setup_.environment = declare_parameter("environment", "Simulation");
     setup_.mode = "Autonomous practice";
     setup_.profile = declare_parameter("profile", "");
     setup_.course = declare_parameter("course", "");

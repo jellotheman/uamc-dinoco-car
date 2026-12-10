@@ -13,6 +13,7 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QPixmap>
@@ -138,6 +139,14 @@ public:
     const auto profile = settings_.value("profile").toObject();
     laser_x_ = profile.value("laser_x").toDouble();
     laser_y_ = profile.value("laser_y").toDouble();
+    // A physical session keeps the car's own profile: the LiDAR mount is base_link -> laser_link.
+    const auto laser_mount = profile.value("mounts").toObject().value("laser_link").toObject();
+    if (!laser_mount.isEmpty()) {
+      laser_x_ = laser_mount.value("xyz").toArray().at(0).toDouble();
+      laser_y_ = laser_mount.value("xyz").toArray().at(1).toDouble();
+      laser_yaw_ = laser_mount.value("rpy").toArray().at(2).toDouble();
+    }
+    physical_ = settings_.value("environment").toString("Simulation") == "Physical";
     build_window();
     connect_sources();
     if (!replay_) {
@@ -180,7 +189,8 @@ private:
     auto * setup = new QLabel(
       QString("%1  |  %2  |  %3  |  %4\n"
               "Start (%5, %6) m, heading %7 rad  |  Obstacle %8")
-      .arg(replay_ ? "Historical simulation" : "Simulation",
+      .arg(physical_ ? (replay_ ? "Historical physical" : "Physical")
+                     : (replay_ ? "Historical simulation" : "Simulation"),
            basic ? "Autonomous Basic Heat" : "Autonomous obstacle stop", profile, scene)
       .arg(spawn.value("x").toDouble(), 0, 'f', 2)
       .arg(spawn.value("y").toDouble(), 0, 'f', 2)
@@ -442,7 +452,9 @@ private:
       double angle = data.angle_min;
       for (const auto range : data.ranges) {
         if (std::isfinite(range) && range >= data.range_min && range <= data.range_max) {
-          scan.emplace_back(laser_x_ + range * std::cos(angle), laser_y_ + range * std::sin(angle));
+          scan.emplace_back(
+            laser_x_ + range * std::cos(angle + laser_yaw_),
+            laser_y_ + range * std::sin(angle + laser_yaw_));
         }
         angle += data.angle_increment;
       }
@@ -546,6 +558,8 @@ private:
   bool replay_{false};
   double laser_x_{};
   double laser_y_{};
+  double laser_yaw_{};
+  bool physical_{false};
   Observation<AuthorityDisplay> authority_;
   Observation<MissionDisplay> mission_;
   Observation<Motion> measured_;

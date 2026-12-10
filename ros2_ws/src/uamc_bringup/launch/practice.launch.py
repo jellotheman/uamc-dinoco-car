@@ -1,4 +1,4 @@
-"""Run a selected rehearsal in one launch-owned simulation session."""
+"""Run a selected rehearsal in one launch-owned session: simulation, or `environment:=physical`."""
 
 import fcntl
 import json
@@ -26,6 +26,7 @@ import yaml
 from uamc_bringup.effective_session import (
     DEFAULT_BYPASS_TRACKER, DEFAULT_ODOM_ERROR, DEFAULT_TRACKER, NAV2_HOST_CLASS, ODOM_ERROR_PRESETS, load,
 )
+from uamc_bringup import physical_practice
 from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_parameters
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
@@ -96,11 +97,133 @@ def validate_simulation_world(world_name, sim_share, scene_name='practice.json')
         raise ValueError(f'{sensor_path}: /clock must bridge {world_path} topic {expected_clock!r}')
 
 
-def assemble(context):
-    domain = live_domain(context.environment, '78')
+def claim_domain(domain):
+    """Take the one-practice-per-domain lock; the returned file must stay referenced."""
+    (Path.home() / '.cache').mkdir(exist_ok=True)
+    lock = open(Path.home() / '.cache' / f'uamc-practice-{domain}.lock', 'a+')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        raise RuntimeError(f'A UAMC practice session already owns ROS domain {domain}') from None
+    return lock
 
+
+def evidence_handlers(record_dir, bag, end_path, lock):
+    """The shutdown and recorder-exit handlers that keep the evidence directory honest."""
+    shutdown_recorded = False
+
+    def session_shutdown(event, _context):
+        nonlocal shutdown_recorded
+        if shutdown_recorded:
+            return []
+        pending_metadata = end_path.with_suffix('.json.tmp')
+        pending_metadata.write_text(json.dumps({
+            'state': 'shutdown_requested', 'reason': event.reason,
+            'outcome_source': 'Recorded /mission/result, if present',
+        }, indent=2) + '\n')
+        pending_metadata.replace(end_path)
+        shutdown_recorded = True
+        # Keep the lock referenced by this handler until the launch process exits.
+        _ = lock.fileno()
+        return [LogInfo(msg=f'Practice evidence directory {record_dir}')]
+
+    def recorder_exit(event, _context):
+        readable = (bag / 'metadata.yaml').is_file()
+        (record_dir / 'capture_end.json').write_text(json.dumps({
+            'state': 'closed' if readable else 'incomplete',
+            'recorder_returncode': event.returncode,
+        }, indent=2) + '\n')
+        return [LogInfo(msg=f'Practice bag {"closed" if readable else "incomplete"} at {bag}')]
+
+    return session_shutdown, recorder_exit
+
+
+def assemble_physical(context, value, selections):
+    """`environment:=physical`: the car's qualification practice (A6-phys T6).
+
+    Everything that can refuse is checked by `physical_practice.prepare` before the domain lock,
+    the evidence directory or any child exists.
+    """
+    own_share = Path(get_package_share_directory('uamc_bringup'))
+    profile_path = Path(value('physical_profile', '') or own_share / 'config/physical_vehicle.yaml')
+    prepared = physical_practice.prepare(
+        selections, profile_path=profile_path,
+        limits=read_config(own_share / 'config/practice_limits.yaml', yaml.safe_load),
+        trackers=read_config(own_share / 'config/trackers.yaml', parse_trackers),
+        find_package=get_package_prefix, headless=value('headless') == 'true')
+    domain = live_domain(context.environment, '78')
+    owner = Path(get_package_prefix('uamc_sim'), 'lib/uamc_sim/owned_process')
+    own_child = [str(owner), str(os.getpid())]
+    owner_prefix = shlex.join(own_child)
+
+    lock = claim_domain(domain)
+    session = uuid4().hex
+    backend = uuid4().hex
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    record_dir = Path(value('record_root')).expanduser().resolve() / f'{stamp}-{session[:8]}'
+    record_dir.mkdir(parents=True)
+    bag = record_dir / 'bag'
+    settings_path = record_dir / 'session.json'
+    staged = physical_practice.stage(prepared, record_dir)
+    settings_path.write_text(json.dumps(physical_practice.settings_document(
+        prepared, session=session, backend=backend, domain=domain,
+        revision=source_revision(), staged=staged), indent=2) + '\n')
+    # Everything below reads the snapshot, never the arguments.
+    settings = json.loads(settings_path.read_text())
+    omitted = value('omit_record_topic')
+    topics = [topic for topic in physical_practice.RECORD_TOPICS if topic != omitted]
+    # Written first so a killed launch still leaves an explicitly incomplete capture.
+    end_path = record_dir / 'session_end.json'
+    end_path.write_text(json.dumps({'state': 'open_or_interrupted'}, indent=2) + '\n')
+    session_shutdown, recorder_exit = evidence_handlers(record_dir, bag, end_path, lock)
+
+    def link_exit(_event, launch_context):
+        if launch_context.is_shutdown:
+            return []
+        return [EmitEvent(event=Shutdown(reason='Vehicle link exited'))]
+
+    # The recorder keeps the wall clock: there is no /clock on the car.
+    recorder = ExecuteProcess(
+        cmd=[
+            *own_child, 'ros2', 'bag', 'record', '--node-name', 'uamc_recorder',
+            '--disable-keyboard-controls', '--storage-preset-profile', 'zstd_fast',
+            '--output', str(bag), '--topics', *topics, '--services', *RECORD_SERVICES,
+        ],
+        output='screen', name='uamc_recorder', sigterm_timeout='12',
+    )
+    nodes = physical_practice.build_nodes(
+        settings, settings_path=settings_path, bag=bag, record_dir=record_dir, make_node=Node,
+        owner_prefix=owner_prefix, omit_record_topic=omitted, headless=prepared.headless)
+    return [
+        # Unlike the simulator, the car's graph is not confined to localhost: another machine on
+        # the same domain may watch it, as with physical_sensors.launch.py.
+        SetEnvironmentVariable('ROS_DOMAIN_ID', domain),
+        RegisterEventHandler(OnShutdown(on_shutdown=session_shutdown)),
+        RegisterEventHandler(OnProcessExit(
+            target_action=nodes['vehicle_link'], on_exit=link_exit)),
+        RegisterEventHandler(OnProcessExit(target_action=recorder, on_exit=recorder_exit)),
+        LogInfo(msg=f'Physical practice in ROS domain {domain}. Evidence at {record_dir}'),
+        recorder, *nodes.values(),
+    ]
+
+
+def assemble(context):
     def value(name, default=None):
         return LaunchConfiguration(name, default=default).perform(context)
+
+    if value('environment', 'simulation') == 'physical':
+        return assemble_physical(context, value, {
+            'task': value('task', 'obstacle_stop'), 'obstacle': value('obstacle'),
+            'tracker': value('tracker', DEFAULT_TRACKER),
+            'bypass_tracker': value('bypass_tracker', DEFAULT_BYPASS_TRACKER),
+            'odom_error': value('odom_error', DEFAULT_ODOM_ERROR),
+            'camera': value('camera') == 'true', 'lidar': value('lidar') == 'true',
+            'crossing': value('crossing', ''),
+            'basic_intersection_allowed': value('basic_intersection_allowed', ''),
+            'basic_bypass_allowed': value('basic_bypass_allowed', ''),
+        })
+    domain = live_domain(context.environment, '78')
 
     sim_share = Path(get_package_share_directory('uamc_sim'))
     own_share = Path(get_package_share_directory('uamc_bringup'))
@@ -108,6 +231,8 @@ def assemble(context):
     own_child = [str(owner), str(os.getpid())]
     owner_prefix = shlex.join(own_child)
     task = value('task', 'obstacle_stop')
+    if task == 'qualification':
+        task = physical_practice.TASK  # the Qualification task's original name
     selections = {
         'task': task, 'obstacle': value('obstacle'), 'tracker': value('tracker', DEFAULT_TRACKER),
         'bypass_tracker': value('bypass_tracker', DEFAULT_BYPASS_TRACKER),
@@ -146,13 +271,7 @@ def assemble(context):
     record_topics = (*RECORD_TOPICS, *BASIC_DIAGNOSTICS) if basic else RECORD_TOPICS
 
     # One practice graph per domain, with a separate Gazebo partition per launch.
-    (Path.home() / '.cache').mkdir(exist_ok=True)
-    lock = open(Path.home() / '.cache' / f'uamc-practice-{domain}.lock', 'a+')
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock.close()
-        raise RuntimeError(f'A UAMC practice session already owns ROS domain {domain}') from None
+    lock = claim_domain(domain)
 
     session = uuid4().hex
     partition = 'uamc-' + session
@@ -202,35 +321,12 @@ def assemble(context):
     end_path = record_dir / 'session_end.json'
     end_path.write_text(json.dumps({'state': 'open_or_interrupted'}, indent=2) + '\n')
 
-    shutdown_recorded = False
-
-    def session_shutdown(event, _context):
-        nonlocal shutdown_recorded
-        if shutdown_recorded:
-            return []
-        pending_metadata = end_path.with_suffix('.json.tmp')
-        pending_metadata.write_text(json.dumps({
-            'state': 'shutdown_requested', 'reason': event.reason,
-            'outcome_source': 'Recorded /mission/result, if present',
-        }, indent=2) + '\n')
-        pending_metadata.replace(end_path)
-        shutdown_recorded = True
-        # Keep the lock referenced by this handler until the launch process exits.
-        _ = lock.fileno()
-        return [LogInfo(msg=f'Practice evidence directory {record_dir}')]
+    session_shutdown, recorder_exit = evidence_handlers(record_dir, bag, end_path, lock)
 
     def adapter_exit(_event, launch_context):
         if launch_context.is_shutdown:
             return []
         return [EmitEvent(event=Shutdown(reason='Simulator adapter exited'))]
-
-    def recorder_exit(event, _context):
-        readable = (bag / 'metadata.yaml').is_file()
-        (record_dir / 'capture_end.json').write_text(json.dumps({
-            'state': 'closed' if readable else 'incomplete',
-            'recorder_returncode': event.returncode,
-        }, indent=2) + '\n')
-        return [LogInfo(msg=f'Practice bag {"closed" if readable else "incomplete"} at {bag}')]
 
     simulation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(sim_share / 'launch' / 'practice_sim.launch.py')),
@@ -325,7 +421,17 @@ def assemble(context):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('headless', default_value='false', choices=['true', 'false']),
-        DeclareLaunchArgument('task', default_value='obstacle_stop', choices=['obstacle_stop', 'basic_heat']),
+        DeclareLaunchArgument('environment', default_value='simulation', choices=['simulation', 'physical'],
+                              description='simulation (Gazebo, the default) or physical (the car: '
+                                          'qualification only; see the bringup README)'),
+        DeclareLaunchArgument('physical_profile', default_value='',
+                              description='Physical only: a whole physical vehicle profile YAML '
+                                          '(default config/physical_vehicle.yaml); its calibration '
+                                          'files are read relative to it'),
+        DeclareLaunchArgument('task', default_value='obstacle_stop',
+                              choices=['obstacle_stop', 'qualification', 'basic_heat'],
+                              description='qualification is the Qualification task; obstacle_stop '
+                                          'is its original name (the same task)'),
         DeclareLaunchArgument('tracker', default_value=DEFAULT_TRACKER,
                               description='Lane tracker: an entry of config/trackers.yaml '
                                           '(lane_steering or rpp)'),

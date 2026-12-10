@@ -929,3 +929,20 @@ def test_an_unknown_odom_error_argument_precedes_session_creation(practice):
 def test_the_car_like_preset_is_valid_relay_input_and_selection_is_snapshotted(inputs):
     inputs['overrides']['odom_error'] = 'car_like'
     assert load(**inputs).odom_error_snapshot()['selection'] == 'car_like'
+
+
+@pytest.mark.parametrize('selected', [{}, {'environment': 'simulation'},
+                                      {'environment': 'simulation', 'task': 'qualification'}])
+def test_the_simulator_is_the_default_environment_and_qualification_is_its_original_task(
+        practice, selected):
+    launch, context, directory = practice
+    context.launch_configurations.update(selected)
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        actions = launch.assemble(context)
+    settings, = (json.loads(path.read_text()) for path in (directory / 'recordings').glob('*/session.json'))
+    assert settings['environment'] == 'Simulation' and settings['task'] == 'obstacle_stop'
+    executables = {call.kwargs['executable'] for call in nodes.call_args_list}
+    assert {'sim_adapter', 'sim_odom_relay'} <= executables
+    assert not executables & {'vehicle_link', 'usb_cam_node_exe', 'rplidar_node'}
+    assert any(isinstance(action, IncludeLaunchDescription) for action in actions)
+    assert 'calibration' not in settings and 'arguments' not in settings

@@ -29,6 +29,14 @@ HISTORICAL_TOPICS = (
     '/drive/request', '/drive/authorized', '/odometry/filtered',
 )
 
+# A physical recording also holds the car's sensor, link and costmap topics (practice.launch.py
+# environment:=physical); they are replayed with the other recorded inputs. There is no /sim/truth
+# or /clock in it, and /perception/lane, /mission/* and the rest come from the same list as above.
+PHYSICAL_TOPICS = (
+    '/imu/data_raw', '/wheel/twist', '/wheel/encoder', '/diagnostics', '/physical/backend',
+    '/local_costmap/costmap',
+)
+
 VERSIONED_VIEW_TOPICS = (
     '/perception/stopping', '/mission/status', '/mission/result', '/authority/status',
     '/drive/request', '/drive/authorized',
@@ -99,7 +107,10 @@ def assemble(context):
         raise ValueError('Lane recomputation must start at the beginning to receive recorded static TF')
     basic = data.get('task') == 'basic_heat'
     diagnostics = BASIC_DIAGNOSTICS if basic else ()
+    physical = data.get('environment') == 'Physical'
     topics = HISTORICAL_TOPICS + diagnostics
+    if physical:
+        topics = tuple(topic for topic in topics if topic != '/sim/truth') + PHYSICAL_TOPICS
     reader = SequentialReader()
     reader.open(StorageOptions(uri=str(bag)), ConverterOptions('', ''))
     recorded = validate_topics(reader.get_all_topics_and_types())

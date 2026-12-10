@@ -1,7 +1,7 @@
 # Physical Dinoco sensor profile. Loaded strictly by uamc_bringup.physical_profile
 # and copied into session.json by physical_sensors.launch.py. Every group needs a
 # real provenance string. The simulator profile (uamc_sim/config/profile.yaml) is separate.
-profile_revision: physical-2026-12-10-8
+profile_revision: physical-2026-12-10-9
 
 mounts:
   # Transform base_link -> frame, metres and radians (REP 103: x forward, y left, z up).
@@ -57,6 +57,23 @@ vehicle:
     authority and the stopping assessment all treat steering as symmetric. Hand-pushed radii are
     provisional: the T10 steering sweep (actuator_sweep steer, actuator_fit) measures them under
     motor drive and the fit report compares them with these.
+
+actuator:
+  # The A2 actuator calibration (throttle to speed, steering to angle) the physical launch hands to
+  # vehicle_link, written by actuator_fit after the T10 sweeps: absolute, or relative to this file.
+  # Not committed until T10; the physical launch refuses to start without it.
+  calibration_file: actuator_calibration.yaml
+  # Largest speed the authority, the mission and the adapter allow. The adapter refuses to start
+  # unless min_moving_speed <= max_speed_mps <= the calibration's largest measured speed.
+  max_speed_mps: 0.24
+  provenance: >-
+    max_speed_mps 0.24: CHOSEN, not measured. It is the simulator's max_speed
+    (uamc_sim/config/profile.yaml) and the physical adapter's default, above the 0.16 m/s
+    practice cruise speed (practice_limits.yaml), and it is the bound Basic's observation limits
+    need (at most 0.24 m/s). Revisit after the T10 throttle sweep shows the speeds the ESC
+    reaches; lower it if the calibration's largest measured speed is below it.
+    calibration_file: written by actuator_fit from the T10 actuator_sweep recordings
+    (docs/wiki/2026-12-10-a6-phys-decisions.md D7), committed with its provenance fields.
 
 wheel:
   forward_sign: -1

@@ -31,6 +31,7 @@ _MAX_PAINT_SPACING_M = 1.0
 _MAX_WHEELBASE_M = 1.0
 _MAX_TURN_RADIUS_M = 10.0
 _MAX_STEERING_RAD = 1.4
+_MAX_SPEED_MPS = 2.0
 _STEERING_LIMIT_TOLERANCE_RAD = 1.0e-3
 # REP 103 optical frame (x right, y down, z forward) from the body-aligned camera_link
 # (x forward, y left, z up). The simulator's URDF has the same joint.
@@ -226,9 +227,25 @@ def _vehicle(vehicle):
     return result
 
 
+def _actuator(actuator):
+    """The actuator calibration file the physical launch gives the adapter, and the speed cap."""
+    _keys(actuator, {'calibration_file', 'max_speed_mps', 'provenance'}, 'actuator')
+    calibration_file = actuator['calibration_file']
+    if (not isinstance(calibration_file, str) or '://' in calibration_file
+            or Path(calibration_file).suffix not in ('.yaml', '.yml')):
+        raise ValueError(f'actuator.calibration_file: expected a .yaml or .yml file path, '
+                         f'absolute or relative to the profile file, got {calibration_file!r}')
+    return {
+        'calibration_file': calibration_file,
+        'max_speed_mps': _bounded_number(
+            actuator['max_speed_mps'], 'actuator.max_speed_mps', _MAX_SPEED_MPS),
+        'provenance': _provenance(actuator['provenance'], 'actuator.provenance'),
+    }
+
+
 def validate(data):
     """Return a normalized copy of a parsed profile, or raise ValueError."""
-    _keys(data, {'profile_revision', 'mounts', 'camera', 'perception', 'vehicle', 'wheel', 'imu_noise', 'imu_calibration', 'imu_bias', 'localization', 'serial',
+    _keys(data, {'profile_revision', 'mounts', 'camera', 'perception', 'vehicle', 'actuator', 'wheel', 'imu_noise', 'imu_calibration', 'imu_bias', 'localization', 'serial',
                  'bridge', 'motion_feedback', 'lidar', 'scan_stale_timeout_s', 'footprint',
                  'local_costmap'},
           'physical profile')
@@ -297,6 +314,7 @@ def validate(data):
     }
 
     result['vehicle'] = _vehicle(data['vehicle'])
+    result['actuator'] = _actuator(data['actuator'])
 
     wheel = data['wheel']
     _keys(wheel, {'forward_sign', 'm_per_count', 'speed_sigma_mps', 'speed_relative_sigma',
@@ -533,6 +551,12 @@ def load_path(path):
 def camera_calibration_path(profile, profile_path):
     """The camera calibration file the profile names: absolute, or next to the profile file."""
     name = Path(profile['camera']['calibration_file'])
+    return name if name.is_absolute() else Path(profile_path).parent / name
+
+
+def actuator_calibration_path(profile, profile_path):
+    """The actuator calibration file the profile names: absolute, or next to the profile file."""
+    name = Path(profile['actuator']['calibration_file'])
     return name if name.is_absolute() else Path(profile_path).parent / name
 
 

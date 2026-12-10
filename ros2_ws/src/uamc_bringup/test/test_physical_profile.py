@@ -23,7 +23,7 @@ def test_shipped_profile_carries_measured_values(raw):
     # Literals come from the commissioning and inspection records, not the YAML.
     assert profile['mounts']['imu_link']['rpy'] == [0.0, 0.0, -1.5707963267948966]
     assert profile['mounts']['laser_link']['xyz'] == [0.210, 0.0, 0.133]
-    assert profile['profile_revision'] == 'physical-2026-12-10-8'
+    assert profile['profile_revision'] == 'physical-2026-12-10-9'
     camera_mount = profile['mounts']['camera_link']
     assert camera_mount['xyz'] == [0.235, 0.0, 0.163]
     # Pitch is the simulator's assumed 0.30 rad until the T9 floor-board measurement replaces it.
@@ -47,6 +47,12 @@ def test_shipped_profile_carries_measured_values(raw):
         'min_turn_radius_m': 0.410, 'max_steering_rad': 0.515}
     assert abs(vehicle['max_steering_rad'] - math.atan(0.232 / 0.410)) < 1e-3
     assert 'MEASURED' in vehicle['provenance']
+    # A6-phys T6: the calibration file the physical launch hands to vehicle_link, and the speed cap
+    # (the simulator's and the adapter's 0.24 m/s, chosen, until T10 measures the ESC).
+    actuator = profile['actuator']
+    assert {key: value for key, value in actuator.items() if key != 'provenance'} == {
+        'calibration_file': 'actuator_calibration.yaml', 'max_speed_mps': 0.24}
+    assert 'CHOSEN' in actuator['provenance']
     assert profile['wheel']['forward_sign'] == -1
     assert profile['wheel']['m_per_count'] == 1.4551e-5
     assert profile['wheel']['speed_sigma_mps'] == 0.01
@@ -160,7 +166,8 @@ def test_rejects_unknown_top_level_key(raw):
 
 @pytest.mark.parametrize('path', [
     ('profile_revision',), ('mounts',), ('mounts', 'laser_link'),
-    ('mounts', 'laser_link', 'xyz'), ('vehicle',), ('vehicle', 'wheelbase_m'),
+    ('mounts', 'laser_link', 'xyz'), ('actuator',), ('actuator', 'calibration_file'),
+    ('actuator', 'max_speed_mps'), ('actuator', 'provenance'), ('vehicle',), ('vehicle', 'wheelbase_m'),
     ('vehicle', 'turning_radius_left_m'), ('vehicle', 'turning_radius_right_m'),
     ('vehicle', 'min_turn_radius_m'), ('vehicle', 'max_steering_rad'), ('vehicle', 'provenance'),
     ('wheel', 'm_per_count'), ('wheel', 'speed_sigma_mps'),
@@ -243,6 +250,16 @@ def test_rejects_non_finite_in_yaml_text():
 
 
 @pytest.mark.parametrize('edit,match', [
+    (lambda r: r['actuator'].update(extra=1), 'actuator.*unknown keys'),
+    (lambda r: r['actuator'].update(max_speed_mps=0.0), 'actuator.max_speed_mps'),
+    (lambda r: r['actuator'].update(max_speed_mps=-0.2), 'actuator.max_speed_mps'),
+    (lambda r: r['actuator'].update(max_speed_mps=5.0), 'actuator.max_speed_mps'),
+    (lambda r: r['actuator'].update(max_speed_mps=float('nan')), 'actuator.max_speed_mps'),
+    (lambda r: r['actuator'].update(max_speed_mps='0.24'), 'actuator.max_speed_mps'),
+    (lambda r: r['actuator'].update(calibration_file='actuator.txt'), 'actuator.calibration_file'),
+    (lambda r: r['actuator'].update(calibration_file='file:///x.yaml'), 'actuator.calibration_file'),
+    (lambda r: r['actuator'].update(calibration_file=3), 'actuator.calibration_file'),
+    (lambda r: r['actuator'].update(provenance='TODO'), 'actuator.provenance'),
     (lambda r: r['vehicle'].update(extra=1), 'unknown keys'),
     (lambda r: r['vehicle'].update(wheelbase_m=0.0), 'vehicle.wheelbase_m'),
     (lambda r: r['vehicle'].update(wheelbase_m=-0.232), 'vehicle.wheelbase_m'),

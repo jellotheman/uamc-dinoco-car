@@ -111,7 +111,7 @@ def _tracker_parameters(group, field, *, forbidden=()):
             _number(value, f'{field}.{key}')
 
 
-def _validate_trackers(trackers):
+def validate_trackers(trackers):
     _keys(trackers, {DEFAULT_TRACKER}, 'trackers.yaml', allow_extra=True)
     for name, entry in trackers.items():
         source = f'trackers.yaml.{name}'
@@ -339,6 +339,22 @@ def _parameters(profile, scene, limits):
     }
 
 
+def validate_limits(limits, max_speed):
+    """Check the practice limits the simulator and the physical launch share (practice_limits.yaml).
+
+    `max_speed` is the speed cap of the vehicle that will run them, in m/s.
+    """
+    _keys(limits, _LIMIT_DOUBLES, 'practice_limits.yaml')
+    for name in sorted(_LIMIT_DOUBLES):
+        _number(limits[name], f'practice_limits.yaml.{name}', types=(float,), positive=True)
+    if limits['assessment_horizon_m'] > 3.0:
+        raise ValueError('practice_limits.yaml.assessment_horizon_m: must be at most 3.0 m')
+    if not limits['stop_near_m'] < limits['stop_target_m'] < limits['stop_far_m']:
+        raise ValueError('practice_limits.yaml: require stop_near_m < stop_target_m < stop_far_m')
+    if limits['cruise_speed_mps'] > max_speed:
+        raise ValueError('practice_limits.yaml.cruise_speed_mps: must not exceed profile.yaml.max_speed')
+
+
 @dataclass(frozen=True)
 class EffectiveSession:
     profile: dict
@@ -389,7 +405,7 @@ def load(profile, scene, limits, overrides, *, trackers, basic_scene=None):
     if unknown := overrides.keys() - allowed:
         raise ValueError(f'practice launch selections: unknown keys {sorted(map(repr, unknown))}')
     _text(profile['profile_revision'], 'profile.yaml.profile_revision')
-    _validate_trackers(trackers)
+    validate_trackers(trackers)
     tracker = overrides.get('tracker', DEFAULT_TRACKER)
     if tracker not in trackers:
         raise ValueError(f'practice launch tracker: unknown tracker {tracker!r}; known {sorted(trackers)}')
@@ -417,8 +433,6 @@ def load(profile, scene, limits, overrides, *, trackers, basic_scene=None):
         _number(profile[name], f'profile.yaml.{name}', positive=True)
     for name in sorted(_PROFILE_MOUNTS_AND_ANGLES):
         _number(profile[name], f'profile.yaml.{name}')
-    for name in sorted(_LIMIT_DOUBLES):
-        _number(limits[name], f'practice_limits.yaml.{name}', types=(float,), positive=True)
     # Inclusive horizontal_fov range in SDFormat 14 camera.sdf.
     if not 0.1 <= profile['camera_horizontal_fov'] <= 6.283186:
         raise ValueError('profile.yaml.camera_horizontal_fov: must be between 0.1 and 6.283186 rad')
@@ -426,12 +440,7 @@ def load(profile, scene, limits, overrides, *, trackers, basic_scene=None):
         raise ValueError('profile.yaml: laser_min_angle must be less than laser_max_angle')
     if profile['max_steering'] >= 1.4:
         raise ValueError('profile.yaml.max_steering: must be below 1.4 rad')
-    if limits['assessment_horizon_m'] > 3.0:
-        raise ValueError('practice_limits.yaml.assessment_horizon_m: must be at most 3.0 m')
-    if not limits['stop_near_m'] < limits['stop_target_m'] < limits['stop_far_m']:
-        raise ValueError('practice_limits.yaml: require stop_near_m < stop_target_m < stop_far_m')
-    if limits['cruise_speed_mps'] > profile['max_speed']:
-        raise ValueError('practice_limits.yaml.cruise_speed_mps: must not exceed profile.yaml.max_speed')
+    validate_limits(limits, profile['max_speed'])
     if task == 'basic_heat':
         if profile['max_speed'] > 0.24:
             raise ValueError('profile.yaml.max_speed: Basic observation bounds require at most 0.24 m/s')
@@ -449,7 +458,12 @@ def load(profile, scene, limits, overrides, *, trackers, basic_scene=None):
 
 def recorded_lane_parameters(manifest):
     """Reconstruct historical lane settings without applying today's live profile rules."""
-    parameters = _parameters(manifest['profile'], manifest['scene'], manifest['limits'])
+    if manifest.get('environment') == 'Physical':
+        # A physical session has no simulator scene; the launch recorded the exact parameters the
+        # lane node ran with.
+        parameters = manifest['parameters']
+    else:
+        parameters = _parameters(manifest['profile'], manifest['scene'], manifest['limits'])
     # Playback owns the clock and its own node, even if archived parameters include
     # live identities or settings for the rest of the driving graph.
     return {

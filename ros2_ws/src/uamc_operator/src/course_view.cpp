@@ -49,6 +49,14 @@ CourseView::CourseView(const QJsonObject & settings, QWidget * parent) : QWidget
   front_ = profile.value("footprint_front").toDouble(0.30);
   rear_ = profile.value("footprint_rear").toDouble(0.10);
   half_width_ = profile.value("footprint_half_width").toDouble(0.125);
+  // A physical session keeps the car's profile, with the outline as distances to each side.
+  const auto outline = profile.value("footprint").toObject();
+  if (!outline.isEmpty()) {
+    front_ = outline.value("front").toDouble(front_);
+    rear_ = outline.value("rear").toDouble(rear_);
+    half_width_ = std::max(outline.value("left").toDouble(half_width_),
+                           outline.value("right").toDouble(half_width_));
+  }
   for (const auto & item : scene.value("segments").toArray()) {
     const auto segment = item.toObject();
     const auto start = pose(segment.value("start").toArray());
