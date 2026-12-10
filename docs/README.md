@@ -32,6 +32,10 @@
 - [Nav2 Jazzy controller research](reference/nav2-jazzy-controller-research.md)
   records Nav2 1.3.14 facts for RPP, controller hosting and `controller_server`;
   read it before Nav2 controller or planner work.
+- Increment 3 research: the [AD reference study](reference/ad-reference-study.md),
+  [behaviour architecture](reference/behaviour-architecture-research.md),
+  [camera detection on the Pi 5](reference/pi-camera-detection-research.md) and
+  [route, localization and parking](reference/route-localization-parking-research.md).
 - [Camera driver and ESC research](reference/camera-driver-and-esc-research.md)
   compares the Jazzy USB camera drivers, offline camera calibration and hobby
   ESC neutral behaviour; read before camera or actuator calibration work.
