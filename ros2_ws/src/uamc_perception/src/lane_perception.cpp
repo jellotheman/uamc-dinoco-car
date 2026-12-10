@@ -136,7 +136,7 @@ private:
       message.finish_yaw_rad = marks.finish.yaw_rad;
       message.reason = marks.valid ? "Course marking view available" : "Course marking view unavailable";
     } catch (const cv_bridge::Exception &) {
-      message.reason = "Basic marking color conversion failed";
+      message.reason = "Course marking color conversion failed";
     }
   }
 
