@@ -205,8 +205,10 @@ v2 @ ec54f18 (Checkpoint)
 Recorded on 2026-12-10 on branch `A6-phys`, after A6-phys Phase A, at the
 user's request.
 
-- **Still open:** A6-phys and U4, the last two tasks. This plan stays open
-  until they pass.
+- **Partially open:** only A6-phys Phase B and U4, the car work, remain.
+  Everything else is done, and Increment 3 starts from the
+  [context packet](#increment-3-context-packet) (the user, 2026-12-10). The
+  plan closes fully, with the carry-forward rule, when the car work passes.
 - **Done:** A6-phys **Phase A**, the car-free half: one serial owner and the
   DRIVE firmware, the encoder standstill source, odometry trust from the
   bridge diagnostics, the camera on the car, the actuator sweep and fit, the
@@ -236,58 +238,122 @@ user's request.
 
 ## Closing this plan
 
-Added on 2026-12-10, after A6-sim. Close this plan once A6-phys (and U4) are
-done. Follow the
-[carry-forward rule](README.md#carry-forward-between-plans) into the
-Increment 3 plan: move the open items, write its context packet, list what is
-known for later increments, then archive. The user discussed this on
-2026-12-10 but left the timing open, so confirm the tiers with them before
-writing the packet.
+Added on 2026-12-10, after A6-sim. Updated on 2026-12-10 at the user's
+request: the plan is **partially open**. It is done for everything except
+the car work (A6-phys Phase B and U4; see
+[Status on 2026-12-10](#status-on-2026-12-10-open-and-not-blocking-increment-3)),
+and Increment 3 may start now with the context packet below. No Increment 3
+plan exists yet, and nothing is archived.
 
-**Candidate material for the Increment 3 context packet.** These are the
-docs this plan produced or changed, as inventoried on 2026-12-10. Files
-marked * are not linked from this plan today.
+When the car work finishes, close the plan fully with the
+[carry-forward rule](README.md#carry-forward-between-plans): move the open
+items into the Increment 3 plan, copy this packet into it as its
+context-ingestion section, and archive. Until then, the open items stay
+here, and an Increment 3 session reads them from this plan.
 
-- **Always read:**
-  - the root README, the docs index and the testing guide;
-  - the [workspace README](../../../ros2_ws/src/README.md);
-  - the [design overview](../../design/README.md) and the design docs that
-    A2–A6 changed: interface control, and *system architecture,
-    *verification and validation, *system requirements and *concept of
-    operations;
-  - the [TechFest racetrack reference](../../reference/techfest-racetrack.md)*,
-    the only page that says what each increment rehearses (3 Intermediate,
-    4 Semifinal, 5 Grand Finale);
-  - the newest handoff.
-- **Read when you touch an area:**
-  - **vehicle and firmware:** the vehicle inspection, the
-    [ESP32 sensor-stream plan](2026-12-05-dinoco-esp32-sensor-streams.md),
-    the firmware README and sensor commissioning;
-  - **sensors:** the A3 decisions and on-car pages;
-  - **odometry:** the A4 decisions and on-car pages;
-  - **costmap:** the A5 decisions and on-car pages;
-  - **tracking:** the A6-sim decisions and evidence, the A6-phys results,
-    the [Nav2 controller research](../../reference/nav2-jazzy-controller-research.md),
-    and the *bringup, *mission and *Nav2 host READMEs;
-  - **actuation:** the A2 adapter page and the *interfaces README;
-  - **test speed:** the test-gate speed page.
-- **History** (open only when a question needs it):
-  - the task plans A2–A6-sim;
-  - the handoffs: Before Increment 3, *A6-sim start, *A6-sim close and the
-    *review-fix rounds;
-  - the *verification retrospective and *review round 4 (launch).
-- **Outside the repo:**
+### Increment 3 context packet
+
+Draft written on 2026-12-10; the user confirmed the three tiers. It replaces
+the candidate list that was here. Increment 3 is the Intermediate Navigation
+Heat: the selected route through a traffic signal and a roundabout to a
+parking bay ([requirements](../../design/system-requirements.md#intermediate-heat)).
+
+**Always read, in every Increment 3 session:**
+
+- the [root README](../../../README.md), the [docs index](../../README.md),
+  the [testing guide](../../guides/testing.md) and the
+  [workspace README](../../../ros2_ws/src/README.md);
+- this plan: the [status](#status-on-2026-12-10-open-and-not-blocking-increment-3),
+  this packet, and the [carried-forward open items](#carried-forward-open-items),
+  starting with the grouped overview;
+- the [design overview](../../design/README.md);
+- the [TechFest racetrack reference](../../reference/techfest-racetrack.md),
+  the only page that says what each heat rehearses (3 Intermediate,
+  4 Semifinal, 5 Grand Finale);
+- the newest handoff in the [handoffs index](../handoffs/README.md).
+
+**Read when you touch an area:**
+
+- **Design and interfaces:**
+  - [system requirements](../../design/system-requirements.md);
+  - [concept of operations](../../design/concept-of-operations.md);
+  - [system architecture](../../design/system-architecture.md);
+  - [interface control](../../design/interface-control.md);
+  - [verification and validation](../../design/verification-validation.md).
+- **Mission and tracking:**
+  - the [A6-sim decisions](../../wiki/2026-12-09-a6-sim-rpp-decisions.md) and
+    [evidence](../../wiki/2026-12-10-a6-sim-rpp-evidence.md);
+  - the [Nav2 controller research](../../reference/nav2-jazzy-controller-research.md);
+  - the [bringup](../../../ros2_ws/src/uamc_bringup/README.md),
+    [mission](../../../ros2_ws/src/uamc_mission/README.md),
+    [tracking](../../../ros2_ws/src/uamc_tracking/README.md) and
+    [Nav2 host](../../../ros2_ws/src/uamc_tracking_nav2/README.md) READMEs.
+- **Perception** (signals, signs, white marks):
+  - the [perception README](../../../ros2_ws/src/uamc_perception/README.md);
+  - the [camera research](../../reference/camera-driver-and-esc-research.md);
+  - A6-phys [D8, Basic on the car](../../wiki/2026-12-10-a6-phys-decisions.md#d8-basic-on-the-car)
+    (white stop lines and crosswalks).
+- **Anything on the car:**
+  - the [car commissioning runbook](../../guides/car-commissioning.md);
+  - the [A6-phys plan](2026-12-10-a6-phys-physical-trial.md) and
+    [decisions](../../wiki/2026-12-10-a6-phys-decisions.md);
+  - the [vehicle inspection](../../reference/dinoco-vehicle-inspection.md);
+  - the [firmware README](../../../ros2_ws/src/uamc_firmware/README.md);
+  - the on-car pages:
+    [A2](../../wiki/2026-12-06-a2-physical-actuator-adapter.md),
+    [A3](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md),
+    [sensor commissioning](../../wiki/2026-12-08-sensor-commissioning.md),
+    [A4](../../wiki/2026-12-09-a4-ekf-on-car.md) and
+    [A5](../../wiki/2026-12-09-a5-costmap-on-car.md).
+- **Odometry and costmap:** the
+  [A4 decisions](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md) and
+  [A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md).
+- **Test speed:** the [test-gate speed](../../wiki/2026-12-09-test-gate-speed.md)
+  page.
+
+**History** (open only when a question needs it):
+
+- this plan's task tables and the task plans:
+  [A2](2026-12-06-a2-physical-actuator-adapter.md),
+  [A3](2026-12-08-a3-sensor-bridge.md),
+  [A4](2026-12-09-a4-wheel-imu-ekf.md),
+  [A5](2026-12-09-a5-rolling-local-costmap.md),
+  [A6-sim](2026-12-09-a6-sim-rpp.md) and the
+  [ESP32 sensor streams](2026-12-05-dinoco-esp32-sensor-streams.md);
+- the older handoffs, the review rounds and the
+  [verification retrospective](../../wiki/2026-12-06-verification-retrospective.md),
+  through the [wiki index](../../wiki/index.md);
+- outside the repo:
   - `~/uamc-evidence/` (A6-sim benchmark JSON);
-  - raw recordings on the Pi (`~/uamc-commission/`, A4 CSVs);
+  - raw recordings on the Pi (`~/uamc-commission/`,
+    `~/uamc-container-home/`);
   - the git-ignored `docs/development/pi-sessions/*.jsonl`.
-- **Known for later increments:**
-  - **Grand Finale overtaking** reuses the bypass (G7).
-  - **Intermediate** needs a generic task-state interface (G6).
-  - **A6-phys's tracker choice** sets the default for every heat.
+
+**Gates Increment 3 inherits.**
+
+- Nothing drives on the ground until the U4 bench test (A6-phys T8) passes
+  and the user agrees.
+- No Increment 3 result counts as physical evidence until the car work
+  closes: physical driving, the default tracker, measured calibration, and
+  stopping and lane keeping on a real surface.
+- Build and verify in simulation and replay first.
+
+**Known for later increments:**
+
+- **For Increment 3 itself:**
+  - The **generic task-state interface:** Intermediate needs mission state,
+    so add a generic interface instead of renaming the Basic one (G6).
   - **Basic on the car** needs white stop-line and crosswalk perception
-    (A6-phys D8).
-  - **A6-phys's open on-car work** (U4, T8–T12) may still be open when
-    Increment 3 starts; see [Status on 2026-12-10](#status-on-2026-12-10-open-and-not-blocking-increment-3).
+    (G7, A6-phys D8).
+  - **Low obstacles:** whether to lower or tilt the LiDAR, or add a camera
+    obstacle source (G1).
+- **For every heat:** A6-phys T12's tracker comparison on the car sets the
+  default tracker (G7).
+- **Grand Finale (Increment 5):** overtaking reuses the bypass reference and
+  `bypass_tracker:=` (G7). Don't build it before Increments 3 and 4.
+- **Semifinal and Grand Finale scope:** rows 4 and 5 of the racetrack
+  reference's
+  [application table](../../reference/techfest-racetrack.md#application-to-the-uamc-rewrite).
 
 ## Carried-forward open items
 
