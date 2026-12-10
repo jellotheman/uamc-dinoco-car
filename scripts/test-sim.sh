@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-sim.sh [quick|basic|qual|all] [--tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-sim.sh [quick|basic|qual|all] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run live Gazebo simulation smoke scenarios sequentially and immediately score
 each fresh recording against ground truth.
@@ -19,6 +19,12 @@ Options:
                        tracker:=NAME: lane_steering (pure pursuit) or rpp (Nav2
                        Regulated Pure Pursuit). Default: the launch default,
                        lane_steering, so the modes run exactly as without it.
+  --bypass-tracker NAME
+                       Basic bypass tracker, a selection apart from --tracker,
+                       passed as bypass_tracker:=NAME: lane_steering (pure
+                       pursuit, 0.35 m lookahead) or rpp. Default: the launch
+                       default, lane_steering, as before. It only matters to
+                       the Basic cases.
   --odom-error NAME    Sim-only odometry error in sim_odom_relay, passed to
                        practice.launch.py as odom_error:=NAME: none (the rebased
                        measured pose) or car_like (a fit to the A4 hand
@@ -74,6 +80,14 @@ while (( $# > 0 )); do
       case "$2" in
         lane_steering|rpp) launch_options+=("tracker=$2") ;;
         *) echo "Unknown --tracker '$2' (expected lane_steering or rpp)." >&2; exit 2 ;;
+      esac
+      shift 2
+      ;;
+    --bypass-tracker)
+      [[ $# -ge 2 ]] || { echo '--bypass-tracker requires lane_steering or rpp.' >&2; exit 2; }
+      case "$2" in
+        lane_steering|rpp) launch_options+=("bypass_tracker=$2") ;;
+        *) echo "Unknown --bypass-tracker '$2' (expected lane_steering or rpp)." >&2; exit 2 ;;
       esac
       shift 2
       ;;

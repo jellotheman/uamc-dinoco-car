@@ -45,8 +45,9 @@ _TRACKER_SHAPES = {
 _HOST_TEXT = {'controller_class', 'controller_name'}
 _HOST_DOUBLES = {'controller_frequency', 'min_tracking_speed', 'odometry_timeout_s'}
 DEFAULT_TRACKER = 'lane_steering'
-# The Basic bypass stays pure pursuit (its own 0.35 m lookahead, in mission) until it is a selection.
-BYPASS_TRACKER = 'lane_steering'
+# The Basic bypass is a selection of its own (mission gives it a 0.35 m lookahead), pure pursuit
+# unless `bypass_tracker` says otherwise, whatever the lane tracker is.
+DEFAULT_BYPASS_TRACKER = 'lane_steering'
 
 # Sim-only odometry error for sim_odom_relay (A6-sim D6a). `none` leaves the relay rebasing the
 # measured pose. `car_like` is fitted to the A4 hand measurements, not a model: the encoder read
@@ -340,6 +341,7 @@ class EffectiveSession:
     lidar: bool
     task: str = 'obstacle_stop'
     tracker: str = DEFAULT_TRACKER
+    bypass_tracker: str = DEFAULT_BYPASS_TRACKER
     trackers: dict = field(default_factory=dict)
     odom_error: str = DEFAULT_ODOM_ERROR
 
@@ -357,7 +359,7 @@ class EffectiveSession:
         """What drives the lane and the Basic bypass: the selection and the entry that was run."""
         return {
             role: {'selection': name, 'entry': deepcopy(self.trackers[name])}
-            for role, name in (('lane', self.tracker), ('bypass', BYPASS_TRACKER))
+            for role, name in (('lane', self.tracker), ('bypass', self.bypass_tracker))
         }
 
 
@@ -373,7 +375,7 @@ def load(profile, scene, limits, overrides, *, trackers, basic_scene=None):
     task = overrides.get('task', 'obstacle_stop')
     if task not in ('obstacle_stop', 'basic_heat'):
         raise ValueError(f'practice launch task: unknown task {task!r}')
-    allowed = selections | {'task', 'tracker', 'odom_error'}
+    allowed = selections | {'task', 'tracker', 'bypass_tracker', 'odom_error'}
     if task == 'basic_heat':
         allowed |= {'crossing'} | {f'basic_{key}' for key in _BASIC_PERMISSIONS}
     if unknown := overrides.keys() - allowed:
@@ -383,6 +385,11 @@ def load(profile, scene, limits, overrides, *, trackers, basic_scene=None):
     tracker = overrides.get('tracker', DEFAULT_TRACKER)
     if tracker not in trackers:
         raise ValueError(f'practice launch tracker: unknown tracker {tracker!r}; known {sorted(trackers)}')
+    bypass_tracker = overrides.get('bypass_tracker', DEFAULT_BYPASS_TRACKER)
+    if bypass_tracker not in trackers:
+        raise ValueError(
+            f'practice launch bypass tracker: unknown bypass tracker {bypass_tracker!r}; '
+            f'known {sorted(trackers)}')
     odom_error = overrides.get('odom_error', DEFAULT_ODOM_ERROR)
     if odom_error not in ODOM_ERROR_PRESETS:
         raise ValueError(
@@ -426,7 +433,7 @@ def load(profile, scene, limits, overrides, *, trackers, basic_scene=None):
         if 'basic' in scene:
             raise ValueError('practice.json.basic: select the Basic task for a Basic scene')
     return EffectiveSession(
-        profile, scene, limits, task=task, tracker=tracker, trackers=deepcopy(trackers),
+        profile, scene, limits, task=task, tracker=tracker, bypass_tracker=bypass_tracker, trackers=deepcopy(trackers),
         odom_error=odom_error,
         **{name: overrides[name] for name in selections},
     )

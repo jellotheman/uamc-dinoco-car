@@ -24,7 +24,7 @@ from launch_ros.actions import Node
 import yaml
 
 from uamc_bringup.effective_session import (
-    DEFAULT_ODOM_ERROR, DEFAULT_TRACKER, NAV2_HOST_CLASS, ODOM_ERROR_PRESETS, load,
+    DEFAULT_BYPASS_TRACKER, DEFAULT_ODOM_ERROR, DEFAULT_TRACKER, NAV2_HOST_CLASS, ODOM_ERROR_PRESETS, load,
 )
 from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_parameters
 from uamc_bringup.physical_profile import load_path as load_physical_profile
@@ -110,6 +110,7 @@ def assemble(context):
     task = value('task', 'obstacle_stop')
     selections = {
         'task': task, 'obstacle': value('obstacle'), 'tracker': value('tracker', DEFAULT_TRACKER),
+        'bypass_tracker': value('bypass_tracker', DEFAULT_BYPASS_TRACKER),
         'odom_error': value('odom_error', DEFAULT_ODOM_ERROR),
         'camera': value('camera') == 'true', 'lidar': value('lidar') == 'true',
     }
@@ -190,6 +191,13 @@ def assemble(context):
         write_parameters_file(settings['trackers']['lane']['entry'], 'lane', tracker_file,
                               use_sim_time=True)
         mission_trackers['tracker_parameters_file'] = str(tracker_file)
+    if mission_trackers['bypass_tracker'] == NAV2_HOST_CLASS:
+        bypass_file = record_dir / 'tracker_bypass.yaml'
+        # Mission names its bypass tracker instance `bypass`: nodes /tracker/bypass and
+        # /tracker/bypass_costmap, apart from the lane's.
+        write_parameters_file(settings['trackers']['bypass']['entry'], 'bypass', bypass_file,
+                              use_sim_time=True)
+        mission_trackers['bypass_tracker_parameters_file'] = str(bypass_file)
     # Written first so a killed launch still leaves an explicitly incomplete capture.
     end_path = record_dir / 'session_end.json'
     end_path.write_text(json.dumps({'state': 'open_or_interrupted'}, indent=2) + '\n')
@@ -321,6 +329,9 @@ def generate_launch_description():
         DeclareLaunchArgument('tracker', default_value=DEFAULT_TRACKER,
                               description='Lane tracker: an entry of config/trackers.yaml '
                                           '(lane_steering or rpp)'),
+        DeclareLaunchArgument('bypass_tracker', default_value=DEFAULT_BYPASS_TRACKER,
+                              description='Basic bypass tracker: an entry of config/trackers.yaml '
+                                          '(lane_steering or rpp), apart from the lane tracker'),
         DeclareLaunchArgument('odom_error', default_value=DEFAULT_ODOM_ERROR,
                               choices=sorted(ODOM_ERROR_PRESETS),
                               description='Sim-only odometry error in sim_odom_relay: none (the '

@@ -588,7 +588,24 @@ def test_rpp_selects_the_nav2_host_entry_for_the_lane_only(inputs):
     snapshot = load(**inputs).tracker_snapshot()
     assert snapshot['lane'] == {'selection': 'rpp', 'entry': inputs['trackers']['rpp']}
     assert snapshot['lane']['entry']['class'] == 'uamc_tracking_nav2/Nav2ControllerTracker'
-    assert snapshot['bypass'] == LANE_STEERING_SNAPSHOT['bypass']  # pure pursuit until T7
+    assert snapshot['bypass'] == LANE_STEERING_SNAPSHOT['bypass']  # a separate selection
+
+
+def test_the_bypass_tracker_is_a_separate_selection(inputs):
+    inputs['overrides']['bypass_tracker'] = 'rpp'
+    snapshot = load(**inputs).tracker_snapshot()
+    assert snapshot['bypass'] == {'selection': 'rpp', 'entry': inputs['trackers']['rpp']}
+    assert snapshot['lane'] == LANE_STEERING_SNAPSHOT['lane']
+    inputs['overrides']['tracker'] = 'rpp'
+    both = load(**inputs).tracker_snapshot()
+    assert both['lane']['selection'] == both['bypass']['selection'] == 'rpp'
+
+
+@pytest.mark.parametrize('name', ['pure_pursuit', '', 'RPP'])
+def test_an_unknown_bypass_tracker_names_the_known_ones(inputs, name):
+    inputs['overrides']['bypass_tracker'] = name
+    with pytest.raises(ValueError, match=r"unknown bypass tracker .*known.*lane_steering.*rpp"):
+        load(**inputs)
 
 
 def test_the_snapshot_is_a_copy_of_the_entry(inputs):
@@ -708,6 +725,62 @@ def test_rpp_applies_to_the_basic_task_lane_following_too(practice):
     _, tracker = mission_parameters(nodes)
     assert tracker['tracker'] == 'uamc_tracking_nav2/Nav2ControllerTracker'
     assert tracker['bypass_tracker'] == 'uamc_tracking/PurePursuitTracker'
+
+
+def test_the_bypass_tracker_argument_defaults_to_lane_steering_and_is_declared():
+    launch = load_launch(BRINGUP, 'practice')
+    declared = {action.name: action for action in launch.generate_launch_description().entities
+                if hasattr(action, 'default_value') and hasattr(action, 'name')}
+    assert declared['bypass_tracker'].default_value[0].text == 'lane_steering'
+
+
+def test_rpp_bypass_gives_mission_its_own_host_parameters_file(practice):
+    launch, context, directory = practice
+    context.launch_configurations.update(task='basic_heat', obstacle='in_path', bypass_tracker='rpp')
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    record, = (directory / 'recordings').glob('*')
+    settings = json.loads((record / 'session.json').read_text())
+    entry = load_trackers(BRINGUP / 'config/trackers.yaml')['rpp']
+    assert settings['trackers']['lane'] == LANE_STEERING_SNAPSHOT['lane']
+    assert settings['trackers']['bypass'] == {'selection': 'rpp', 'entry': entry}
+    _, tracker = mission_parameters(nodes)
+    # Lane following stays pure pursuit: the bypass selection is not the lane's.
+    assert tracker == {
+        'tracker': 'uamc_tracking/PurePursuitTracker',
+        'bypass_tracker': 'uamc_tracking_nav2/Nav2ControllerTracker',
+        'bypass_tracker_parameters_file': str(record / 'tracker_bypass.yaml'),
+    }
+    assert not (record / 'tracker_lane.yaml').exists()
+    # The instance name is the one mission gives its bypass tracker: nodes /tracker/bypass*.
+    assert yaml.safe_load((record / 'tracker_bypass.yaml').read_text()) == parameters_file_content(
+        entry, 'bypass', use_sim_time=True)
+
+
+def test_both_rpp_selections_get_separate_files_and_instances(practice):
+    launch, context, directory = practice
+    context.launch_configurations.update(task='basic_heat', obstacle='in_path', tracker='rpp',
+                                         bypass_tracker='rpp')
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    record, = (directory / 'recordings').glob('*')
+    _, tracker = mission_parameters(nodes)
+    assert tracker['tracker_parameters_file'] == str(record / 'tracker_lane.yaml')
+    assert tracker['bypass_tracker_parameters_file'] == str(record / 'tracker_bypass.yaml')
+    assert set(yaml.safe_load((record / 'tracker_lane.yaml').read_text())) == {
+        '/tracker/lane', '/tracker/lane_costmap'}
+    assert set(yaml.safe_load((record / 'tracker_bypass.yaml').read_text())) == {
+        '/tracker/bypass', '/tracker/bypass_costmap'}
+
+
+def test_an_unknown_bypass_tracker_argument_precedes_session_creation(practice):
+    launch, context, directory = practice
+    context.launch_configurations['bypass_tracker'] = 'nonsense'
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        with pytest.raises(ValueError, match=r'unknown bypass tracker.*nonsense'):
+            launch.assemble(context)
+    nodes.assert_not_called()
+    assert not (directory / 'recordings').exists()
 
 
 def test_an_unknown_tracker_argument_precedes_session_creation(practice):

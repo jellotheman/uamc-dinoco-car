@@ -147,6 +147,13 @@ def test_basic_selects_the_lane_tracker_and_keeps_the_bypass_on_pure_pursuit(inp
     assert selected['bypass'] == default['bypass']
 
 
+def test_basic_selects_the_bypass_tracker_apart_from_the_lane_tracker(inputs):
+    inputs['overrides']['bypass_tracker'] = 'rpp'
+    selected = load(**inputs).tracker_snapshot()
+    assert selected['bypass']['selection'] == 'rpp'
+    assert selected['lane']['selection'] == 'lane_steering'
+
+
 def test_unknown_tracker_is_rejected_for_basic_too(inputs):
     inputs['overrides']['tracker'] = 'nonsense'
     with pytest.raises(ValueError, match='unknown tracker'):
