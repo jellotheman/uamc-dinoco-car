@@ -70,8 +70,10 @@ private:
   rclcpp_lifecycle::LifecycleNode::SharedPtr node_;
   std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_;
   std::shared_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
-  // The loader must outlive the controller it created; the controller is
-  // declared last so it is destroyed first.
+  // The loader must outlive the controller it created, and the node can hold objects whose code
+  // lives in the plugin's library. The order is not that of the declarations: `stop()` resets
+  // the controller, joins the executor, resets the node and resets the loader last. Keep that
+  // order when editing it.
   std::unique_ptr<pluginlib::ClassLoader<nav2_core::Controller>> loader_;
   pluginlib::UniquePtr<nav2_core::Controller> controller_;
   EndlessGoalChecker goal_checker_;
