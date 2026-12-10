@@ -419,6 +419,170 @@ void testLegacyPwmAndWatchdog() {
 #endif
 }
 
+std::size_t countOccurrences(const std::string& text, const std::string& needle) {
+  std::size_t count = 0;
+  for (std::size_t pos = text.find(needle); pos != std::string::npos;
+       pos = text.find(needle, pos + needle.size())) {
+    ++count;
+  }
+  return count;
+}
+
+// The host's handshake query: `Q` + newline. It must end any motion at once,
+// never move an actuator, never keep a previous command alive, and make the
+// banner come again once the startup neutral is over.
+void testHandshakeQuery() {
+  constexpr char kLegacyBanner[] = "READY,UAMC,1,LEGACY_PWM\n";
+#if UAMC_ENABLE_LEGACY_PWM
+  auto& pins = mock_servo::registry().pins;
+  // 1. A query during the startup neutral holds neutral; the one banner
+  //    still comes only once startup completes.
+  {
+    sim::SimPlatform plat;
+    dinoco::DinocoController<sim::SimPlatform> ctrl(plat);
+    ctrl.setup(true);
+    runSteps(ctrl, plat, 500, 1000);
+    plat.injectRx("Q\n");
+    runSteps(ctrl, plat, 100, 1000);
+    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 0);
+    CHECK(pins[18].last_us == 1500);
+    CHECK(pins[19].last_us == 1500);
+    while (plat.nowUs() < 3100000) {
+      ctrl.step();
+      plat.drainTx();
+      mock_arduino::advanceUs(1000);
+    }
+    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 1);
+  }
+
+  // 2. After startup: the query ends motion, repeats the banner, and a
+  //    later command works again. The watchdog is not refreshed by it.
+  {
+    sim::SimPlatform plat;
+    dinoco::DinocoController<sim::SimPlatform> ctrl(plat);
+    ctrl.setup(true);
+    while (plat.nowUs() < 3100000) {
+      ctrl.step();
+      plat.drainTx();
+      mock_arduino::advanceUs(1000);
+    }
+    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 1);
+
+    plat.injectRx("S,0.5,0.5\n");
+    runSteps(ctrl, plat, 20, 1000);
+    CHECK(pins[18].last_us == 1700);
+    CHECK(pins[19].last_us == 1650);
+
+    plat.injectRx("Q\n");
+    ctrl.step();
+    plat.drainTx();
+    CHECK(pins[18].last_us == 1500);
+    CHECK(pins[19].last_us == 1500);
+    runSteps(ctrl, plat, 5, 1000);
+    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == 2);
+
+    // Neutral stays through the old command's watchdog window, and no
+    // write ever moves off neutral after the query.
+    const std::size_t steer_events = pins[18].history.size();
+    const std::size_t esc_events = pins[19].history.size();
+    runSteps(ctrl, plat, 400, 1000);
+    CHECK(pins[18].last_us == 1500);
+    CHECK(pins[19].last_us == 1500);
+    for (std::size_t i = steer_events; i < pins[18].history.size(); ++i) {
+      CHECK(pins[18].history[i].us == 1500);
+    }
+    for (std::size_t i = esc_events; i < pins[19].history.size(); ++i) {
+      CHECK(pins[19].history[i].us == 1500);
+    }
+
+    plat.injectRx("S,-0.25,0.5\n");
+    ctrl.step();
+    plat.drainTx();
+    CHECK(pins[18].last_us == 1400);
+    CHECK(pins[19].last_us == 1650);
+
+    // CRLF framing works, repeated queries each answer once.
+    plat.injectRx("Q\r\n");
+    ctrl.step();
+    plat.drainTx();
+    CHECK(pins[18].last_us == 1500);
+    CHECK(pins[19].last_us == 1500);
+    plat.injectRx("Q\nQ\n");
+    runSteps(ctrl, plat, 5, 1000);
+    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) >= 4);
+    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) <= 5);
+  }
+
+  // 3. Malformed lines that resemble the query keep their old behaviour:
+  //    ignored, no banner, motion and watchdog untouched.
+  {
+    sim::SimPlatform plat;
+    dinoco::DinocoController<sim::SimPlatform> ctrl(plat);
+    ctrl.setup(true);
+    while (plat.nowUs() < 3100000) {
+      ctrl.step();
+      plat.drainTx();
+      mock_arduino::advanceUs(1000);
+    }
+    plat.injectRx("S,0.5,0.5\n");
+    runSteps(ctrl, plat, 10, 1000);
+    CHECK(pins[18].last_us == 1700);
+    const std::size_t banners = countOccurrences(plat.tx_transcript, kLegacyBanner);
+    plat.injectRx("QQ\n");
+    plat.injectRx("q\n");
+    plat.injectRx("Q,1\n");
+    plat.injectRx("Q \n");
+    plat.injectRx("Q\rX\n");
+    plat.injectRx(std::string(70, 'Q') + "\n");
+    runSteps(ctrl, plat, 10, 1000);
+    CHECK(pins[18].last_us == 1700);
+    CHECK(pins[19].last_us == 1650);
+    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == banners);
+    // Not refreshed: the watchdog still fires about 300 ms after the command.
+    runSteps(ctrl, plat, 320, 1000);
+    CHECK(pins[18].last_us == 1500);
+    CHECK(pins[19].last_us == 1500);
+  }
+
+  // 4. A query when the transmit queue is full is answered later, not lost.
+  {
+    sim::SimPlatform plat;
+    dinoco::DinocoController<sim::SimPlatform> ctrl(plat);
+    ctrl.setup(true);
+    while (plat.nowUs() < 3100000) {
+      ctrl.step();
+      plat.drainTx();
+      mock_arduino::advanceUs(1000);
+    }
+    const std::size_t banners = countOccurrences(plat.tx_transcript, kLegacyBanner);
+    plat.injectRx("Q\n");
+    for (int i = 0; i < 50; ++i) {  // never drained: the queue fills
+      ctrl.step();
+      mock_arduino::advanceUs(1000);
+    }
+    plat.tx_pending.clear();
+    for (int i = 0; i < 5; ++i) {
+      plat.drainTx();
+      ctrl.step();
+      mock_arduino::advanceUs(1000);
+    }
+    CHECK(countOccurrences(plat.tx_transcript, kLegacyBanner) == banners + 1);
+  }
+#else
+  // The sensors-only build has no outputs and no banner to repeat: the query
+  // is ignored and the build keeps its one SENSORS banner.
+  sim::SimPlatform plat;
+  dinoco::DinocoController<sim::SimPlatform> ctrl(plat);
+  ctrl.setup(false);
+  runSteps(ctrl, plat, 50, 1000);
+  plat.injectRx("Q\n");
+  runSteps(ctrl, plat, 3500, 1000);
+  CHECK(countOccurrences(plat.tx_transcript, "READY,UAMC,1,SENSORS\n") == 1);
+  CHECK(plat.tx_transcript.find(kLegacyBanner) == std::string::npos);
+  CHECK(mock_servo::registry().pins.empty());
+#endif
+}
+
 void writeFile(const std::string& path, const std::string& content) {
   std::ofstream out(path, std::ios::binary);
   if (!out) {
@@ -586,6 +750,7 @@ int main(int argc, char** argv) {
   testWheelEncoderWrapFaultsHalfTurnGapAndClockReset();
   testUartTxFullDropsNonBlockingAndExposesSequenceGap();
   testLegacyPwmAndWatchdog();
+  testHandshakeQuery();
   testSampleCadenceHoldsUnderLoopOverhead();
   testCadenceResyncsAfterStallWithoutBurst();
 

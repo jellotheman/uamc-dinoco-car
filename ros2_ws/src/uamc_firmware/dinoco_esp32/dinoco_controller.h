@@ -18,6 +18,7 @@ class DinocoController {
   void setup(bool legacy_pwm_enabled) {
     legacy_pwm_enabled_ = legacy_pwm_enabled;
     announced_ready_ = false;
+    banner_wanted_ = false;
     wheel_sequence_ = 0;
     imu_sequence_ = 0;
     next_wheel_us_ = 0;
@@ -134,10 +135,17 @@ class DinocoController {
         platform_.receivePwmByte(static_cast<char>(value));
       }
     }
-    if (legacy_pwm_enabled_ && !announced_ready_ && platform_.pwmReady()) {
+    if (legacy_pwm_enabled_ && platform_.takePwmQuery()) {
+      // The query already forced neutral. Answer with the banner below.
+      banner_wanted_ = true;
+    }
+    if (legacy_pwm_enabled_ && platform_.pwmReady() &&
+        (!announced_ready_ || banner_wanted_)) {
       constexpr char kBanner[] = "READY,UAMC,1,LEGACY_PWM\n";
-      announced_ready_ =
-          sendFrame(kBanner, static_cast<int>(sizeof(kBanner) - 1));
+      if (sendFrame(kBanner, static_cast<int>(sizeof(kBanner) - 1))) {
+        announced_ready_ = true;
+        banner_wanted_ = false;
+      }
     }
   }
 
@@ -151,6 +159,7 @@ class DinocoController {
   int64_t next_imu_us_ = 0;
   bool legacy_pwm_enabled_ = false;
   bool announced_ready_ = false;
+  bool banner_wanted_ = false;
 };
 
 }  // namespace dinoco

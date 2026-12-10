@@ -126,6 +126,14 @@ class SimPlatform {
 #endif
   }
 
+  bool takePwmQuery() {
+#if UAMC_ENABLE_LEGACY_PWM
+    return pwm_.takeQuery();
+#else
+    return false;
+#endif
+  }
+
   void receivePwmByte(char byte) {
 #if UAMC_ENABLE_LEGACY_PWM
     pwm_.receive(byte);

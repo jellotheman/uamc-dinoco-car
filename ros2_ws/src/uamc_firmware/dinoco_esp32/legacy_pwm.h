@@ -41,6 +41,13 @@ class LegacyPwm {
     return available_ && millis() - started_ms_ >= kStartupNeutralMs;
   }
 
+  // True once per received query line; the caller answers with the banner.
+  bool takeQuery() {
+    const bool pending = query_pending_;
+    query_pending_ = false;
+    return pending;
+  }
+
   void receive(char byte) {
     if (byte != '\n') {
       if (length_ < sizeof(line_) - 1 && byte >= ' ' && byte <= '~') {
@@ -58,7 +65,13 @@ class LegacyPwm {
     line_[length_] = '\0';
     float steering;
     float throttle;
-    if (!discard_ && ready() && parse(line_, steering, throttle)) {
+    if (!discard_ && ready() && length_ == 1 && line_[0] == 'Q') {
+      // Handshake query: end any motion at once. This neither moves an
+      // actuator off neutral nor refreshes the watchdog's command time.
+      neutral();
+      active_ = false;
+      query_pending_ = true;
+    } else if (!discard_ && ready() && parse(line_, steering, throttle)) {
       checkWatchdog();
       steering_.writeMicroseconds(kNeutralUs + static_cast<int>(steering * 400));
       esc_.writeMicroseconds(kNeutralUs + static_cast<int>(throttle * 300));
@@ -109,5 +122,6 @@ class LegacyPwm {
   bool active_ = false;
   bool discard_ = false;
   bool carriage_return_ = false;
+  bool query_pending_ = false;
 };
 #endif
