@@ -15,14 +15,19 @@ On the Pi host, after `git pull` of the A6-phys branch:
   1. installs, as root in the container, the build tools and (rosdep) every dependency the
      workspace declares (uamc_bringup and uamc_tracking_nav2 package.xml): the Nav2 controller
      packages the RPP tracker needs (ros-jazzy-nav2-controller,
-     ros-jazzy-nav2-regulated-pure-pursuit-controller), the camera driver ros-jazzy-usb-cam,
-     robot_localization and the rest;
-  2. imports rplidar_ros into ros2_ws/src/external (ros2_ws/rplidar.repos) if it is missing;
+     ros-jazzy-nav2-regulated-pure-pursuit-controller), robot_localization and the rest. The
+     apt ros-jazzy-usb-cam is installed only for its dependencies: its 0.8.1 stamps images wrong
+     and must not be the one that runs (step 2);
+  2. imports the pinned driver sources into ros2_ws/src/external (ros2_ws/pi-drivers.repos:
+     rplidar_ros, and usb_cam at the upstream commit that fixes the 0.8.1 timestamp shift bug)
+     on every run, so an existing clone is moved to the pinned commit; the workspace build then
+     overlays them on /opt/ros/jazzy;
   3. builds with `colcon build --symlink-install`, one package at a time and MAKEFLAGS=-jN
      (default N=2) so a Pi 5 neither runs out of memory nor throttles; tests are not built unless
      --with-tests;
   4. prints a check list: apt policy of the Nav2 controller, RPP and usb_cam packages, whether
-     the ROS packages resolve, `ls -l /dev/serial/by-id /dev/v4l/by-id` on the host and in the
+     the ROS packages resolve (usb_cam must resolve to ros2_ws/install, not /opt/ros/jazzy),
+     `ls -l /dev/serial/by-id /dev/v4l/by-id` on the host and in the
      container, whether /dev/video0 in the container is the webcam's by-id node, and whether the
      two calibration files are in the config directory.
 
@@ -123,9 +128,10 @@ if (( ! skip_deps )); then
     || problem 'rosdep init/update failed'
   in_container root 'cd ros2_ws && rosdep install --from-paths src --ignore-src --rosdistro jazzy -y' \
     || problem 'rosdep install failed'
-  echo '== 2. rplidar_ros'
-  in_container user 'cd ros2_ws && mkdir -p src/external && { [[ -d src/external/rplidar_ros ]] || vcs import src/external < rplidar.repos; }' \
-    || problem 'importing rplidar_ros failed'
+  echo '== 2. Pi driver sources (rplidar_ros, usb_cam at the pinned commit)'
+  # Every run: vcs import fetches and checks out the pinned version of an existing clone too.
+  in_container user 'cd ros2_ws && mkdir -p src/external && vcs import src/external < pi-drivers.repos' \
+    || problem 'importing ros2_ws/pi-drivers.repos failed'
 fi
 
 if (( ! skip_build )); then
@@ -159,7 +165,13 @@ for package in "${ros_packages[@]}"; do
     continue
   fi
   if prefix=$(container_output "source /opt/ros/jazzy/setup.bash && source ros2_ws/install/setup.bash && ros2 pkg prefix $package"); then
-    good "ros: $package at $prefix"
+    if [[ $package == usb_cam && $prefix == /opt/ros/jazzy* ]]; then
+      problem "ros: usb_cam resolves to $prefix, the apt build (0.8.1) whose image stamps are wrong by a random 0-1 s (buggy); the pinned source build from ros2_ws/pi-drivers.repos must be in ros2_ws/install (run without --skip-deps and --skip-build)"
+    elif [[ $package == usb_cam && $prefix != */ros2_ws/install/usb_cam ]]; then
+      problem "ros: usb_cam resolves to $prefix, not the workspace overlay (.../ros2_ws/install/usb_cam)"
+    else
+      good "ros: $package at $prefix"
+    fi
   else
     problem "ros: package $package does not resolve in the container (build not done or incomplete)"
   fi

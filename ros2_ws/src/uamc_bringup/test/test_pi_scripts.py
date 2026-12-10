@@ -29,7 +29,9 @@ def fake_docker(tmp_path):
                       '[[ $1 == inspect ]] && echo true\n'
                       '[[ $1 == exec && $* == *"apt-cache policy"* ]] && '
                       'printf "x:\\n  Installed: 1.0\\n  Candidate: 1.0\\n"\n'
-                      '[[ $1 == exec && $* == *"ros2 pkg prefix"* ]] && echo /opt/pkg\n'
+                      'if [[ $1 == exec && $* == *"ros2 pkg prefix usb_cam"* ]]; then\n'
+                      '  echo "${FAKE_USB_CAM_PREFIX:-/home/pi/car/ros2_ws/install/usb_cam}"\n'
+                      'elif [[ $1 == exec && $* == *"ros2 pkg prefix"* ]]; then echo /opt/pkg; fi\n'
                       '[[ $1 == exec && $* == *"stat -L"* ]] && echo 51:0\n'
                       'exit 0\n')
     docker.chmod(docker.stat().st_mode | stat.S_IEXEC)
@@ -87,6 +89,40 @@ def test_pi_setup_check_only_skips_install_and_build(fake_docker, tmp_path):
     assert '[ ok ] apt: ros-jazzy-usb-cam 1.0' in done.stdout
     # The fake host node's device numbers differ from the container's 51:0: reported, exit 1.
     assert '[FAIL] camera' in done.stdout and done.returncode == 1
+
+
+def test_pi_setup_imports_pi_drivers_repos_on_every_run(fake_docker):
+    env, log = fake_docker
+    done = run(PI_SETUP, '--skip-build', env=env)
+    imports = [line for line in log.read_text().splitlines() if 'vcs import' in line]
+    assert len(imports) == 1
+    assert 'vcs import src/external < pi-drivers.repos' in imports[0]
+    # Unconditional: an existing clone must be moved to the pinned commit, not skipped.
+    assert '-d src/external' not in imports[0] and 'rplidar.repos' not in imports[0]
+    assert (Path(__file__).resolve().parents[3] / 'pi-drivers.repos').is_file()
+    assert not (Path(__file__).resolve().parents[3] / 'rplidar.repos').exists()
+
+
+def test_pi_drivers_repos_pins_usb_cam_to_the_fixed_commit():
+    text = (Path(__file__).resolve().parents[3] / 'pi-drivers.repos').read_text()
+    assert 'rplidar_ros:' in text and 'usb_cam:' in text
+    assert 'https://github.com/ros-drivers/usb_cam.git' in text
+    assert 'version: 501af3d428513b2fd520b7a087ba5774b4d6181d' in text
+
+
+def test_pi_setup_fails_when_usb_cam_is_the_apt_build(fake_docker):
+    env, _ = fake_docker
+    done = run(PI_SETUP, '--check-only',
+               env={**env, 'FAKE_USB_CAM_PREFIX': '/opt/ros/jazzy'})
+    assert '[FAIL] ros: usb_cam resolves to /opt/ros/jazzy' in done.stdout
+    assert 'buggy' in done.stdout and done.returncode == 1
+
+
+def test_pi_setup_accepts_usb_cam_from_the_workspace_overlay(fake_docker):
+    env, _ = fake_docker
+    done = run(PI_SETUP, '--check-only', env=env)
+    assert '[ ok ] ros: usb_cam at /home/pi/car/ros2_ws/install/usb_cam' in done.stdout
+    assert 'usb_cam resolves to' not in done.stdout
 
 
 def test_pi_setup_reports_a_stopped_container(tmp_path):

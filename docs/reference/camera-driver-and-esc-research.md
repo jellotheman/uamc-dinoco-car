@@ -63,7 +63,7 @@ works without rectification.
 | Buffer count | Fixed at 4 (`src/usb_cam.cpp:62`). Not a parameter. |
 | `video_device` | Opens `video_device` after `resolve_device_path` (`usb_cam_node.cpp:124-131`). See the by-id warning below. |
 | `header.stamp` | **The V4L2 buffer timestamp**, not `now()`. `DQBUF` fills `buf.timestamp` (`usb_cam.cpp:125-135`), converted by `calc_img_timestamp` (`include/usb_cam/utils.hpp:106-117`) and copied to the message (`usb_cam_node.cpp:374-376`). |
-| Clock conversion | The buffer clock is `CLOCK_MONOTONIC`. A single shift (`CLOCK_REALTIME` minus `CLOCK_MONOTONIC`) is measured once at construction (`utils.hpp:85-100`, `usb_cam.cpp:65`) and added to every frame. Result: a wall-clock stamp that tracks the exposure time. |
+| Clock conversion | The buffer clock is `CLOCK_MONOTONIC`. A single shift (`CLOCK_REALTIME` minus `CLOCK_MONOTONIC`) is measured once at construction (`utils.hpp:85-100`, `usb_cam.cpp:65`) and added to every frame. Result: a wall-clock stamp that tracks the exposure time. **Superseded for 0.8.1 (2026-12-10): the shift is computed wrongly, see the note under "Timestamp caveat".** |
 | `camera_info` | Always published. Without a loadable file the matrices are zero, with `width`, `height` and `frame_id` filled (`usb_cam_node.cpp:143-153`). The header is copied from the image, so the stamps match exactly (`:378-379`). |
 | QoS | `image_transport` camera publisher with `rclcpp::QoS{100}` (`:46-49`): reliable, keep last 100. Compatible with our best-effort subscribers. `image_transport_plugins` are a dependency, so `compressed` and other transports are advertised too; they encode only when subscribed [INF]. |
 | Topic names | `image_raw` and `camera_info`, relative to the node. Run in namespace `camera` to get `/camera/image_raw` and `/camera/camera_info`. |
@@ -82,6 +82,19 @@ fixed name (for example `--device /dev/v4l/by-id/<id>-video-index0:/dev/uamc_cam
 [GEN], untested), or use a udev rule that creates a link in `/dev` itself
 (target `video0`, which resolves correctly). Verify on the Pi. By-id lists
 `-video-index0` (capture) and `-video-index1` (metadata); use index0.
+
+**Timestamp bug in 0.8.1 (car finding, 2026-12-10).** The claim above that the stamp tracks the
+exposure time is superseded for the apt release 0.8.1. `get_epoch_time_shift_us()`
+(`include/usb_cam/utils.hpp:97`) computes `tv_sec * 1000000 + tv_usec / 1000.0`, dividing
+microseconds by 1000, so the realtime-minus-monotonic shift loses its sub-second part and every
+stamp is early by a random 0 to 1 s, fixed per node start. On the Pi the stamp lag was 276 ms in
+one run and 762 ms in the next, while raw V4L2 buffers reached the host 32 to 36 ms after their
+timestamps. Mission treats a lane observation older than `sensor_timeout_s` (0.35 s, by stamp) as
+stale, so lane following would fail. Upstream fixed it in `ee0a2f76` ("Keep units as
+microseconds"), merged as `501af3d428513b2fd520b7a087ba5774b4d6181d` (PR #338): exactly 0.8.1 plus
+that one-line change. No release contains it yet. Built from source at that commit on the Pi, the lag was
+36.7 ms p50 on two separate starts at 14.1 fps. The Pi now builds `usb_cam` from that commit
+(`ros2_ws/pi-drivers.repos`); return to the apt package once a release includes the fix.
 
 **Timestamp caveat.** The stamp is the camera's exposure-time estimate, which
 is what A3 and perception want. But the realtime shift is measured once. If

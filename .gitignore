@@ -30,5 +30,5 @@ __pycache__/
 /docs/development/pi-sessions/
 /docs/development/pi_session.jsonl
 
-# Pi-only vendored drivers imported from ros2_ws/rplidar.repos
+# Pi-only vendored drivers imported from ros2_ws/pi-drivers.repos
 /ros2_ws/src/external/

@@ -58,7 +58,7 @@ def plan(profile_path, record_root, environment, *, find_package, make_node):
         except PackageNotFoundError:
             raise RuntimeError(
                 'lidar.enabled is true but the rplidar_ros package is not installed. Build it '
-                'from ros2_ws/rplidar.repos (see the bringup README) or set lidar.enabled to '
+                'from ros2_ws/pi-drivers.repos (see the bringup README) or set lidar.enabled to '
                 'false in a profile copy.') from None
 
     session = uuid4().hex

@@ -36,7 +36,7 @@
   <exec_depend>uamc_tracking_nav2</exec_depend>
   <!-- The physical practice launch (environment:=physical) starts the camera driver and, for
        tracker:=rpp, the Nav2 controller packages the RPP host loads. rplidar_ros is not a rosdep
-       key: ros2_ws/rplidar.repos imports it on the Pi. -->
+       key: ros2_ws/pi-drivers.repos imports it on the Pi. -->
   <exec_depend>usb_cam</exec_depend>
   <exec_depend>nav2_controller</exec_depend>
   <exec_depend>nav2_regulated_pure_pursuit_controller</exec_depend>

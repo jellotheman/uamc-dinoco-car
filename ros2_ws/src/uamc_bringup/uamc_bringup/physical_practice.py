@@ -251,7 +251,7 @@ def prepare(selections, *, profile_path, limits, trackers, find_package=get_pack
             'the physical profile has lidar.enabled false: the stopping assessment and the '
             'authority need /scan, so the physical practice does not run without the LiDAR')
     for package, hint in (
-            ('rplidar_ros', 'Build it from ros2_ws/rplidar.repos (bringup README, "Physical sensors '
+            ('rplidar_ros', 'Build it from ros2_ws/pi-drivers.repos (bringup README, "Physical sensors '
                             'launch").'),
             ('usb_cam', 'Install it with rosdep (scripts/pi-setup.sh does) or apt install '
                         'ros-jazzy-usb-cam.')):

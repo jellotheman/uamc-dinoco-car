@@ -1,0 +1,19 @@
+# Pi-only driver sources, built into the workspace overlay by scripts/pi-setup.sh. Not part of the
+# clean Jazzy check (test-ros.sh), which has neither rplidar_ros nor this usb_cam.
+# Import: cd ros2_ws && vcs import src/external < pi-drivers.repos   (src/external is gitignored)
+# Re-running the import moves an existing clone to the pinned version.
+repositories:
+  rplidar_ros:
+    type: git
+    url: https://github.com/Slamtec/rplidar_ros.git
+    version: 24cc9b6dea97e045bda1408eaa867ce730fd3fc3
+  # usb_cam from source because the Jazzy apt release (ros-jazzy-usb-cam 0.8.1) stamps every image
+  # early by a random 0-1 s: utils.hpp get_epoch_time_shift_us() divides microseconds by 1000, so
+  # the realtime-minus-monotonic shift loses its sub-second part. Mission would then treat every
+  # lane observation as stale (sensor_timeout_s). Fixed upstream by ee0a2f76 ("Keep units as
+  # microseconds"), merged as 501af3d (PR #338), which is exactly 0.8.1 plus that one-line change.
+  # No release contains it yet; go back to the apt package (and drop this entry) once one does.
+  usb_cam:
+    type: git
+    url: https://github.com/ros-drivers/usb_cam.git
+    version: 501af3d428513b2fd520b7a087ba5774b4d6181d

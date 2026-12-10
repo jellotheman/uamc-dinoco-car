@@ -859,15 +859,22 @@ itself), with or without the LiDAR. See [Wheel-plus-IMU EKF](#wheel-plus-imu-ekf
 `/local_costmap`) is started only with `lidar.enabled: true`, after `ekf_filter_node`. See
 [Local costmap](#local-costmap).
 
-**LiDAR.** `rplidar_ros` is pinned in `ros2_ws/rplidar.repos` and is not a
-package dependency, so the clean Jazzy check never needs it. On the Pi, import
-and build it beside the workspace:
+**Pi driver sources.** `ros2_ws/pi-drivers.repos` pins two drivers that the Pi builds from
+source into the workspace overlay; neither is part of the clean Jazzy check. `rplidar_ros` is not a
+package dependency at all. `usb_cam` is pinned at upstream commit `501af3d` (PR #338) because the
+Jazzy apt release 0.8.1 stamps every image early by a random 0 to 1 s (its
+`get_epoch_time_shift_us()` divides microseconds by 1000; measured lag on the car 276 ms and
+762 ms on two starts, against 37 ms with the fix), and mission treats a lane observation older
+than `sensor_timeout_s` as stale. Once a `usb_cam` release contains the fix, drop the entry and
+use the apt package again. `ros-jazzy-usb-cam` is still installed (by `rosdep`) for its
+dependencies, but the overlay build is the one that runs, and `pi-setup.sh` fails its check if
+`usb_cam` resolves to `/opt/ros/jazzy`. On the Pi, import and build beside the workspace:
 
 ```bash
 cd ros2_ws
 mkdir -p src/external                      # gitignored; vcs import fails without it
-vcs import src/external < rplidar.repos
-colcon build --packages-select rplidar_ros uamc_bringup
+vcs import src/external < pi-drivers.repos
+colcon build --packages-select rplidar_ros usb_cam uamc_bringup
 ```
 
 With `lidar.enabled: true` and the driver missing, the launch fails at the start
@@ -922,7 +929,7 @@ replugging the ESP32 or LiDAR, run `docker restart uamc-jazzy`.
 ```bash
 docker exec -u 0 uamc-jazzy bash -c 'apt-get update && apt-get install -y python3-vcstool python3-colcon-common-extensions python3-rosdep git'
 docker exec -u 0 uamc-jazzy bash -c 'source /opt/ros/jazzy/setup.bash && rosdep init; rosdep update; cd /home/dinoco123/uamc-dinoco-car/ros2_ws && rosdep install --from-paths src --ignore-src -y'
-docker exec uamc-jazzy bash -c 'source /opt/ros/jazzy/setup.bash && cd ros2_ws && mkdir -p src/external && vcs import src/external < rplidar.repos && colcon build --symlink-install'
+docker exec uamc-jazzy bash -c 'source /opt/ros/jazzy/setup.bash && cd ros2_ws && mkdir -p src/external && vcs import src/external < pi-drivers.repos && colcon build --symlink-install'
 ```
 
 `rosdep install` takes about 6 minutes the first time; the build about 5
@@ -1038,8 +1045,10 @@ synthetic publishers in ROS domain 91.
 `scripts/pi-setup.sh` (on the Pi host; `--dry-run` prints every command) installs the workspace
 dependencies in the container with `rosdep` (which pulls `ros-jazzy-nav2-controller`,
 `ros-jazzy-nav2-regulated-pure-pursuit-controller` and `ros-jazzy-usb-cam`, all declared in `package.xml`),
-imports `rplidar_ros`, builds with `MAKEFLAGS=-j2` and `--executor sequential` (a Pi 5 neither runs out of memory nor
-throttles), and prints a check list: the `apt-cache policy` of those three packages, that the ROS packages resolve,
+imports `ros2_ws/pi-drivers.repos` on every run (`rplidar_ros`, and `usb_cam` at the pinned fix commit; an
+existing clone is moved to the pinned commit), builds with `MAKEFLAGS=-j2` and `--executor sequential` (a Pi 5 neither runs out of memory nor
+throttles), and prints a check list: the `apt-cache policy` of those three packages (the apt `ros-jazzy-usb-cam` only supplies dependencies), that the ROS packages resolve
+(`usb_cam` must resolve to `ros2_ws/install`; `/opt/ros/jazzy` is the apt build with the timestamp bug and fails),
 `ls -l /dev/serial/by-id /dev/v4l/by-id` on the host and in the container, whether `/dev/video0` in the
 container is the webcam's by-id node, and whether the two calibration files exist. `--check-only` prints
 only the list. `test_pi_scripts.py` checks both scripts with a fake `docker`.

@@ -333,7 +333,7 @@ lidar:
   frame_id: laser_link
   provenance: >-
     RPLIDAR C1 settings from the rplidar_ros C1 launch file pinned in
-    ros2_ws/rplidar.repos (460800 baud, Standard mode, angle compensation on).
+    ros2_ws/pi-drivers.repos (460800 baud, Standard mode, angle compensation on).
 
 # /scan older than this is reported as ERROR by scan_watchdog.
 scan_stale_timeout_s: 1.0
