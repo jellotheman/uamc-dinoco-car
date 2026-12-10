@@ -835,3 +835,5 @@ Basic is a straight course; the sim odometry is optimistic even car-like):
 - **Deviations.** The Basic bypass is excluded from the lane metrics (see above); lane margin and cross-track use
   different windows; the clean arms' n = 3 comes from `all` plus two `quick` runs rather than three extra runs;
   one extra mission fix outside the T6 list; the rpp arms were run twice (pre-fix and final), both kept.
+- **Gates.** Clean `./scripts/test-ros.sh` on `837f69b`: 933 tests, 0 failures. `./scripts/test-scorer-compat.sh`-equivalent
+  (`scorer_regression compare` against the `2a07cd1` baseline, run before the mission fix): 13 of 13 matched.
