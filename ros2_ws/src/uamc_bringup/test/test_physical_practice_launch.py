@@ -67,7 +67,7 @@ def fit_calibration(directory, *, left_radius=0.30, right_radius=0.33):
 def calibrations(tmp_path_factory):
     root = tmp_path_factory.mktemp('actuator')
     return {
-        # Locks of 0.66 and 0.62 rad: beyond the profile's 0.515 rad.
+        # Locks of 0.66 and 0.62 rad: beyond the profile's 0.514 rad.
         'good': fit_calibration(root / 'good'),
         # The right lock reaches only 0.42 rad (radius 0.51 m).
         'short_lock': fit_calibration(root / 'short', right_radius=0.51),
@@ -163,7 +163,7 @@ def test_vehicle_link_owns_the_esp32_with_the_drive_calibration(physical):
         'use_sim_time': False, 'session_id': settings['session_id'],
         'backend_session_id': settings['backend_session_id'],
         'calibration_file': str(record / 'actuator_calibration.yaml'),
-        'max_speed': 0.24, 'max_steering': 0.515, 'status_topic': '/physical/backend',
+        'max_speed': 0.24, 'max_steering': 0.514, 'status_topic': '/physical/backend',
         'motion_feedback_stale_report_period_ms': 50}
     assert parameters['serial_device'] == profile['serial']['esp32']
     assert 'reopen_interval_ms' not in parameters
@@ -177,7 +177,7 @@ def test_authority_reads_the_vehicle_links_backend_and_the_cars_limits(physical)
     authority = nodes['motion_authority']
     assert authority['remappings'] == [('/sim/backend', '/physical/backend')]
     parameters = authority['parameters'][0]
-    assert parameters['max_steering'] == 0.515 and parameters['max_speed'] == 0.24
+    assert parameters['max_steering'] == 0.514 and parameters['max_speed'] == 0.24
     assert parameters['wheelbase'] == 0.232
     assert parameters['session_id'] == settings['session_id']
     limits = yaml.safe_load((BRINGUP / 'config/practice_limits.yaml').read_text())
@@ -229,7 +229,7 @@ def test_rpp_runs_the_cars_entry_with_a_wall_clock_parameters_file(physical):
     assert yaml.safe_load((record / 'tracker_lane.yaml').read_text()) == parameters_file_content(
         entry, 'lane', use_sim_time=False)
     controller = entry['controller']
-    assert controller['regulated_linear_scaling_min_radius'] == 0.410
+    assert controller['regulated_linear_scaling_min_radius'] == 0.411
 
 
 def test_rpp_car_is_accepted_by_name_too(physical):
@@ -307,7 +307,7 @@ def test_session_json_records_the_physical_session(physical, calibrations):
         (config / 'physical_vehicle.yaml').read_bytes()).hexdigest()
     check = settings['calibration']['actuator']['check']
     assert check['valid'] is True and check['caps'] == {
-        'max_speed': 0.24, 'max_steering': 0.515, 'ok': True}
+        'max_speed': 0.24, 'max_steering': 0.514, 'ok': True}
     assert settings['calibration']['camera']['image_size'] == [640, 480]
     assert json.loads((record / 'session_end.json').read_text()) == {'state': 'open_or_interrupted'}
 
@@ -527,8 +527,9 @@ def test_a_steering_lock_below_the_profile_limit_says_to_lower_both_limits(physi
     _, _, _, config, _ = physical
     shutil.copyfile(calibrations['short_lock'], config / 'actuator_calibration.yaml')
     refuse(physical,
-           r'(?s)measured steering lock is 0\.4\d\d rad but vehicle\.max_steering_rad is 0\.515.*'
-           r'lower vehicle\.max_steering_rad and vehicle\.min_turn_radius_m together')
+           r'(?s)measured steering lock is 0\.4\d\d rad but vehicle\.max_steering_rad is 0\.514.*'
+           r'lower vehicle\.max_steering_rad and vehicle\.min_turn_radius_m together.*'
+           r'max_steering_rad to 0\.42\d rad and min_turn_radius_m to 0\.5\d\d m')
 
 
 def test_a_max_speed_above_the_measured_range_is_refused(physical):
@@ -627,8 +628,10 @@ def test_the_steering_message_gives_the_radius_for_the_measured_lock(tmp_path):
             fake_check(min_measured_steering=-0.5, max_measured_steering=0.45))
     text = str(error.value)
     assert 'measured steering lock is 0.450 rad' in text
-    # atan(0.232 / r) = 0.45 rad needs r = 0.232 / tan(0.45) = 0.480 m
-    assert 'at least 0.480 m' in text
+    # A lock of 0.45 rad is a wider lock radius of 0.232 / tan(0.45) = 0.480 m; the profile's rule
+    # gives the limit rounded down (0.450 rad) and the radius that limit means, rounded up: 0.481 m.
+    assert 'wider lock radius is 0.480 m' in text
+    assert 'max_steering_rad to 0.450 rad and min_turn_radius_m to 0.481 m' in text
     assert 'together' in text and 'rpp_car' in text
 
 

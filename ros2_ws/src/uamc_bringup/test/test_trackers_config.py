@@ -185,8 +185,9 @@ def test_rpp_car_is_the_sim_entry_with_the_cars_radius_and_footprint(rpp, rpp_ca
     assert rpp_car['class'] == rpp['class']
     assert rpp_car['host'] == rpp['host']
     controller = dict(rpp_car['controller'])
-    # A6-phys D9: the tightest circle the car can drive, 0.410 m (the wider, right lock).
-    assert controller.pop('regulated_linear_scaling_min_radius') == 0.410
+    # A6-phys D9: the tightest circle the car can drive: the wider (right) lock's 0.410 m, taken
+    # through the rounded-down steering limit 0.514 rad and rounded up to 0.411 m.
+    assert controller.pop('regulated_linear_scaling_min_radius') == 0.411
     expected = dict(rpp['controller'])
     expected.pop('regulated_linear_scaling_min_radius')
     assert controller == expected
@@ -200,9 +201,10 @@ def test_rpp_car_is_the_sim_entry_with_the_cars_radius_and_footprint(rpp, rpp_ca
 def test_rpp_car_radius_is_the_physical_profiles_and_its_steering_limit(rpp_car, vehicle):
     limits = vehicle['vehicle']
     radius = rpp_car['controller']['regulated_linear_scaling_min_radius']
-    assert radius == limits['min_turn_radius_m'] == 0.410
-    # The radius is the steering limit seen through the wheelbase, to the profile's rounding.
-    assert abs(limits['wheelbase_m'] / math.tan(limits['max_steering_rad']) - radius) < 1e-3
+    assert radius == limits['min_turn_radius_m'] == 0.411
+    # The radius is the steering limit seen through the wheelbase, rounded up: never shorter than
+    # the limit allows.
+    assert 0.0 <= radius - limits['wheelbase_m'] / math.tan(limits['max_steering_rad']) < 1e-3
 
 
 def test_rpp_car_footprint_is_the_physical_profiles_outline(rpp_car, vehicle):
@@ -230,4 +232,4 @@ def test_the_host_ends_up_with_the_cars_table(rpp_car, tmp_path):
     effective = {name[len('FollowPath.'):]: value for name, value in dumped.items()
                  if name.startswith('FollowPath.')}
     assert effective == pytest.approx(
-        {**NAV2_DEFAULTS, **PLAN_TABLE, 'regulated_linear_scaling_min_radius': 0.410})
+        {**NAV2_DEFAULTS, **PLAN_TABLE, 'regulated_linear_scaling_min_radius': 0.411})

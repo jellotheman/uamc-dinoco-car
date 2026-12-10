@@ -370,7 +370,7 @@ TEST(SweepProfile, TheShippedProfileLoadsWithTheCarsValues)
   const SweepProfile profile = load_sweep_profile(kProfilePath);
   EXPECT_FALSE(profile.revision.empty());
   EXPECT_DOUBLE_EQ(profile.wheelbase_m, 0.232);
-  EXPECT_DOUBLE_EQ(profile.max_steering_rad, 0.515);
+  EXPECT_DOUBLE_EQ(profile.max_steering_rad, 0.514);
   EXPECT_EQ(profile.bridge.wheel_forward_sign, -1);
   EXPECT_DOUBLE_EQ(profile.bridge.wheel_m_per_count, 1.4551e-5);
   EXPECT_DOUBLE_EQ(profile.bridge.gyro_scale[2], 1.07);

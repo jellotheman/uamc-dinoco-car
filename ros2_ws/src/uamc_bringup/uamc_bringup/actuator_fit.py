@@ -14,6 +14,8 @@ import math
 from pathlib import Path
 import sys
 
+from uamc_bringup.steering_limits import radius_for_steering_limit, round_limit_down
+
 SCHEMA = 'uamc-actuator-sweep/1'
 THROTTLE_CEILING = 0.45
 STEER_CEILING = 1.0
@@ -391,13 +393,16 @@ def fit(throttle, steer, esc=None, servo=None, settings=DEFAULTS):
     steering_ok = low <= -max_steering and max_steering <= high
     recommended = max_steering
     if not steering_ok:
-        recommended = math.floor(min(-low, high) * 1000.0) / 1000.0
+        # The profile's own rounding rule: the limit down, the radius it means up.
+        recommended = round_limit_down(min(-low, high))
         for side, angle in (('left', high), ('right', -low)):
             if angle < max_steering:
                 warnings.append(
                     f'{side} steering lock measured {angle:.3f} rad is under the profile limit '
                     f'{max_steering:.3f} rad: validate_caps would refuse the profile; lower '
-                    f'max_steering_rad (and min_turn_radius_m) to at most {recommended:.3f} rad')
+                    f'max_steering_rad to at most {recommended:.3f} rad and min_turn_radius_m to '
+                    f'at least {radius_for_steering_limit(float(h["wheelbase_m"]), recommended):.3f} m')
+    recommended_radius = radius_for_steering_limit(float(h['wheelbase_m']), recommended)
     dates = [throttle.header['started_utc'][:10], steer.header['started_utc'][:10]]
     measured_on = (f'{dates[0]} (UTC)' if dates[0] == dates[1]
                    else f'{dates[0]} throttle and {dates[1]} steering (UTC)')
@@ -429,7 +434,8 @@ def fit(throttle, steer, esc=None, servo=None, settings=DEFAULTS):
     caps = {'max_steering_rad': max_steering, 'min_moving_speed_mps': t['min_moving_speed_mps'],
             'max_measured_speed_mps': t['samples'][-1][0],
             'min_measured_steering_rad': low, 'max_measured_steering_rad': high,
-            'steering_ok': steering_ok, 'recommended_max_steering_rad': recommended}
+            'steering_ok': steering_ok, 'recommended_max_steering_rad': recommended,
+            'recommended_min_turn_radius_m': recommended_radius}
     firmware = s['firmware_positive_steers']
     report = {
         'status': 'ok', 'provenance': provenance, 'warnings': warnings,

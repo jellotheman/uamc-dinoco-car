@@ -633,7 +633,7 @@ def test_rpp_car_is_a_selectable_entry_with_the_cars_radius(inputs):
     inputs['overrides']['tracker'] = 'rpp_car'
     lane = load(**inputs).tracker_snapshot()['lane']
     assert lane['selection'] == 'rpp_car'
-    assert lane['entry']['controller']['regulated_linear_scaling_min_radius'] == 0.410
+    assert lane['entry']['controller']['regulated_linear_scaling_min_radius'] == 0.411
     # The simulator's entry is a different one, with the sim's clamp.
     assert inputs['trackers']['rpp']['controller']['regulated_linear_scaling_min_radius'] == 0.425
 

@@ -32,6 +32,7 @@ from uamc_bringup.physical_graph import (
 from uamc_bringup.physical_profile import (
     actuator_calibration_path, camera_calibration_path, load_camera_calibration, load_path,
     static_tf_urdf)
+from uamc_bringup.steering_limits import radius_for_steering_limit, steering_limit_for_radius
 from uamc_bringup.tracker_params import write_parameters_file
 
 
@@ -197,16 +198,22 @@ def check_actuator_calibration(path, profile, profile_path, limits, check):
     lock = min(-plain['min_measured_steering'], plain['max_measured_steering'])
     if lock < max_steering:
         wheelbase = profile['vehicle']['wheelbase_m']
-        radius = wheelbase / tan(lock) if lock > 0 else float('inf')
+        # The profile's rule (uamc_bringup.steering_limits): the limit comes from the wider lock
+        # radius, rounded down, and the minimum radius from the limit, rounded up.
+        measured_radius = wheelbase / tan(lock) if lock > 0 else float('inf')
+        limit = steering_limit_for_radius(wheelbase, measured_radius) if lock > 0 else 0.0
+        radius = radius_for_steering_limit(wheelbase, limit) if limit > 0 else float('inf')
         problems.append(
             f'the measured steering lock is {lock:.3f} rad but vehicle.max_steering_rad is '
             f'{max_steering:.3f} rad: lower vehicle.max_steering_rad and vehicle.min_turn_radius_m '
-            f'together in {profile_path}. They must satisfy max_steering_rad = atan(wheelbase_m / '
-            f'min_turn_radius_m), so a lock of at most {lock:.3f} rad means a minimum turn radius '
-            f'of at least {radius:.3f} m; keep min_turn_radius_m the larger of '
-            'turning_radius_left_m and turning_radius_right_m, and change the rpp_car entry of '
-            'trackers.yaml (regulated_linear_scaling_min_radius) to the same radius. Never widen '
-            'the calibration by hand')
+            f'together in {profile_path}. The profile derives both from the wider lock radius '
+            f'(max_steering_rad = atan(wheelbase_m / radius) rounded down, min_turn_radius_m = '
+            f'wheelbase_m / tan(max_steering_rad) rounded up). For this calibration the wider lock '
+            f'radius is {measured_radius:.3f} m, so set turning_radius_left_m or '
+            f'turning_radius_right_m (the wider one) to it, max_steering_rad to {limit:.3f} rad and '
+            f'min_turn_radius_m to {radius:.3f} m, and change the rpp_car entry of trackers.yaml '
+            '(regulated_linear_scaling_min_radius) to the same radius. Never widen the calibration '
+            'by hand')
     if max_speed < plain['min_moving_speed']:
         problems.append(
             f"actuator.max_speed_mps {max_speed:g} m/s is below the calibration's minimum moving "

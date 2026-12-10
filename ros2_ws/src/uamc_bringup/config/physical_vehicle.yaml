@@ -1,7 +1,7 @@
 # Physical Dinoco sensor profile. Loaded strictly by uamc_bringup.physical_profile
 # and copied into session.json by physical_sensors.launch.py. Every group needs a
 # real provenance string. The simulator profile (uamc_sim/config/profile.yaml) is separate.
-profile_revision: physical-2026-12-10-9
+profile_revision: physical-2026-12-10-10
 
 mounts:
   # Transform base_link -> frame, metres and radians (REP 103: x forward, y left, z up).
@@ -43,17 +43,23 @@ vehicle:
   # Turning radius of the rear-axle centre at full lock, hand-measured.
   turning_radius_left_m: 0.341
   turning_radius_right_m: 0.410
-  # The tighter limit every consumer shares: the wider lock, so the car steers the same both ways.
-  min_turn_radius_m: 0.410
-  # atan(wheelbase_m / min_turn_radius_m), rounded to 3 decimals.
-  max_steering_rad: 0.515
+  # The limits every consumer shares, set by the wider lock so the car steers the same both ways.
+  # One rounding rule (uamc_bringup.steering_limits), enforced by the profile loader: the steering
+  # limit is atan(wheelbase_m / the wider lock radius) rounded DOWN to 3 decimals, and the minimum
+  # radius is wheelbase_m / tan(max_steering_rad) rounded UP to 3 decimals. Rounding either the
+  # other way would ask for more lock than was measured, and the adapter's calibration check has
+  # no tolerance.
+  min_turn_radius_m: 0.411
+  max_steering_rad: 0.514
   provenance: >-
     MEASURED 2026-12-09 (A4 on the car, docs/wiki/2026-12-09-a4-ekf-on-car.md): taped radius of
     the rear-axle middle at full lock 0.341 m left (about 34 degrees virtual steer) and 0.410 m
     right (about 30 degrees), pushed by hand. wheelbase_m 0.232 is the hand-measured wheelbase
-    the simulator and every tracker already use. min_turn_radius_m is the larger radius and
-    max_steering_rad = atan(0.232 / 0.410) = 0.5149 rad, so the limit is symmetric and set by the
-    wider right lock (A6-phys D9). The left lock could reach 0.597 rad but the trackers, the
+    the simulator and every tracker already use. max_steering_rad = atan(0.232 / 0.410) =
+    0.51493 rad rounded down to 0.514 (0.515 was tighter than the measured lock), and
+    min_turn_radius_m = 0.232 / tan(0.514) = 0.41089 m rounded up to 0.411, so the limit is
+    symmetric and set by the wider right lock (A6-phys D9); the measured 0.410 m stays the
+    measurement. The left lock could reach 0.597 rad but the trackers, the
     authority and the stopping assessment all treat steering as symmetric. Hand-pushed radii are
     provisional: the T10 steering sweep (actuator_sweep steer, actuator_fit) measures them under
     motor drive and the fit report compares them with these.

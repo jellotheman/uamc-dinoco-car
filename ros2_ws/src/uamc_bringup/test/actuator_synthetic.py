@@ -116,7 +116,7 @@ def header_for(options, plan):
         'profile_path': '/x/physical_vehicle.yaml',
         'device': '/dev/serial/by-id/usb-1a86_USB_Single_Serial_5B15011164-if00',
         'firmware_banner': 'READY,UAMC,2,DRIVE', 'wheelbase_m': WHEELBASE,
-        'max_steering_rad': 0.515, 'wheel_forward_sign': -1, 'gyro_scale': [1.0, 1.0, 1.07],
+        'max_steering_rad': 0.514, 'wheel_forward_sign': -1, 'gyro_scale': [1.0, 1.0, 1.07],
         'gyro_bias_enabled': True, 'imu_rpy': [0.0, 0.0, -math.pi / 2],
         'note': 'tile floor, full battery', 'paced': bool(options.pause_s), 'limits': {'throttle_ceiling': 0.45},
         'argv': ['actuator_sweep', options.mode], 'plan': plan}

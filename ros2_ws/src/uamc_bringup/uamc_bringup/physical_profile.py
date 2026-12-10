@@ -1,12 +1,13 @@
 """Strict loader for the physical vehicle sensor profile."""
 
-from math import atan, isfinite
+from math import isfinite
 from pathlib import Path
 import re
 
 import yaml
 
 from uamc_bringup.camera_calibration import read_camera_info
+from uamc_bringup.steering_limits import radius_for_steering_limit, steering_limit_for_radius
 
 # Provenance that only restates that nothing is known is rejected: say what was measured,
 # when, and what is still provisional.
@@ -26,13 +27,13 @@ _MAX_CAMERA_FRAMERATE = 120.0
 _MAX_REAR_AXLE_HEIGHT_M = 0.5
 _MAX_PAINT_SPACING_M = 1.0
 # Sanity caps for the steering geometry: the car is under a metre long, and the nodes that take
-# max_steering refuse values at or above 1.4 rad. The limit must match the geometry this closely
-# (it is stored rounded to three decimals).
+# max_steering refuse values at or above 1.4 rad. The limit and the radius follow from the
+# geometry by one rounding rule (uamc_bringup.steering_limits).
 _MAX_WHEELBASE_M = 1.0
 _MAX_TURN_RADIUS_M = 10.0
 _MAX_STEERING_RAD = 1.4
 _MAX_SPEED_MPS = 2.0
-_STEERING_LIMIT_TOLERANCE_RAD = 1.0e-3
+_STEERING_RULE_TOLERANCE = 1.0e-9   # equality of two three-decimal values
 # REP 103 optical frame (x right, y down, z forward) from the body-aligned camera_link
 # (x forward, y left, z up). The simulator's URDF has the same joint.
 OPTICAL_RPY = (-1.5707963267948966, 0.0, -1.5707963267948966)
@@ -213,17 +214,21 @@ def _vehicle(vehicle):
             vehicle['max_steering_rad'], 'vehicle.max_steering_rad', _MAX_STEERING_RAD),
         'provenance': _provenance(vehicle['provenance'], 'vehicle.provenance'),
     }
+    # One rule (uamc_bringup.steering_limits): the limit is atan(wheelbase / the wider lock radius)
+    # rounded DOWN, and the minimum radius is what that limit means, rounded UP. Both therefore
+    # stay inside the measured lock; the adapter's calibration check has no tolerance.
     widest = max(result['turning_radius_left_m'], result['turning_radius_right_m'])
-    if abs(result['min_turn_radius_m'] - widest) > 1e-9:
+    limit = steering_limit_for_radius(result['wheelbase_m'], widest)
+    if abs(result['max_steering_rad'] - limit) > _STEERING_RULE_TOLERANCE:
         raise ValueError(
-            f'vehicle.min_turn_radius_m: must be the larger of the two lock radii ({widest:g}), '
-            f'got {vehicle["min_turn_radius_m"]!r}')
-    limit = atan(result['wheelbase_m'] / result['min_turn_radius_m'])
-    if abs(result['max_steering_rad'] - limit) > _STEERING_LIMIT_TOLERANCE_RAD:
-        raise ValueError(
-            f'vehicle.max_steering_rad: must be atan(wheelbase_m / min_turn_radius_m) = '
-            f'{limit:.4f} within {_STEERING_LIMIT_TOLERANCE_RAD:g}, '
+            f'vehicle.max_steering_rad: must be atan(wheelbase_m / the wider lock radius {widest:g}) '
+            f'rounded down to three decimals = {limit:.3f}, '
             f'got {vehicle["max_steering_rad"]!r}')
+    radius = radius_for_steering_limit(result['wheelbase_m'], result['max_steering_rad'])
+    if abs(result['min_turn_radius_m'] - radius) > _STEERING_RULE_TOLERANCE:
+        raise ValueError(
+            f'vehicle.min_turn_radius_m: must be wheelbase_m / tan(max_steering_rad) rounded up '
+            f'to three decimals = {radius:.3f}, got {vehicle["min_turn_radius_m"]!r}')
     return result
 
 

@@ -352,13 +352,18 @@ def test_the_report_carries_the_method_the_radii_and_the_caps_check(tmp_path):
     assert report['inputs']['throttle']['profile_revision'] == 'physical-2026-12-10-8'
     assert report['inputs']['wheelbase_m'] == L
     caps = report['caps']
-    assert caps['max_steering_rad'] == 0.515
+    assert caps['max_steering_rad'] == 0.514
     assert caps['min_moving_speed_mps'] == pytest.approx(truth.target_speed(0.2), abs=0.015)
     assert caps['max_measured_speed_mps'] == pytest.approx(truth.target_speed(0.45), abs=0.02)
-    # The right lock here is 0.50 rad, under the profile's 0.515, and validate_caps has no
-    # tolerance: the report says so and recommends a cap the measurement does cover.
+    # The right lock here is 0.50 rad, under the profile's 0.514, and validate_caps has no
+    # tolerance: the report says so and recommends a cap the measurement does cover, with the
+    # radius that limit means (the profile's rule: limit rounded down, radius rounded up).
     assert caps['steering_ok'] is False
     assert caps['recommended_max_steering_rad'] == pytest.approx(0.499, abs=0.003)
+    recommended = caps['recommended_max_steering_rad']
+    assert caps['recommended_min_turn_radius_m'] == math.ceil(L / math.tan(recommended) * 1000) / 1000
+    assert caps['recommended_min_turn_radius_m'] >= L / math.tan(recommended)  # never tighter
+    assert caps['recommended_min_turn_radius_m'] - L / math.tan(recommended) < 1e-3
     assert caps['recommended_max_steering_rad'] <= min(
         abs(a) for a in (report['steering']['samples'][0][0], report['steering']['samples'][-1][0]))
     json.dumps(report)  # serialisable
@@ -369,7 +374,8 @@ def test_a_lock_wider_than_the_profile_limit_passes_the_caps_check(tmp_path):
         (-1.0, 0.5974), (-0.5, 0.30), (0.03, 0.0), (0.5, -0.27), (1.0, -0.52)))
     result, _, _ = build(tmp_path, wide)
     assert result.report['caps']['steering_ok'] is True
-    assert result.report['caps']['recommended_max_steering_rad'] == 0.515  # the profile's limit
+    assert result.report['caps']['recommended_max_steering_rad'] == 0.514  # the profile's limit
+    assert result.report['caps']['recommended_min_turn_radius_m'] == 0.411  # and its radius
     assert not result.report['warnings']
 
 
@@ -378,7 +384,7 @@ def test_a_measured_lock_below_the_profile_limit_is_a_warning_not_a_rewrite(tmp_
         (-1.0, 0.5974), (-0.5, 0.30), (0.03, 0.0), (0.5, -0.26), (1.0, -0.49)))
     result, _, _ = build(tmp_path, tight)
     assert result.report['caps']['steering_ok'] is False
-    assert any('0.515' in warning and 'right' in warning for warning in result.report['warnings'])
+    assert any('0.514' in warning and 'right' in warning for warning in result.report['warnings'])
     document = yaml.safe_load(result.yaml_text)
     assert min(a for a, _ in document['steering']['samples']) > -0.7  # nothing was extrapolated
     assert max(abs(a) for a, _ in document['steering']['samples']) < 0.6

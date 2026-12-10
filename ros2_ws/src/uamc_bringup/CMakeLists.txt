@@ -257,6 +257,8 @@ if(BUILD_TESTING)
   endif()
   ament_add_pytest_test(physical_profile_test test/test_physical_profile.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
+  ament_add_pytest_test(steering_limits_test test/test_steering_limits.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   ament_add_pytest_test(actuator_fit_test test/test_actuator_fit.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/test
     TIMEOUT 600)

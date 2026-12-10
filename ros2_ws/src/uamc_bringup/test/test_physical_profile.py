@@ -23,7 +23,7 @@ def test_shipped_profile_carries_measured_values(raw):
     # Literals come from the commissioning and inspection records, not the YAML.
     assert profile['mounts']['imu_link']['rpy'] == [0.0, 0.0, -1.5707963267948966]
     assert profile['mounts']['laser_link']['xyz'] == [0.210, 0.0, 0.133]
-    assert profile['profile_revision'] == 'physical-2026-12-10-9'
+    assert profile['profile_revision'] == 'physical-2026-12-10-10'
     camera_mount = profile['mounts']['camera_link']
     assert camera_mount['xyz'] == [0.235, 0.0, 0.163]
     # Pitch is the simulator's assumed 0.30 rad until the T9 floor-board measurement replaces it.
@@ -40,12 +40,15 @@ def test_shipped_profile_carries_measured_values(raw):
         'rear_axle_height': 0.042, 'lane_min_brightness': 145, 'paint_center_spacing_m': 0.37}
     assert type(perception['lane_min_brightness']) is int
     # A6-phys D9: literals from the A4 hand measurements (0.341 m left, 0.410 m right lock radius
-    # of the rear-axle middle) and atan(0.232 / 0.410), not copied from the YAML.
+    # of the rear-axle middle), not copied from the YAML. The limit is atan(0.232 / 0.410) =
+    # 0.51493 rad rounded DOWN to 0.514 (0.515 would be tighter than the measured lock), and the
+    # radius that limit means, 0.232 / tan(0.514) = 0.41089 m, rounded UP to 0.411.
     vehicle = profile['vehicle']
     assert {key: value for key, value in vehicle.items() if key != 'provenance'} == {
         'wheelbase_m': 0.232, 'turning_radius_left_m': 0.341, 'turning_radius_right_m': 0.410,
-        'min_turn_radius_m': 0.410, 'max_steering_rad': 0.515}
-    assert abs(vehicle['max_steering_rad'] - math.atan(0.232 / 0.410)) < 1e-3
+        'min_turn_radius_m': 0.411, 'max_steering_rad': 0.514}
+    assert vehicle['max_steering_rad'] <= math.atan(0.232 / 0.410)
+    assert vehicle['min_turn_radius_m'] >= 0.232 / math.tan(vehicle['max_steering_rad'])
     assert 'MEASURED' in vehicle['provenance']
     # A6-phys T6: the calibration file the physical launch hands to vehicle_link, and the speed cap
     # (the simulator's and the adapter's 0.24 m/s, chosen, until T10 measures the ESC).
@@ -270,15 +273,20 @@ def test_rejects_non_finite_in_yaml_text():
     (lambda r: r['vehicle'].update(turning_radius_right_m=-0.41), 'turning_radius_right_m'),
     (lambda r: r['vehicle'].update(turning_radius_right_m=float('inf')), 'turning_radius_right_m'),
     (lambda r: r['vehicle'].update(turning_radius_left_m=50.0), 'turning_radius_left_m'),
-    # The minimum radius is the wider lock, not the tighter one and not any other number.
+    # The minimum radius is what the limit means, rounded up: not the tighter lock, not rounded
+    # down (0.410 is shorter than the 0.514 rad limit allows), not any other number.
     (lambda r: r['vehicle'].update(min_turn_radius_m=0.341), 'min_turn_radius_m'),
+    (lambda r: r['vehicle'].update(min_turn_radius_m=0.410), 'min_turn_radius_m'),
+    (lambda r: r['vehicle'].update(min_turn_radius_m=0.412), 'min_turn_radius_m'),
     (lambda r: r['vehicle'].update(min_turn_radius_m=0.5), 'min_turn_radius_m'),
     (lambda r: r['vehicle'].update(min_turn_radius_m=0.0), 'min_turn_radius_m'),
-    # The steering limit must follow from the wheelbase and the minimum radius.
+    # The steering limit must follow from the wheelbase and the wider lock, rounded down.
+    (lambda r: r['vehicle'].update(max_steering_rad=0.515), 'max_steering_rad'),
+    (lambda r: r['vehicle'].update(max_steering_rad=0.513), 'max_steering_rad'),
     (lambda r: r['vehicle'].update(max_steering_rad=0.60), 'max_steering_rad'),
     (lambda r: r['vehicle'].update(max_steering_rad=0.50), 'max_steering_rad'),
     (lambda r: r['vehicle'].update(max_steering_rad=0.0), 'max_steering_rad'),
-    (lambda r: r['vehicle'].update(max_steering_rad=-0.515), 'max_steering_rad'),
+    (lambda r: r['vehicle'].update(max_steering_rad=-0.514), 'max_steering_rad'),
     (lambda r: r['vehicle'].update(max_steering_rad=1.5), 'max_steering_rad'),
     (lambda r: r['vehicle'].update(max_steering_rad=float('nan')), 'max_steering_rad'),
     (lambda r: r['vehicle'].update(wheelbase_m=0.30), 'max_steering_rad'),
@@ -528,13 +536,25 @@ def test_static_tf_publishes_camera_link_and_its_optical_frame():
 
 def test_the_steering_limit_is_the_wider_locks_and_symmetric(raw):
     vehicle = validate(raw)['vehicle']
-    assert vehicle['min_turn_radius_m'] == max(
-        vehicle['turning_radius_left_m'], vehicle['turning_radius_right_m'])
+    widest = max(vehicle['turning_radius_left_m'], vehicle['turning_radius_right_m'])
+    wheelbase = vehicle['wheelbase_m']
+    # Never tighter than the wider lock lets the car steer, and by no more than the rounding.
+    assert vehicle['max_steering_rad'] <= math.atan(wheelbase / widest)
+    assert math.atan(wheelbase / widest) - vehicle['max_steering_rad'] < 1e-3
+    assert widest <= vehicle['min_turn_radius_m'] <= widest + 1e-3 + 1e-9
     # The tighter (left) lock would allow more, but the limit is what both sides can do.
-    assert vehicle['max_steering_rad'] < math.atan(
-        vehicle['wheelbase_m'] / vehicle['turning_radius_left_m'])
+    assert vehicle['max_steering_rad'] < math.atan(wheelbase / vehicle['turning_radius_left_m'])
+    # The radius is the limit seen through the wheelbase, and never shorter than it allows.
+    assert vehicle['min_turn_radius_m'] >= wheelbase / math.tan(vehicle['max_steering_rad'])
 
 
-def test_a_different_wheelbase_needs_a_matching_limit(raw):
-    raw['vehicle'].update(wheelbase_m=0.30, max_steering_rad=round(math.atan(0.30 / 0.410), 3))
+def test_a_different_wheelbase_needs_a_matching_limit_and_radius(raw):
+    limit = math.floor(math.atan(0.30 / 0.410) * 1000) / 1000
+    radius = math.ceil(0.30 / math.tan(limit) * 1000) / 1000
+    raw['vehicle'].update(wheelbase_m=0.30, max_steering_rad=limit, min_turn_radius_m=radius)
     assert validate(raw)['vehicle']['wheelbase_m'] == 0.30
+    # The old limit with only the wheelbase changed is refused (the existing case above), and so
+    # is the right limit with a radius that is not rounded up from it.
+    raw['vehicle'].update(min_turn_radius_m=round(0.30 / math.tan(limit), 3) - 0.001)
+    with pytest.raises(ValueError, match='min_turn_radius_m'):
+        validate(raw)
