@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "motion_feedback.hpp"
+#include "physical_adapter_messages.hpp"
 #include "physical_adapter_settings.hpp"
 
 namespace uamc::vehicle_link
@@ -234,17 +235,7 @@ int run_until_stopped(const std::shared_ptr<VehicleLinkNode> & node, rclcpp::Exe
 
 void VehicleLinkNode::receive(const AuthorizedDriveV2 & message)
 {
-  physical_adapter::AuthorizedDriveInput input;
-  input.session_id = message.identity.session_id;
-  input.arm_id = message.identity.arm_id;
-  input.run_id = message.identity.run_id;
-  input.backend_session_id = message.backend_session_id;
-  input.sequence = message.sequence;
-  input.frame_id = message.command.header.frame_id;
-  input.stamp_sec = message.command.header.stamp.sec;
-  input.stamp_nanosec = message.command.header.stamp.nanosec;
-  input.speed_mps = message.command.drive.speed;
-  input.steering_angle_rad = message.command.drive.steering_angle;
+  const physical_adapter::AuthorizedDriveInput input = physical_adapter::to_adapter_input(message);
 
   std::lock_guard<std::mutex> lock(adapter_mutex_);
   core_->on_authorized_drive(input, now().nanoseconds(), SteadyClock::now());
@@ -259,11 +250,7 @@ void VehicleLinkNode::publish_status()
     adapter_status = core_->tick(ros_now.nanoseconds(), SteadyClock::now());
   }
 
-  BackendStatus status;
-  status.header.stamp = ros_now;
-  status.backend_session_id = adapter_status.backend_session_id;
-  status.ready = adapter_status.ready;
-  status.reason = adapter_status.reason;
+  const BackendStatus status = physical_adapter::to_backend_status(adapter_status, ros_now);
   status_->publish(status);
 }
 

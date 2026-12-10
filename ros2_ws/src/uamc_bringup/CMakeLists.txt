@@ -35,12 +35,16 @@ target_compile_features(physical_adapter_lib PUBLIC cxx_std_17)
 target_compile_options(physical_adapter_lib PRIVATE -Wall -Wextra)
 target_link_libraries(physical_adapter_lib PUBLIC yaml-cpp::yaml-cpp Threads::Threads)
 
-# Adapter parameters from a ROS node (shared by physical_adapter and vehicle_link).
-add_library(physical_adapter_ros_lib STATIC src/physical_adapter/physical_adapter_settings.cpp)
+# Adapter parameters and message mapping from a ROS node (shared by physical_adapter and
+# vehicle_link).
+add_library(physical_adapter_ros_lib STATIC
+  src/physical_adapter/physical_adapter_settings.cpp
+  src/physical_adapter/physical_adapter_messages.cpp
+)
 target_include_directories(physical_adapter_ros_lib PUBLIC src/physical_adapter)
 target_compile_features(physical_adapter_ros_lib PUBLIC cxx_std_17)
 target_compile_options(physical_adapter_ros_lib PRIVATE -Wall -Wextra)
-ament_target_dependencies(physical_adapter_ros_lib PUBLIC rclcpp)
+ament_target_dependencies(physical_adapter_ros_lib PUBLIC rclcpp uamc_interfaces)
 target_link_libraries(physical_adapter_ros_lib PUBLIC physical_adapter_lib)
 
 add_library(sensor_bridge_lib STATIC

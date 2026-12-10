@@ -31,6 +31,7 @@
 
 #include "esp32_protocol.hpp"
 #include "fake_car.hpp"
+#include "physical_adapter_messages.hpp"
 #include "pty_pair.hpp"
 #include "vehicle_link_node.hpp"
 
@@ -387,6 +388,48 @@ protected:
   std::map<std::string, DiagnosticStatus> diag_;
   int diag_updates_{0};
 };
+
+// The message mapping that physical_adapter and vehicle_link share: one function each, so the two
+// nodes cannot drift apart.
+TEST(SharedAdapterMessages, EveryFieldOfTheAuthorizedDriveReachesTheAdapterInput)
+{
+  Drive message;
+  message.identity.session_id = "sess-9";
+  message.identity.arm_id = "arm-8";
+  message.identity.run_id = "run-7";
+  message.backend_session_id = "backend-6";
+  message.sequence = 12345;
+  message.command.header.frame_id = "base_link";
+  message.command.header.stamp.sec = 42;
+  message.command.header.stamp.nanosec = 987654321U;
+  message.command.drive.speed = 0.25F;
+  message.command.drive.steering_angle = -0.5F;
+  const auto input = uamc::physical_adapter::to_adapter_input(message);
+  EXPECT_EQ(input.session_id, "sess-9");
+  EXPECT_EQ(input.arm_id, "arm-8");
+  EXPECT_EQ(input.run_id, "run-7");
+  EXPECT_EQ(input.backend_session_id, "backend-6");
+  EXPECT_EQ(input.sequence, 12345U);
+  EXPECT_EQ(input.frame_id, "base_link");
+  EXPECT_EQ(input.stamp_sec, 42);
+  EXPECT_EQ(input.stamp_nanosec, 987654321U);
+  EXPECT_DOUBLE_EQ(input.speed_mps, 0.25);
+  EXPECT_DOUBLE_EQ(input.steering_angle_rad, -0.5);
+}
+
+TEST(SharedAdapterMessages, EveryFieldOfTheAdapterStatusReachesTheBackendStatus)
+{
+  uamc::physical_adapter::AdapterBackendStatus adapter;
+  adapter.backend_session_id = "backend-6";
+  adapter.ready = true;
+  adapter.reason = "needs neutral";
+  const auto status = uamc::physical_adapter::to_backend_status(adapter, rclcpp::Time(7, 8));
+  EXPECT_EQ(status.backend_session_id, "backend-6");
+  EXPECT_TRUE(status.ready);
+  EXPECT_EQ(status.reason, "needs neutral");
+  EXPECT_EQ(status.header.stamp.sec, 7);
+  EXPECT_EQ(status.header.stamp.nanosec, 8U);
+}
 
 TEST_F(VehicleLinkTest, TelemetryAndDriveFramesShareOnePortWithoutDisturbingEither)
 {
