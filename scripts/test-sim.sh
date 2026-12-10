@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-sim.sh [quick|basic|qual|all] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-sim.sh [quick|basic|qual|all] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run live Gazebo simulation smoke scenarios sequentially and immediately score
 each fresh recording against ground truth.
@@ -15,6 +15,22 @@ Modes (default: quick):
   all      All qual + basic cases
 
 Options:
+  --tracker NAME       Lane tracker for every case, passed to practice.launch.py as
+                       tracker:=NAME: lane_steering (pure pursuit) or rpp (Nav2
+                       Regulated Pure Pursuit). Default: the launch default,
+                       lane_steering, so the modes run exactly as without it.
+  --bypass-tracker NAME
+                       Basic bypass tracker, a selection apart from --tracker,
+                       passed as bypass_tracker:=NAME: lane_steering (pure
+                       pursuit, 0.35 m lookahead) or rpp. Default: the launch
+                       default, lane_steering, as before. It only matters to
+                       the Basic cases.
+  --odom-error NAME    Sim-only odometry error in sim_odom_relay, passed to
+                       practice.launch.py as odom_error:=NAME: none (the rebased
+                       measured pose) or car_like (a fit to the A4 hand
+                       measurements: curvature-dependent speed shortfall, yaw-rate
+                       scale and bias). Default: none, so the modes run exactly
+                       as without it.
   --install-base DIR   Prebuilt colcon install directory (default: clean temp build)
   --incremental [DIR]  Development shortcut: bring the persistent test-ros.sh
                        --incremental workspace up to date (default
@@ -32,6 +48,9 @@ incremental=0
 incremental_dir=''
 domain=''
 evidence_dir=''
+# practice.launch.py arguments chosen by options, as NAME=VALUE. Both smoke scripts take them
+# unchanged (--launch-arg), so a new launch-level option is one validated case below.
+declare -a launch_options=()
 
 while (( $# > 0 )); do
   case "$1" in
@@ -55,6 +74,30 @@ while (( $# > 0 )); do
         incremental_dir=$1
         shift
       fi
+      ;;
+    --tracker)
+      [[ $# -ge 2 ]] || { echo '--tracker requires lane_steering or rpp.' >&2; exit 2; }
+      case "$2" in
+        lane_steering|rpp) launch_options+=("tracker=$2") ;;
+        *) echo "Unknown --tracker '$2' (expected lane_steering or rpp)." >&2; exit 2 ;;
+      esac
+      shift 2
+      ;;
+    --bypass-tracker)
+      [[ $# -ge 2 ]] || { echo '--bypass-tracker requires lane_steering or rpp.' >&2; exit 2; }
+      case "$2" in
+        lane_steering|rpp) launch_options+=("bypass_tracker=$2") ;;
+        *) echo "Unknown --bypass-tracker '$2' (expected lane_steering or rpp)." >&2; exit 2 ;;
+      esac
+      shift 2
+      ;;
+    --odom-error)
+      [[ $# -ge 2 ]] || { echo '--odom-error requires none or car_like.' >&2; exit 2; }
+      case "$2" in
+        none|car_like) launch_options+=("odom_error=$2") ;;
+        *) echo "Unknown --odom-error '$2' (expected none or car_like)." >&2; exit 2 ;;
+      esac
+      shift 2
       ;;
     --domain)
       [[ $# -ge 2 ]] || { echo '--domain requires a domain ID.' >&2; exit 2; }
@@ -222,6 +265,12 @@ score_basic="$bringup_prefix/lib/uamc_bringup/score_basic"
 practice_smoke="$repo_root/ros2_ws/src/uamc_bringup/test/practice_smoke.py"
 basic_smoke="$repo_root/ros2_ws/src/uamc_bringup/test/basic_smoke.py"
 
+# Each launch option becomes one --launch-arg for the smoke script.
+declare -a smoke_options=()
+for option in ${launch_options[@]+"${launch_options[@]}"}; do
+  smoke_options+=(--launch-arg "$option")
+done
+
 declare -a cases=()
 case "$mode" in
   quick)
@@ -260,6 +309,9 @@ declare -a summary_detail=()
 failures=0
 
 echo "==> Running mode '$mode' on ROS_DOMAIN_ID=$domain (localhost)"
+if (( ${#launch_options[@]} > 0 )); then
+  echo "==> Launch options: ${launch_options[*]}"
+fi
 echo "==> Evidence directory: $evidence_dir"
 
 for spec in "${cases[@]}"; do
@@ -283,7 +335,7 @@ for spec in "${cases[@]}"; do
 
   if [[ "$suite" == 'qual' ]]; then
     smoke_rc=0
-    python3 "$practice_smoke" "$scenario" "$case_parent" || smoke_rc=$?
+    python3 "$practice_smoke" "$scenario" "$case_parent" ${smoke_options[@]+"${smoke_options[@]}"} || smoke_rc=$?
     if (( smoke_rc != 0 )); then
       summary_suite+=("$suite")
       summary_case+=("$scenario")
@@ -376,7 +428,7 @@ PY
 
   else
     smoke_rc=0
-    python3 "$basic_smoke" "$scenario" "$case_parent" || smoke_rc=$?
+    python3 "$basic_smoke" "$scenario" "$case_parent" ${smoke_options[@]+"${smoke_options[@]}"} || smoke_rc=$?
     if (( smoke_rc != 0 )); then
       summary_suite+=("$suite")
       summary_case+=("$scenario")

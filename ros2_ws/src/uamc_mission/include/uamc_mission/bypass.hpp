@@ -1,5 +1,5 @@
-#ifndef UAMC_MISSION__BASIC_BYPASS_HPP_
-#define UAMC_MISSION__BASIC_BYPASS_HPP_
+#ifndef UAMC_MISSION__BYPASS_HPP_
+#define UAMC_MISSION__BYPASS_HPP_
 
 #include <optional>
 #include <vector>
@@ -21,7 +21,7 @@ struct BypassTrackingPoint
   double y;
 };
 
-struct BasicBypassGeometry
+struct BypassGeometry
 {
   double offset_m{0.10};
   double length_m{2.55};
@@ -29,13 +29,13 @@ struct BasicBypassGeometry
   double return_start_m{1.52};
 };
 
-class BasicBypassReference
+class BypassReference
 {
 public:
-  // This practice candidate departs left, passes the obstacle, and returns to
+  // This bypass candidate departs left, passes the obstacle, and returns to
   // the same straight lane. Supply the vehicle curvature limit in inverse metres.
-  static std::optional<BasicBypassReference> make(
-    LaneAlignment lane, double max_curvature, BasicBypassGeometry geometry = {});
+  static std::optional<BypassReference> make(
+    LaneAlignment lane, double max_curvature, BypassGeometry geometry = {});
 
   // Full candidate in the frame at departure. Use the scan at that pose when
   // assessing the footprint. The reference length is path().back().progress_m.
@@ -57,4 +57,4 @@ private:
 };
 }  // namespace uamc
 
-#endif  // UAMC_MISSION__BASIC_BYPASS_HPP_
+#endif  // UAMC_MISSION__BYPASS_HPP_

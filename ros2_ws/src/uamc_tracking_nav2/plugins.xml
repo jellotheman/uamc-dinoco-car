@@ -1,0 +1,6 @@
+<library path="nav2_controller_tracker">
+  <class name="uamc_tracking_nav2/Nav2ControllerTracker" type="uamc::Nav2ControllerTracker"
+    base_class_type="uamc::Tracker">
+    <description>Hosts any nav2_core::Controller plugin in-process behind the tracker seam.</description>
+  </class>
+</library>

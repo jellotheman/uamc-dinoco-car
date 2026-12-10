@@ -28,7 +28,7 @@ protected:
 
   void SetUp() override
   {
-    relay_ = std::make_shared<uamc::bringup::SimOdomRelay>();
+    relay_ = std::make_shared<uamc::bringup::SimOdomRelay>(options());
     probe_ = std::make_shared<rclcpp::Node>("sim_odom_relay_probe");
     pub_ = probe_->create_publisher<nav_msgs::msg::Odometry>("/sim/odometry", 10);
     odom_sub_ = probe_->create_subscription<nav_msgs::msg::Odometry>(
@@ -40,6 +40,8 @@ protected:
     executor_.add_node(relay_);
     executor_.add_node(probe_);
   }
+
+  virtual rclcpp::NodeOptions options() {return rclcpp::NodeOptions();}
 
   nav_msgs::msg::Odometry sample(double x, double y, double yaw, double speed)
   {
@@ -144,6 +146,59 @@ TEST_F(SimOdomRelayTest, NeverSubscribesToTruth)
   ASSERT_TRUE(wait_for(1));
   EXPECT_TRUE(probe_->get_subscriptions_info_by_topic("/sim/truth").empty());
   EXPECT_EQ(probe_->get_subscriptions_info_by_topic("/sim/odometry").size(), 1u);
+}
+
+class ErroredRelayTest : public SimOdomRelayTest
+{
+protected:
+  rclcpp::NodeOptions options() override
+  {
+    return rclcpp::NodeOptions().parameter_overrides({
+      {"speed_scale", 0.87}, {"yaw_rate_bias_rps", 0.002}});
+  }
+
+  // Publishes a straight 0.2 m/s run of `seconds` at 10 Hz of sim stamps, then waits for it.
+  void drive(double seconds)
+  {
+    const int count = static_cast<int>(seconds * 10.0) + 1;
+    for (int i = 0; i < count; ++i) {
+      auto message = sample(100.0 + 0.02 * i, 50.0, 0.3, 0.2);
+      message.twist.twist.angular.z = 0.0;
+      message.header.stamp = rclcpp::Time(10 + i / 10, (i % 10) * 100000000);
+      pub_->publish(message);
+      const auto end = std::chrono::steady_clock::now() + 2s;
+      while (odoms_.size() < static_cast<size_t>(i + 1) && std::chrono::steady_clock::now() < end) {
+        executor_.spin_some(10ms);
+      }
+    }
+  }
+};
+
+TEST_F(ErroredRelayTest, DeadReckonsThePerturbedTwistAndPublishesTfConsistently)
+{
+  drive(10.0);
+  ASSERT_EQ(odoms_.size(), 101u);
+  const auto & last = odoms_.back();
+  // 87 % of 0.2 m/s for 10 s, along a heading that the 0.002 rad/s bias has turned by 0.02 rad.
+  EXPECT_NEAR(last.pose.pose.position.x, 0.87 * 0.2 * 10.0, 0.01);
+  EXPECT_NEAR(last.pose.pose.position.y, 0.87 * 0.2 * 0.002 * 100.0 / 2.0, 1e-3);
+  EXPECT_NEAR(2.0 * std::atan2(last.pose.pose.orientation.z, last.pose.pose.orientation.w), 0.02, 1e-6);
+  EXPECT_NEAR(last.twist.twist.linear.x, 0.174, 1e-9);
+  EXPECT_NEAR(last.twist.twist.angular.z, 0.002, 1e-9);
+  EXPECT_EQ(last.header.frame_id, "odom");
+  ASSERT_FALSE(transforms_.empty());
+  EXPECT_NEAR(transforms_.back().transform.translation.x, last.pose.pose.position.x, 1e-12);
+  EXPECT_NEAR(transforms_.back().transform.translation.y, last.pose.pose.position.y, 1e-12);
+  EXPECT_NEAR(transforms_.back().transform.rotation.z, last.pose.pose.orientation.z, 1e-12);
+  EXPECT_EQ(transforms_.back().header.stamp, last.header.stamp);
+  EXPECT_TRUE(probe_->get_subscriptions_info_by_topic("/sim/truth").empty());
+}
+
+TEST_F(SimOdomRelayTest, AnInvalidErrorParameterStopsTheNode)
+{
+  EXPECT_THROW(
+    uamc::bringup::SimOdomRelay(rclcpp::NodeOptions().parameter_overrides({{"speed_scale", 0.0}})),
+    std::invalid_argument);
 }
 
 }  // namespace

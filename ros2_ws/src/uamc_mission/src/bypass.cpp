@@ -1,4 +1,4 @@
-#include "uamc_mission/basic_bypass.hpp"
+#include "uamc_mission/bypass.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -71,8 +71,8 @@ BypassTrackingPoint to_base(double x, double y, LaneAlignment lane)
 }
 }  // namespace
 
-std::optional<BasicBypassReference> BasicBypassReference::make(
-  LaneAlignment lane, double max_curvature, BasicBypassGeometry geometry)
+std::optional<BypassReference> BypassReference::make(
+  LaneAlignment lane, double max_curvature, BypassGeometry geometry)
 {
   const auto [offset, length, out_end, return_start] = geometry;
   if (!usable_lane(lane) || std::abs(lane.center_y_m) > MAX_DEPARTURE_LATERAL_ERROR_M ||
@@ -104,7 +104,7 @@ std::optional<BasicBypassReference> BasicBypassReference::make(
       return std::hypot(1.0, shape(x).slope);
     };
 
-  BasicBypassReference reference;
+  BypassReference reference;
   reference.lane_path_.push_back({0.0, 0.0, initial_y, -lane.yaw_rad});
   reference.departure_path_.push_back({0.0, 0.0, 0.0, 0.0});
   // Include both joins exactly. Integrate true arc length by Simpson quadrature
@@ -137,12 +137,12 @@ std::optional<BasicBypassReference> BasicBypassReference::make(
   return reference;
 }
 
-const std::vector<uamc_assessment::PathSample> & BasicBypassReference::path() const
+const std::vector<uamc_assessment::PathSample> & BypassReference::path() const
 {
   return departure_path_;
 }
 
-std::vector<BypassTrackingPoint> BasicBypassReference::tracking_points(
+std::vector<BypassTrackingPoint> BypassReference::tracking_points(
   double progress_m, LaneAlignment lane) const
 {
   if (!usable_lane(lane) || !std::isfinite(progress_m) || progress_m < 0.0) {
@@ -171,7 +171,7 @@ std::vector<BypassTrackingPoint> BasicBypassReference::tracking_points(
   return points;
 }
 
-std::optional<LaneAlignment> BasicBypassReference::expected_alignment(double progress_m) const
+std::optional<LaneAlignment> BypassReference::expected_alignment(double progress_m) const
 {
   if (!std::isfinite(progress_m) || progress_m < 0.0) {
     return std::nullopt;

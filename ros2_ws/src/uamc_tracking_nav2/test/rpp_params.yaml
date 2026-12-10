@@ -1,0 +1,36 @@
+# Test fixture: the RPP entry of uamc_bringup/config/trackers.yaml in the
+# ROS parameters-file shape the host reads, for a host named `tracker`.
+/tracker/tracker:
+  ros__parameters:
+    controller_class: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
+    controller_name: FollowPath
+    controller_frequency: 33.3
+    min_tracking_speed: 0.05
+    FollowPath:
+      desired_linear_vel: 0.16
+      use_velocity_scaled_lookahead_dist: false
+      use_rotate_to_heading: false
+      allow_reversing: false
+      use_collision_detection: false
+      use_cost_regulated_linear_velocity_scaling: false
+      use_regulated_linear_velocity_scaling: true
+      regulated_linear_scaling_min_radius: 0.425
+      regulated_linear_scaling_min_speed: 0.10
+      use_fixed_curvature_lookahead: false
+      approach_velocity_scaling_dist: 0.05
+      min_approach_linear_velocity: 0.05
+      interpolate_curvature_after_goal: false
+      transform_tolerance: 0.1
+/tracker/tracker_costmap:
+  ros__parameters:
+    global_frame: odom
+    robot_base_frame: base_link
+    rolling_window: true
+    width: 3
+    height: 3
+    resolution: 0.1
+    update_frequency: 10.0
+    publish_frequency: 0.0
+    track_unknown_space: false
+    initial_transform_timeout: 30.0
+    footprint: "[[-0.1,-0.125],[0.3,-0.125],[0.3,0.125],[-0.1,0.125]]"

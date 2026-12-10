@@ -7,6 +7,8 @@
 - [Build and source the ROS 2 workspace](../ros2_ws/src/README.md), or run the
   [clean Jazzy check](../ros2_ws/src/README.md#clean-build-and-test).
 - [Run the qualification practice simulation](guides/practice-simulation.md).
+- [Choose a lane or bypass tracker and compare them in simulation](../ros2_ws/src/uamc_bringup/README.md#trackers)
+  (`tracker:=`, `bypass_tracker:=`, `odom_error:=`, `./scripts/benchmark-trackers.sh`).
 - [Run Basic Heat](../ros2_ws/src/uamc_bringup/README.md#basic-heat-practice)
   or [replay a recording](../ros2_ws/src/uamc_bringup/README.md#isolated-replay).
 - [Build the Dinoco ESP32 firmware and capture sensor data](../ros2_ws/src/uamc_firmware/README.md).

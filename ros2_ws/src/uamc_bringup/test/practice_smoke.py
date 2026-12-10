@@ -388,6 +388,17 @@ def run_trial(probe, scenario, process, log, previous_session):
             os.kill(pid, signal.SIGCONT)
 
 
+def launch_arguments(parser, items):
+    """The repeatable --launch-arg NAME=VALUE options as a dict; the last of a name wins."""
+    result = {}
+    for item in items:
+        name, separator, value = item.partition('=')
+        if not name or not separator:
+            parser.error(f'--launch-arg expects NAME=VALUE, got {item!r}')
+        result[name] = value
+    return result
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('scenario', choices=[
@@ -399,7 +410,10 @@ def main():
     parser.add_argument('evidence', type=Path)
     parser.add_argument('--visual', action='store_true')
     parser.add_argument('--previous-session', type=Path, help='Earlier session.json for old_session')
+    parser.add_argument('--launch-arg', action='append', default=[], metavar='NAME=VALUE',
+                        help='Extra practice.launch.py argument (repeatable), e.g. tracker=rpp')
     arguments = parser.parse_args()
+    extra_launch_args = launch_arguments(parser, arguments.launch_arg)
     if arguments.scenario == 'old_session' and arguments.previous_session is None:
         parser.error('old_session requires --previous-session')
     previous_session = (
@@ -416,6 +430,7 @@ def main():
             'missing_lidar': {'lidar': 'false'}, 'missing_recording': {'omit_record_topic': '/drive/request'},
         }.get(arguments.scenario, {}),
     }
+    launch_args.update(extra_launch_args)
 
     rclpy.init()
     probe = PracticeProbe()

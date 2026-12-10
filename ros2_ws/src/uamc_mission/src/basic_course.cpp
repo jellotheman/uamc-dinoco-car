@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iterator>
 #include <stdexcept>
+#include <utility>
 
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 
@@ -26,8 +27,6 @@ constexpr double ALIGNMENT_REALIGN_HEADING_RAD = 0.04;
 // deviations mean the live lane no longer describes the clearance-checked path.
 constexpr double BYPASS_DRIFT_LATERAL_M = 0.03;
 constexpr double BYPASS_DRIFT_HEADING_RAD = 0.10;
-// Practice-profile bypass bend is shorter than the shared lane lookahead.
-constexpr double BYPASS_LOOKAHEAD_M = 0.35;
 
 bool nearby_stamps(const Time & left, const Time & right, double max_skew)
 {
@@ -102,17 +101,18 @@ CourseCondition condition(Coverage coverage)
 }  // namespace
 
 BasicCourse::BasicCourse(
-  rclcpp::Node & node, TrackingLimits tracking, QualificationLimits qualification,
-  double sensor_timeout)
-: tracking_(tracking), sensor_timeout_(sensor_timeout),
-  transforms_(node.get_clock()), listener_(transforms_)
+  rclcpp::Node & node, TrackerConfig tracking, LaneTracking lane_tracking,
+  BypassTracking bypass_tracking, DriveLimits drive_limits, double sensor_timeout)
+: tracking_(tracking), lane_tracking_(std::move(lane_tracking)),
+  bypass_tracking_(std::move(bypass_tracking)), logger_(node.get_logger()),
+  sensor_timeout_(sensor_timeout), transforms_(node.get_clock()), listener_(transforms_)
 {
   const auto parameter = [&](const char * name, double value) {
       return node.declare_parameter(name, value);
     };
-  limits_.cruise_speed_mps = qualification.cruise_speed_mps;
-  limits_.standstill_speed_mps = qualification.standstill_speed_mps;
-  limits_.standstill_dwell_s = qualification.standstill_dwell_s;
+  limits_.cruise_speed_mps = drive_limits.cruise_speed_mps;
+  limits_.standstill_speed_mps = drive_limits.standstill_speed_mps;
+  limits_.standstill_dwell_s = drive_limits.standstill_dwell_s;
   limits_.stop_marker_target_m = parameter("basic_stop_marker_distance_m", 0.54);
   limits_.finish_marker_near_m = parameter("basic_finish_marker_distance_min_m", 0.44);
   limits_.finish_marker_far_m = parameter("basic_finish_marker_distance_max_m", 0.62);
@@ -154,7 +154,7 @@ BasicCourse::BasicCourse(
     !(paint_clear_half_width_m_ > footprint_.half_width + RETURN_CLEARANCE_M) ||
     !(corridor > geometry_.offset_m + footprint_.half_width) ||
     !(pair_skew_s_ > 0.0 && pair_skew_s_ <= std::min(sensor_timeout_, 0.10)) ||
-    !BasicBypassReference::make(
+    !BypassReference::make(
       {0.0, 0.0}, std::tan(tracking_.max_steering_rad) / tracking_.wheelbase_m, geometry_))
   {
     throw std::invalid_argument("Invalid Basic mission course or vehicle profile");
@@ -188,6 +188,8 @@ BasicCourse::BasicCourse(
 void BasicCourse::start()
 {
   end();
+  bypass_hold_.reset();
+  bypass_cannot_track_reason_.clear();
   policy_.emplace(limits_);
 }
 
@@ -212,9 +214,7 @@ void BasicCourse::observe_lane(const Lane::ConstSharedPtr & message)
   {
     return;
   }
-  if (!lane_steering(message->path.poses, tracking_,
-    [](const auto & point) -> const auto & {return point.pose.position;}))
-  {
+  if (!lane_tracking_(message).steering) {
     return;
   }
   const auto alignment = fit_straight_lane(message->path.poses);
@@ -294,6 +294,31 @@ bool BasicCourse::collect_occupancy(std::int64_t now_ns, BasicEvidence & evidenc
     evidence.crosswalk_stamp_ns = stamp_ns(occupancy_.stamp);
   }
   return true;
+}
+
+std::optional<double> BasicCourse::bypass_steering(
+  const std::vector<BypassTrackingPoint> & points, std::int64_t now_ns, bool tracking)
+{
+  // The points are re-anchored to the current vehicle frame, so they are as
+  // fresh as now. The tracker was chosen for the bypass apart from the lane's.
+  const auto tracked = bypass_tracking_.track(points, now_ns);
+  if (tracked.steering) {
+    bypass_hold_.record(tracked.steering->steering_rad, now_ns);
+    bypass_cannot_track_reason_.clear();
+    return tracked.steering->steering_rad;
+  }
+  if (bypass_tracking_.holds_last_steering && tracked.failure) {
+    // The lane gets the same treatment: a tick without a steering is not lost evidence, a
+    // persistent failure outlasts the sensor timeout and is.
+    if (tracked.failure->reason != bypass_cannot_track_reason_) {
+      RCLCPP_INFO(logger_, "Bypass cannot track: %s", tracked.failure->reason.c_str());
+    }
+    bypass_cannot_track_reason_ = tracked.failure->reason;
+    if (tracking) {
+      return bypass_hold_.hold(now_ns, sensor_timeout_);
+    }
+  }
+  return std::nullopt;
 }
 
 bool BasicCourse::captured_while_still(const Time & stamp) const
@@ -386,7 +411,7 @@ void BasicCourse::assess_departure(
       return;
     }
     // Axle creep or an aged checked lane observation also restart the check.
-    if (auto reference = BasicBypassReference::make(
+    if (auto reference = BypassReference::make(
         selected_lane->alignment,
         std::tan(tracking_.max_steering_rad) / tracking_.wheelbase_m, geometry_))
     {
@@ -439,10 +464,7 @@ void BasicCourse::assess_departure(
   evidence.bypass_stamp_ns = stamp_ns(candidate_->scan_stamp);
   evidence.bypass_length_m = candidate_->reference.path().back().progress_m;
   const auto points = candidate_->reference.tracking_points(0.0, candidate_->checked_alignment);
-  auto bypass_tracking = tracking_;
-  bypass_tracking.lookahead_m = BYPASS_LOOKAHEAD_M;
-  evidence.bypass_steering_rad = lane_steering(points, bypass_tracking,
-    [](const auto & point) -> const auto & {return point;});
+  evidence.bypass_steering_rad = bypass_steering(points, now_ns, false);
 }
 
 BasicCourse::Command BasicCourse::step(
@@ -504,10 +526,7 @@ BasicCourse::Command BasicCourse::step(
       {
         const auto points =
           candidate_->reference.tracking_points(progress, *alignment);
-        auto bypass_tracking = tracking_;
-        bypass_tracking.lookahead_m = BYPASS_LOOKAHEAD_M;
-        evidence.bypass_steering_rad = lane_steering(points, bypass_tracking,
-          [](const auto & point) -> const auto & {return point;});
+        evidence.bypass_steering_rad = bypass_steering(points, now_ns, true);
       }
     }
   }

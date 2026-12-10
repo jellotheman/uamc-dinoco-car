@@ -219,3 +219,64 @@ def test_stale_assessment_uses_latest_request_received_by_result():
     trace = {"arm_id": "a", "run_id": "r", "perception_suspended_s": 14.252, "result_s": 14.454}
     selected = scorer["stale_assessment"](rows, received, {"session_id": "s"}, trace)
     assert selected is rows[1]
+
+
+def hold_recording(release_s=2.0, rogue_s=None):
+    """Synthetic same-run recording of a stop_intersection hold released at release_s.
+
+    Motion feedback is stationary through the release stamp (as in the sim, where
+    the last standstill sample can coincide with the release). Intents, authority
+    and status at or after the release are the post-release state. A rogue_s adds
+    a non-hold intent strictly inside the hold.
+    """
+    def stamp(seconds):
+        return SimpleNamespace(sec=int(seconds), nanosec=round((seconds % 1) * 1e9))
+
+    def header(seconds):
+        return SimpleNamespace(stamp=stamp(seconds))
+
+    def stamp_value(value):
+        return value.sec + value.nanosec / 1e9
+
+    ident = {'session_id': 's', 'arm_id': 'a', 'run_id': 'r'}
+    times = [round(1.0 + 0.05 * k, 6) for k in range(23)]
+    held = [t for t in times if t < release_s]
+    after = [t for t in times if t >= release_s]
+    intents = [SimpleNamespace(header=header(t), hold=True, speed_cap_mps=0.0, **ident) for t in held]
+    intents += [SimpleNamespace(header=header(t), hold=False, speed_cap_mps=0.16, **ident) for t in after]
+    if rogue_s is not None:
+        intents.append(SimpleNamespace(header=header(rogue_s), hold=False, speed_cap_mps=0.16, **ident))
+        intents.sort(key=lambda m: stamp_value(m.header.stamp))
+    authority = [SimpleNamespace(header=header(t), armed=True, permitted=t >= release_s,
+                                 faulted=False, **ident) for t in times]
+    status = [SimpleNamespace(header=header(t), phase='stop_intersection' if t < release_s
+                              else 'approach_crosswalk', reason='Waiting for right of way',
+                              progress_m=1.0, **ident) for t in times]
+    commands = [SimpleNamespace(command=SimpleNamespace(
+        header=header(t), drive=SimpleNamespace(speed=0.0 if t < release_s else 0.16)), **ident)
+        for t in times]
+    motion = [SimpleNamespace(header=header(t), backend_session_id='b', valid=True, speed_mps=0.0)
+              for t in times if t <= release_s]
+    backend = [SimpleNamespace(linear=SimpleNamespace(x=0.0 if t < release_s else 0.16)) for t in times]
+    decoded = {
+        '/mission/status': status, '/mission/intent': intents, '/authority/status': authority,
+        '/feedback/motion': motion, '/drive/authorized': commands, '/sim/cmd_vel': backend,
+    }
+    received = {id(m): t for m, t in zip(backend, times)}
+    settings = {'session_id': 's', 'backend_session_id': 'b', 'limits': {'standstill_speed_mps': 0.015}}
+    trace = {'case': 'withheld', 'arm_id': 'a', 'run_id': 'r', 'intersection_hold_epoch_s': 1.0,
+             'operator_stop_requested_s': release_s}
+    measurement = {'max_feedback_gap_s': 0.10, 'max_runtime_gap_s': 0.15,
+                   'cross_subscription_reorder_s': 0.10, 'hold_progress_tolerance_m': 0.015}
+    return decoded, received, settings, trace, measurement
+
+
+def test_hold_ignores_post_release_records_stamped_at_the_release_tick():
+    scorer = load_scorer()
+    scorer['motion_proof'](*hold_recording(release_s=2.0))
+
+
+def test_hold_still_rejects_a_non_hold_intent_inside_the_window():
+    scorer = load_scorer()
+    with raises(ValueError, match='Unproven healthy same-run hold during stop_intersection'):
+        scorer['motion_proof'](*hold_recording(release_s=2.0, rogue_s=1.52))

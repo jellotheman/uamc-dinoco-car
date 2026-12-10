@@ -47,7 +47,7 @@ public:
     rear_axle_height_ = declare_parameter("rear_axle_height", 0.045);
     lane_width_ = declare_parameter("paint_center_spacing_m", 0.37);
     minimum_brightness_ = declare_parameter("lane_min_brightness", 145);
-    if (declare_parameter("observe_basic_course", false)) {
+    if (declare_parameter("observe_course_marks", false)) {
       features_ = create_publisher<CourseFeatures>("/perception/course_features", 5);
     }
     lane_ = create_publisher<LaneObservation>("/perception/lane", 5);
@@ -115,7 +115,7 @@ private:
     CourseFeatures & message) const
   {
     if (!sensor_msgs::image_encodings::isColor(image->encoding)) {
-      message.reason = "Basic marking view requires a color image";
+      message.reason = "Course marking view requires a color image";
       return;
     }
     try {
@@ -134,9 +134,9 @@ private:
       message.finish_distance_m = marks.finish.distance_m;
       message.finish_lateral_m = marks.finish.lateral_m;
       message.finish_yaw_rad = marks.finish.yaw_rad;
-      message.reason = marks.valid ? "Basic marking view available" : "Basic marking view unavailable";
+      message.reason = marks.valid ? "Course marking view available" : "Course marking view unavailable";
     } catch (const cv_bridge::Exception &) {
-      message.reason = "Basic marking color conversion failed";
+      message.reason = "Course marking color conversion failed";
     }
   }
 

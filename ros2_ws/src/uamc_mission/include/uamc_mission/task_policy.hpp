@@ -12,6 +12,17 @@ struct MeasuredMotion
   double speed_mps;
 };
 
+// Speed and stop-hold limits shared by the task policies.
+struct DriveLimits
+{
+  double cruise_speed_mps;
+  double stop_near_m;
+  double stop_target_m;
+  double stop_far_m;
+  double standstill_speed_mps;
+  double standstill_dwell_s;
+};
+
 enum class TaskState {Travel, Hold, Finish, Fault};
 enum class TaskFault {ObstacleLost, StopCriteriaUnmet, RequiredEvidenceLost};
 

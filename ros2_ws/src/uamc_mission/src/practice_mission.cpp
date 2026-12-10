@@ -11,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "basic_course.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -27,7 +28,13 @@
 #include "uamc_interfaces/srv/cancel_run.hpp"
 #include "uamc_interfaces/srv/complete_run.hpp"
 #include "uamc_interfaces/srv/fault_run.hpp"
-#include "uamc_tracking/lane_steering.hpp"
+#include "nav_msgs/msg/odometry.hpp"
+#include "tf2_ros/buffer.h"
+#include "tf2_ros/transform_listener.h"
+#include "uamc_mission/body_reference.hpp"
+#include "uamc_mission/reference_adapter.hpp"
+#include "uamc_mission/steering_hold.hpp"
+#include "uamc_tracking/tracker.hpp"
 #include "uamc_mission/qualification_policy.hpp"
 #include "uamc_perception/sample.hpp"
 #include "uamc_mission/terminal_driver.hpp"
@@ -49,6 +56,13 @@ using Request = uamc_interfaces::msg::DriveRequestV2;
 using Status = uamc_interfaces::msg::MissionStatusV2;
 using GoalHandle = rclcpp_action::ServerGoalHandle<Drive>;
 
+// How far an image stamp may lead the newest odom -> base_link transform (about 1.5 odometry
+// periods) and still be placed with that transform.
+constexpr std::int64_t ODOM_LEAD_TOLERANCE_NS = 50'000'000;
+// The Basic bypass bend is shorter than the shared lane lookahead (0.60 m), so its tracker has a
+// lookahead of its own.
+constexpr double BYPASS_LOOKAHEAD_M = 0.35;
+
 class PracticeMission : public rclcpp::Node
 {
 public:
@@ -58,38 +72,88 @@ public:
     state_.task = declare_parameter("task", std::string("obstacle_stop"));
     state_.phase = "idle";
     state_.reason = "Waiting for Arm and Start";
-    tracking_limits_.wheelbase_m = declare_parameter("wheelbase", 0.232);
-    tracking_limits_.lookahead_m = declare_parameter("lookahead_m", 0.60);
+    tracking_config_.name = "lane";
+    tracking_config_.wheelbase_m = declare_parameter("wheelbase", 0.232);
+    tracking_config_.lookahead_m = declare_parameter("lookahead_m", 0.60);
+    const auto tracker_class = declare_parameter("tracker", std::string("uamc_tracking/PurePursuitTracker"));
+    tracking_config_.parameters_file = declare_parameter("tracker_parameters_file", std::string{});
     const auto max_speed = declare_parameter("max_speed", 0.24);
-    qualification_limits_.cruise_speed_mps = declare_parameter("cruise_speed_mps", 0.16);
-    tracking_limits_.max_steering_rad = declare_parameter("max_steering", 0.5);
+    drive_limits_.cruise_speed_mps = declare_parameter("cruise_speed_mps", 0.16);
+    tracking_config_.max_steering_rad = declare_parameter("max_steering", 0.5);
     timeout_ = declare_parameter("sensor_timeout_s", 0.35);
-    qualification_limits_.stop_target_m = declare_parameter("stop_target_m", 0.22);
-    qualification_limits_.stop_near_m = declare_parameter("stop_near_m", 0.12);
-    qualification_limits_.stop_far_m = declare_parameter("stop_far_m", 0.32);
-    qualification_limits_.standstill_speed_mps = declare_parameter("standstill_speed_mps", 0.015);
-    qualification_limits_.standstill_dwell_s = declare_parameter("standstill_dwell_s", 0.45);
+    // The Nav2 host's costmap activates in the background in about 2.5 s; 10 s is four times that
+    // and still short of the costmap's own 30 s transform wait, so a host that never comes up
+    // faults the run in a few seconds, not at zero speed for half a minute.
+    startup_hold_s_ = declare_parameter("tracker_startup_hold_s", 10.0);
+    tracking_config_.max_reference_age_s = timeout_;
+    drive_limits_.stop_target_m = declare_parameter("stop_target_m", 0.22);
+    drive_limits_.stop_near_m = declare_parameter("stop_near_m", 0.12);
+    drive_limits_.stop_far_m = declare_parameter("stop_far_m", 0.32);
+    drive_limits_.standstill_speed_mps = declare_parameter("standstill_speed_mps", 0.015);
+    drive_limits_.standstill_dwell_s = declare_parameter("standstill_dwell_s", 0.45);
     const double positive_limits[] = {
-      tracking_limits_.wheelbase_m, tracking_limits_.lookahead_m, max_speed,
-      qualification_limits_.cruise_speed_mps, tracking_limits_.max_steering_rad, timeout_,
-      qualification_limits_.stop_near_m, qualification_limits_.stop_target_m,
-      qualification_limits_.stop_far_m, qualification_limits_.standstill_speed_mps,
-      qualification_limits_.standstill_dwell_s
+      tracking_config_.wheelbase_m, tracking_config_.lookahead_m, max_speed,
+      drive_limits_.cruise_speed_mps, tracking_config_.max_steering_rad, timeout_,
+      drive_limits_.stop_near_m, drive_limits_.stop_target_m,
+      drive_limits_.stop_far_m, drive_limits_.standstill_speed_mps,
+      drive_limits_.standstill_dwell_s, startup_hold_s_
     };
     if (state_.identity.session_id.empty() ||
       !std::all_of(std::begin(positive_limits), std::end(positive_limits),
         [](double limit) {return std::isfinite(limit) && limit > 0.0;}) ||
-      qualification_limits_.cruise_speed_mps > max_speed ||
-      tracking_limits_.max_steering_rad >= 1.4 ||
-      qualification_limits_.stop_target_m <= qualification_limits_.stop_near_m ||
-      qualification_limits_.stop_far_m <= qualification_limits_.stop_target_m)
+      drive_limits_.cruise_speed_mps > max_speed ||
+      tracking_config_.max_steering_rad >= 1.4 ||
+      drive_limits_.stop_target_m <= drive_limits_.stop_near_m ||
+      drive_limits_.stop_far_m <= drive_limits_.stop_target_m)
     {
       throw std::invalid_argument("Invalid simulated mission profile or session");
     }
 
+    // The Basic bypass is a selection of its own, with its own instance (named `bypass`, so a host
+    // runs as /tracker/bypass) and lookahead. Qualification has no bypass and loads none.
+    const auto bypass_class = declare_parameter("bypass_tracker", std::string("uamc_tracking/PurePursuitTracker"));
+    auto bypass_config = tracking_config_;
+    bypass_config.name = "bypass";
+    bypass_config.lookahead_m = BYPASS_LOOKAHEAD_M;
+    bypass_config.parameters_file = declare_parameter("bypass_tracker_parameters_file", std::string{});
+
+    tracker_ = load_tracker(tracker_class, tracking_config_);
     if (state_.task == "basic_heat") {
+      bypass_tracker_ = load_tracker(bypass_class, bypass_config);
+    }
+    // One transform buffer serves every odom-frame tracker; a body-frame tracker never reads it.
+    OdomFromBodyLookup lookup;
+    if (tracker_->reference_frame() == ReferenceFrame::Odom ||
+      (bypass_tracker_ && bypass_tracker_->reference_frame() == ReferenceFrame::Odom))
+    {
+      transforms_ = std::make_unique<tf2_ros::Buffer>(get_clock());
+      listener_ = std::make_unique<tf2_ros::TransformListener>(*transforms_);
+      lookup = [this](std::int64_t stamp_ns) {return odom_from_body(stamp_ns);};
+    }
+    adapter_.emplace(tracker_->reference_frame(), timeout_, lookup);
+    if (state_.task == "basic_heat") {
+      bypass_adapter_.emplace(bypass_tracker_->reference_frame(), timeout_, lookup);
       basic_course_ = std::make_unique<BasicCourse>(
-        *this, tracking_limits_, qualification_limits_, timeout_);
+        *this, tracking_config_,
+        [this](const Lane::ConstSharedPtr & message) {
+          // Body-frame trackers keep judging the lane against its own stamp,
+          // as before; an odom-frame tracker needs the real time.
+          const auto stamp = stamp_ns(message->path.header.stamp);
+          return track_lane(*message, stamp,
+            tracker_->reference_frame() == ReferenceFrame::Body ? stamp : now().nanoseconds());
+        },
+        BasicCourse::BypassTracking{
+          [this](const std::vector<BypassTrackingPoint> & points, std::int64_t now_ns) {
+            // Re-anchored to the vehicle frame as of now: stamped now.
+            std::vector<BodyPoint> body;
+            body.reserve(points.size());
+            for (const auto & point : points) {
+              body.push_back({point.x, point.y});
+            }
+            return track_reference(*bypass_tracker_, *bypass_adapter_, body, now_ns, now_ns);
+          },
+          bypass_tracker_->reference_frame() == ReferenceFrame::Odom},
+        drive_limits_, timeout_);
     } else if (state_.task != "obstacle_stop") {
       throw std::invalid_argument("Unknown practice task");
     }
@@ -99,6 +163,11 @@ public:
     statuses_ = create_publisher<Status>("/mission/status", 10);
     results_ = create_publisher<Status>("/mission/result", rclcpp::QoS(10).transient_local());
 
+    // Latest odometry only matters to an odom-frame tracker; a body-frame
+    // tracker never reads it, so its absence changes nothing.
+    odometry_sub_ = create_subscription<nav_msgs::msg::Odometry>(
+      "/odometry/filtered", 10,
+      [this](nav_msgs::msg::Odometry::ConstSharedPtr message) {odometry_ = message;});
     lane_sub_ = create_subscription<Lane>("/perception/lane", 5, [this](Lane::ConstSharedPtr message) {
       lane_.update(message, message->path.header.stamp);
       if (basic_course_ && lane_.value == message) {
@@ -281,10 +350,14 @@ private:
     assessment_ = Sample<Assessment>{};
     recent_motion_ = 0;
     last_speed_ = 0.0;
+    tracked_this_run_ = false;
+    steering_hold_.reset();
+    cannot_track_reason_.clear();
+    run_started_ns_ = now().nanoseconds();
     if (basic_course_) {
       basic_course_->start();
     } else {
-      qualification_.emplace(qualification_limits_);
+      qualification_.emplace(drive_limits_);
     }
     previous_publish_ = 0;
     terminal_driver_.emplace(run, goal.arm_id, *registration_revision);
@@ -359,11 +432,55 @@ private:
   {
     const auto now_ns = ros_now.nanoseconds();
     std::optional<double> desired;
+    bool tracker_failed = false;
     if (lane_.current(now_ns, timeout_)) {
       const auto & lane = **lane_.value;
       if (lane.valid && lane.path.header.frame_id == "base_link") {
-        desired = lane_steering(lane.path.poses, tracking_limits_,
-          [](const auto & point) -> const auto & {return point.pose.position;});
+        const auto tracked = track_lane(lane, stamp_ns(lane_.stamp), now_ns);
+        if (tracked.steering) {
+          desired = tracked.steering->steering_rad;
+          tracked_this_run_ = true;
+          steering_hold_.record(*desired, now_ns);
+          if (!cannot_track_reason_.empty() && state_.reason == cannot_track_reason_) {
+            state_.reason = "Tracking camera lane";
+          }
+          cannot_track_reason_.clear();
+        } else if (tracker_->reference_frame() == ReferenceFrame::Odom && tracked.failure) {
+          // Body-frame trackers keep today's status texts.
+          const auto reason = "Cannot track: " + tracked.failure->reason;
+          if (reason != cannot_track_reason_) {
+            RCLCPP_INFO(get_logger(), "%s", reason.c_str());
+          }
+          cannot_track_reason_ = reason;
+          state_.reason = cannot_track_reason_;
+          tracker_failed = true;
+        }
+      }
+    }
+    if (basic_course_ && !desired && tracker_failed) {
+      // The tracker failed this tick on a lane that is current and valid: an odom-frame tracker
+      // whose transform has not caught up, or whose host is still starting. A stale or invalid
+      // lane never gets here and goes the way it always did (lane evidence lost).
+      if (tracked_this_run_) {
+        // One tick without a steering is not lost evidence: keep the last steering for the
+        // sensor timeout. A persistent failure outlasts it and is evidence lost, as before.
+        desired = steering_hold_.hold(now_ns, timeout_);
+      } else {
+        // Not steered yet in this run (the Nav2 host starts its costmap in the background).
+        // Qualification holds on a missing steering; Basic would fault on it at once, so it holds
+        // at zero speed, but only until the startup deadline: a tracker that never becomes ready
+        // is a fault with its reason, not a silent hold.
+        if (static_cast<double>(now_ns - run_started_ns_) > startup_hold_s_ * 1e9) {
+          state_.phase = "faulting";
+          state_.reason = "Tracker not ready at the startup deadline: " + cannot_track_reason_;
+          publish_intent(ros_now, true, 0.0);
+          publish_request(ros_now, 0.0, 0.0);
+          request_terminal(Terminal::Fault, state_.reason);
+          return;
+        }
+        publish_intent(ros_now, true, 0.0);
+        publish_request(ros_now, 0.0, 0.0);
+        return;
       }
     }
     if (basic_course_) {
@@ -481,6 +598,76 @@ private:
     requests_->publish(request);
   }
 
+  // Adapts the lane path for the tracker's frame and tracks it. The tracker
+  // is stateful and not thread-safe: this runs from the lane subscription and
+  // the timer, which share the node's default (mutually exclusive) callback
+  // group, so the executor never runs them concurrently.
+  TrackResult track_lane(const Lane & lane, std::int64_t lane_stamp_ns, std::int64_t now_ns)
+  {
+    std::vector<BodyPoint> points;
+    points.reserve(lane.path.poses.size());
+    for (const auto & pose : lane.path.poses) {
+      points.push_back({pose.pose.position.x, pose.pose.position.y});
+    }
+    return track_reference(*tracker_, *adapter_, points, lane_stamp_ns, now_ns);
+  }
+
+  // Adapts body-frame points for `tracker`'s frame and tracks them: the one path both the lane
+  // and the Basic bypass take. For an odom-frame tracker the state is the latest odometry.
+  TrackResult track_reference(
+    Tracker & tracker, ReferenceAdapter & adapter, const std::vector<BodyPoint> & points,
+    std::int64_t stamp_ns, std::int64_t now_ns)
+  {
+    const auto adapted = adapter.adapt(points, stamp_ns, now_ns);
+    if (!adapted.path) {
+      return {std::nullopt, adapted.failure};
+    }
+    TrackerState state = body_state(now_ns);
+    if (tracker.reference_frame() == ReferenceFrame::Odom) {
+      if (!odometry_) {
+        return {std::nullopt, CannotTrack{TrackFailure::PoseUnavailable, "no odometry received"}};
+      }
+      const auto & pose = odometry_->pose.pose;
+      const auto & q = pose.orientation;
+      state.x = pose.position.x;
+      state.y = pose.position.y;
+      state.yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+      state.speed_mps = odometry_->twist.twist.linear.x;
+      state.yaw_rate_rps = odometry_->twist.twist.angular.z;
+      state.odometry_trusted = current_stamp(odometry_->header.stamp, now_ns, timeout_);
+    }
+    return tracker.track(*adapted.path, drive_limits_.cruise_speed_mps, state);
+  }
+
+  // The odom -> base_link pose at an image stamp. Odometry arrives every 34 ms and image stamps
+  // fall between samples, so a stamp a few milliseconds newer than the newest transform is
+  // routine (every 10 Hz image has some chance); the newest transform stands in for it within
+  // `ODOM_LEAD_TOLERANCE_NS` (at 0.16 m/s that is under 1 cm). Anything older than the buffer
+  // or further ahead than that is a real gap and is refused.
+  std::optional<OdomFromBody> odom_from_body(std::int64_t stamp_ns)
+  {
+    const auto pose = [](const geometry_msgs::msg::TransformStamped & transform) {
+      const auto & q = transform.transform.rotation;
+      return OdomFromBody{
+        transform.transform.translation.x, transform.transform.translation.y,
+        std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))};
+    };
+    try {
+      return pose(transforms_->lookupTransform(
+        "odom", "base_link", tf2::TimePoint(std::chrono::nanoseconds(stamp_ns))));
+    } catch (const tf2::TransformException &) {
+    }
+    try {
+      const auto latest = transforms_->lookupTransform("odom", "base_link", tf2::TimePointZero);
+      const auto lead = stamp_ns - rclcpp::Time(latest.header.stamp).nanoseconds();
+      if (lead > 0 && lead <= ODOM_LEAD_TOLERANCE_NS) {
+        return pose(latest);
+      }
+    } catch (const tf2::TransformException &) {
+    }
+    return std::nullopt;
+  }
+
   void finish_authoritative()
   {
     state_.outcome = authority_->revoked_outcome;
@@ -523,13 +710,30 @@ private:
   int64_t previous_publish_{0};
   double last_speed_{0.0};
 
-  TrackingLimits tracking_limits_{};
-  QualificationLimits qualification_limits_{};
+  TrackerConfig tracking_config_{};
+  std::shared_ptr<Tracker> tracker_;
+  std::optional<ReferenceAdapter> adapter_;
+  // The Basic bypass's own tracker and adapter (Basic only).
+  std::shared_ptr<Tracker> bypass_tracker_;
+  std::optional<ReferenceAdapter> bypass_adapter_;
+  std::unique_ptr<tf2_ros::Buffer> transforms_;
+  std::unique_ptr<tf2_ros::TransformListener> listener_;
+  nav_msgs::msg::Odometry::ConstSharedPtr odometry_;
+  std::string cannot_track_reason_;
+  // The tracker has produced a steering angle since this run started.
+  bool tracked_this_run_{false};
+  SteeringHold steering_hold_;
+  // When the run was admitted, and how long Basic holds at zero speed for a tracker that has not
+  // yet steered (see `drive`).
+  std::int64_t run_started_ns_{0};
+  double startup_hold_s_{10.0};
+  DriveLimits drive_limits_{};
   std::optional<QualificationPolicy> qualification_;
   std::unique_ptr<BasicCourse> basic_course_;
   double timeout_{};
 
   rclcpp::Subscription<Lane>::SharedPtr lane_sub_;
+  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_sub_;
   rclcpp::Subscription<Assessment>::SharedPtr assessment_sub_;
   rclcpp::Subscription<Motion>::SharedPtr motion_sub_;
   rclcpp::Subscription<Authority>::SharedPtr authority_sub_;

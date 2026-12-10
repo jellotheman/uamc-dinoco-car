@@ -68,7 +68,7 @@ public:
       throw std::invalid_argument("Invalid simulated stopping geometry");
     }
 
-    if (declare_parameter("observe_basic_course", false)) {
+    if (declare_parameter("observe_course_marks", false)) {
       max_speed_ = declare_parameter("max_speed", 0.24);
       pair_skew_s_ = declare_parameter("course_pair_max_skew_s", 0.10);
       intersection_length_ = declare_parameter("course_intersection_length_m", 0.40);

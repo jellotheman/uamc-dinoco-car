@@ -18,6 +18,7 @@ import yaml
 from uamc_bringup.effective_session import load
 from uamc_bringup.local_costmap import local_costmap_parameters
 from uamc_bringup.physical_profile import load_path as load_physical_profile
+from uamc_bringup.tracker_params import load_trackers, parameters_file_content, parse_trackers
 
 
 BRINGUP = Path(__file__).resolve().parents[1]
@@ -102,8 +103,15 @@ def inputs():
         'profile': yaml.safe_load((SIM / 'config/profile.yaml').read_text()),
         'scene': json.loads((SIM / 'config/practice.json').read_text()),
         'limits': yaml.safe_load((BRINGUP / 'config/practice_limits.yaml').read_text()),
+        'trackers': load_trackers(BRINGUP / 'config/trackers.yaml'),
         'overrides': {'obstacle': 'in_path', 'camera': True, 'lidar': True},
     }
+
+
+LANE_STEERING_SNAPSHOT = {
+    'lane': {'selection': 'lane_steering', 'entry': {'class': 'uamc_tracking/PurePursuitTracker'}},
+    'bypass': {'selection': 'lane_steering', 'entry': {'class': 'uamc_tracking/PurePursuitTracker'}},
+}
 
 
 def test_practice_rejects_reserved_replay_domain_before_creating_a_session(practice, monkeypatch):
@@ -217,6 +225,8 @@ def test_practice_passes_resolved_values_and_keeps_recorded_fields(practice, inp
             'left': inputs['profile']['footprint_half_width'],
             'right': inputs['profile']['footprint_half_width'],
         },
+        'trackers': LANE_STEERING_SNAPSHOT,
+        'odom_error': {'selection': 'none', 'parameters': {}},
     }
     assert settings == expected
     # No LiDAR, so no costmap; the odometry relay stays.
@@ -257,8 +267,11 @@ def test_practice_runs_the_sim_odometry_relay_and_the_shared_costmap_from_the_sn
     assert settings['costmap_footprint']['front'] == settings['profile']['footprint_front']
     assert settings['local_costmap'] == load_physical_profile(
         BRINGUP / 'config/physical_vehicle.yaml')['local_costmap']
-    # Nothing new is recorded or required by the session monitor.
-    assert not any('costmap' in topic or topic == '/odometry/filtered' for topic in launch.RECORD_TOPICS)
+    # The costmap's own topics are not recorded; the odometry is, but the session monitor does
+    # not require it.
+    assert not any('costmap' in topic for topic in launch.RECORD_TOPICS)
+    assert '/odometry/filtered' in launch.RECORD_TOPICS
+    assert '/odometry/filtered' in launch.OPTIONAL_RECORD_TOPICS
     required = by_package['uamc_bringup/session_monitor']['parameters'][0]['required_topics']
     assert set(required) == set(launch.RECORD_TOPICS) - set(launch.OPTIONAL_RECORD_TOPICS)
 
@@ -524,6 +537,43 @@ def test_basic_replay_selects_recorded_diagnostics_and_remaps_recomputation(inpu
     del archive['overrides']
     archive.update(
         task='basic_heat', ros_domain_id='78',
+        parameters={'observe_course_marks': True},
+    )
+    (directory / 'session.json').write_text(json.dumps(archive))
+    with (
+        patch.object(launch, 'Node', wraps=launch.Node) as nodes,
+        patch.object(launch, 'ExecuteProcess', wraps=launch.ExecuteProcess) as player,
+        patch.object(launch, 'SetEnvironmentVariable', wraps=launch.SetEnvironmentVariable) as environment,
+        patch.object(launch, 'SequentialReader') as reader,
+    ):
+        reader.return_value.get_all_topics_and_types.return_value = []
+        launch.assemble(context)
+
+    environment.assert_any_call('ROS_DOMAIN_ID', '97')
+    by_name = {call.kwargs['executable']: call.kwargs for call in nodes.call_args_list}
+    assert by_name.keys() == {'practice_view', 'lane_perception'}
+    assert by_name['practice_view']['parameters'][0]['replay'] is True
+    recompute = by_name['lane_perception']
+    assert recompute['parameters'][0]['observe_course_marks'] is True
+    assert recompute['remappings'] == [
+        ('/perception/lane', '/recomputed/perception/lane'),
+        ('/perception/course_features', '/recomputed/perception/course_features'),
+    ]
+    playback = player.call_args.kwargs['cmd']
+    topics = playback[playback.index('--topics') + 1:playback.index('--remap')]
+    assert topics == [*launch.HISTORICAL_TOPICS, '/perception/course_features',
+                      '/perception/crossing_occupancy', '/mission/basic_state']
+    assert '/sim/cmd_vel' not in topics
+    assert '--services' not in playback
+
+
+def test_basic_replay_accepts_the_pre_rename_mark_key(inputs, replay):
+    launch, context, directory = replay
+    context.launch_configurations.update(recompute_lane='true', headless='false')
+    archive = deepcopy(inputs)
+    del archive['overrides']
+    archive.update(
+        task='basic_heat', ros_domain_id='78',
         parameters={'observe_basic_course': True},
     )
     (directory / 'session.json').write_text(json.dumps(archive))
@@ -541,7 +591,8 @@ def test_basic_replay_selects_recorded_diagnostics_and_remaps_recomputation(inpu
     assert by_name.keys() == {'practice_view', 'lane_perception'}
     assert by_name['practice_view']['parameters'][0]['replay'] is True
     recompute = by_name['lane_perception']
-    assert recompute['parameters'][0]['observe_basic_course'] is True
+    assert recompute['parameters'][0]['observe_course_marks'] is True
+    assert 'observe_basic_course' not in recompute['parameters'][0]
     assert recompute['remappings'] == [
         ('/perception/lane', '/recomputed/perception/lane'),
         ('/perception/course_features', '/recomputed/perception/course_features'),
@@ -560,3 +611,312 @@ def test_simulator_requires_the_basic_snapshot_to_accept_blocked(tmp_path, simul
     with pytest.raises(ValueError, match='blocked obstacle requires.*Basic practice session snapshot'):
         launch._start(context)
     assert list(tmp_path.iterdir()) == []
+
+
+# Tracker selection (A6-sim T4).
+
+def test_the_default_tracker_is_lane_steering_for_lane_and_bypass(inputs):
+    effective = load(**inputs)
+    assert effective.tracker_snapshot() == LANE_STEERING_SNAPSHOT
+    assert effective.parameters(session_id='s')  # selection adds no flat parameter
+
+
+def test_rpp_selects_the_nav2_host_entry_for_the_lane_only(inputs):
+    inputs['overrides']['tracker'] = 'rpp'
+    snapshot = load(**inputs).tracker_snapshot()
+    assert snapshot['lane'] == {'selection': 'rpp', 'entry': inputs['trackers']['rpp']}
+    assert snapshot['lane']['entry']['class'] == 'uamc_tracking_nav2/Nav2ControllerTracker'
+    assert snapshot['bypass'] == LANE_STEERING_SNAPSHOT['bypass']  # a separate selection
+
+
+def test_the_bypass_tracker_is_a_separate_selection(inputs):
+    inputs['overrides']['bypass_tracker'] = 'rpp'
+    snapshot = load(**inputs).tracker_snapshot()
+    assert snapshot['bypass'] == {'selection': 'rpp', 'entry': inputs['trackers']['rpp']}
+    assert snapshot['lane'] == LANE_STEERING_SNAPSHOT['lane']
+    inputs['overrides']['tracker'] = 'rpp'
+    both = load(**inputs).tracker_snapshot()
+    assert both['lane']['selection'] == both['bypass']['selection'] == 'rpp'
+
+
+@pytest.mark.parametrize('name', ['pure_pursuit', '', 'RPP'])
+def test_an_unknown_bypass_tracker_names_the_known_ones(inputs, name):
+    inputs['overrides']['bypass_tracker'] = name
+    with pytest.raises(ValueError, match=r"unknown bypass tracker .*known.*lane_steering.*rpp"):
+        load(**inputs)
+
+
+def test_the_snapshot_is_a_copy_of_the_entry(inputs):
+    inputs['overrides']['tracker'] = 'rpp'
+    snapshot = load(**inputs).tracker_snapshot()
+    snapshot['lane']['entry']['controller']['desired_linear_vel'] = 9.0
+    assert inputs['trackers']['rpp']['controller']['desired_linear_vel'] == 0.16
+
+
+@pytest.mark.parametrize('name', ['pure_pursuit', '', 'RPP'])
+def test_an_unknown_tracker_names_the_known_ones(inputs, name):
+    inputs['overrides']['tracker'] = name
+    with pytest.raises(ValueError, match=r"unknown tracker .*known.*lane_steering.*rpp"):
+        load(**inputs)
+
+
+def test_a_missing_lane_steering_entry_is_rejected(inputs):
+    del inputs['trackers']['lane_steering']
+    with pytest.raises(ValueError, match=r'trackers.yaml.*missing.*lane_steering'):
+        load(**inputs)
+
+
+@pytest.mark.parametrize(('edit', 'diagnostic'), [
+    (lambda t: t['rpp'].pop('host'), r"rpp.*missing keys \['host'\]"),
+    (lambda t: t['rpp'].pop('class'), r"rpp.*missing keys \['class'\]"),
+    (lambda t: t['rpp'].update(extra={}), r'rpp.*unknown keys.*extra'),
+    (lambda t: t['rpp']['host'].pop('min_tracking_speed'), r'rpp.host.*min_tracking_speed'),
+    (lambda t: t['rpp']['host'].update(lookahead_dist=0.6), r"rpp.host.*unknown keys.*lookahead_dist"),
+    (lambda t: t['rpp']['host'].update(odometry_timeout_s=0.35),
+     r"rpp.host.*unknown keys.*odometry_timeout_s"),
+    (lambda t: t['rpp']['controller'].update(lookahead_dist=0.6),
+     r'rpp.controller.lookahead_dist.*session'),
+    (lambda t: t['rpp']['costmap'].update(plugins=['obstacle_layer']), r'rpp.costmap.*plugins'),
+    (lambda t: t['rpp'].update(controller={}), r'rpp.controller.*nonempty'),
+    (lambda t: t['rpp']['controller'].update(nested={'a': 1}), r'rpp.controller.nested.*scalar'),
+    (lambda t: t['rpp']['host'].update(min_tracking_speed='fast'), r'min_tracking_speed.*double'),
+    (lambda t: t['rpp']['host'].update(min_tracking_speed=0.0), r'min_tracking_speed.*positive'),
+    (lambda t: t['rpp'].update(**{'class': 'nonsense'}), r'rpp.class'),
+    (lambda t: t['lane_steering'].update(host={}), r'lane_steering.*unknown keys.*host'),
+    (lambda t: t.update(bad='x'), r'bad.*mapping'),
+])
+def test_tracker_entries_are_validated_strictly(inputs, edit, diagnostic):
+    edit(inputs['trackers'])
+    with pytest.raises(ValueError, match=diagnostic):
+        load(**inputs)
+
+
+def test_an_unselected_bad_entry_is_still_rejected(inputs):
+    inputs['trackers']['rpp']['bogus'] = 1
+    with pytest.raises(ValueError, match='bogus'):
+        load(**inputs)
+
+
+def test_duplicate_keys_in_trackers_yaml_are_rejected():
+    with pytest.raises(yaml.YAMLError, match=r"duplicate key 'rpp'"):
+        parse_trackers('rpp: {class: a}\nrpp: {class: b}\n')
+    with pytest.raises(yaml.YAMLError, match=r"duplicate key 'class'"):
+        parse_trackers('rpp: {class: a, class: b}\n')
+
+
+def test_trackers_yaml_holds_both_selectable_entries():
+    trackers = load_trackers(BRINGUP / 'config/trackers.yaml')
+    assert set(trackers) == {'lane_steering', 'rpp'}
+    assert trackers['lane_steering'] == {'class': 'uamc_tracking/PurePursuitTracker'}
+
+
+def mission_parameters(nodes):
+    calls = [call.kwargs for call in nodes.call_args_list if call.kwargs['executable'] == 'practice_mission']
+    mission, = calls
+    return mission['parameters']
+
+
+def test_the_tracker_argument_defaults_to_lane_steering_and_is_declared():
+    launch = load_launch(BRINGUP, 'practice')
+    declared = {action.name: action for action in launch.generate_launch_description().entities
+                if hasattr(action, 'default_value') and hasattr(action, 'name')}
+    assert declared['tracker'].default_value[0].text == 'lane_steering'
+
+
+def test_default_launch_gives_mission_pure_pursuit_and_no_parameters_file(practice):
+    launch, context, directory = practice
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    settings, = (json.loads(path.read_text()) for path in (directory / 'recordings').glob('*/session.json'))
+    assert settings['trackers'] == LANE_STEERING_SNAPSHOT
+    standard, tracker = mission_parameters(nodes)
+    assert tracker == {
+        'tracker': 'uamc_tracking/PurePursuitTracker',
+        'bypass_tracker': 'uamc_tracking/PurePursuitTracker',
+    }
+    assert 'tracker' not in standard
+    assert not list((directory / 'recordings').glob('*/tracker_*.yaml'))
+
+
+def test_rpp_launch_gives_mission_the_nav2_host_and_the_recorded_parameters_file(practice):
+    launch, context, directory = practice
+    context.launch_configurations['tracker'] = 'rpp'
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    record, = (directory / 'recordings').glob('*')
+    settings = json.loads((record / 'session.json').read_text())
+    entry = load_trackers(BRINGUP / 'config/trackers.yaml')['rpp']
+    assert settings['trackers']['lane'] == {'selection': 'rpp', 'entry': entry}
+    assert settings['trackers']['bypass'] == LANE_STEERING_SNAPSHOT['bypass']
+    _, tracker = mission_parameters(nodes)
+    assert tracker == {
+        'tracker': 'uamc_tracking_nav2/Nav2ControllerTracker',
+        'bypass_tracker': 'uamc_tracking/PurePursuitTracker',
+        'tracker_parameters_file': str(record / 'tracker_lane.yaml'),
+    }
+    # The file the host reads is the entry as sim-time ROS parameters, kept with the evidence.
+    assert yaml.safe_load((record / 'tracker_lane.yaml').read_text()) == parameters_file_content(
+        entry, 'lane', use_sim_time=True)
+
+
+def test_rpp_applies_to_the_basic_task_lane_following_too(practice):
+    launch, context, directory = practice
+    context.launch_configurations.update(task='basic_heat', obstacle='in_path', tracker='rpp')
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    _, tracker = mission_parameters(nodes)
+    assert tracker['tracker'] == 'uamc_tracking_nav2/Nav2ControllerTracker'
+    assert tracker['bypass_tracker'] == 'uamc_tracking/PurePursuitTracker'
+
+
+def test_the_bypass_tracker_argument_defaults_to_lane_steering_and_is_declared():
+    launch = load_launch(BRINGUP, 'practice')
+    declared = {action.name: action for action in launch.generate_launch_description().entities
+                if hasattr(action, 'default_value') and hasattr(action, 'name')}
+    assert declared['bypass_tracker'].default_value[0].text == 'lane_steering'
+
+
+def test_rpp_bypass_gives_mission_its_own_host_parameters_file(practice):
+    launch, context, directory = practice
+    context.launch_configurations.update(task='basic_heat', obstacle='in_path', bypass_tracker='rpp')
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    record, = (directory / 'recordings').glob('*')
+    settings = json.loads((record / 'session.json').read_text())
+    entry = load_trackers(BRINGUP / 'config/trackers.yaml')['rpp']
+    assert settings['trackers']['lane'] == LANE_STEERING_SNAPSHOT['lane']
+    assert settings['trackers']['bypass'] == {'selection': 'rpp', 'entry': entry}
+    _, tracker = mission_parameters(nodes)
+    # Lane following stays pure pursuit: the bypass selection is not the lane's.
+    assert tracker == {
+        'tracker': 'uamc_tracking/PurePursuitTracker',
+        'bypass_tracker': 'uamc_tracking_nav2/Nav2ControllerTracker',
+        'bypass_tracker_parameters_file': str(record / 'tracker_bypass.yaml'),
+    }
+    assert not (record / 'tracker_lane.yaml').exists()
+    # The instance name is the one mission gives its bypass tracker: nodes /tracker/bypass*.
+    assert yaml.safe_load((record / 'tracker_bypass.yaml').read_text()) == parameters_file_content(
+        entry, 'bypass', use_sim_time=True)
+
+
+def test_both_rpp_selections_get_separate_files_and_instances(practice):
+    launch, context, directory = practice
+    context.launch_configurations.update(task='basic_heat', obstacle='in_path', tracker='rpp',
+                                         bypass_tracker='rpp')
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    record, = (directory / 'recordings').glob('*')
+    _, tracker = mission_parameters(nodes)
+    assert tracker['tracker_parameters_file'] == str(record / 'tracker_lane.yaml')
+    assert tracker['bypass_tracker_parameters_file'] == str(record / 'tracker_bypass.yaml')
+    assert set(yaml.safe_load((record / 'tracker_lane.yaml').read_text())) == {
+        '/tracker/lane', '/tracker/lane_costmap'}
+    assert set(yaml.safe_load((record / 'tracker_bypass.yaml').read_text())) == {
+        '/tracker/bypass', '/tracker/bypass_costmap'}
+
+
+def test_an_unknown_bypass_tracker_argument_precedes_session_creation(practice):
+    launch, context, directory = practice
+    context.launch_configurations['bypass_tracker'] = 'nonsense'
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        with pytest.raises(ValueError, match=r'unknown bypass tracker.*nonsense'):
+            launch.assemble(context)
+    nodes.assert_not_called()
+    assert not (directory / 'recordings').exists()
+
+
+def test_an_unknown_tracker_argument_precedes_session_creation(practice):
+    launch, context, directory = practice
+    context.launch_configurations['tracker'] = 'nonsense'
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        with pytest.raises(ValueError, match=r'unknown tracker.*nonsense'):
+            launch.assemble(context)
+    nodes.assert_not_called()
+    assert not (directory / 'recordings').exists()
+
+
+def test_a_malformed_trackers_file_precedes_session_creation(practice):
+    launch, context, directory = practice
+    path = directory / 'uamc_bringup/config/trackers.yaml'
+    path.write_text(path.read_text() + 'rpp:\n  class: x\n')  # a duplicate entry
+    with pytest.raises(ValueError, match=r'trackers.yaml.*duplicate key'):
+        launch.assemble(context)
+    assert not (directory / 'recordings').exists()
+
+
+def test_odometry_is_replayed_with_the_other_recorded_inputs(replay):
+    launch, context, directory = replay
+    with (
+        patch.object(launch, 'SequentialReader') as reader,
+        patch.object(launch, 'ExecuteProcess', wraps=ExecuteProcess) as player,
+        patch.object(launch, 'Node'),
+    ):
+        reader.return_value.get_all_topics_and_types.return_value = []
+        launch.assemble(context)
+    command = player.call_args.kwargs['cmd']
+    topics = set(command[command.index('--topics') + 1:command.index('--remap')])
+    assert '/odometry/filtered' in topics
+
+
+def relay_parameters(nodes):
+    calls = [call.kwargs for call in nodes.call_args_list if call.kwargs['executable'] == 'sim_odom_relay']
+    relay, = calls
+    return relay['parameters'][0]
+
+
+def test_the_odom_error_argument_defaults_to_none_and_is_declared():
+    launch = load_launch(BRINGUP, 'practice')
+    declared = {action.name: action for action in launch.generate_launch_description().entities
+                if hasattr(action, 'default_value') and hasattr(action, 'name')}
+    assert declared['odom_error'].default_value[0].text == 'none'
+
+
+def test_default_launch_gives_the_relay_no_error_parameters_and_records_none(practice):
+    launch, context, directory = practice
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    settings, = (json.loads(path.read_text()) for path in (directory / 'recordings').glob('*/session.json'))
+    assert settings['odom_error'] == {'selection': 'none', 'parameters': {}}
+    assert relay_parameters(nodes) == {'use_sim_time': True}
+
+
+def test_car_like_carries_the_preset_into_the_relay_and_the_session_file(practice):
+    launch, context, directory = practice
+    context.launch_configurations['odom_error'] = 'car_like'
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    settings, = (json.loads(path.read_text()) for path in (directory / 'recordings').glob('*/session.json'))
+    assert settings['odom_error'] == {'selection': 'car_like', 'parameters': {
+        'curvature_speed_shortfall': 0.13, 'shortfall_curvature_gain': 0.410,
+        'yaw_rate_scale': 0.935, 'yaw_rate_bias_rps': 0.002}}
+    assert relay_parameters(nodes) == {'use_sim_time': True, **settings['odom_error']['parameters']}
+
+
+def test_car_like_applies_to_the_basic_task_too(practice):
+    launch, context, directory = practice
+    context.launch_configurations.update(task='basic_heat', obstacle='in_path', odom_error='car_like')
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    assert relay_parameters(nodes)['yaw_rate_scale'] == 0.935
+
+
+@pytest.mark.parametrize('name', ['nonsense', '', 'Car_Like'])
+def test_an_unknown_odom_error_names_the_known_presets(inputs, name):
+    inputs['overrides']['odom_error'] = name
+    with pytest.raises(ValueError, match=r"unknown preset .*known.*car_like.*none"):
+        load(**inputs)
+
+
+def test_an_unknown_odom_error_argument_precedes_session_creation(practice):
+    launch, context, directory = practice
+    context.launch_configurations['odom_error'] = 'nonsense'
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        with pytest.raises(ValueError, match=r'unknown preset.*nonsense'):
+            launch.assemble(context)
+    nodes.assert_not_called()
+    assert not (directory / 'recordings').exists()
+
+
+def test_the_car_like_preset_is_valid_relay_input_and_selection_is_snapshotted(inputs):
+    inputs['overrides']['odom_error'] = 'car_like'
+    assert load(**inputs).odom_error_snapshot()['selection'] == 'car_like'

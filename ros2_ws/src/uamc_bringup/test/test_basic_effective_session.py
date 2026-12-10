@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from uamc_bringup.effective_session import load
+from uamc_bringup.tracker_params import load_trackers
 from uamc_sim.scene import write_world
 
 
@@ -23,6 +24,7 @@ def inputs():
         'scene': json.loads((SIM / 'config/practice.json').read_text()),
         'basic_scene': json.loads((SIM / 'config/basic_practice.json').read_text()),
         'limits': yaml.safe_load((BRINGUP / 'config/practice_limits.yaml').read_text()),
+        'trackers': load_trackers(BRINGUP / 'config/trackers.yaml'),
         'overrides': {'task': 'basic_heat', 'obstacle': 'in_path', 'camera': True, 'lidar': True},
     }
 
@@ -33,7 +35,7 @@ def test_selected_variant_is_rendered_from_the_recordable_scene(inputs, tmp_path
     assert effective.task == 'basic_heat'
     assert effective.scene['scene_revision'] == 'basic_practice_1'
     assert effective.scene['basic']['crossing'] == 'occupied'
-    assert effective.parameters(session_id='basic-1')['observe_basic_course'] is True
+    assert effective.parameters(session_id='basic-1')['observe_course_marks'] is True
     assert effective.parameters(session_id='basic-1')['course_crosswalk_length_m'] == pytest.approx(0.27)
 
     path = tmp_path / 'world.sdf'
@@ -80,7 +82,7 @@ def test_task_selection_does_not_change_legacy_parameters(inputs):
     effective = load(**inputs)
     assert effective.task == 'obstacle_stop'
     assert effective.scene['scene_revision'] == 'qualification_practice_1'
-    assert 'observe_basic_course' not in effective.parameters(session_id='qualification-1')
+    assert 'observe_course_marks' not in effective.parameters(session_id='qualification-1')
 
 
 def test_run_permissions_are_resolved_and_recorded(inputs):
@@ -133,4 +135,26 @@ def test_occluder_needs_physical_lane_separation_and_lidar_only_height(inputs, k
     inputs['overrides']['crossing'] = 'occluded'
     inputs['basic_scene']['basic']['crossing_occluder'][key] = value
     with pytest.raises(ValueError, match='crossing_occluder'):
+        load(**inputs)
+
+
+def test_basic_selects_the_lane_tracker_and_keeps_the_bypass_on_pure_pursuit(inputs):
+    default = load(**inputs).tracker_snapshot()
+    assert default['lane']['selection'] == default['bypass']['selection'] == 'lane_steering'
+    inputs['overrides']['tracker'] = 'rpp'
+    selected = load(**inputs).tracker_snapshot()
+    assert selected['lane']['selection'] == 'rpp'
+    assert selected['bypass'] == default['bypass']
+
+
+def test_basic_selects_the_bypass_tracker_apart_from_the_lane_tracker(inputs):
+    inputs['overrides']['bypass_tracker'] = 'rpp'
+    selected = load(**inputs).tracker_snapshot()
+    assert selected['bypass']['selection'] == 'rpp'
+    assert selected['lane']['selection'] == 'lane_steering'
+
+
+def test_unknown_tracker_is_rejected_for_basic_too(inputs):
+    inputs['overrides']['tracker'] = 'nonsense'
+    with pytest.raises(ValueError, match='unknown tracker'):
         load(**inputs)

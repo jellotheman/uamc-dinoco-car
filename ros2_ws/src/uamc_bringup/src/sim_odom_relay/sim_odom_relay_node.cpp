@@ -10,6 +10,24 @@ namespace uamc::bringup
 SimOdomRelay::SimOdomRelay(const rclcpp::NodeOptions & options)
 : Node("sim_odom_relay", options)
 {
+  error_.speed_scale = declare_parameter("speed_scale", error_.speed_scale);
+  error_.curvature_speed_shortfall =
+    declare_parameter("curvature_speed_shortfall", error_.curvature_speed_shortfall);
+  error_.shortfall_curvature_gain =
+    declare_parameter("shortfall_curvature_gain", error_.shortfall_curvature_gain);
+  error_.yaw_rate_scale = declare_parameter("yaw_rate_scale", error_.yaw_rate_scale);
+  error_.yaw_rate_bias_rps = declare_parameter("yaw_rate_bias_rps", error_.yaw_rate_bias_rps);
+  error_.validate();
+  if (error_.active()) {
+    reckoner_.emplace(error_);
+    RCLCPP_WARN(
+      get_logger(),
+      "Odometry error injection is ON (speed_scale %.3f, curvature_speed_shortfall %.3f, "
+      "yaw_rate_scale %.3f, yaw_rate_bias_rps %.4f): /odometry/filtered and odom -> base_link "
+      "are dead-reckoned from the perturbed twist",
+      error_.speed_scale, error_.curvature_speed_shortfall, error_.yaw_rate_scale,
+      error_.yaw_rate_bias_rps);
+  }
   publisher_ = create_publisher<nav_msgs::msg::Odometry>(kOutputTopic, 10);
   broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
   subscription_ = create_subscription<nav_msgs::msg::Odometry>(
@@ -39,7 +57,9 @@ void SimOdomRelay::relay(const nav_msgs::msg::Odometry & message)
   measured.twist = {linear.x, linear.y, linear.z, angular.x, angular.y, angular.z};
   measured.pose_covariance = message.pose.covariance;
   measured.twist_covariance = message.twist.covariance;
-  const OdometrySample odom = rebaser_.rebase(measured);
+  const OdometrySample odom = reckoner_ ?
+    reckoner_->step(measured, rclcpp::Time(message.header.stamp).seconds()) :
+    rebaser_.rebase(measured);
 
   const double half_yaw = 0.5 * odom.yaw;
   nav_msgs::msg::Odometry out;

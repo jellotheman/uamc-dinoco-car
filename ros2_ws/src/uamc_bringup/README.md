@@ -26,6 +26,14 @@ session has no inferred terminal outcome. Use the mission result and independent
 measurements in the bag for that claim. The recorder uses the simulation clock
 and starts writing after its first clock sample.
 
+Pass `tracker:=lane_steering|rpp` to choose the lane tracker (default `lane_steering`, the
+pure pursuit the car has always used; `rpp` is Nav2's Regulated Pure Pursuit) and
+`bypass_tracker:=lane_steering|rpp` to choose the Basic bypass tracker separately (default
+`lane_steering` at the bypass's 0.35 m lookahead). See [Trackers](#trackers).
+
+Pass `odom_error:=none|car_like` to inject sim-only odometry error (default `none`). See
+[Simulation costmap and odometry relay](#simulation-costmap-and-odometry-relay).
+
 Pass `headless:=true` to omit the operator view; Gazebo still runs and
 renders the sensors. Camera, LiDAR and recorder fault overrides and
 adjacent/absent obstacle scenes are for verification. See the
@@ -67,6 +75,11 @@ saved parameters enable course observation, this also recomputes camera markings
 on `/recomputed/perception/course_features`. Recorded diagnostics are not replaced.
 The launch starts neither a mission nor any command sink. Jazzy can publish
 recorded service events as observations; replay does not issue those requests.
+
+`/odometry/filtered` (the sim odometry relay's output) is recorded when it is published, but
+`session_monitor` does not require it, and replay plays it back with the other recorded inputs. It
+lets a recording be compared with `/sim/truth`. The archive check ignores it: the topic is a
+`nav_msgs` type, not a UAMC schema.
 
 Replay and offline scoring verify each recorded UAMC topic's complete type hash
 and CDR encoding against the installed interface descriptions before decoding or
@@ -296,6 +309,37 @@ a consumer must gate on those, not on this odometry. The EKF is **not** a
 speed. Which shaft the encoder reads is unsettled, so speed in tight turns may be off
 by roughly 8 to 15 %. The process-noise values are starting points.
 
+## Trackers
+
+`config/trackers.yaml` holds one entry per selectable tracker. `practice.launch.py` takes
+`tracker:=lane_steering` (the default) or `tracker:=rpp`, and the name must be an entry of that
+file; `bypass_tracker:=` takes the same names and selects the tracker for the Basic bypass state
+only, so `tracker:=rpp` alone leaves the bypass on pure pursuit. An entry has the pluginlib `class` and, for the [Nav2 host](../uamc_tracking_nav2/README.md),
+the `host`, `controller` and `costmap` parameters. `lane_steering` is only the class
+`uamc_tracking/PurePursuitTracker` (its lookahead is `lookahead_m` in `practice_limits.yaml`);
+`rpp` is Regulated Pure Pursuit with the A6-sim plan's values. Wheelbase, `max_steering`, the
+lookahead and the odometry timeout (`sensor_timeout_s`) stay in the sim profile and
+`practice_limits.yaml`, not in this file; `controller.lookahead_dist` and `host.odometry_timeout_s`
+are rejected.
+
+`uamc_bringup.effective_session.load` validates the whole file before the launch creates a session:
+a key that is unknown, missing or repeated, a class it does not know, a bad value, a `plugins`
+list in a costmap, a controller `lookahead_dist`, or an unknown `tracker:=` name all stop the launch with nothing created.
+`uamc_bringup.tracker_params` turns an entry into the ROS parameters file the host reads.
+
+The launch records what ran. `session.json` has `trackers`: `lane` and `bypass`, each with the
+`selection` (a name in the file) and the `entry` as run; the bypass is `lane_steering` unless
+`bypass_tracker:=` says otherwise (its 0.35 m lookahead is fixed in mission). An unknown
+`bypass_tracker:=` name stops the launch like an unknown `tracker:=`.
+Mission's parameters come from that snapshot: `tracker` and `bypass_tracker` are the entries'
+classes, and for `rpp` `tracker_parameters_file` names `tracker_lane.yaml` in the evidence
+directory (the entry as sim-time ROS parameters for the host instance `lane`);
+`bypass_tracker_parameters_file` likewise names `tracker_bypass.yaml` for the instance `bypass`. The session
+snapshot is written once by the launch, so a recording and the processes that made it agree; a
+`tracker:=` argument cannot disagree with `session.json`. `./scripts/test-sim.sh --tracker NAME`
+passes the argument to every case, and `--bypass-tracker NAME` the bypass's. `test_trackers_config.py` pins the values against the plan and
+runs the host on the generated file (ROS domain 92).
+
 ## Local costmap
 
 The [physical sensors launch](#physical-sensors-launch) runs the maintained
@@ -389,14 +433,91 @@ the other node that turns simulator topics into the operational graph; `uamc_sim
 ROS node. Its core is `OdomRebaser` (`test_odom_rebaser`, ROS-free) and a ROS-level
 `test_sim_odom_relay` runs on domain 88.
 
+**Odometry error injection (sim-only, off by default).** The relay has five double
+parameters, all defaulting to no error: `speed_scale`, `curvature_speed_shortfall`,
+`shortfall_curvature_gain`, `yaw_rate_scale` and `yaw_rate_bias_rps`. With none changed the
+relay rebases the measured pose exactly as above. With any changed it stops rebasing and
+dead-reckons its own pose, from the measured twist after the error is applied, integrating over
+the header-stamp interval; `odom` to `base_link` and `/odometry/filtered` then agree with each
+other and drift from the Gazebo pose, as the car's `odom` does. The speed is
+`v * speed_scale * (1 - curvature_speed_shortfall * min(1, |curvature| * shortfall_curvature_gain))`
+with curvature the measured yaw rate over measured speed; the yaw rate is
+`wz * yaw_rate_scale + yaw_rate_bias_rps`. The published twist is the perturbed twist. Invalid
+values (non-finite, non-positive scales, a shortfall outside [0, 1)) stop the node at start.
+It still never reads `/sim/truth`.
+
+`practice.launch.py` takes `odom_error:=none` (the default) or `odom_error:=car_like`; an
+unknown name stops the launch before anything is created. `car_like` sets
+`curvature_speed_shortfall` 0.13 (`shortfall_curvature_gain` 0.410, so the full shortfall
+at a curvature of 2.44 per metre), `yaw_rate_scale` 0.935 and `yaw_rate_bias_rps` 0.002. It is
+a fit to the A4 hand measurements ([A4 on the car](../../../docs/wiki/2026-12-09-a4-ekf-on-car.md)):
+the encoder read about 13 % short in tight turns and exact in straight lines; the BNO055 read
+about 6.5 % low about z, which the EKF corrects, so the scale stands for an uncorrected gyro (a
+pessimistic case); 0.002 rad/s is the order of the learned bias. It is not a sim EKF and says
+nothing about wheel slip. The Basic course and the Qualification arc (1.5 m radius) are gentle,
+so the speed shortfall barely acts and the yaw scale and bias are what a run feels. The launch
+records `odom_error` in `session.json` as `{selection, parameters}` (the relay parameters the
+preset set; empty for `none`); it writes the session once, so the snapshot and the relay cannot
+disagree. `./scripts/test-sim.sh --odom-error NAME` passes the argument to every case. The
+physical launch and `physical_vehicle.yaml` are untouched.
+
+### Tracker benchmark
+
+`scripts/tracker_benchmark` (installed beside the scorers) turns one closed simulation
+recording (`bag`, `session.json`) into one metrics JSON, and many such JSONs into a markdown
+comparison table. It reads `/sim/truth` for scoring only and reuses `score_practice`'s bag
+reader, `course_position` and lane-margin helpers.
+
+```bash
+tracker_benchmark run <evidence>/qual/nominal/<timestamp-id> -o benchmark.json
+tracker_benchmark compare run1.json run2.json ... -o comparison.md
+```
+
+`run` records the tracker and `odom_error` from `session.json` (null for an older session),
+completion time and outcome (first status with a run id to the result), cross-track error
+against the course centreline (RMS and max, by `course_position`), the minimum lane margin
+(the scorer's lower bound, over the scorer's window), steering-rate and steering-jerk RMS from
+`/drive/request`, `saturated_ticks` (`|steering|` at `max_steering`), `cannot_track_ticks`
+(distinct `/mission/status` stamps whose reason starts "Cannot track"; the Basic course does
+not surface that reason, so it reads 0 there) and, when `/odometry/filtered` was recorded, the
+final and maximum `odom` position error and final heading error against truth. The `odom`
+frame is placed at the relay's rebase origin, the first `/sim/odometry` pose. The Basic bypass
+(status phase `bypass`) is left out of every lane-following metric, because the bypass has a
+tracker of its own (`bypass_tracker` in the JSON). It gets metrics of its own, over the requests
+and statuses inside the bypass window: `bypass_entered`, `bypass_completed` (mission left the
+bypass for a phase that is not a fault), `bypass_steering_rate_rms_rad_s`,
+`bypass_steering_jerk_rms_rad_s2`, `bypass_saturated_ticks`, `bypass_request_ticks` and
+`bypass_cannot_track_ticks`. Cross-track error against the bypass reference is not measured. The lane margin of the baseline is a few
+millimetres, so compare trackers by cross-track error, not by the scorer's pass flag.
+
+`compare` groups runs by suite, case, tracker, odometry and bypass tracker and prints the mean and sample
+standard deviation over the repeats, with the completed and scorer-pass counts.
+
+`./scripts/benchmark-trackers.sh` runs one arm through `test-sim.sh` and keeps each run:
+
+```bash
+./scripts/benchmark-trackers.sh --out /tmp/bench --incremental --tracker rpp --odom-error car_like --mode quick --repeat 3
+./scripts/benchmark-trackers.sh --out /tmp/bench --incremental --tracker rpp --mode all   # clean, every case
+./scripts/benchmark-trackers.sh --out /tmp/bench --incremental --tracker rpp --bypass-tracker rpp --mode quick --repeat 3
+```
+
+`--bypass-tracker` selects the Basic bypass tracker too; that arm's directory is
+`<out>/<tracker>-<odom>-bypass-<name>`.
+
+Each run lands in `<out>/<tracker>-<odom>/<mode>-<k>/<suite>/<case>/` (with `-bypass-<name>` after the odometry name when `--bypass-tracker` is given) with `benchmark.json`
+beside `score.json`, and `<out>/comparison.md` is rewritten from every `benchmark.json`
+(directories ending `-failed` are skipped; rename a failed run's directory before the rerun).
+Run arms one after another; each drives a live simulation.
+
 The costmap's layer and window tunables are the physical profile's `local_costmap` group,
 read from `config/physical_vehicle.yaml` and validated by its rules, so the simulator and
 the car run one set; only the footprint differs: the simulation profile's
 `footprint_front`, `footprint_rear` and `footprint_half_width` (read-only for this
 purpose). Both are recorded in `session.json` as `local_costmap`, `local_costmap_source`
 (the physical profile revision) and `costmap_footprint`. The costmap is not started with
-`lidar:=false`. Neither node's topics are in `RECORD_TOPICS`, so `session_monitor` does not
-require them, and the recording only gains the `/tf` odom edge. The nominal Qualification
+`lidar:=false`. The costmap's topics are not in `RECORD_TOPICS`; the relay's `/odometry/filtered`
+is, as an optional topic, so `session_monitor` does not require it, and the recording also gains
+the `/tf` odom edge. The nominal Qualification
 smoke checks that `/local_costmap/costmap` arrives in `odom` with a lethal cell for the
 in-path obstacle. The simulated scan plane is 0.215 m above `base_link`, inside the
 -0.1 to 2.0 m height window.
@@ -560,7 +681,7 @@ behavior with scripted backpressure, a short write, and controller reset.
 saved settings and simulator artifacts for conflicting include inputs, and read-only
 replay action assembly and rejection paths using synthetic metadata.
 `basic_effective_session_test` checks Basic variant rendering and validation;
-`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `localization`, `footprint` and `local_costmap` groups) and launch assembly (snapshot first, TF, EKF parameters and remap, costmap parameters, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `costmap_synthetic_test` (domain 87, about 12 s) runs the installed `nav2_costmap_2d` node with the launch's parameter dict against a synthetic `/scan` and `odom` to `base_link`, and fails (it does not skip) if nav2 is not installed; `test_odom_rebaser` (ROS-free) and `test_sim_odom_relay` (domain 88) check the simulation odometry relay, including dropping non-finite samples; `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner and the gyro scale; `archive_test` checks type/hash validation and in-memory CDR decoding.
+`physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `localization`, `footprint` and `local_costmap` groups) and launch assembly (snapshot first, TF, EKF parameters and remap, costmap parameters, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `costmap_synthetic_test` (domain 87, about 12 s) runs the installed `nav2_costmap_2d` node with the launch's parameter dict against a synthetic `/scan` and `odom` to `base_link`, and fails (it does not skip) if nav2 is not installed; `test_odom_rebaser` (ROS-free) and `test_sim_odom_relay` (domain 88) check the simulation odometry relay, including dropping non-finite samples and the off-by-default error injection (speed scale, curvature shortfall, yaw-rate scale and bias, each by its integrated pose); `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner and the gyro scale; `archive_test` checks type/hash validation and in-memory CDR decoding.
 `basic_score_test` exercises offline scorer checks, and
 `scorer_regression_test` checks the regression runner with synthetic inputs.
 `replay_launch_test` runs independent launch subprocesses with a test-local lock,

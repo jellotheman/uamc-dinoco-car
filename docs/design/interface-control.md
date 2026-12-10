@@ -413,6 +413,18 @@ durability and reliability leave source age and authority checks in force.
 [Ackermann payload semantics](https://raw.githubusercontent.com/ros-drivers/ackermann_msgs/ros2/msg/AckermannDrive.msg) ·
 [Qualification requirements](system-requirements.md#qualification-practice-lane-and-obstruction)
 
+On 2026-12-10 `A6-sim` bound Nav2 in simulation without
+`controller_server` or `FollowPath` (`6b2ddb2`): `uamc_tracking_nav2` hosts any
+`nav2_core::Controller` plugin in the mission process, behind the tracker seam,
+with its own lifecycle node and an empty in-process costmap per instance
+(`/tracker/lane`, `/tracker/bypass`). The reference is a stamped list of 2D
+poses in `odom`, forward only (a reverse reference is refused), with a new path
+id on every call (the reference identity the result is tied to); the host
+reads curvature `omega / v` from the plugin's twist. The conversion below lives in one function,
+`steering_from_twist`, which clamps to the steering limit and reports
+saturation; a speed that is not positive and finite is an error, not a steering
+angle. This describes the simulation binding, not the car.
+
 If using Nav2, `nav2_msgs/action/FollowPath` and its configurable velocity
 output are internal tracker bindings. Check the installed wire type. Convert
 a valid supported forward twist with `delta = atan(L * omega / v)`, where

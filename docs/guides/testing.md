@@ -55,7 +55,7 @@ Qualification, `score_basic` for Basic Heat). Prints a per-case `PASS`/`FAIL`
 summary table and exits non-zero if any case fails.
 
 ```bash
-./scripts/test-sim.sh [quick|basic|qual|all] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
+./scripts/test-sim.sh [quick|basic|qual|all] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Modes:**
@@ -65,6 +65,22 @@ summary table and exits non-zero if any case fails.
   - `qual`: Qualification `nominal`, `operator_stop`, `adjacent`, `input_loss`
   - `all`: `qual` + `basic`
 - **Options:**
+  - `--tracker lane_steering|rpp`: Lane tracker for every case of the mode, passed
+    to `practice.launch.py` as `tracker:=`. Without it the launch default
+    (`lane_steering`) runs, so `quick`, `basic` and `qual` are unchanged.
+    `quick --tracker rpp` runs both quick cases with Nav2's Regulated Pure
+    Pursuit; the scores are the same scorers' and can differ from the default's.
+    The smoke scripts take any launch argument as `--launch-arg NAME=VALUE`.
+  - `--bypass-tracker lane_steering|rpp`: Basic bypass tracker, a selection apart
+    from `--tracker`, passed as `bypass_tracker=`. Without it the bypass stays pure
+    pursuit at its 0.35 m lookahead whatever `--tracker` is. Only the Basic cases
+    use it; it is recorded in `session.json`.
+  - `--odom-error none|car_like`: Sim-only odometry error in `sim_odom_relay`,
+    passed to `practice.launch.py` as `odom_error:=`. Without it (or `none`) the
+    relay rebases the measured pose and every mode is unchanged. `car_like`
+    dead-reckons a drifting `odom` from a fit to the A4 hand measurements, so
+    tracking runs on an odometry that is not ground truth; it combines with
+    `--tracker`. The preset is recorded in `session.json`.
   - `--install-base DIR`: Reuse a prebuilt colcon install directory (for
     example `<jazzy-run-dir>/install`) instead of building a clean temp workspace.
   - `--incremental [DIR]`: Development shortcut. Brings the persistent
@@ -75,6 +91,12 @@ summary table and exits non-zero if any case fails.
     picks an unused domain starting at `108` with `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`.
   - `--evidence-dir DIR`: Keep outputs in a chosen directory instead of
     `${TMPDIR:-/tmp}/uamc-sim.XXXXXXXX`.
+- **Tracker benchmark:** `./scripts/benchmark-trackers.sh --out DIR --tracker lane_steering|rpp
+  [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like]
+  [--mode quick|basic|qual|all] [--repeat N] [--incremental]` runs
+  one arm through `test-sim.sh`, keeps every run's directory, writes `benchmark.json` per case
+  (`tracker_benchmark run`) and `DIR/comparison.md`. Not part of the gate. See
+  [Tracker benchmark](../../ros2_ws/src/uamc_bringup/README.md#tracker-benchmark).
 - **What it proves:** End-to-end live launch, Gazebo sensor rendering, driving,
   mission/authority state transitions, fault/stop handling, recording capture,
   and independent ground-truth trajectory/geometry scoring on fresh runs.

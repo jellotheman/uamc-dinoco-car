@@ -5,7 +5,7 @@
 
 namespace uamc
 {
-QualificationPolicy::QualificationPolicy(QualificationLimits limits)
+QualificationPolicy::QualificationPolicy(DriveLimits limits)
 : limits_(limits), task_(limits.standstill_speed_mps, limits.standstill_dwell_s)
 {
 }

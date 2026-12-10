@@ -569,14 +569,19 @@ def motion_proof(decoded, received, settings, trace, measurement):
             since, until, motion, limits['standstill_speed_mps'], measurement['max_feedback_gap_s'],
         )
         begin, end = chosen
-        holds = records_between(intents, begin, end)
-        authority = records_between(authorities, begin, end)
-        status_rows = records_between(status, begin, end)
+        # The last standstill sample can carry the release stamp; the record stamped
+        # at the release is already the post-release state, so the hold ends before it.
+        def held(rows):
+            return [m for m in records_between(rows, begin, end) if stamp_s(m) < until]
+
+        holds = held(intents)
+        authority = held(authorities)
+        status_rows = held(status)
         activity_rows = [
             m for m in status_rows if m.phase == activity and (reason is None or reason(m.reason))
         ]
         activity_progress = [m.progress_m for m in status_rows]
-        outputs = [m for m in commands if begin <= stamp_s(m.command) <= end]
+        outputs = [m for m in commands if begin <= stamp_s(m.command) <= end and stamp_s(m.command) < until]
         max_gap = measurement['max_runtime_gap_s']
         for times, name in (
             ([stamp_s(m) for m in holds], '/mission/intent'),

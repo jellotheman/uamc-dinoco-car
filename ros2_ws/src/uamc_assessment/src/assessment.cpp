@@ -367,7 +367,7 @@ Result assess(
 {
   Result result;
   if (!valid_scan(scan)) {
-    result.reason = "Practice requires a full azimuth scan with valid range and angular geometry";
+    result.reason = "Assessment requires a full azimuth scan with valid range and angular geometry";
     return result;
   }
   const auto & rotation = base_from_scan.rotation;
@@ -380,7 +380,7 @@ Result assess(
     return result;
   }
   if (!valid_footprint(footprint) || !std::isfinite(curvature) || !std::isfinite(horizon)) {
-    result.reason = "Practice requires a valid footprint and finite curvature and horizon";
+    result.reason = "Assessment requires a valid footprint and finite curvature and horizon";
     return result;
   }
 

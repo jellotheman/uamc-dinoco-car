@@ -65,7 +65,8 @@ current package index.
 Use [practice bringup](uamc_bringup/README.md) for the live launch and replay.
 The [simulator](uamc_sim/README.md) owns the provisional vehicle and scene.
 The practice graph combines [perception](uamc_perception/README.md),
-[mission](uamc_mission/README.md), in-process [tracking](uamc_tracking/README.md),
+[mission](uamc_mission/README.md), in-process [tracking](uamc_tracking/README.md) (with the
+[Nav2 controller host](uamc_tracking_nav2/README.md) as a selectable tracker),
 and independent [motion authority](uamc_authority/README.md) through the
 typed [ROS interfaces](uamc_interfaces/README.md).
 The [assessment library](uamc_assessment/README.md) computes swept stopping coverage.

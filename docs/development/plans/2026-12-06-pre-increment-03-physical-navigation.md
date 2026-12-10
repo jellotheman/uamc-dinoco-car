@@ -120,7 +120,7 @@ After completing any task (`U1–U4` or `A1–A6`):
 | **A3** | Build ROS 2 Pi sensor bridge (`sensor_msgs/Imu` + wheel telemetry from ESP32 serial, acquisition-stamped `LaserScan` via maintained LiDAR driver) and publish verified mounts on `/tf_static` following Round 4 session-file launch precedence. | **A1** (constants/axes) + Pi LiDAR feed | `./scripts/test-ros.sh` | ☑ ([plan](2026-12-08-a3-sensor-bridge.md); [on car](../../wiki/2026-12-08-a3-sensor-bridge-on-car.md)) |
 | **A4** | Configure wheel-plus-IMU EKF (`uamc_localization` / `robot_localization`) from **A3** inputs and **U2** wheel constants, publishing `odom -> base_link` on `/tf` and filtered `nav_msgs/Odometry` (no global `map` frame yet); verify time alignment, covariance, and drift. | **A3** + **U2** (wheel constants) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☑ ([plan](2026-12-09-a4-wheel-imu-ekf.md); [on car](../../wiki/2026-12-09-a4-ekf-on-car.md)) |
 | **A5** | Configure rolling local costmap (`nav2_costmap_2d`, no global costmap) with **A3** stamped LiDAR, **U3** measured footprint, and **A4** continuous odometry; verify obstacle marking/clearing while keeping `uamc_assessment` stopping independent. | **A3** + **A4** + **U3** | `./scripts/test-ros.sh` + `./scripts/test-sim.sh quick` | ☑ ([plan](2026-12-09-a5-rolling-local-costmap.md); [on car](../../wiki/2026-12-09-a5-costmap-on-car.md)) |
-| **A6-sim** | Integrate Nav2 `nav2_controller` (**RPP**) consuming feasible stamped `nav_msgs/Path` and emitting Ackermann requests **upstream of `motion_authority`**; benchmark against `uamc_tracking::lane_steering` on Qualification/Basic in Gazebo. | `ec54f18` (or **A5** for costmap-aware RPP) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh basic` / `qual` | ☐ |
+| **A6-sim** | Integrate Nav2 `nav2_controller` (**RPP**) consuming feasible stamped `nav_msgs/Path` and emitting Ackermann requests **upstream of `motion_authority`**; benchmark against `uamc_tracking::lane_steering` on Qualification/Basic in Gazebo. | `ec54f18` (or **A5** for costmap-aware RPP) | `./scripts/test-ros.sh` + `./scripts/test-sim.sh basic` / `qual` | ☑ ([plan](2026-12-09-a6-sim-rpp.md); [evidence](../../wiki/2026-12-10-a6-sim-rpp-evidence.md)) |
 | **A6-phys** | Run supervised physical Qualification/Basic trial (no Increment 3 routing/signs/parking) with **A6-sim** RPP + **A5** costmap + **A4** EKF + **A2** physical adapter. | **A2/U4** + **A4** + **A5** + **A6-sim** | Supervised track evidence in wiki | ☐ |
 
 ---
@@ -203,14 +203,18 @@ stay the record: each row here names the items, and the details and sources
 are under the headings that follow. When you add, close or move an item,
 update its row here too.
 
+Updated on 2026-12-10 after A6-sim: the turning radius moved to A6-phys,
+sim `odom` error closed, and G7 added for the later heats.
+
 | Group | Open items (detail below) | Owner | Next step |
 | --- | --- | --- | --- |
 | **G1. What the LiDAR can see** | **Low obstacles are invisible to the LiDAR**, including the floor-return check about 2–2.5 m ahead (A6-phys); **Scan resolution** (Any later task) | A6-phys | Get the real obstacle heights. Then lower or tilt the LiDAR, or add a camera obstacle source. Check floor returns on the track surface. |
-| **G2. Stale or wrong inputs go unnoticed** | **The EKF coasts after input loss**; **Costmap keeps its last obstacles when scans stop**; **Wheel slip hides in `odom`**; **Stale-start guard** | A6-phys | Gate consumers on the bridge topic-status diagnostics and `scan_watchdog`. Consider a slip check (wheel speed against IMU yaw rate). Watch the resync counters. |
+| **G2. Stale or wrong inputs go unnoticed** | **The EKF coasts after input loss**; **Costmap keeps its last obstacles when scans stop**; **Wheel slip hides in `odom`**; **Stale-start guard** | A6-phys | Gate consumers on the bridge topic-status diagnostics and `scan_watchdog`; feed the tracker's `odometry_trusted` from them (always true in A6-sim). Consider a slip check (wheel speed against IMU yaw rate). Watch the resync counters. |
 | **G3. Before the car drives itself** | **One serial owner**; **Physical launch**; **A2 bench gates (U4)**; **No physical standstill source**; **Costmap CPU load on the Pi** | U4, then A6-phys | Run the U4 bench test, then combine the serial owners. Add the physical launch mode, qualify a standstill source and measure CPU. |
-| **G4. Odometry accuracy under real driving** | **Encoder in tight turns**; **Gyro scale under drive**; **Encoder speed limit**; **Turning radius** (A6-sim) | A6-phys (radius: A6-sim) | Recheck distance and heading on a driven loop, and keep speeds under 2.48 m/s. Use 0.410 m as RPP's minimum radius. |
-| **G5. Simulation realism** | **A6-sim: sim `odom` is ground truth**; **Practice launch loads the physical profile** | A6-sim | Add noise or drift (or a sim EKF) before trusting sim benchmarks. Decide whether the sim needs its own costmap settings. |
-| **G6. Housekeeping and test debt** | **Test debt from A3**; **`ekf_synthetic_test` under parallel ctest**; **LiDAR stamps mark scan start**; **`nav2_costmap_2d` SIGSEGV on SIGINT**; **`rplidar_node` shutdown**; **Uncommitted raw data on the Pi** | Any later task | None blocks a trial. Fix when convenient. |
+| **G4. Odometry accuracy under real driving** | **Encoder in tight turns**; **Gyro scale under drive**; **Encoder speed limit**; **Turning radius on the car** | A6-phys | Recheck distance and heading on a driven loop, and keep speeds under 2.48 m/s. Set the physical steering limit and RPP's minimum radius from the measured 0.410 m (the sim uses 0.425 m from its own clamp). |
+| **G5. Simulation realism** | **Practice launch loads the physical profile**; **Sim courses don't stress odometry** | Any later task | Sim `odom` error is now injectable (`odom_error:=car_like`, A6-sim). Add a tight-turn sim course if a later benchmark needs the drift to bite. A6-sim didn't need sim-only costmap settings. |
+| **G6. Housekeeping and test debt** | **Test debt from A3**; **`ekf_synthetic_test` under parallel ctest**; **`mission_authority_contract_test` under parallel ctest**; **Sim scorer flakes**; **LiDAR stamps mark scan start**; **`nav2_costmap_2d` SIGSEGV on SIGINT**; **`rplidar_node` shutdown**; **Uncommitted raw data on the Pi**; **Generic task-state interface**; **Duplicate yaw helpers** | Any later task | None blocks a trial. Fix when convenient. |
+| **G7. Later heats reusing A6-sim** | **Grand Finale overtaking**; **Tracker comparison on the car** | Increment 3 and later (comparison: A6-phys) | Reuse the bypass reference and `bypass_tracker:=` for the overtake; repeat the RPP vs `lane_steering` comparison on the car. |
 
 **Why G4 isn't the turn geometry.** The encoder reads the rear differential
 input. An open differential turns its input at the average of the two rear
@@ -249,12 +253,28 @@ drivetrain when the car is pushed by hand.
 - ☑ RPP needs `odom` and TF in sim: provided by the A5 sim odometry relay.
   A6-sim consumes `/odometry/filtered` and `odom → base_link`
   (`4e2d908`, `2d9b178`).
-- ☐ **Turning radius.** Hand-measured full lock gives a rear-axle radius of
-  0.341 m left (about 34° virtual steer) and 0.410 m right (about 30°). The
-  locks are asymmetric; use the larger radius as RPP's minimum and compare
-  with the sim profile ([A4 on car](../../wiki/2026-12-09-a4-ekf-on-car.md)).
+- ☑ **Turning radius, in the sim.** RPP's `regulated_linear_scaling_min_radius`
+  is 0.425 m, from the sim's 0.50 rad clamp, which is above the measured 0.410 m
+  ([A6-sim evidence](../../wiki/2026-12-10-a6-sim-rpp-evidence.md)). The car's
+  value moved to A6-phys (below).
+- ☑ **Sim `odom` is ground truth.** Closed by `odom_error:=car_like` in the sim
+  odometry relay (`0e48bbb`). Tracking didn't change under it; the courses are
+  too gentle for the drift to bite
+  ([A6-sim evidence](../../wiki/2026-12-10-a6-sim-rpp-evidence.md)).
 
 ### A6-phys and U4 · physical trial
+
+- ☐ **Turning radius on the car.** Hand-measured full lock gives a rear-axle
+  radius of 0.341 m left (about 34° virtual steer) and 0.410 m right (about
+  30°). The locks are asymmetric; set the physical `max_steering` and RPP's
+  minimum radius from the larger radius
+  ([A4 on car](../../wiki/2026-12-09-a4-ekf-on-car.md)).
+- ☐ **Tracker comparison on the car.** A6-sim found RPP and `lane_steering`
+  equal on tracking, with RPP smoother on the arc. Repeat on the car before
+  choosing a default; feed `TrackerState::odometry_trusted` from the bridge
+  diagnostics (always true in the sim), and check the 50 ms transform lead
+  tolerance and the steering holds against the Pi's timing
+  ([A6-sim evidence](../../wiki/2026-12-10-a6-sim-rpp-evidence.md)).
 
 - ☐ **One serial owner.** The A2 adapter expects the legacy-PWM firmware and
   locks the port; the A3 bridge owns it with sensors-only firmware. Combine
@@ -275,8 +295,9 @@ drivetrain when the car is pushed by hand.
   ([A4 decisions](../../wiki/2026-12-09-a4-wheel-imu-ekf-decisions.md);
   [A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
 - ☐ **Costmap keeps its last obstacles when scans stop.** It only logs a
-  WARN past `expected_update_rate`. The A6-phys (and A6-sim) consumer must
-  gate on `scan_watchdog`
+  WARN past `expected_update_rate`. The A6-phys consumer must gate on
+  `scan_watchdog` (A6-sim's RPP host uses its own empty costmap, so it doesn't
+  read this one)
   ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
 - ☐ **No physical standstill source.** Nothing publishes
   `/feedback/motion` on the car. The EKF must not be that source
@@ -378,14 +399,39 @@ drivetrain when the car is pushed by hand.
     unlimited core limit.
   - **Still open:** recheck when a newer `ros-jazzy-nav2-costmap-2d` ships,
     or report it upstream. `practice.launch.py` (dev machine only) has no
-    prefix.
+    prefix. In A6-sim it failed one `test-sim.sh basic` case at shutdown
+    (exit -11). The RPP host's in-process costmap inside mission doesn't hit
+    it (10 of 10 clean exits; [A6-sim decisions](../../wiki/2026-12-09-a6-sim-rpp-decisions.md)).
   ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md))
-- ☐ **A6-sim: sim `odom` is ground truth.** `/sim/odometry` has no noise or
-  drift and the relay only rebases it, so tracking results on sim `odom` are
-  optimistic. Consider noise or drift injection (or a sim EKF) before
-  trusting sim tracking benchmarks for the car.
+- ☐ **Sim courses don't stress odometry.** With `odom_error:=car_like`, sim
+  `odom` drifts 32 mm on Qualification and 255 mm on Basic but tracking doesn't
+  change: the 1.5 m arc and the straight course never reach the tight turns
+  where the encoder read 13 % short. Add a tight-turn course if a later
+  benchmark needs it ([A6-sim evidence](../../wiki/2026-12-10-a6-sim-rpp-evidence.md)).
 - ☐ **Practice launch loads the physical profile.** `practice.launch.py`
   reads the physical profile's `local_costmap` group, so an invalid physical
-  profile fails the practice launch. Revisit if A6-sim needs the sim
-  independent of it
+  profile fails the practice launch. A6-sim didn't need the sim independent
+  of it (the RPP host has its own costmap in `trackers.yaml`)
   ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
+
+- ☐ **Generic task-state interface (2026-12-10).**
+  `/mission/basic_state`/`BasicStateV2` and the authority's `basic_` join tie
+  mission state to the Basic heat. When the Intermediate heat needs mission
+  state, add a generic task-state interface rather than renaming the Basic
+  one (naming audit 2026-12-10).
+
+- ☐ **`mission_authority_contract_test` under parallel ctest** failed
+  occasionally with `--ctest-jobs`, like `ekf_synthetic_test`. It passes in
+  the clean gate (A6-sim, 2026-12-10).
+- ☐ **Sim scorer flakes (2026-12-10).** In `test-sim.sh basic`, `stale` once
+  failed `score_basic` because `result_s` is compared for float equality
+  (14.475999… against 14.476), and once failed "Fault cannot be attributed to
+  the paused stopping perception" (a timing race). Reruns passed
+  ([A6-sim decisions](../../wiki/2026-12-09-a6-sim-rpp-decisions.md), review entry).
+- ☐ **Duplicate yaw helpers.** Quaternion-to-yaw and yaw-to-quaternion are
+  written out in both `practice_mission.cpp` and `nav2_controller_tracker.cpp`;
+  use `tf2::getYaw` and `tf2::Quaternion::setRPY` (review finding S4, skipped).
+- ☐ **Grand Finale overtaking.** `BypassReference`, `BypassGeometry` and the
+  `bypass_tracker:=` selection are heat-neutral so the finale's overtake of a
+  moving obstacle can reuse them; the Basic course state (`basic_course.*`)
+  is not ([A6-sim decisions](../../wiki/2026-12-09-a6-sim-rpp-decisions.md), D4b).

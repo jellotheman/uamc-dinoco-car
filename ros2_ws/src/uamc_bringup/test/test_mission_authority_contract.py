@@ -41,6 +41,7 @@ from uamc_interfaces.srv import ArmAuthority, StopAuthority
 import yaml
 
 from uamc_bringup.effective_session import load
+from uamc_bringup.tracker_params import load_trackers
 
 
 LASER_X_M = 0.105
@@ -89,6 +90,7 @@ def load_basic_parameters(session_id: str) -> dict:
         limits,
         {'task': 'basic_heat', 'obstacle': 'in_path', 'camera': True, 'lidar': True},
         basic_scene=basic_scene,
+        trackers=load_trackers(bringup_share / 'config/trackers.yaml'),
     )
     params = effective.parameters(session_id=session_id)
     params['task'] = effective.task

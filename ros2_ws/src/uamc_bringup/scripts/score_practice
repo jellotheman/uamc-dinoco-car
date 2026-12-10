@@ -103,6 +103,20 @@ def corner_envelope(profile):
     return radius, speed
 
 
+def lane_margin_at(pose, profile, scene, spacing):
+    """Clear-lane half width minus the footprint's worst distance from the centreline."""
+    polygon = footprint(pose, profile['footprint_front'], profile['footprint_rear'], profile['footprint_half_width'])
+    worst = max(course_position(vertex, scene['segments'])[0]
+                for vertex in samples_on_rectangle(polygon, spacing))
+    return scene['clear_lane_width_m'] / 2 - worst
+
+
+def timing_margin(profile, max_gap):
+    """Between-pose bound on corner motion: the worst corner speed over half the largest time gap."""
+    _, max_corner_speed = corner_envelope(profile)
+    return max_corner_speed * max_gap / 2
+
+
 def open_record(directory, *, extra_topics=(), receipt_times=None, topic_types=None):
     settings = json.loads((directory / 'session.json').read_text())
     reader = SequentialReader()
@@ -159,9 +173,7 @@ def score(directory):
     lane_margins, clearances, progress = [], [], []
     for pose in poses:
         polygon = footprint(pose, profile['footprint_front'], profile['footprint_rear'], profile['footprint_half_width'])
-        worst = max(course_position(vertex, scene['segments'])[0]
-                    for vertex in samples_on_rectangle(polygon, spacing))
-        lane_margins.append(scene['clear_lane_width_m'] / 2 - worst)
+        lane_margins.append(lane_margin_at(pose, profile, scene, spacing))
         progress.append(course_position(pose[:2], scene['segments'])[1])
         clearances.append(min_separation(polygon, obstacle))
     gaps = [stamp(b.header) - stamp(a.header) for a, b in pairwise(truth)]
@@ -169,11 +181,11 @@ def score(directory):
     _, max_corner_speed = corner_envelope(profile)
     # Distance-to-course is 1-Lipschitz. Account for between-edge samples and
     # between-pose samples using half spatial spacing and half the worst time gap.
-    timing_margin = max_corner_speed * max_gap / 2
-    lane_margin = min(lane_margins) - timing_margin - spacing/2
+    bound = timing_margin(profile, max_gap)
+    lane_margin = min(lane_margins) - bound - spacing/2
     final_gap = stamp(result.header) - stamp(truth[-1].header)
     final_uncertainty = max_corner_speed * final_gap
-    min_clearance = min(clearances) - timing_margin
+    min_clearance = min(clearances) - bound
     dwell_start = stamp(result.header) - limits['standstill_dwell_s']
     independent_dwell = [(a, b) for a, b in pairwise(truth) if stamp(b.header) > dwell_start]
     independent_max = max((

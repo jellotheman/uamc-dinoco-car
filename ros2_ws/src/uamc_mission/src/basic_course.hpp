@@ -2,7 +2,9 @@
 #define UAMC_MISSION__BASIC_COURSE_HPP_
 
 #include <deque>
+#include <functional>
 #include <string>
+#include <vector>
 
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
@@ -14,11 +16,12 @@
 #include "uamc_interfaces/msg/lane_observation.hpp"
 #include "uamc_interfaces/msg/mission_status_v2.hpp"
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
-#include "uamc_mission/basic_bypass.hpp"
+#include "uamc_mission/bypass.hpp"
 #include "uamc_mission/basic_policy.hpp"
-#include "uamc_mission/qualification_policy.hpp"
+#include "uamc_mission/task_policy.hpp"
+#include "uamc_mission/steering_hold.hpp"
 #include "uamc_perception/sample.hpp"
-#include "uamc_tracking/lane_steering.hpp"
+#include "uamc_tracking/tracker.hpp"
 
 namespace uamc
 {
@@ -29,6 +32,19 @@ public:
   using Assessment = uamc_interfaces::msg::StoppingAssessmentV2;
   using Status = uamc_interfaces::msg::MissionStatusV2;
 
+  // Tracks a lane observation through the mission's reference adapter and
+  // lane tracker; the course only needs to know whether it can be tracked.
+  using LaneTracking = std::function<TrackResult(const Lane::ConstSharedPtr &)>;
+
+  // Tracks the bypass's re-anchored points (rear-axle frame, as fresh as `now_ns`) through the
+  // mission's reference adapter and bypass tracker. `holds_last_steering` is set for an odom-frame
+  // tracker, which can miss a tick the way the lane tracker can (see SteeringHold).
+  struct BypassTracking
+  {
+    std::function<TrackResult(const std::vector<BypassTrackingPoint> &, std::int64_t now_ns)> track;
+    bool holds_last_steering{false};
+  };
+
   struct Command
   {
     BasicDecision decision;
@@ -36,8 +52,8 @@ public:
   };
 
   BasicCourse(
-    rclcpp::Node & node, TrackingLimits tracking, QualificationLimits qualification,
-    double sensor_timeout);
+    rclcpp::Node & node, TrackerConfig tracking, LaneTracking lane_tracking,
+    BypassTracking bypass_tracking, DriveLimits drive_limits, double sensor_timeout);
   void start();
   void end();
   void observe_lane(const Lane::ConstSharedPtr & message);
@@ -62,7 +78,7 @@ private:
   // candidate was built. Steering in WaitBypass and Bypass uses this value.
   struct BypassCandidate
   {
-    BasicBypassReference reference;
+    BypassReference reference;
     LaneAlignment checked_alignment;
     Time lane_stamp;
     Time scan_stamp;
@@ -83,10 +99,19 @@ private:
     const rclcpp::Time & time, const Status & status,
     const BasicDecision & decision, const BasicEvidence & evidence);
   bool captured_while_still(const Time & stamp) const;
+  // `tracking` is true while the vehicle drives the bypass; only then may a missed tick of an
+  // odom-frame tracker be bridged with the last steering.
+  std::optional<double> bypass_steering(
+    const std::vector<BypassTrackingPoint> & points, std::int64_t now_ns, bool tracking);
 
-  TrackingLimits tracking_;
+  TrackerConfig tracking_;
+  LaneTracking lane_tracking_;
+  BypassTracking bypass_tracking_;
+  SteeringHold bypass_hold_;
+  std::string bypass_cannot_track_reason_;
+  rclcpp::Logger logger_;
   BasicLimits limits_;
-  BasicBypassGeometry geometry_;
+  BypassGeometry geometry_;
   uamc_assessment::Footprint footprint_;
   double sensor_timeout_;
   double pair_skew_s_{};

@@ -1,7 +1,7 @@
 """Resolve the simulation configuration used by bringup and recorded replay."""
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from sys import float_info
 
 
@@ -34,6 +34,36 @@ _PROFILE_INTEGER_MAX = {
 }
 
 
+# Pluginlib classes of the trackers and the shape of an entry for each (config/trackers.yaml).
+# A Nav2 controller is a new entry for the host class, not a new class.
+PURE_PURSUIT_CLASS = 'uamc_tracking/PurePursuitTracker'
+NAV2_HOST_CLASS = 'uamc_tracking_nav2/Nav2ControllerTracker'
+_TRACKER_SHAPES = {
+    PURE_PURSUIT_CLASS: {'class'},
+    NAV2_HOST_CLASS: {'class', 'host', 'controller', 'costmap'},
+}
+_HOST_TEXT = {'controller_class', 'controller_name'}
+_HOST_DOUBLES = {'controller_frequency', 'min_tracking_speed'}
+DEFAULT_TRACKER = 'lane_steering'
+# The Basic bypass is a selection of its own (mission gives it a 0.35 m lookahead), pure pursuit
+# unless `bypass_tracker` says otherwise, whatever the lane tracker is.
+DEFAULT_BYPASS_TRACKER = 'lane_steering'
+
+# Sim-only odometry error for sim_odom_relay (A6-sim D6a). `none` leaves the relay rebasing the
+# measured pose. `car_like` is fitted to the A4 hand measurements, not a model: the encoder read
+# 13 % short in tight turns (full effect at curvature 1/0.410 per metre) and exact on straights;
+# the BNO055 read 6.5 % low about z before the EKF's gyro_scale; 0.002 rad/s is the order of the
+# learned bias. The keys are the relay's ROS parameter names.
+DEFAULT_ODOM_ERROR = 'none'
+ODOM_ERROR_PRESETS = {
+    'none': {},
+    'car_like': {
+        'curvature_speed_shortfall': 0.13, 'shortfall_curvature_gain': 0.410,
+        'yaw_rate_scale': 0.935, 'yaw_rate_bias_rps': 0.002,
+    },
+}
+
+
 def _keys(data, required, source, *, allow_extra=False):
     if not isinstance(data, dict):
         raise ValueError(f'{source}: expected a mapping')
@@ -58,6 +88,54 @@ def _number(value, field, *, types=(int, float), positive=False):
 def _text(value, field):
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f'{field}: expected a nonempty string, got {value!r}')
+
+
+def _tracker_parameters(group, field, *, forbidden=()):
+    """A ROS parameter group of a tracker entry: a nonempty mapping of scalars.
+
+    `forbidden` is a collection of keys, or a mapping of key to the reason it is not allowed.
+    """
+    if not isinstance(group, dict) or not group:
+        raise ValueError(f'{field}: expected a nonempty mapping of parameters')
+    for key, value in group.items():
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError(f'{field}: parameter names must be nonempty strings, got {key!r}')
+        if key in forbidden:
+            why = forbidden[key] if isinstance(forbidden, dict) else 'not allowed here'
+            raise ValueError(f'{field}.{key}: {why}')
+        if isinstance(value, (list, dict)) or value is None:
+            raise ValueError(f'{field}.{key}: expected a scalar parameter, got {value!r}')
+        if type(value) is str:
+            _text(value, f'{field}.{key}')
+        elif type(value) is not bool:
+            _number(value, f'{field}.{key}')
+
+
+def _validate_trackers(trackers):
+    _keys(trackers, {DEFAULT_TRACKER}, 'trackers.yaml', allow_extra=True)
+    for name, entry in trackers.items():
+        source = f'trackers.yaml.{name}'
+        _keys(entry, {'class'}, source, allow_extra=True)
+        shape = _TRACKER_SHAPES.get(entry['class'])
+        if shape is None:
+            raise ValueError(
+                f'{source}.class: unknown class {entry["class"]!r}; known {sorted(_TRACKER_SHAPES)}')
+        _keys(entry, shape, source)
+        if entry['class'] != NAV2_HOST_CLASS:
+            continue
+        host = entry['host']
+        _keys(host, _HOST_TEXT | _HOST_DOUBLES, f'{source}.host')
+        for key in sorted(_HOST_TEXT):
+            _text(host[key], f'{source}.host.{key}')
+        for key in sorted(_HOST_DOUBLES):
+            _number(host[key], f'{source}.host.{key}', types=(float,), positive=True)
+        # The host overwrites the controller's lookahead with the session's, whatever is set here.
+        _tracker_parameters(
+            entry['controller'], f'{source}.controller',
+            forbidden={'lookahead_dist': 'not allowed here: the lookahead comes from the session '
+                                         '(lookahead_m in practice_limits.yaml)'})
+        # The host always starts its costmap with no layers, and a parameters file can't hold [].
+        _tracker_parameters(entry['costmap'], f'{source}.costmap', forbidden=('plugins',))
 
 
 def _pose(values, field, *, positive=False):
@@ -243,7 +321,7 @@ def _validate_basic_seeks(basic, obstacles, spawn, profile, source):
 
 def _basic_parameters(basic):
     return {
-        'observe_basic_course': True,
+        'observe_course_marks': True,
         'course_pair_max_skew_s': basic['pair_max_skew_s'],
         'course_intersection_length_m': float(basic['intersection_exit_x_m'] - basic['stop_line_x_m']),
         'course_crosswalk_length_m': float(basic['crosswalk_exit_x_m'] - basic['crosswalk_x_m']),
@@ -270,6 +348,14 @@ class EffectiveSession:
     camera: bool
     lidar: bool
     task: str = 'obstacle_stop'
+    tracker: str = DEFAULT_TRACKER
+    bypass_tracker: str = DEFAULT_BYPASS_TRACKER
+    trackers: dict = field(default_factory=dict)
+    odom_error: str = DEFAULT_ODOM_ERROR
+
+    def odom_error_snapshot(self):
+        """The error preset that ran and the relay parameters it sets (none: the relay's defaults)."""
+        return {'selection': self.odom_error, 'parameters': dict(ODOM_ERROR_PRESETS[self.odom_error])}
 
     def parameters(self, *, session_id):
         parameters = _parameters(self.profile, self.scene, self.limits)
@@ -277,8 +363,15 @@ class EffectiveSession:
             parameters.update(_basic_parameters(self.scene['basic']))
         return {**parameters, 'session_id': session_id}
 
+    def tracker_snapshot(self):
+        """What drives the lane and the Basic bypass: the selection and the entry that was run."""
+        return {
+            role: {'selection': name, 'entry': deepcopy(self.trackers[name])}
+            for role, name in (('lane', self.tracker), ('bypass', self.bypass_tracker))
+        }
 
-def load(profile, scene, limits, overrides, *, basic_scene=None):
+
+def load(profile, scene, limits, overrides, *, trackers, basic_scene=None):
     """Validate the live inputs before the launch creates a session or starts children."""
     _keys(profile, (
         {'profile_revision'} | _PROFILE_DOUBLES | _PROFILE_DIMENSIONS |
@@ -290,12 +383,25 @@ def load(profile, scene, limits, overrides, *, basic_scene=None):
     task = overrides.get('task', 'obstacle_stop')
     if task not in ('obstacle_stop', 'basic_heat'):
         raise ValueError(f'practice launch task: unknown task {task!r}')
-    allowed = selections | {'task'}
+    allowed = selections | {'task', 'tracker', 'bypass_tracker', 'odom_error'}
     if task == 'basic_heat':
         allowed |= {'crossing'} | {f'basic_{key}' for key in _BASIC_PERMISSIONS}
     if unknown := overrides.keys() - allowed:
         raise ValueError(f'practice launch selections: unknown keys {sorted(map(repr, unknown))}')
     _text(profile['profile_revision'], 'profile.yaml.profile_revision')
+    _validate_trackers(trackers)
+    tracker = overrides.get('tracker', DEFAULT_TRACKER)
+    if tracker not in trackers:
+        raise ValueError(f'practice launch tracker: unknown tracker {tracker!r}; known {sorted(trackers)}')
+    bypass_tracker = overrides.get('bypass_tracker', DEFAULT_BYPASS_TRACKER)
+    if bypass_tracker not in trackers:
+        raise ValueError(
+            f'practice launch bypass tracker: unknown bypass tracker {bypass_tracker!r}; '
+            f'known {sorted(trackers)}')
+    odom_error = overrides.get('odom_error', DEFAULT_ODOM_ERROR)
+    if odom_error not in ODOM_ERROR_PRESETS:
+        raise ValueError(
+            f'practice launch odom_error: unknown preset {odom_error!r}; known {sorted(ODOM_ERROR_PRESETS)}')
     _text(overrides['obstacle'], 'practice launch obstacle')
     for name in ('camera', 'lidar'):
         if type(overrides[name]) is not bool:
@@ -335,7 +441,9 @@ def load(profile, scene, limits, overrides, *, basic_scene=None):
         if 'basic' in scene:
             raise ValueError('practice.json.basic: select the Basic task for a Basic scene')
     return EffectiveSession(
-        profile, scene, limits, task=task, **{name: overrides[name] for name in selections}
+        profile, scene, limits, task=task, tracker=tracker, bypass_tracker=bypass_tracker, trackers=deepcopy(trackers),
+        odom_error=odom_error,
+        **{name: overrides[name] for name in selections},
     )
 
 
