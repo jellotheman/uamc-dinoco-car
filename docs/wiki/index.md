@@ -75,6 +75,10 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
   records the costmap launch, sim odometry relay, test-scope and `odom`
   freshness choices, and the `nav2_costmap_2d` 1.3.14 facts (silent
   defaults, stale-scan behaviour) to check on the car.
+- [2026-12-10 A6-sim Regulated Pure Pursuit evidence](2026-12-10-a6-sim-rpp-evidence.md)
+  records the RPP vs `lane_steering` benchmark on Qualification and Basic,
+  the car-like odometry arm, the gates, what the sim can't show, and what
+  changes for the operator with each launch argument.
 - [2026-12-09 A6-sim Nav2 Regulated Pure Pursuit decisions](2026-12-09-a6-sim-rpp-decisions.md)
   records the tracker-seam, in-process Nav2 host, empty-costmap, lane-path,
   bypass, speed and sim-odometry-error choices, with Nav2 1.3.14 and codebase
