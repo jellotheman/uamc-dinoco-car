@@ -202,7 +202,26 @@ wheel sign). Stop `vehicle_link` first. Run `actuator_sweep --help` for every op
 
 `throttle` and `steer` need `--note` (surface, battery; it becomes calibration provenance). A
 step travels up to about 2 m on the floor (1 m/s cap times 2.5 s), and the steer runs drive slow
-circles; keep the space clear. There is no pause between steps: Enter aborts.
+circles; keep the space clear.
+
+**Operator-paced schedule (the default for `throttle` and `steer`).** In a small room a back-to-back
+sweep can cover 10 m or more, so after every step the tool sends neutral, waits for the encoder
+to show the car standing still (at most 0.02 m/s for 0.5 s), prints the distance the step went
+(`step 3 travelled 0.62 m during the step, 0.71 m until it stopped (encoder)`) and which step
+comes next, and waits for you. Reposition the car, then type:
+
+| Input | During a step | While paused at neutral |
+| ----- | ------------- | ----------------------- |
+| any input, even just Enter | stops everything: neutral, exit 3 | |
+| `n` + Enter | (counts as any input: stops) | runs the next step, only after the prompt, and only if the encoder shows the car at rest |
+| `q` + Enter, end of input, Ctrl-C, SIGTERM | stops (exit 3) | ends the run cleanly (exit 3) |
+| anything else | stops | ignored with a hint |
+
+Anything typed before the prompt appears is ignored, so a typed-ahead `n` cannot start a step.
+Neutral is resent at 20 Hz for the whole pause and the telemetry stall checks keep running: a
+stall while paused ends the run (exit 1) without any motion. A car that does not come to rest
+within 10 s of neutral also ends the run. The motion-time cap counts the steps, not the pauses.
+`--fixed-schedule` runs the steps back to back as before; `bench` is always fixed.
 
 Safety behaviour (each rule has a test in `test_actuator_sweep.cpp` or `test_actuator_sweep_cli.cpp`):
 
@@ -213,7 +232,8 @@ Safety behaviour (each rule has a test in `test_actuator_sweep.cpp` or `test_act
   plan puts a neutral between steps and after the last one. The run also needs fresh IMU and wheel
   telemetry and a learned gyro bias before the first step.
 - The command is resent every 50 ms (the firmware watchdog is 300 ms).
-- Enter, Ctrl-C, SIGTERM, SIGHUP, SIGQUIT and stdin end-of-file send neutral and exit within a tick.
+- During motion any input, Ctrl-C, SIGTERM, SIGHUP, SIGQUIT and stdin end-of-file send neutral and
+  exit within a tick (the paced pauses are described above).
 - Abort to neutral if IMU or wheel telemetry stalls for more than `--stall-ms` (200, lower only), if
   a wheel speed reading exceeds `--max-speed` (1.0 m/s, lower only; NaN counts), if the motion time
   exceeds `--max-motion-s` (120 s, at most 300), if the link drops or the firmware banner reappears.
@@ -225,8 +245,10 @@ that cannot start leaves no recording behind; an existing recording is never ove
 
 Recording (`--out`, JSON lines, schema `uamc-actuator-sweep/1`): a `header` (profile revision,
 arguments, note, firmware banner, wheelbase, gyro scale, IMU mount, limits, the whole plan), then
-`cmd` records (host time, phase, step, steer, throttle), `imu` records (mapped stamp, base_link gyro z
-after bias, scale and mount), `wheel` records (mapped stamp, speed), `event` records and one `end`
+`cmd` records (host time, phase `arming`, `neutral`, `step` or, in a paced run, `pause`, step, steer,
+throttle), `imu` records (mapped stamp, base_link gyro z
+after bias, scale and mount), `wheel` records (mapped stamp, speed), `event` records (`pause_start` and `pause_end` per pause,
+`step_distance` with `during_m` and `to_rest_m` from the encoder odometry) and one `end`
 record with the status `completed` or `aborted`.
 
 ### actuator_fit
@@ -243,6 +265,9 @@ Exit codes: 0 written, 1 rejected (a `rejected` report with the code and reason 
 
 Method:
 
+- **Pauses.** The fitter uses only the commands of `step` phase, so paused (`pause`) time of any length
+  is ignored and a paced run is accepted like a fixed one; a changed command inside a step is still
+  rejected.
 - **Steady window.** The first `max(1.0 s, 0.5 x hold)` of every step is discarded (ESC, motor and
   speed estimate settle within a few tenths of a second). A step is rejected as `unsettled` if the
   means of the two halves of the kept window differ by more than 10 %.

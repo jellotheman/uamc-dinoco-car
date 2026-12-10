@@ -34,7 +34,8 @@ constexpr double kMaxBenchSteer = 0.5;
 constexpr int kMaxSteps = 40;
 
 enum class Mode { Bench, Throttle, Steer };
-enum class Phase { Arming, Neutral, Step };
+/// Pause is never in a plan: the runner uses it to label the commands of an operator pause.
+enum class Phase { Arming, Neutral, Step, Pause };
 
 const char * mode_name(Mode mode);
 const char * phase_name(Phase phase);
@@ -72,6 +73,14 @@ struct SweepConfig
   double stall_ms{kMaxStallMs};
   double max_speed_mps{kMaxSpeedCapMps};
   double max_motion_s{120.0};
+
+  /// Operator-paced schedule: before every step the run waits at neutral for the car to stand
+  /// still, shows what comes next and waits for the operator to type n. The fixed neutral gaps
+  /// of the plan then act as the minimum pause. The command line turns this on for throttle and
+  /// steer; the library default is the fixed schedule.
+  bool paced{false};
+  /// A paused car that has not come to rest after this long ends the run.
+  double standstill_timeout_s{10.0};
 };
 
 struct PlanItem

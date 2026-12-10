@@ -42,8 +42,12 @@ public:
   /// A wheel speed sample arrived: signed speed in m/s along the car's forward axis. A speed whose
   /// magnitude is above the cap latches an abort at once, whatever the direction.
   void on_wheel(int64_t receipt_ns, double speed_mps);
-  /// The motion window opened: the cap on total motion time starts counting.
+  /// Motion starts (the cap on total motion time counts from here). Calling it while motion is
+  /// already running does nothing; a fixed schedule calls it once and never ends it.
   void begin_motion(int64_t now_ns);
+  /// Motion paused (operator pause at neutral): the time until the next begin_motion does not
+  /// count towards the cap.
+  void end_motion(int64_t now_ns);
 
   /// Both streams have delivered at least one sample (the stall rule only applies after that;
   /// before it the runner's ready timeout applies).
@@ -66,7 +70,9 @@ private:
   bool wheel_seen_{false};
   int64_t last_imu_ns_{0};
   int64_t last_wheel_ns_{0};
-  std::optional<int64_t> motion_start_ns_;
+  bool motion_active_{false};
+  int64_t motion_start_ns_{0};
+  int64_t motion_accumulated_ns_{0};
   std::optional<Abort> abort_;
 };
 

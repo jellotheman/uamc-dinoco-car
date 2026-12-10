@@ -449,3 +449,55 @@ def test_the_script_checks_its_arguments(tmp_path):
     assert run_cli('--throttle', tmp_path / 'missing.jsonl', '--steer', tmp_path / 'm2.jsonl',
                    '--out', tmp_path / 'o.yaml', '--report', tmp_path / 'r.json').returncode in (1, 2)
     assert run_cli('--help').returncode == 0
+
+
+# ------------------------------------------------------------------ operator-paced recordings
+
+def _flat(samples):
+    return [value for pair in samples for value in pair]
+
+
+def test_a_paced_recording_with_long_pauses_fits_the_same_as_a_fixed_one(tmp_path, truth):
+    fixed = tmp_path / 'fixed'
+    paced = tmp_path / 'paced'
+    fixed.mkdir()
+    paced.mkdir()
+    steps = synth.throttle_steps(0.15, 0.45, 0.05)
+    a = make(fixed, 'throttle.jsonl', truth, mode='throttle', steps=steps)
+    b = make(paced, 'throttle.jsonl', truth, mode='throttle', steps=steps, pause_s=9.0)
+    assert '"phase": "pause"' in b.read_text() and '"pause_start"' in b.read_text()
+    first = actuator_fit.fit_throttle(actuator_fit.read_recording(a))
+    second = actuator_fit.fit_throttle(actuator_fit.read_recording(b))
+    assert _flat(second['samples']) == pytest.approx(_flat(first['samples']), abs=0.006)
+    sa = make(fixed, 'steer.jsonl', truth, mode='steer', steps=synth.steer_steps(9), hold_s=4.0)
+    sb = make(paced, 'steer.jsonl', truth, mode='steer', steps=synth.steer_steps(9), hold_s=4.0,
+              pause_s=7.0)
+    assert _flat(actuator_fit.fit_steering(actuator_fit.read_recording(sb))['samples']) == \
+        pytest.approx(_flat(actuator_fit.fit_steering(actuator_fit.read_recording(sa))['samples']),
+                      abs=0.006)
+
+
+def test_a_paced_pair_builds_a_calibration_and_pause_commands_are_not_fitted(tmp_path, truth):
+    throttle = make(tmp_path, 'throttle.jsonl', truth, mode='throttle',
+                    steps=synth.throttle_steps(0.15, 0.45, 0.025), pause_s=5.0)
+    steer = make(tmp_path, 'steer.jsonl', truth, mode='steer', steps=synth.steer_steps(9),
+                 hold_s=4.0, pause_s=5.0)
+    result = actuator_fit.fit(actuator_fit.read_recording(throttle), actuator_fit.read_recording(steer))
+    assert result.report['status'] == 'ok'
+    assert yaml.safe_load(result.yaml_text)['version'] == 1
+
+
+def test_a_changed_command_inside_a_step_is_still_rejected_in_a_paced_run(tmp_path, truth):
+    path = make(tmp_path, 'throttle.jsonl', truth, mode='throttle',
+                steps=synth.throttle_steps(0.15, 0.45, 0.05), pause_s=5.0)
+    lines = path.read_text().splitlines()
+    for index, line in enumerate(lines):
+        record = json.loads(line)
+        if record['type'] == 'cmd' and record['phase'] == 'step' and record['step'] == 2:
+            record['throttle'] += 0.05
+            lines[index] = json.dumps(record)
+            break
+    path.write_text('\n'.join(lines) + '\n')
+    with pytest.raises(FitError) as error:
+        actuator_fit.fit_throttle(actuator_fit.read_recording(path))
+    assert error.value.code == 'command_changed'

@@ -155,6 +155,7 @@ const char * phase_name(Phase phase)
     case Phase::Arming: return "arming";
     case Phase::Neutral: return "neutral";
     case Phase::Step: return "step";
+    case Phase::Pause: return "pause";
   }
   return "?";
 }
@@ -179,7 +180,8 @@ void validate_config(const SweepConfig & config)
       {"bench_throttle_max", config.bench_throttle_max}, {"hold_s", config.hold_s},
       {"gap_s", config.gap_s}, {"arming_neutral_s", config.arming_neutral_s},
       {"ready_timeout_s", config.ready_timeout_s}, {"stall_ms", config.stall_ms},
-      {"max_speed_mps", config.max_speed_mps}, {"max_motion_s", config.max_motion_s}})
+      {"max_speed_mps", config.max_speed_mps}, {"max_motion_s", config.max_motion_s},
+      {"standstill_timeout_s", config.standstill_timeout_s}})
   {
     require_finite(value, name);
   }
@@ -192,6 +194,9 @@ void validate_config(const SweepConfig & config)
   }
   if (config.max_speed_mps < kMinSpeedCapMps || config.max_speed_mps > kMaxSpeedCapMps) {
     fail(format("speed cap must be in [0.1, 1.0] m/s: it can only be lowered from %.1f", kMaxSpeedCapMps));
+  }
+  if (config.standstill_timeout_s < 1.0 || config.standstill_timeout_s > 60.0) {
+    fail("standstill timeout must be in [1, 60] s");
   }
   if (config.max_motion_s <= 0.0 || config.max_motion_s > kMaxMotionCapS) {
     fail(format("motion time cap must be in (0, %.0f] s", kMaxMotionCapS));

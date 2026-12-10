@@ -78,6 +78,9 @@ class Options:
     abort_after_step: int = -1        # the run ends aborted after this step
     no_end_record: bool = False
     speed_scale_by_step: dict = field(default_factory=dict)
+    # Operator-paced schedule: the neutral before each step is a pause of this many seconds
+    # (cmd phase 'pause', pause_start/pause_end events) instead of the plan's fixed gap.
+    pause_s: float = 0.0
     header: dict = field(default_factory=dict)
 
 
@@ -115,7 +118,7 @@ def header_for(options, plan):
         'firmware_banner': 'READY,UAMC,1,LEGACY_PWM', 'wheelbase_m': WHEELBASE,
         'max_steering_rad': 0.515, 'wheel_forward_sign': -1, 'gyro_scale': [1.0, 1.0, 1.07],
         'gyro_bias_enabled': True, 'imu_rpy': [0.0, 0.0, -math.pi / 2],
-        'note': 'tile floor, full battery', 'limits': {'throttle_ceiling': 0.45},
+        'note': 'tile floor, full battery', 'paced': bool(options.pause_s), 'limits': {'throttle_ceiling': 0.45},
         'argv': ['actuator_sweep', options.mode], 'plan': plan}
     header.update(options.header)
     return header
@@ -138,12 +141,19 @@ def write_recording(path, truth, options):
     steady_hole = {}
     for item in plan:
         start = t
-        end = t + item['duration_s']
+        duration = item['duration_s']
+        phase = item['phase']
+        if options.pause_s and phase == 'neutral' and item['label'].startswith('neutral before'):
+            duration = options.pause_s
+            phase = 'pause'
+            lines.append(json.dumps({'type': 'event', 't_ns': T0_NS + int(t * 1e9),
+                                     'event': 'pause_start', 'step': step}))
+        end = t + duration
         step = item['step']
         while t < end:
             if t >= cmd_next:
                 lines.append(json.dumps({
-                    'type': 'cmd', 't_ns': T0_NS + int(t * 1e9), 'phase': item['phase'],
+                    'type': 'cmd', 't_ns': T0_NS + int(t * 1e9), 'phase': phase,
                     'step': step, 'steer': item['steer'], 'throttle': item['throttle'],
                     'sent': True}))
                 cmd_next += 0.05
@@ -173,6 +183,9 @@ def write_recording(path, truth, options):
                     'gyro_base': [0.0, 0.0, gyro]}))
                 imu_next += 0.02
             t += 0.001
+        if phase == 'pause':
+            lines.append(json.dumps({'type': 'event', 't_ns': T0_NS + int(t * 1e9),
+                                     'event': 'pause_end', 'step': step}))
         if in_step and step == options.abort_after_step:
             ended = 'aborted'
             break

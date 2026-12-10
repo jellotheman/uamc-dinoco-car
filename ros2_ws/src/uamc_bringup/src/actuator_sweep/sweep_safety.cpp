@@ -36,8 +36,17 @@ void SafetyMonitor::on_wheel(int64_t receipt_ns, double speed_mps)
 
 void SafetyMonitor::begin_motion(int64_t now_ns)
 {
-  if (!motion_start_ns_) {
+  if (!motion_active_) {
+    motion_active_ = true;
     motion_start_ns_ = now_ns;
+  }
+}
+
+void SafetyMonitor::end_motion(int64_t now_ns)
+{
+  if (motion_active_) {
+    motion_accumulated_ns_ += now_ns - motion_start_ns_;
+    motion_active_ = false;
   }
 }
 
@@ -64,7 +73,10 @@ std::optional<Abort> SafetyMonitor::check(int64_t now_ns)
       static_cast<double>(now_ns - last_wheel_ns_) / 1e6,
       static_cast<double>(limits_.stall_ns) / 1e6);
     latch(AbortKind::WheelStalled, text);
-  } else if (motion_start_ns_ && now_ns - *motion_start_ns_ > limits_.max_motion_ns) {
+  } else if (
+    motion_accumulated_ns_ + (motion_active_ ? now_ns - motion_start_ns_ : 0) >
+    limits_.max_motion_ns)
+  {
     std::snprintf(
       text, sizeof(text), "motion time exceeded the %.0f s cap",
       static_cast<double>(limits_.max_motion_ns) / 1e9);

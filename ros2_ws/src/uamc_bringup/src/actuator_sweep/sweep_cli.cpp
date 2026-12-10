@@ -64,12 +64,20 @@ std::string usage_text()
     "  --steer-throttle T      throttle of the circles (default 0.30, at most 0.45)\n"
     "  --steer-points N        odd count across the range, includes 0 (default 9)\n"
     "  --steer-limit L         largest steering magnitude (default 1.0)\n"
+    "  --fixed-schedule        run the steps back to back (default: operator-paced, below)\n"
     "bench options\n"
     "  --bench-steer S         steering magnitude (default 0.3, at most 0.5)\n"
     "  --bench-throttle-max T  throttle cap of the bench steps (default 0.25, at most 0.45)\n"
     "\n"
-    "Stops: Enter, Ctrl-C, SIGTERM and end of input send neutral and exit at once, as do a\n"
-    "telemetry stall, the speed cap and the motion time cap.\n"
+    "Operator-paced schedule (throttle and steer, unless --fixed-schedule): after each step the\n"
+    "car goes to neutral and the program waits for the encoder to show it standing still, says\n"
+    "which step comes next, and waits. Reposition the car, then type n + Enter to run that step,\n"
+    "or q + Enter to end the run. The distance each step went is printed. Bench is always fixed.\n"
+    "\n"
+    "Stops: during motion ANY input (a key and Enter, or just Enter), Ctrl-C, SIGTERM and end of\n"
+    "input send neutral and exit at once, as do a telemetry stall, the speed cap and the motion\n"
+    "time cap. While paused at neutral: n runs the next step, q, end of input or a signal ends\n"
+    "the run, and a stall still ends it.\n"
     "Exit codes: 0 completed, 1 aborted, 2 usage error, 3 stopped by the operator,\n"
     "4 could not start (port, firmware or telemetry).\n";
 }
@@ -121,11 +129,22 @@ CliArgs parse_cli(
   const std::set<std::string> text_options = {"--profile", "--device", "--out", "--note"};
 
   std::set<std::string> seen;
+  bool fixed_schedule = false;
   for (; index < args.size(); ++index) {
     const std::string & name = args[index];
     if (name == "-h" || name == "--help") {
       cli.help = true;
       return cli;
+    }
+    if (name == "--fixed-schedule") {
+      if (cli.config.mode == Mode::Bench) {
+        return fail("bench always runs its fixed schedule; --fixed-schedule does not apply");
+      }
+      if (!seen.insert(name).second) {
+        return fail("option --fixed-schedule given twice");
+      }
+      fixed_schedule = true;
+      continue;
     }
     const bool is_text = text_options.count(name) > 0;
     const auto numeric_it = numeric.find(name);
@@ -186,6 +205,7 @@ CliArgs parse_cli(
     else if (name == "--bench-throttle-max") {c.bench_throttle_max = number;}
   }
 
+  cli.config.paced = cli.config.mode != Mode::Bench && !fixed_schedule;
   if (cli.config.mode != Mode::Bench && cli.note.size() < 8) {
     return fail("--note is required for throttle and steer (surface, battery, ...; at least 8 characters)");
   }

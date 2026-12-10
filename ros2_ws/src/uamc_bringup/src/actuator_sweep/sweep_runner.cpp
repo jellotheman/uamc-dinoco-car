@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <iomanip>
 #include <deque>
 #include <mutex>
 #include <optional>
@@ -34,6 +35,9 @@ constexpr auto kCommandBudget = 100ms;   // a command not written in this long i
 constexpr auto kTickWait = 10ms;
 constexpr auto kFlushPeriod = 100ms;
 constexpr int kNeutralRepeats = 4;
+/// The car counts as at rest when the encoder has read no more than this for the hold time.
+constexpr double kStandstillMps = 0.02;
+constexpr auto kStandstillHold = 500ms;
 
 int64_t steady_ns()
 {
@@ -217,6 +221,9 @@ private:
   void write_header();
   void print_summary();
   Stop tick(const PlanItem & item, bool allow_enter_stop);
+  Stop pause_before(const PlanItem & neutral, const PlanItem & next, int step_number, int step_total);
+  bool at_standstill(int64_t now) const;
+  void report_step_distance(int step_number, double to_rest_m, bool has_rest);
   void process_samples();
   bool gate_ok(int64_t now);
   RunResult finish(Stop cause, const std::string & reason, int exit_code);
@@ -233,6 +240,14 @@ private:
   std::unique_ptr<SerialTransport> transport_;
   LineReader reader_;
   SafetyMonitor monitor_;
+
+  // Encoder odometry (m, signed, from the wheel samples) and the last time the car was moving.
+  double odometer_m_{0.0};
+  int64_t previous_wheel_t_ns_{0};
+  int64_t last_moving_ns_{0};
+  double step_start_odometer_m_{0.0};
+  double step_during_m_{0.0};
+  int finished_step_{0};   // step number whose distance to rest is reported at the next pause
 
   int64_t last_send_ns_{0};
   int64_t last_flush_ns_{0};
@@ -293,6 +308,7 @@ void Session::write_header()
        << ",\"gyro_bias_enabled\":" << (profile_.bridge.gyro_bias_enabled ? "true" : "false")
        << ",\"imu_rpy\":[" << json_number(profile_.imu_rpy[0]) << ","
        << json_number(profile_.imu_rpy[1]) << "," << json_number(profile_.imu_rpy[2]) << "]"
+       << ",\"paced\":" << (config_.paced ? "true" : "false")
        << ",\"note\":" << json_string(options_.note)
        << ",\"limits\":{\"throttle_ceiling\":" << json_number(kThrottleCeiling)
        << ",\"steer_ceiling\":" << json_number(kSteerCeiling)
@@ -336,13 +352,17 @@ void Session::print_summary()
         << ", never below 0), steering within +/-1, speed cap " << config_.max_speed_mps
         << " m/s, telemetry stall " << config_.stall_ms << " ms, motion time cap "
         << config_.max_motion_s << " s\n"
-        << "  stops     Enter, Ctrl-C, SIGTERM or end of input send neutral and exit at once; "
-           "so do a telemetry stall, the speed cap and the time cap.\n"
+        << "  stops     during motion ANY input, Ctrl-C, SIGTERM or end of input send neutral and exit at "
+           "once; so do a telemetry stall, the speed cap and the time cap.\n"
         << "            The firmware watchdog (300 ms) is the backstop if this program dies.\n"
         << "  The car must be restrained as the mode requires, the cutoff within reach, and "
            "someone beside it.\n";
   if (config_.mode != Mode::Bench) {
     out() << "  Throttle steps move the car on the ground: clear the floor ahead.\n";
+  }
+  if (config_.paced) {
+    out() << "  paced     after each step the car goes to neutral and waits for you: reposition it, then\n"
+             "            type n + Enter to run the next step, or q + Enter to end the run.\n";
   }
   out() << "\nType go and press Enter to start moving the car, or anything else to cancel: "
         << std::flush;
@@ -356,9 +376,40 @@ void Session::process_samples()
       recorder_->imu(sample.t_ns, sample.rx_ns, sample.gyro_base);
     } else {
       monitor_.on_wheel(sample.rx_ns, sample.speed);
+      const int64_t dt_ns = sample.t_ns - previous_wheel_t_ns_;
+      if (previous_wheel_t_ns_ != 0 && dt_ns > 0 && dt_ns < 200'000'000 && std::isfinite(sample.speed)) {
+        odometer_m_ += sample.speed * static_cast<double>(dt_ns) / 1e9;
+      }
+      previous_wheel_t_ns_ = sample.t_ns;
+      if (!(std::fabs(sample.speed) <= kStandstillMps)) {
+        last_moving_ns_ = sample.rx_ns;
+      }
       recorder_->wheel(sample.t_ns, sample.rx_ns, sample.speed);
     }
   }
+}
+
+bool Session::at_standstill(int64_t now) const
+{
+  return monitor_.streams_fresh(now) && now - last_moving_ns_ >= kStandstillHold.count() * 1'000'000;
+}
+
+void Session::report_step_distance(int step_number, double to_rest_m, bool has_rest)
+{
+  char text[160];
+  if (has_rest) {
+    std::snprintf(
+      text, sizeof(text), "\"step\":%d,\"during_m\":%.3f,\"to_rest_m\":%.3f", step_number - 1,
+      step_during_m_, to_rest_m);
+    out() << "    step " << step_number << " travelled " << std::fixed << std::setprecision(2)
+          << step_during_m_ << " m during the step, " << to_rest_m << " m until it stopped"
+          << " (encoder)\n" << std::defaultfloat << std::flush;
+  } else {
+    std::snprintf(text, sizeof(text), "\"step\":%d,\"during_m\":%.3f", step_number - 1, step_during_m_);
+    out() << "    step " << step_number << " travelled " << std::fixed << std::setprecision(2)
+          << step_during_m_ << " m (encoder)\n" << std::defaultfloat << std::flush;
+  }
+  recorder_->event(steady_ns(), "step_distance", text);
 }
 
 bool Session::gate_ok(int64_t now)
@@ -433,6 +484,86 @@ Stop Session::tick(const PlanItem & item, bool allow_enter_stop)
     last_flush_ns_ = now;
   }
   return Stop::None;
+}
+
+// Operator pause at neutral before `next`: neutral is resent at the usual rate and every safety
+// check of tick() applies. The prompt appears only once the encoder shows the car at rest; n is
+// accepted only after that, and only while the car is at rest again.
+Stop Session::pause_before(
+  const PlanItem & neutral, const PlanItem & next, int step_number, int step_total)
+{
+  PlanItem pause = neutral;
+  pause.phase = Phase::Pause;
+  const int64_t pause_start = steady_ns();
+  const int64_t minimum_ns = static_cast<int64_t>(neutral.duration_s * 1e9);
+  const int64_t timeout_ns = static_cast<int64_t>(config_.standstill_timeout_s * 1e9);
+  const int64_t answer_ns =
+    std::chrono::duration_cast<std::chrono::nanoseconds>(options_.confirm_timeout).count();
+  recorder_->event(pause_start, "pause_start", "\"step\":" + std::to_string(next.step));
+  if (step_number > 1) {
+    out() << "  Neutral sent; waiting for the car to stand still...\n" << std::flush;
+  } else {
+    out() << "\nNeutral sent; waiting for the car to stand still...\n" << std::flush;
+  }
+  bool prompted = false;
+  while (true) {
+    const Stop stop = tick(pause, false);
+    if (stop != Stop::None) {
+      return stop;
+    }
+    const int64_t now = steady_ns();
+    bool run_next = false;
+    while (auto line = reader_.next_line()) {
+      const std::string answer = trim(*line);
+      if (answer == "q") {
+        stop_reason_ = "operator ended the run at the pause";
+        return Stop::Operator;
+      }
+      if (!prompted) {
+        out() << "Ignored '" << answer << "': wait for the prompt (the car has not come to rest yet).\n"
+              << std::flush;
+      } else if (answer == "n") {
+        if (at_standstill(now)) {
+          run_next = true;
+          break;
+        }
+        out() << "The car is still moving: let go of it, wait a moment and type n again.\n" << std::flush;
+      } else {
+        out() << "Type n + Enter to run the next step, or q + Enter to end the run.\n" << std::flush;
+      }
+    }
+    if (run_next) {
+      recorder_->event(now, "pause_end", "\"step\":" + std::to_string(next.step));
+      return Stop::None;
+    }
+    if (reader_.at_eof()) {
+      stop_reason_ = "end of input at the pause";
+      return Stop::Operator;
+    }
+    if (!prompted) {
+      if (now - pause_start >= minimum_ns && at_standstill(now)) {
+        prompted = true;
+        if (finished_step_ > 0) {
+          report_step_distance(finished_step_, odometer_m_ - step_start_odometer_m_, true);
+          finished_step_ = 0;
+        }
+        char text[200];
+        std::snprintf(
+          text, sizeof(text), "Next: step %d/%d: throttle %.3f, steer %.3f, for %.1f s.", step_number,
+          step_total, next.throttle, next.steer, next.duration_s);
+        out() << text << "\n  Reposition the car if needed. Type n + Enter to run it, q + Enter to end the run.\n"
+              << std::flush;
+      } else if (now - pause_start > timeout_ns) {
+        stop_reason_ = "the car did not come to rest within " +
+          std::to_string(static_cast<int>(config_.standstill_timeout_s)) +
+          " s of neutral (the encoder still reports motion)";
+        return Stop::Safety;
+      }
+    } else if (now - pause_start > answer_ns) {
+      stop_reason_ = "no answer at the pause in time";
+      return Stop::Operator;
+    }
+  }
 }
 
 void Session::send_neutral_burst()
@@ -555,13 +686,37 @@ RunResult Session::run()
   }
 
   const int64_t motion_start = steady_ns();
-  monitor_.begin_motion(motion_start);
   recorder_->event(motion_start, "motion_start");
-  out() << "Moving. Press Enter to stop.\n" << std::flush;
+  last_moving_ns_ = std::max(last_moving_ns_, ready_ns);
+  int step_total = 0;
+  for (const PlanItem & item : plan_) {
+    step_total += item.phase == Phase::Step ? 1 : 0;
+  }
+  if (config_.paced) {
+    out() << "Paced run: " << step_total << " steps. During a step ANY input stops the car.\n" << std::flush;
+  } else {
+    monitor_.begin_motion(motion_start);
+    out() << "Moving. Press Enter to stop.\n" << std::flush;
+  }
   for (size_t i = 1; i < plan_.size(); ++i) {
     const PlanItem & item = plan_[i];
+    if (config_.paced && item.phase == Phase::Neutral && i + 1 < plan_.size() &&
+      plan_[i + 1].phase == Phase::Step)
+    {
+      const Stop stop = pause_before(item, plan_[i + 1], plan_[i + 1].step + 1, step_total);
+      if (stop != Stop::None) {
+        return finish(stop, stop_reason_, stop == Stop::Operator ? kExitOperatorStop : kExitAborted);
+      }
+      continue;   // the pause replaced the fixed neutral gap
+    }
     const int64_t item_start = steady_ns();
     recorder_->event(item_start, "item_start", "\"index\":" + std::to_string(i));
+    if (item.phase == Phase::Step) {
+      step_start_odometer_m_ = odometer_m_;
+      if (config_.paced) {
+        monitor_.begin_motion(item_start);
+      }
+    }
     out() << "  [" << i << "/" << plan_.size() - 1 << "] " << item.label << ": steer " << item.steer
           << ", throttle " << item.throttle << ", " << item.duration_s << " s\n" << std::flush;
     const int64_t item_end = item_start + static_cast<int64_t>(item.duration_s * 1e9);
@@ -569,6 +724,19 @@ RunResult Session::run()
       const Stop stop = tick(item, true);
       if (stop != Stop::None) {
         return finish(stop, stop_reason_, stop == Stop::Operator ? kExitOperatorStop : kExitAborted);
+      }
+    }
+    if (item.phase == Phase::Step) {
+      if (config_.paced) {
+        monitor_.end_motion(steady_ns());
+      }
+      step_during_m_ = odometer_m_ - step_start_odometer_m_;
+      const bool pause_follows = config_.paced && i + 2 < plan_.size() &&
+        plan_[i + 1].phase == Phase::Neutral && plan_[i + 2].phase == Phase::Step;
+      if (pause_follows) {
+        finished_step_ = item.step + 1;   // reported with the distance to rest at the pause
+      } else {
+        report_step_distance(item.step + 1, 0.0, false);
       }
     }
   }

@@ -14,6 +14,7 @@
 #include <csignal>
 #include <fstream>
 #include <limits>
+#include <mutex>
 #include <random>
 #include <sstream>
 #include <string>
@@ -479,6 +480,65 @@ std::vector<double> values_of(const std::string & recording, const std::string &
   return values;
 }
 
+// An output stream the test can read while the runner thread is still writing to it.
+class LockedStream : public std::ostream
+{
+public:
+  LockedStream() : std::ostream(&buffer_) {}
+  std::string str() const {return buffer_.snapshot();}
+  size_t count(const std::string & needle) const
+  {
+    const std::string text = str();
+    size_t n = 0;
+    for (size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1)) {
+      ++n;
+    }
+    return n;
+  }
+  bool wait_for(const std::string & needle, size_t times, std::chrono::milliseconds timeout) const
+  {
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < end) {
+      if (count(needle) >= times) {
+        return true;
+      }
+      std::this_thread::sleep_for(10ms);
+    }
+    return count(needle) >= times;
+  }
+
+private:
+  class Buffer : public std::streambuf
+  {
+  public:
+    std::string snapshot() const
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      return text_;
+    }
+
+  protected:
+    int_type overflow(int_type c) override
+    {
+      if (c != traits_type::eof()) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        text_.push_back(static_cast<char>(c));
+      }
+      return traits_type::not_eof(c);
+    }
+    std::streamsize xsputn(const char * data, std::streamsize n) override
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      text_.append(data, static_cast<size_t>(n));
+      return n;
+    }
+
+  private:
+    mutable std::mutex mutex_;
+    std::string text_;
+  } buffer_;
+};
+
 class SweepRun : public ::testing::Test
 {
 protected:
@@ -527,6 +587,7 @@ protected:
     c.hold_s = 1.0;
     c.gap_s = 1.0;
     c.ready_timeout_s = 8.0;
+    c.paced = false;
     return c;
   }
 
@@ -583,8 +644,8 @@ protected:
   std::vector<PlanItem> plan_;
   RunOptions options_;
   RunIo io_;
-  std::ostringstream out_;
-  std::ostringstream err_;
+  LockedStream out_;
+  LockedStream err_;
   volatile std::sig_atomic_t stop_{0};
   int stdin_pipe_[2]{-1, -1};
   std::thread runner_;
@@ -965,6 +1026,378 @@ TEST_F(SweepRun, AnExistingRecordingIsNeverOverwritten)
   EXPECT_EQ(read_file(options_.out_path), "precious\n");
 }
 
+
+// ---------------------------------------------------------------- operator-paced schedule
+
+TEST(SweepPlan, PacedIsAnOptInFlagTheHardCapsStillApplyTo)
+{
+  SweepConfig config = throttle_config();
+  EXPECT_FALSE(config.paced);  // the library default; the command line turns it on
+  config.paced = true;
+  EXPECT_NO_THROW(build_plan(config));
+  config.standstill_timeout_s = 0.5;
+  EXPECT_THROW(build_plan(config), std::invalid_argument);
+  config.standstill_timeout_s = 61.0;
+  EXPECT_THROW(build_plan(config), std::invalid_argument);
+  config.standstill_timeout_s = 10.0;
+  config.throttle_stop = 0.5;
+  EXPECT_THROW(build_plan(config), std::invalid_argument);
+}
+
+TEST(SafetyMonitor, MotionTimeCountsOnlyTheTimeInMotion)
+{
+  SafetyMonitor monitor(limits(200.0, 1.0, 10.0));
+  monitor.on_imu(0);
+  monitor.on_wheel(0, 0.0);
+  const auto keep_fresh = [&](int64_t t) {monitor.on_imu(t); monitor.on_wheel(t, 0.0);};
+  monitor.begin_motion(1000 * kMs);
+  keep_fresh(5900 * kMs);
+  monitor.end_motion(6000 * kMs);               // 5 s of motion
+  keep_fresh(600'000 * kMs);                    // ten minutes paused at neutral
+  EXPECT_FALSE(monitor.check(600'000 * kMs));
+  monitor.begin_motion(600'000 * kMs);
+  keep_fresh(604'900 * kMs);
+  EXPECT_FALSE(monitor.check(604'900 * kMs));   // 5 s + 4.9 s
+  keep_fresh(605'200 * kMs);
+  const auto abort = monitor.check(605'200 * kMs);  // 5 s + 5.2 s
+  ASSERT_TRUE(abort);
+  EXPECT_EQ(abort->kind, AbortKind::MotionTimeExceeded);
+}
+
+class PacedRun : public SweepRun
+{
+protected:
+  static SweepConfig paced_throttle()
+  {
+    SweepConfig c = quick_throttle();
+    c.paced = true;
+    return c;
+  }
+
+  // Waits for the nth pause prompt.
+  bool wait_for_prompt(size_t nth, std::chrono::milliseconds timeout = 20000ms)
+  {
+    return out_.wait_for("Type n + Enter", nth, timeout);
+  }
+
+  void answer(const std::string & text) {type(text);}
+
+  static std::vector<double> event_values(const std::string & recording, const std::string & name, const std::string & key)
+  {
+    std::vector<double> values;
+    std::istringstream lines(recording);
+    std::string line;
+    while (std::getline(lines, line)) {
+      if (line.find("\"event\":\"" + name + "\"") == std::string::npos) {
+        continue;
+      }
+      const auto at = line.find("\"" + key + "\":");
+      if (at != std::string::npos) {
+        values.push_back(std::strtod(line.c_str() + at + key.size() + 3, nullptr));
+      }
+    }
+    return values;
+  }
+};
+
+TEST_F(PacedRun, WaitsAtNeutralForEachStepAndRunsItOnlyOnN)
+{
+  start(paced_throttle());
+  type("go\n");
+  ASSERT_TRUE(wait_for_prompt(1));
+  // The prompt says which step comes next and what it will do.
+  EXPECT_NE(out_.str().find("Next: step 1/2: throttle 0.250, steer 0.000, for 1.0 s"), std::string::npos) << out_.str();
+  std::this_thread::sleep_for(1500ms);  // a human taking their time
+  EXPECT_FALSE(car_.moved());
+  answer("n\n");
+  ASSERT_TRUE(car_.wait_for_motion(5000ms));
+  ASSERT_TRUE(wait_for_prompt(2));
+  EXPECT_NE(out_.str().find("Next: step 2/2: throttle 0.300"), std::string::npos);
+  std::this_thread::sleep_for(1500ms);
+  const int64_t asked = steady_ns();
+  answer("n\n");
+  const RunResult result = finish();
+  ASSERT_EQ(result.exit_code, kExitCompleted) << result.reason << err_.str();
+
+  // Between the steps the car got neutral only, at the resend rate, and stood still.
+  const auto commands = car_.commands();
+  int64_t worst_gap = 0;
+  for (size_t i = 1; i < commands.size(); ++i) {
+    worst_gap = std::max(worst_gap, commands[i].ns - commands[i - 1].ns);
+  }
+  EXPECT_LT(worst_gap, 200 * kMs) << "neutral must keep being resent while paused";
+  EXPECT_EQ(commands.back().throttle, 0.0);
+  const int64_t second_motion = car_.first_motion_ns_after(asked - 100 * kMs);
+  ASSERT_GT(second_motion, 0);
+  EXPECT_GE(second_motion - asked, -100 * kMs);
+  expect_commands_safe();
+
+  const std::string recording = read_file(options_.out_path);
+  EXPECT_NE(recording.find("\"paced\":true"), std::string::npos);
+  EXPECT_EQ(count_lines_with(recording, "\"event\":\"pause_start\""), 2U);
+  EXPECT_EQ(count_lines_with(recording, "\"event\":\"pause_end\""), 2U);
+  EXPECT_NE(recording.find("\"phase\":\"pause\""), std::string::npos);
+  // Every command of a pause is neutral; every throttle command belongs to a step.
+  std::istringstream lines(recording);
+  std::string line;
+  size_t pause_commands = 0;
+  while (std::getline(lines, line)) {
+    if (line.find("\"type\":\"cmd\"") == std::string::npos) {continue;}
+    if (line.find("\"phase\":\"pause\"") != std::string::npos) {
+      ++pause_commands;
+      EXPECT_NE(line.find("\"throttle\":0"), std::string::npos) << line;
+    }
+    if (line.find("\"throttle\":0.25") != std::string::npos || line.find("\"throttle\":0.3") != std::string::npos) {
+      EXPECT_NE(line.find("\"phase\":\"step\""), std::string::npos) << line;
+    }
+  }
+  EXPECT_GT(pause_commands, 50U);  // 1.5 s pauses at 20 Hz, twice
+  EXPECT_NE(recording.find("\"status\":\"completed\""), std::string::npos);
+}
+
+TEST_F(PacedRun, ReportsHowFarEachStepWentFromTheEncoder)
+{
+  start(paced_throttle());
+  type("go\n");
+  ASSERT_TRUE(wait_for_prompt(1));
+  answer("n\n");
+  ASSERT_TRUE(wait_for_prompt(2));
+  // Step 1: throttle 0.25 gives 0.25 m/s in the fake car for 1 s: about 0.2 m during the hold,
+  // a little more to rest.
+  const std::string recording_now = read_file(options_.out_path);
+  EXPECT_NE(out_.str().find("step 1 travelled"), std::string::npos) << out_.str();
+  answer("q\n");
+  finish();
+  const std::string recording = read_file(options_.out_path);
+  const auto during = event_values(recording, "step_distance", "during_m");
+  const auto to_rest = event_values(recording, "step_distance", "to_rest_m");
+  ASSERT_EQ(during.size(), 1U);
+  ASSERT_EQ(to_rest.size(), 1U);
+  EXPECT_NEAR(during[0], 0.2, 0.08);
+  EXPECT_GE(to_rest[0], during[0]);
+  EXPECT_LT(to_rest[0], 0.5);
+}
+
+TEST_F(PacedRun, TextTypedBeforeThePromptIsIgnored)
+{
+  start(paced_throttle());
+  type("go\n");
+  type("n\n");     // typed ahead, long before the prompt exists
+  ASSERT_TRUE(wait_for_prompt(1));
+  std::this_thread::sleep_for(700ms);
+  EXPECT_FALSE(car_.moved()) << "a typed-ahead n must not start a step";
+  EXPECT_NE(out_.str().find("Ignored"), std::string::npos);
+  answer("n\n");
+  EXPECT_TRUE(car_.wait_for_motion(5000ms));
+}
+
+TEST_F(PacedRun, NIsRefusedWhileTheCarIsStillMovingAndAnythingElseIsNotACommand)
+{
+  start(paced_throttle());
+  type("go\n");
+  ASSERT_TRUE(wait_for_prompt(1));
+  car_.speed_override = 0.3;       // someone is pushing the car around
+  std::this_thread::sleep_for(300ms);
+  answer("n\n");
+  std::this_thread::sleep_for(700ms);
+  EXPECT_FALSE(car_.moved());
+  EXPECT_NE(out_.str().find("still moving"), std::string::npos);
+  answer("go\n");
+  answer("yes\n");
+  std::this_thread::sleep_for(300ms);
+  EXPECT_FALSE(car_.moved());
+  car_.speed_override = -1.0;
+  std::this_thread::sleep_for(900ms);   // standstill again
+  answer("n\n");
+  EXPECT_TRUE(car_.wait_for_motion(5000ms));
+}
+
+TEST_F(PacedRun, QEndsTheRunCleanlyAtAPause)
+{
+  start(paced_throttle());
+  type("go\n");
+  ASSERT_TRUE(wait_for_prompt(1));
+  answer("n\n");
+  ASSERT_TRUE(wait_for_prompt(2));
+  const int64_t asked = steady_ns();
+  answer("q\n");
+  const RunResult result = finish();
+  EXPECT_EQ(result.exit_code, kExitOperatorStop);
+  EXPECT_NE(result.reason.find("pause"), std::string::npos);
+  EXPECT_LT(car_.commands().back().ns - asked, 600 * kMs);
+  expect_commands_safe();
+  EXPECT_NE(read_file(options_.out_path).find("\"status\":\"aborted\""), std::string::npos);
+}
+
+TEST_F(PacedRun, EndOfInputAtAPauseEndsTheRun)
+{
+  start(paced_throttle());
+  type("go\n");
+  ASSERT_TRUE(wait_for_prompt(1));
+  close_stdin();
+  const RunResult result = finish();
+  EXPECT_EQ(result.exit_code, kExitOperatorStop);
+  EXPECT_FALSE(car_.moved());
+  expect_commands_safe();
+}
+
+TEST_F(PacedRun, ASignalAtAPauseEndsTheRun)
+{
+  start(paced_throttle());
+  type("go\n");
+  ASSERT_TRUE(wait_for_prompt(1));
+  stop_ = SIGTERM;
+  const RunResult result = finish();
+  EXPECT_EQ(result.exit_code, kExitOperatorStop);
+  EXPECT_FALSE(car_.moved());
+  expect_commands_safe();
+}
+
+TEST_F(PacedRun, AnyInputDuringAStepStopsEverything)
+{
+  for (const std::string input : {"\n", "n\n", "q\n", "x"}) {
+    TempDir dir;
+    FakeCar car;
+    int pipe_fds[2];
+    ASSERT_EQ(::pipe(pipe_fds), 0);
+    RunOptions options = options_;
+    options.device = car.path();
+    options.out_path = dir.file("run.jsonl");
+    RunIo io = io_;
+    io.stdin_fd = pipe_fds[0];
+    LockedStream out, err;
+    io.out = &out;
+    io.err = &err;
+    SweepConfig config = paced_throttle();
+    config.hold_s = 3.0;
+    const auto plan = build_plan(config);
+    car.start();
+    RunResult result;
+    std::thread runner([&]() {result = run_sweep(config, plan, profile_, options, io);});
+    ASSERT_EQ(::write(pipe_fds[1], "go\n", 3), 3);
+    ASSERT_TRUE(out.wait_for("Type n + Enter", 1, 20000ms));
+    ASSERT_EQ(::write(pipe_fds[1], "n\n", 2), 2);
+    ASSERT_TRUE(car.wait_for_motion(5000ms));
+    std::this_thread::sleep_for(300ms);
+    const int64_t pressed = steady_ns();
+    ASSERT_EQ(::write(pipe_fds[1], input.data(), input.size()), static_cast<ssize_t>(input.size()));
+    if (input == "x") {
+      ASSERT_EQ(::write(pipe_fds[1], "\n", 1), 1);  // the line is complete a moment later
+    }
+    runner.join();
+    EXPECT_EQ(result.exit_code, kExitOperatorStop) << "input " << input;
+    const int64_t neutral = car.first_neutral_after(pressed);
+    ASSERT_GT(neutral, 0) << input;
+    EXPECT_LT(neutral - pressed, 250 * kMs) << input;
+    EXPECT_EQ(car.commands().back().throttle, 0.0);
+    car.stop();
+    ::close(pipe_fds[0]);
+    ::close(pipe_fds[1]);
+  }
+}
+
+TEST_F(PacedRun, EndOfInputDuringAStepSendsNeutral)
+{
+  SweepConfig config = paced_throttle();
+  start(config);
+  type("go\n");
+  ASSERT_TRUE(wait_for_prompt(1));
+  answer("n\n");
+  ASSERT_TRUE(car_.wait_for_motion(5000ms));
+  const int64_t closed = steady_ns();
+  close_stdin();
+  const RunResult result = finish();
+  EXPECT_EQ(result.exit_code, kExitOperatorStop);
+  const int64_t neutral = car_.first_neutral_after(closed);
+  ASSERT_GT(neutral, 0);
+  EXPECT_LT(neutral - closed, 250 * kMs);
+}
+
+TEST_F(PacedRun, AStallWhilePausedEndsTheRunWithoutMotion)
+{
+  for (const bool wheel : {true, false}) {
+    TempDir dir;
+    FakeCar car;
+    int pipe_fds[2];
+    ASSERT_EQ(::pipe(pipe_fds), 0);
+    RunOptions options = options_;
+    options.device = car.path();
+    options.out_path = dir.file("run.jsonl");
+    RunIo io = io_;
+    io.stdin_fd = pipe_fds[0];
+    LockedStream out, err;
+    io.out = &out;
+    io.err = &err;
+    const SweepConfig config = paced_throttle();
+    const auto plan = build_plan(config);
+    car.start();
+    RunResult result;
+    std::thread runner([&]() {result = run_sweep(config, plan, profile_, options, io);});
+    ASSERT_EQ(::write(pipe_fds[1], "go\n", 3), 3);
+    ASSERT_TRUE(out.wait_for("Type n + Enter", 1, 20000ms));
+    const int64_t stalled = steady_ns();
+    (wheel ? car.stall_wheel : car.stall_imu) = true;
+    runner.join();
+    EXPECT_EQ(result.exit_code, kExitAborted) << wheel;
+    EXPECT_NE(result.reason.find(wheel ? "wheel telemetry stalled" : "IMU telemetry stalled"), std::string::npos) << result.reason;
+    EXPECT_FALSE(car.moved());
+    EXPECT_LT(car.commands().back().ns - stalled, 1000 * kMs);
+    EXPECT_EQ(car.commands().back().throttle, 0.0);
+    car.stop();
+    ::close(pipe_fds[0]);
+    ::close(pipe_fds[1]);
+  }
+}
+
+TEST_F(PacedRun, ACarThatNeverComesToRestEndsTheRun)
+{
+  SweepConfig config = paced_throttle();
+  config.standstill_timeout_s = 1.5;
+  start(config);
+  type("go\n");
+  ASSERT_TRUE(wait_for_prompt(1));
+  answer("n\n");
+  ASSERT_TRUE(car_.wait_for_motion(5000ms));
+  car_.speed_override = 0.3;      // the encoder keeps reporting motion
+  const RunResult result = finish();
+  EXPECT_EQ(result.exit_code, kExitAborted);
+  EXPECT_NE(result.reason.find("did not come to rest"), std::string::npos) << result.reason;
+  expect_commands_safe();
+}
+
+TEST_F(PacedRun, TheMotionTimeCapCountsStepsNotThePauses)
+{
+  SweepConfig config = paced_throttle();
+  const auto plan = build_plan(config);   // validated with the normal cap
+  config.max_motion_s = 3.0;              // 2 s of steps fit; the pauses below do not count
+  start(config, plan);
+  type("go\n");
+  ASSERT_TRUE(wait_for_prompt(1));
+  answer("n\n");
+  ASSERT_TRUE(wait_for_prompt(2));
+  std::this_thread::sleep_for(2500ms);    // total wall time well past the 3 s cap
+  answer("n\n");
+  const RunResult result = finish();
+  EXPECT_EQ(result.exit_code, kExitCompleted) << result.reason;
+}
+
+TEST_F(PacedRun, TheStepsThemselvesStillHaveTheTimeCap)
+{
+  SweepConfig config = paced_throttle();
+  const auto plan = build_plan(config);
+  config.max_motion_s = 1.5;              // a 1 s step passes, the second tips over
+  start(config, plan);
+  type("go\n");
+  ASSERT_TRUE(wait_for_prompt(1));
+  answer("n\n");
+  ASSERT_TRUE(wait_for_prompt(2));
+  answer("n\n");
+  const RunResult result = finish();
+  EXPECT_EQ(result.exit_code, kExitAborted);
+  EXPECT_NE(result.reason.find("motion time exceeded"), std::string::npos) << result.reason;
+  expect_commands_safe();
+}
+
 // ---------------------------------------------------------------- command line
 
 TEST(SweepCli, ParsesTheDocumentedForms)
@@ -982,6 +1415,16 @@ TEST(SweepCli, ParsesTheDocumentedForms)
   cli = parse({"bench"});
   EXPECT_TRUE(cli.error.empty()) << cli.error;
   EXPECT_EQ(cli.config.mode, Mode::Bench);
+  EXPECT_TRUE(cli.config.paced == false);  // bench keeps its fixed schedule
+  cli = parse({"throttle", "--note", "tile floor, full battery"});
+  EXPECT_TRUE(cli.config.paced);           // operator-paced is the default on the ground
+  cli = parse({"steer", "--note", "tile floor, full battery"});
+  EXPECT_TRUE(cli.config.paced);
+  cli = parse({"throttle", "--note", "tile floor, full battery", "--fixed-schedule"});
+  EXPECT_TRUE(cli.error.empty()) << cli.error;
+  EXPECT_FALSE(cli.config.paced);
+  cli = parse({"steer", "--fixed-schedule", "--note", "tile floor, full battery"});
+  EXPECT_FALSE(cli.config.paced);
   EXPECT_TRUE(parse({"--help"}).help);
   EXPECT_TRUE(parse({"throttle", "--help"}).help);
 }
@@ -1005,6 +1448,8 @@ TEST(SweepCli, IsStrict)
   EXPECT_TRUE(error({"steer", "--note", note, "--steer-points", "9.5"}));
   EXPECT_TRUE(error({"throttle", "--note", note, "--out", ""}));
   EXPECT_TRUE(error({"throttle", "--note", note, "--handshake-timeout-s", "0"}));
+  EXPECT_TRUE(error({"bench", "--fixed-schedule"}));                       // bench is always fixed
+  EXPECT_TRUE(error({"throttle", "--note", note, "--fixed-schedule", "--fixed-schedule"}));
 }
 
 }  // namespace

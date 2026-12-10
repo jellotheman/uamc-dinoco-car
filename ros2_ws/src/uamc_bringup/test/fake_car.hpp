@@ -96,6 +96,17 @@ public:
     return -1;
   }
 
+  // The time of the first throttle frame after `after_ns`, or -1.
+  int64_t first_motion_ns_after(int64_t after_ns) const
+  {
+    for (const auto & c : commands()) {
+      if (c.valid && c.throttle > 0.0 && c.ns > after_ns) {
+        return c.ns;
+      }
+    }
+    return -1;
+  }
+
   bool moved() const {return first_motion_ns() >= 0;}
 
   bool wait_for_motion(std::chrono::milliseconds timeout, double min = 0.0) const

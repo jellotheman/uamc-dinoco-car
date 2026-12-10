@@ -146,7 +146,33 @@ protected:
     return {"throttle", "--profile", ACTUATOR_SWEEP_PROFILE_PATH, "--device", car_.path(),
             "--out", file("run.jsonl"), "--note", "test run, fake car", "--start", "0.25",
             "--stop", "0.30", "--step", "0.05", "--hold-s", "1", "--gap-s", "1",
-            "--handshake-timeout-s", "3"};
+            "--handshake-timeout-s", "3", "--fixed-schedule"};
+  }
+
+  // The same run, operator-paced (the default of the real tool).
+  std::vector<std::string> paced_args() const
+  {
+    auto args = run_args();
+    args.pop_back();
+    return args;
+  }
+
+  // Waits until `needle` has appeared `times` times in the program's output.
+  bool wait_for_output(const std::string & needle, size_t times, std::chrono::milliseconds timeout = 25000ms)
+  {
+    const auto end = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < end) {
+      const std::string text = read_file(file("out"));
+      size_t n = 0;
+      for (size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1)) {
+        ++n;
+      }
+      if (n >= times) {
+        return true;
+      }
+      std::this_thread::sleep_for(20ms);
+    }
+    return false;
   }
 
   // Types go, waits for the first throttle frame on the wire, and returns.
@@ -271,6 +297,64 @@ TEST_F(SweepCli, ACompleteRunExitsZeroAndLeavesARecording)
     "assert r.mode == 'throttle' and len(r.wheels) > 300 and len(r.imus) > 100, r.mode;" +
     "assert len([i for i in r.plan if i['phase'] == 'step']) == 2\"";
   EXPECT_EQ(std::system(check.c_str()), 0);
+}
+
+class SweepCliPaced : public SweepCli {};
+
+TEST_F(SweepCliPaced, IsTheDefaultAndRunsToTheEndOnN)
+{
+  Child child(paced_args(), file("out"), file("err"));
+  car_.start();
+  child.type("go\n");
+  ASSERT_TRUE(wait_for_output("Type n + Enter", 1)) << read_file(file("out")) << read_file(file("err"));
+  std::this_thread::sleep_for(600ms);
+  EXPECT_FALSE(car_.moved());
+  child.type("n\n");
+  ASSERT_TRUE(wait_for_output("Type n + Enter", 2));
+  child.type("n\n");
+  const ChildResult result = child.wait(30000ms);
+  EXPECT_EQ(result.exit_code, 0) << read_file(file("err")) << read_file(file("out"));
+  EXPECT_NE(read_file(file("out")).find("travelled"), std::string::npos);
+  EXPECT_NE(read_file(file("run.jsonl")).find("\"event\":\"pause_start\""), std::string::npos);
+  EXPECT_EQ(car_.commands().back().throttle, 0.0);
+}
+
+TEST_F(SweepCliPaced, AnyInputDuringAStepAndSignalsAtAPauseStopTheRealProgram)
+{
+  {
+    Child child(paced_args(), file("out"), file("err"));
+    car_.start();
+    child.type("go\n");
+    ASSERT_TRUE(wait_for_output("Type n + Enter", 1));
+    child.type("n\n");
+    ASSERT_TRUE(car_.wait_for_motion(5000ms));
+    const int64_t pressed = steady_ns();
+    child.type("\n");
+    EXPECT_EQ(child.wait().exit_code, 3);
+    const int64_t neutral = car_.first_neutral_after(pressed);
+    ASSERT_GT(neutral, 0);
+    EXPECT_LT(neutral - pressed, 300 * kMs);
+  }
+  for (const int number : {SIGINT, SIGTERM}) {
+    FakeCar car;
+    car.start();
+    std::vector<std::string> args = paced_args();
+    for (size_t i = 0; i + 1 < args.size(); ++i) {
+      if (args[i] == "--device") {args[i + 1] = car.path();}
+      if (args[i] == "--out") {args[i + 1] = file("run" + std::to_string(number) + ".jsonl");}
+    }
+    { std::ofstream(file("out")); }   // no stale prompt from the previous child
+    Child child(args, file("out"), file("err"));
+    child.type("go\n");
+    ASSERT_TRUE(wait_for_output("Type n + Enter", 1));
+    child.signal(number);
+    const ChildResult result = child.wait();
+    EXPECT_EQ(result.exit_code, 3) << number;
+    EXPECT_EQ(result.term_signal, 0);
+    EXPECT_FALSE(car.moved());
+    EXPECT_EQ(car.commands().back().throttle, 0.0);
+    car.stop();
+  }
 }
 
 }  // namespace
