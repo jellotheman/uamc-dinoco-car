@@ -909,3 +909,20 @@ they are Basic course settings, and `basic_course.*` stays Basic-specific). The 
   updated; T8 should check the `uamc_tracking` README (names `bypass_tracker`?), `uamc_tracking_nav2` README (add the instance name `bypass` beside `lane`),
   the `uamc_sim` README, the design docs, the wiki index and an evidence page. Launch arguments and `test-sim.sh` flags are in `docs/guides/testing.md`.
   Historical wiki pages and handoffs still use the old `BasicBypassReference` name on purpose.
+
+### 2026-12-10: T7b, heat-specific naming
+
+On 2026-12-10, T7b renamed the general capabilities that carried a heat's name, on top of `a1ea72c`, with no behaviour change
+(commits `d9ba829` `QualificationLimits` is `DriveLimits` in `task_policy.hpp`; `3c9e4d1` `observe_basic_course` is
+`observe_course_marks`, with replay accepting both keys and a test for an old-key `session.json`; `47979eb` "Course marking view"
+status strings; `094ac3a` "Assessment requires" reasons and `TEST_FOOTPRINT`/`TEST_HORIZON`; `8332844` two comments; `328d96a`
+plan ticket and carried-forward item). No scorer, script or test matched the changed strings.
+
+- **Kept, and why.** `profile_revision` (recorded in session and scorer output; change with a real revision).
+  `BasicState`/`BasicPhase`/`/mission/basic_state`, task values `basic_heat`/`obstacle_stop`, scene manifests and `basic_*`
+  parameters and launch arguments (archived bag types, session snapshots, scorers, the regression matrix). `practice_*` nodes and
+  actions ("practice" is the operating mode). Scorers, test case names, `BasicCourse`/`BasicPolicy` (the Basic heat's own logic).
+  The mission-state coupling is carried forward as a generic task-state interface item.
+- **Gates.** Clean `./scripts/test-ros.sh`: 955 tests, 0 failures (one incremental run showed 2 failures that passed on rerun,
+  the known parallel flakes). `./scripts/test-sim.sh quick`: 2 of 2 passed. `./scripts/test-replay.sh`: passed.
+  `./scripts/test-scorer-compat.sh` against the retained relocated archive and the `2a07cd1` baseline: 13 of 13 matched.
