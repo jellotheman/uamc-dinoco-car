@@ -58,6 +58,7 @@ CourseMatcher::CourseMatcher(const rclcpp::NodeOptions & options)
   config.beside_lane_sigma_m = declare_parameter("beside_lane_sigma_m", config.beside_lane_sigma_m);
   config.lateral_valid_travel_m = declare_parameter("lateral_valid_travel_m", config.lateral_valid_travel_m);
   config.dead_reckoning_after_m = declare_parameter("dead_reckoning_after_m", config.dead_reckoning_after_m);
+  config.correction_blend_m = declare_parameter("correction_blend_m", config.correction_blend_m);
   config.lost_after_rejections = static_cast<int>(
     declare_parameter<int64_t>("lost_after_rejections", config.lost_after_rejections));
 

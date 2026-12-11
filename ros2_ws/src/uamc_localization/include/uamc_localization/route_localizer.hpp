@@ -44,6 +44,10 @@ struct LocalizerConfig
   double start_yaw_tolerance_rad = 0.6;
   /// How far back an event's stamp may reach into the odometry history.
   double history_s = 5.0;
+  /// The published `map` <- `odom` blends to an accepted snap's new value over this much odometry
+  /// travel (D3: 0.3 to 0.5 m). 0 steps it at the snap. Only the transform is smoothed: the route
+  /// estimate (`s`, `d`, `psi`) changes at once.
+  double correction_blend_m = 0.4;
 };
 
 /// Where an overlay landmark lies on the route: every route position where its edge is driven
@@ -179,14 +183,19 @@ public:
 
   /// Current state at the latest odometry sample.
   Progress progress() const;
-  /// `map` <- `odom`: the slow correction frame (REP-105). It is set at the first odometry sample
-  /// after `start` and again at each accepted snap, to the estimated map pose of the rear axle
-  /// (the route point at `s`, shifted by `d` and turned by `psi` while those are valid) composed
-  /// with the inverse of the odometry pose, and held between snaps. So the car's heading wobble
-  /// in its lane is not absorbed into it, and a rejected snap leaves it alone. It steps at a
-  /// snap; the tracker does not read it, so the step is not smoothed. Empty before the first
-  /// sample.
+  /// `map` <- `odom`: the slow correction frame (REP-105), the one to publish. Its target is set
+  /// at the first odometry sample after `start` and again at each accepted snap, to the estimated
+  /// map pose of the rear axle (the route point at `s`, shifted by `d` and turned by `psi` while
+  /// those are valid) composed with the inverse of the odometry pose, and held between snaps. So
+  /// the car's heading wobble in its lane is not absorbed into it, and a rejected snap leaves it
+  /// alone. At an accepted snap the published value does not step: it blends from where it is to
+  /// the new target over `correction_blend_m` of odometry travel (D3; a stopped car keeps the
+  /// blend paused), x and y linearly and the yaw along the short way round. A snap during a blend
+  /// restarts it from the current value, so corrections never stack. The route estimate
+  /// (`progress()`) is not smoothed. Empty before the first sample.
   std::optional<MapFromOdom> map_from_odom() const {return map_from_odom_;}
+  /// Where `map_from_odom()` is heading: the frame the current estimate implies.
+  std::optional<MapFromOdom> target_map_from_odom() const {return target_;}
 
   const std::vector<SnapRecord> & records() const {return records_;}
   const uamc_course::ArcLengthPath & path() const {return *path_;}
@@ -212,6 +221,7 @@ private:
 
   HistoryEntry history_at(std::int64_t stamp_ns) const;
   void anchor_map_from_odom();
+  void advance_blend(double distance_m);
   double sigma_at_travel(double travel) const;
   Status status() const;
 
@@ -224,7 +234,10 @@ private:
   bool frozen_ = false;
   bool lost_ = false;
   std::optional<OdomSample> last_;
-  std::optional<MapFromOdom> map_from_odom_;
+  std::optional<MapFromOdom> map_from_odom_;  ///< published: blends towards `target_`
+  std::optional<MapFromOdom> target_;
+  MapFromOdom blend_from_;  ///< the published value when the current blend began
+  double blend_travel_m_ = 0.0;  ///< odometry distance since then
   double s_ = 0.0;
   double d_ = 0.0;
   double psi_ = 0.0;

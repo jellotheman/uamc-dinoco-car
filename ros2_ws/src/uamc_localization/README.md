@@ -32,8 +32,8 @@ the interface messages.
   from the event, so a camera detector snaps the same way as the truth observer. A route that
   drives an edge twice uses the pass nearest the estimate. A line across the lane (stop line,
   crosswalk, finish) also gives `d` and `psi` from `lateral_m` and `yaw_rad`; they stay valid for
-  1 m of travel. Corrections are applied at once (D3's spread over 0.3 to 0.5 m is not done: the
-  tracker does not read `s`, and a heading or offset change is small for a line; open item).
+  1 m of travel. The route estimate (`s`, `d`, `psi` in `RouteProgress`) takes a correction **at once**, so
+  holds and stop lines use the best estimate; only the published `map` to `odom` is smoothed (below).
   A landmark is placed by `uamc_course` (`landmarks()` and `ArcLengthPath::s_of_edge_offset`, every pass); the one nearest the estimate is used.
 - **Start at Arm.** The run starts, and `map` to `odom` is initialised from the declared start, when
   `/authority/status` shows a new armed run (a new `identity.arm_id`); a second run in the same session
@@ -51,6 +51,18 @@ the interface messages.
 - **Correction age.** `correction_stamp`, `correction_age_s` (odometry time since the last applied
   snap), `correction_size_m` and `correction_landmark_id`. `frozen` ignores corrections (parking
   runs bay-relative, T11; nothing sets it yet).
+- **Correction smoothing (D3).** At an accepted snap `map` to `odom` does not step: the published
+  transform blends from its current value to the new target over `correction_blend_m` (default
+  0.4 m, D3 says 0.3 to 0.5 m) of **odometry travel**, not time, so a stopped car keeps the blend
+  paused. x and y blend linearly, the yaw along the short way round (`wrap_angle` from
+  `uamc_assessment/angle.hpp`). A snap during a blend restarts it from the current blended value
+  to the new target; corrections never stack. A rejected snap changes nothing; a new run at Arm
+  resets the blend. `correction_blend_m:=0` steps at the snap as before. The ROS-free core owns the
+  blend (`map_from_odom()` is the published value, `target_map_from_odom()` where it is heading); the
+  node publishes what the core gives. Since `map` to `base_link` (what the operator draws) goes
+  through this transform, the car's drawn pose slides over about 0.4 m instead of jumping. This
+  was checked in the simulation (`test-sim.sh localize`, odometry error injected); the 0.4 m is a
+  simulation-chosen starting value, not measured on the car.
 - **Not done (open).** No lane-tracker input for `d` and `psi` yet; no random-start search
   (D12's later increment); no second `robot_localization` instance.
 
@@ -69,13 +81,14 @@ ros2 run uamc_localization course_matcher --ros-args -p use_sim_time:=true \
 | `route_start_id` (default: the declared start), `route_via`, `route_to` | The route, planned with `plan_route_reference` (the same call the truth observer makes) from the node of that start. |
 | `odometry_topic` (`/odometry/filtered`), `publish_tf`, `route_id` | |
 | Estimator bounds | `start_sigma_m`, `odom_scale_sigma`, `gate_sigmas`, `min_gate_m`, `max_gate_m`, `default_ahead_sigma_m`, `beside_lane_sigma_m` (0.25 m added to a sign's or bay's range sigma), `lateral_valid_travel_m`, `dead_reckoning_after_m`, `lost_after_rejections` (defaults above, all provisional until C4). |
+| `correction_blend_m` (0.4) | Odometry travel over which `map` to `odom` blends to an accepted snap (D3). 0 steps it. Provisional until C4. |
 
 | Topic | Type | |
 | --- | --- | --- |
 | `/odometry/filtered` | `nav_msgs/Odometry` in | The EKF output (physical) or `sim_odom_relay` (simulation): pose in `odom`. The EKF keeps `odom` to `base_link`. |
 | `/perception/landmarks` | `LandmarkEvent` in | From any source: lane image, detector (T7, T8), truth observer. |
 | `/localization/route_progress` | `RouteProgress` out | At the odometry rate, stamped with the odometry. `frame_id` `map`. `edge_id`/`s_m` along the edge, `route_s_m` along the whole route. Mission turns it into `RouteCursor` with `route_cursor_from_progress`. |
-| `/tf` | `map` to `odom` out | The route point at `s` (shifted by `d` and turned by `psi` while valid) composed with the inverse of the odometry pose. It is held between snaps and steps only at an accepted snap (and at the start), as REP-105 allows for `map`; odometry carries the car in between, so the pose from `map` to `base_link` is smooth. |
+| `/tf` | `map` to `odom` out | The route point at `s` (shifted by `d` and turned by `psi` while valid) composed with the inverse of the odometry pose. It is held between snaps and moves only after an accepted snap (and at the start), blending to the new value over `correction_blend_m` of travel (D3), so the pose from `map` to `base_link` stays smooth. `RouteProgress` is not smoothed. |
 
 A start that cannot be resolved (no task start and no `start_id`, an unknown ID, off the route)
 leaves the matcher publishing status UNINITIALISED with the reason; it does not stop the node.
@@ -84,7 +97,9 @@ leaves the matcher publishing status UNINITIALISED with the reason; it does not 
 
 `route_localizer_test` (synthetic: straight and curved route, drifting and scaled odometry, noise,
 latency and dropout, gate, wrong start, lost and recovery, edge transitions, correction age, an edge
-driven twice, `d` and `psi` from a line) and `course_matcher_node_test` (ROS domain 82, the real
+driven twice, `d` and `psi` from a line, the correction blend: spread over the distance, paused when
+stopped, restart mid-blend, no snap and rejected snap, reset at a new run, `s` jumping while the frame
+blends) and `course_matcher_node_test` (ROS domain 82, the real
 graph and practice overlay). The sim check, `./scripts/test-sim.sh localize`, is described in the
 [bringup README](../uamc_bringup/README.md#course-matcher-sim-check-sim-only).
 

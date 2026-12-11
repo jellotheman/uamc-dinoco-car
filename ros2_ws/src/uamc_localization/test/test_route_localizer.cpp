@@ -613,17 +613,235 @@ TEST_F(LocalizerTest, MapFromOdomHoldsBetweenSnapsAndMovesOnlyAtAnAcceptedOne)
   EXPECT_EQ(localizer.snap(far).outcome, SnapOutcome::Rejected);
   EXPECT_DOUBLE_EQ(localizer.map_from_odom()->x, held->x);
   EXPECT_DOUBLE_EQ(localizer.map_from_odom()->yaw, held->yaw);
-  // An accepted one moves it, and the car's estimated pose is then on the route at the new `s`.
+  // An accepted one moves the target, and the car's estimated pose is then on the route at the
+  // new `s` (the published transform blends to it: see the blend tests below).
   LandmarkObservation line;
   line.stamp_ns = stamp;
   line.landmark_id = "sl_1";
   line.crossed = true;
   ASSERT_EQ(localizer.snap(line).outcome, SnapOutcome::Accepted);
-  const auto moved = localizer.map_from_odom();
+  const auto moved = localizer.target_map_from_odom();
   ASSERT_TRUE(moved);
   EXPECT_GT(std::fabs(moved->x - held->x) + std::fabs(moved->yaw - held->yaw), 0.05);
   const auto point = one_lap->at(localizer.progress().route_s_m);
   EXPECT_NEAR(moved->x + std::cos(moved->yaw) * 13.795 - std::sin(moved->yaw) * 5.0, point.x, 1e-9);
+}
+
+// D3 correction smoothing: the published map -> odom blends to an accepted snap's target over a
+// travel distance; the route estimate itself jumps at once.
+class BlendTest : public LocalizerTest
+{
+protected:
+  static constexpr double kBlend = 0.4;
+
+  void SetUp() override
+  {
+    LocalizerTest::SetUp();
+    LocalizerConfig config;
+    config.correction_blend_m = kBlend;
+    localizer = std::make_unique<RouteLocalizer>(course, one_lap, config);
+    begin();
+  }
+
+  void begin()
+  {
+    ASSERT_EQ(localizer->start(*course->find_start("start")), "");
+    travelled = 0.0;
+    stamp = 1'000'000'000;
+    localizer->update_odometry({stamp, 10.0, 5.0, 0.0});
+  }
+
+  /// Drive straight on in odometry by `distance` metres in steps of at most 0.05 m.
+  void drive(double distance)
+  {
+    const double sign = distance < 0.0 ? -1.0 : 1.0;
+    for (double left = std::fabs(distance); left > 1e-12;) {
+      const double step = std::min(0.05, left);
+      left -= step;
+      travelled += sign * step;
+      stamp += 33'000'000;
+      localizer->update_odometry({stamp, 10.0 + travelled, 5.0, 0.0});
+    }
+  }
+
+  SnapOutcome snap_line(double ahead = 0.0, bool crossed = true)
+  {
+    LandmarkObservation line;
+    line.stamp_ns = stamp;
+    line.landmark_id = "sl_1";
+    line.crossed = crossed;
+    line.ahead_valid = !crossed;
+    line.ahead_m = ahead;
+    line.ahead_variance_m2 = 1e-6;
+    return localizer->snap(line).outcome;
+  }
+
+  static double distance_between(const MapFromOdom & a, const MapFromOdom & b)
+  {
+    return std::hypot(a.x - b.x, a.y - b.y) + std::fabs(wrap_angle(a.yaw - b.yaw));
+  }
+
+  std::unique_ptr<RouteLocalizer> localizer;
+  double travelled = 0.0;
+  std::int64_t stamp = 0;
+};
+
+TEST_F(BlendTest, ASnapIsSpreadOverTheBlendDistanceOfOdometryTravel)
+{
+  drive(3.8);
+  const MapFromOdom held = *localizer->map_from_odom();
+  ASSERT_EQ(snap_line(), SnapOutcome::Accepted);
+  const MapFromOdom target = *localizer->target_map_from_odom();
+  ASSERT_GT(distance_between(held, target), 0.05);
+  // At the snap the published frame has not moved.
+  EXPECT_DOUBLE_EQ(localizer->map_from_odom()->x, held.x);
+  EXPECT_DOUBLE_EQ(localizer->map_from_odom()->y, held.y);
+  EXPECT_DOUBLE_EQ(localizer->map_from_odom()->yaw, held.yaw);
+  double largest_step = 0.0;
+  MapFromOdom previous = held;
+  for (int i = 1; i <= 8; ++i) {
+    drive(0.05);
+    const MapFromOdom now = *localizer->map_from_odom();
+    const double f = i * 0.05 / kBlend;
+    EXPECT_NEAR(now.x, held.x + f * (target.x - held.x), 1e-9) << i;
+    EXPECT_NEAR(now.y, held.y + f * (target.y - held.y), 1e-9) << i;
+    EXPECT_NEAR(now.yaw, wrap_angle(held.yaw + f * wrap_angle(target.yaw - held.yaw)), 1e-9) << i;
+    largest_step = std::max(largest_step, distance_between(now, previous));
+    previous = now;
+  }
+  // The whole correction is done after the blend distance; it neither overshoots nor keeps moving.
+  EXPECT_NEAR(previous.x, target.x, 1e-9);
+  EXPECT_NEAR(previous.yaw, target.yaw, 1e-9);
+  drive(0.5);
+  EXPECT_DOUBLE_EQ(localizer->map_from_odom()->x, target.x);
+  EXPECT_DOUBLE_EQ(localizer->map_from_odom()->yaw, target.yaw);
+  // One tick moves it by at most the share of the correction one 0.05 m tick covers.
+  EXPECT_LE(largest_step, distance_between(held, target) * 0.05 / kBlend + 1e-9);
+}
+
+TEST_F(BlendTest, AStoppedCarKeepsTheBlendPaused)
+{
+  drive(3.8);
+  ASSERT_EQ(snap_line(), SnapOutcome::Accepted);
+  drive(0.1);
+  const MapFromOdom midway = *localizer->map_from_odom();
+  // Time passes, odometry reports the same pose: nothing moves.
+  for (int i = 0; i < 100; ++i) {
+    stamp += 33'000'000;
+    localizer->update_odometry({stamp, 10.0 + travelled, 5.0, 0.0});
+  }
+  EXPECT_DOUBLE_EQ(localizer->map_from_odom()->x, midway.x);
+  EXPECT_DOUBLE_EQ(localizer->map_from_odom()->y, midway.y);
+  EXPECT_DOUBLE_EQ(localizer->map_from_odom()->yaw, midway.yaw);
+  // It resumes with the distance: 0.1 m done, 0.3 m to go.
+  drive(0.3);
+  EXPECT_NEAR(distance_between(*localizer->map_from_odom(), *localizer->target_map_from_odom()), 0.0, 1e-9);
+}
+
+TEST_F(BlendTest, ASnapDuringABlendRestartsFromTheCurrentValueAndNeverStacks)
+{
+  drive(3.8);
+  ASSERT_EQ(snap_line(), SnapOutcome::Accepted);
+  const MapFromOdom first_target = *localizer->target_map_from_odom();
+  drive(0.2);
+  const MapFromOdom midway = *localizer->map_from_odom();
+  // A second report (the line is at the rear axle, though the estimate is 0.18 m past it) moves the target again.
+  ASSERT_EQ(snap_line(0.0, false), SnapOutcome::Accepted);
+  const MapFromOdom second_target = *localizer->target_map_from_odom();
+  ASSERT_GT(distance_between(first_target, second_target), 0.05);
+  // The published value is continuous at the second snap...
+  EXPECT_DOUBLE_EQ(localizer->map_from_odom()->x, midway.x);
+  EXPECT_DOUBLE_EQ(localizer->map_from_odom()->yaw, midway.yaw);
+  // ... and reaches the new target after one blend distance from the second snap, not before.
+  drive(0.2);
+  const MapFromOdom half = *localizer->map_from_odom();
+  EXPECT_NEAR(half.x, midway.x + 0.5 * (second_target.x - midway.x), 1e-9);
+  EXPECT_GT(distance_between(half, second_target), 0.01);
+  drive(0.2);
+  EXPECT_NEAR(distance_between(*localizer->map_from_odom(), second_target), 0.0, 1e-9);
+}
+
+TEST_F(BlendTest, WithoutASnapNothingMovesAndARejectedSnapChangesNothing)
+{
+  const MapFromOdom held = *localizer->map_from_odom();
+  drive(3.0);
+  EXPECT_NEAR(distance_between(*localizer->map_from_odom(), held), 0.0, 1e-12);
+  EXPECT_NEAR(distance_between(*localizer->target_map_from_odom(), held), 0.0, 1e-12);
+  // A landmark 7 m away is beyond the gate.
+  LandmarkObservation far;
+  far.stamp_ns = stamp;
+  far.landmark_id = "sign_2";
+  far.crossed = true;
+  ASSERT_EQ(localizer->snap(far).outcome, SnapOutcome::Rejected);
+  EXPECT_NEAR(distance_between(*localizer->map_from_odom(), held), 0.0, 1e-12);
+  EXPECT_NEAR(distance_between(*localizer->target_map_from_odom(), held), 0.0, 1e-12);
+  // A rejection in the middle of a blend neither restarts nor stalls it.
+  drive(0.8);
+  ASSERT_EQ(snap_line(), SnapOutcome::Accepted);
+  const MapFromOdom target = *localizer->target_map_from_odom();
+  drive(0.1);
+  const MapFromOdom midway = *localizer->map_from_odom();
+  far.stamp_ns = stamp;
+  ASSERT_EQ(localizer->snap(far).outcome, SnapOutcome::Rejected);
+  EXPECT_DOUBLE_EQ(localizer->map_from_odom()->x, midway.x);
+  EXPECT_NEAR(distance_between(*localizer->target_map_from_odom(), target), 0.0, 1e-12);
+  drive(0.3);
+  EXPECT_NEAR(distance_between(*localizer->map_from_odom(), target), 0.0, 1e-9);
+}
+
+TEST_F(BlendTest, AReInitialisationAtArmResetsTheBlend)
+{
+  drive(3.8);
+  ASSERT_EQ(snap_line(), SnapOutcome::Accepted);
+  drive(0.1);
+  ASSERT_GT(distance_between(*localizer->map_from_odom(), *localizer->target_map_from_odom()), 0.01);
+  // A new run: the old blend is gone with the old estimate.
+  ASSERT_EQ(localizer->start(*course->find_start("start")), "");
+  EXPECT_FALSE(localizer->map_from_odom());
+  EXPECT_FALSE(localizer->target_map_from_odom());
+  stamp += 33'000'000;
+  localizer->update_odometry({stamp, 20.0, -4.0, 1.0});
+  ASSERT_TRUE(localizer->map_from_odom());
+  EXPECT_NEAR(distance_between(*localizer->map_from_odom(), *localizer->target_map_from_odom()), 0.0, 1e-12);
+  // And it stays: the odometry that follows does not blend from the previous run's value.
+  const MapFromOdom fresh = *localizer->map_from_odom();
+  stamp += 33'000'000;
+  localizer->update_odometry({stamp, 20.2, -4.0, 1.0});
+  EXPECT_NEAR(distance_between(*localizer->map_from_odom(), fresh), 0.0, 1e-12);
+}
+
+TEST_F(BlendTest, TheRouteEstimateJumpsAtOnceWhileTheFrameBlends)
+{
+  drive(3.8);
+  const double before = localizer->progress().route_s_m;
+  const MapFromOdom held = *localizer->map_from_odom();
+  ASSERT_EQ(snap_line(), SnapOutcome::Accepted);
+  const auto progress = localizer->progress();
+  // s is on the line (4.0 m) at once: holds and stop lines use the best estimate.
+  EXPECT_NEAR(progress.route_s_m, 4.0, 0.01);
+  EXPECT_GT(progress.route_s_m - before, 0.1);
+  EXPECT_DOUBLE_EQ(localizer->map_from_odom()->x, held.x);
+  // Mid-blend the frame has moved only part of the way.
+  drive(0.1);
+  const double share = distance_between(*localizer->map_from_odom(), held) /
+    distance_between(*localizer->target_map_from_odom(), held);
+  EXPECT_NEAR(share, 0.25, 1e-6);
+}
+
+TEST_F(BlendTest, AZeroBlendDistanceStepsAtTheSnapAsBefore)
+{
+  LocalizerConfig config;
+  config.correction_blend_m = 0.0;
+  RouteLocalizer stepping(course, one_lap, config);
+  ASSERT_EQ(stepping.start(*course->find_start("start")), "");
+  stepping.update_odometry({1'000'000'000, 10.0, 5.0, 0.0});
+  stepping.update_odometry({1'033'000'000, 13.8, 5.0, 0.0});
+  LandmarkObservation line;
+  line.stamp_ns = 1'033'000'000;
+  line.landmark_id = "sl_1";
+  line.crossed = true;
+  ASSERT_EQ(stepping.snap(line).outcome, SnapOutcome::Accepted);
+  EXPECT_NEAR(distance_between(*stepping.map_from_odom(), *stepping.target_map_from_odom()), 0.0, 1e-12);
 }
 
 }  // namespace

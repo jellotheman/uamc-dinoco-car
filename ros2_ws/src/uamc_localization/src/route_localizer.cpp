@@ -85,6 +85,8 @@ std::string RouteLocalizer::start(const uamc_course::StartPose & start)
   lost_ = false;
   last_.reset();
   map_from_odom_.reset();
+  target_.reset();
+  blend_travel_m_ = 0.0;
   history_.clear();
   records_.clear();
   correction_.reset();
@@ -159,6 +161,7 @@ void RouteLocalizer::update_odometry(const OdomSample & sample)
   }
   s_ = std::clamp(s_ + ds, 0.0, path_->length());
   travel_ += std::fabs(ell);
+  advance_blend(std::fabs(ell));
   last_ = sample;
   history_.push_back({sample.stamp_ns, s_, d_, psi_, travel_});
   const auto horizon = static_cast<std::int64_t>(config_.history_s * 1e9);
@@ -338,6 +341,22 @@ Progress RouteLocalizer::progress() const
   return out;
 }
 
+void RouteLocalizer::advance_blend(double distance_m)
+{
+  if (!target_ || !map_from_odom_) {return;}
+  blend_travel_m_ += distance_m;
+  const double f = config_.correction_blend_m > 0.0 ?
+    std::min(1.0, blend_travel_m_ / config_.correction_blend_m) : 1.0;
+  if (f >= 1.0) {
+    map_from_odom_ = target_;
+    return;
+  }
+  map_from_odom_ = MapFromOdom{
+    blend_from_.x + f * (target_->x - blend_from_.x),
+    blend_from_.y + f * (target_->y - blend_from_.y),
+    wrap_angle(blend_from_.yaw + f * wrap_angle(target_->yaw - blend_from_.yaw))};
+}
+
 void RouteLocalizer::anchor_map_from_odom()
 {
   const auto point = path_->at(s_);
@@ -353,7 +372,16 @@ void RouteLocalizer::anchor_map_from_odom()
   out.yaw = wrap_angle(yaw - last_->yaw);
   out.x = x - (std::cos(out.yaw) * last_->x - std::sin(out.yaw) * last_->y);
   out.y = y - (std::sin(out.yaw) * last_->x + std::cos(out.yaw) * last_->y);
-  map_from_odom_ = out;
+  target_ = out;
+  // The first value is published as it is; a later one is blended to from the current published
+  // value (so a snap during a blend restarts from where the blend is, never stacking).
+  if (!map_from_odom_ || config_.correction_blend_m <= 0.0) {
+    map_from_odom_ = out;
+    blend_from_ = out;
+  } else {
+    blend_from_ = *map_from_odom_;
+  }
+  blend_travel_m_ = 0.0;
 }
 
 }  // namespace uamc_localization
