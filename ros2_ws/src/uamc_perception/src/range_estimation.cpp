@@ -13,30 +13,6 @@ namespace uamc::observation
 namespace
 {
 
-// The unit-depth ray (x, y, 1) of a pixel in the camera's optical frame, undistorted through the
-// calibration (the same model the lane projection uses). Empty when the calibration is unusable.
-bool pixel_ray(const CameraCalibration & model, double u, double v, double & x, double & y)
-{
-  if (!(model.fx > 0.0) || !(model.fy > 0.0) || !std::isfinite(u) || !std::isfinite(v)) {
-    return false;
-  }
-  if (model.distortion.empty()) {
-    x = (u - model.cx) / model.fx;
-    y = (v - model.cy) / model.fy;
-    return true;
-  }
-  const cv::Matx33d k(model.fx, 0, model.cx, 0, model.fy, model.cy, 0, 0, 1);
-  std::vector<cv::Point2d> in{{u, v}};
-  std::vector<cv::Point2d> out;
-  cv::undistortPoints(in, out, k, model.distortion);
-  if (out.empty() || !std::isfinite(out[0].x) || !std::isfinite(out[0].y)) {
-    return false;
-  }
-  x = out[0].x;
-  y = out[0].y;
-  return true;
-}
-
 Placement refuse(const std::string & reason)
 {
   Placement placement;
