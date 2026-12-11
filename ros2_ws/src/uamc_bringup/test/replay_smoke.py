@@ -20,8 +20,9 @@ from rosgraph_msgs.msg import Clock
 from uamc_bringup.archive import decoded_fields, validate_topics
 from uamc_interfaces.msg import (AuthorizedDrive, AuthorizedDriveV2, AuthorityStatusV2,
                                  BayObservation, DecisionRecord, LandmarkEvent, LaneObservation,
-                                 MissionStatus, MissionStatusV2, ObservationMeta, RouteProgress,
-                                 SignalObservation, SignObservation, ZoneObservation)
+                                 MissionStatus, MissionStatusV2, ObjectObservation,
+                                 ObservationMeta, RouteProgress, SignalObservation,
+                                 SignObservation, ZoneObservation)
 from uamc_sim.domain import REPLAY_DOMAIN, live_domain
 from vision_msgs.msg import Detection2DArray
 
@@ -34,12 +35,17 @@ COURSE_TOPIC_TYPES = {
     '/sim/route_truth': RouteProgress, '/localization/route_progress': RouteProgress,
     # The opt-in 2-D detector (T8a): only a session started with detector:=true records it.
     '/perception/detections': Detection2DArray,
+    # The opt-in camera observation node (T8b, observation:=true) and, in a course session, the
+    # truth observer's signs and signals moved aside while it publishes the real ones.
+    '/perception/objects': ObjectObservation,
+    '/sim/truth_signs': SignObservation, '/sim/truth_signals': SignalObservation,
 }
 
 
 # The observation topics the truth observer publishes; each message carries `meta.source`.
 TRUTH_OBSERVATIONS = {'/sim/signal_truth', '/perception/signs', '/perception/signals',
-                      '/perception/bays', '/perception/zones', '/perception/landmarks'}
+                      '/perception/bays', '/perception/zones', '/perception/landmarks',
+                      '/sim/truth_signs', '/sim/truth_signals', '/perception/objects'}
 
 
 @contextmanager
@@ -247,18 +253,39 @@ def verify(args, settings, replay, executor, commands, recomputed, results, cloc
     # one a producer of that topic can state, agree with its source id, and truth needs a session
     # that records a truth observer.
     truth_session = 'truth_observer' in settings
+    camera_session = 'observation' in settings  # the camera observation node ran (T8b)
     for name in TRUTH_OBSERVATIONS & set(course_replayed):
         producers = {ObservationMeta.SOURCE_TRUTH: 'truth_observer'}
         if name == '/perception/landmarks':
             producers[ObservationMeta.SOURCE_CAMERA] = 'lane_perception'
+        if name in ('/perception/signs', '/perception/signals') and camera_session:
+            # The camera observation node publishes these, the truth observer's copies moved to
+            # /sim/truth_signs and /sim/truth_signals: one source per topic.
+            producers = {ObservationMeta.SOURCE_CAMERA: 'observation_node'}
+        if name == '/perception/objects':
+            assert camera_session, '/perception/objects in a session that records no observation node'
+            producers = {ObservationMeta.SOURCE_CAMERA: 'observation_node'}
         for item in course_replayed[name]:
             assert item.meta.source in producers, (name, item.meta.source)
             if name != '/sim/signal_truth':  # the light scheduler's own source id
                 assert item.meta.source_id == producers[item.meta.source], (name, item.meta.source_id)
             assert truth_session or item.meta.source != ObservationMeta.SOURCE_TRUTH, (
                 f'{name}: truth observations in a session that records no truth observer')
-            if item.meta.source == ObservationMeta.SOURCE_CAMERA:
+            if item.meta.source == ObservationMeta.SOURCE_CAMERA and name == '/perception/landmarks':
                 assert item.kind != item.KIND_UNKNOWN and item.ahead_valid, name
+            if item.meta.source == ObservationMeta.SOURCE_CAMERA and name != '/perception/landmarks':
+                # The observation node: the image's own stamp, geometry in base_link, the image it
+                # used named, and votes that really are n of the voting window.
+                assert item.header.frame_id == 'base_link', (name, item.header.frame_id)
+                assert item.header.stamp.sec or item.header.stamp.nanosec, name
+                assert item.meta.valid and item.meta.inputs, name
+                for sign in getattr(item, 'signs', []):
+                    assert sign.sign_class and 1 <= sign.votes <= sign.vote_window, name
+                    assert not sign.range_valid or sign.range_m > 0.0, name
+                for state in getattr(item, 'signals', []):
+                    assert state.state in (state.UNKNOWN, state.RED, state.YELLOW, state.GREEN), name
+                for obj in getattr(item, 'objects', []):
+                    assert obj.object_class != 0 and obj.pose.covariance[0] > 0.0, name
     # The detector's output, when the session ran it, replays well formed: the source image's own
     # stamp and frame, one named and scored box per detection (T8a).
     for item in course_replayed.get('/perception/detections', []):

@@ -163,7 +163,7 @@ Where each part comes from:
 | Geometry, traffic side, signals, stop lines, crosswalks, signs, bays, ring | The `uamc_course` snapshot, exported as JSON by its `course_export` tool (only T1's code reads GraphML or the overlay). Real TechFest graph plus the team's practice overlay, keep-left. |
 | Section, start, route, light timing | [`config/course_intermediate.json`](config/course_intermediate.json): a union of boxes in course metres (junction at nodes 57-60, roundabout 333-341, the roads between them, the bottom road with two bays), the declared start (`start_route`, D12), the connected route and the schedule per signal ID. The writer refuses a section that uses a node T2 could not round to the minimum radius (186, 187, 199, 200, 206-208, 210, 262, 270, 402, 482). Nodes 242 and 245 on the bottom road are in the section but are only passed straight (see the route below). |
 | World writer | [`uamc_sim/course_world.py`](uamc_sim/course_world.py), `write_course_world(base, out, snapshot, manifest, textures)`. The **world frame is the course frame**: a position in the snapshot is the same position in Gazebo and in `/sim/truth`. It returns an index of every overlay ID with its pose; the launch also writes it to the session's temporary directory as `course_world_index.json`. |
-| Sign art | [`textures/`](textures): original 256 x 256 PNGs drawn by [`uamc_sim/sign_art.py`](uamc_sim/sign_art.py) (`stop`, `yield`, `roundabout`, `parking`). A sign whose `type` has no PNG is an error. |
+| Sign art | [`textures/`](textures): original 256 x 256 PNGs drawn by [`uamc_sim/sign_art.py`](uamc_sim/sign_art.py) (`stop`, `priority`, `roundabout`, `parking`; the names are the organiser's sign names and the detector's class names, see the [perception README](../uamc_perception/README.md#2-d-detector-t8a-d5-sim-and-replay-only-until-the-car)). A sign whose `type` has no PNG is an error. |
 
 What is drawn: lane lines along every section edge (each lane is 0.35 m clear
 with 20 mm white lines, the same as the other scenes; dotted edges give a dashed
@@ -308,8 +308,11 @@ recorded from it is perception evidence) and the course identity under
 `simulator_session.json` in its temporary directory.
 
 The observer, like the scheduler, is the only publisher on these topics in a sim
-session. When real detectors publish the same topics, run one source or the other,
-never both.
+session, unless the camera observation node runs (T8b, `observation:=true`, or
+`practice_sim.launch.py camera_observations:=true`): it then publishes
+`/perception/signs` and `/perception/signals`, and the observer's `signs_topic` and
+`signals_topic` parameters move its copies to `/sim/truth_signs` and `/sim/truth_signals`
+(recorded as the reference). One source per topic, never both.
 
 **Route truth (T5).** The observer also publishes `/sim/route_truth` (`RouteProgress`, `status` LOCALISED, reason "simulator truth"): T2's projection of the true pose onto the route path (`route_s_m`, edge and offset, `d`, heading error), tracked in a window so a spot the route passes twice stays on the right pass. It is how a localizer is scored; no driving node reads it. The scene manifest's `scored_localization` holds the provisional bounds the `localization_error` evaluator applies. See [bringup](../uamc_bringup/README.md#course-matcher-sim-check-sim-only).
 

@@ -72,6 +72,21 @@ parameter file, the topic and a note that nothing in the motion path reads it), 
 replay plays the topic when the bag has it. It is not in any default launch;
 `environment:=physical` refuses it for now.
 
+`observation:=true` (sim only, default false, needs `detector:=true`) also starts the camera
+observation node `observation_node`
+([uamc_perception](../uamc_perception/README.md#camera-observation-node-t8b-d5-sim-and-replay-only-until-the-car),
+`observation_params:=FILE`, default `config/observation.yaml`), which publishes
+`/perception/signs`, `/perception/signals` and `/perception/objects` with source camera. In a
+course session it is given the course and the route (to bind a confirmed sign or light to the next
+overlay landmark) and the truth observer's signs and signals move to `/sim/truth_signs` and
+`/sim/truth_signals`, so one topic never has two sources. The recorder adds the camera's signs,
+signals and objects (and the truth reference topics in a course session), all optional for the
+session monitor; `session.json` gets an `observation` block; replay plays them and the replay
+check asserts each message's source against its topic (camera and `observation_node` on the
+three topics of a session with an `observation` block, truth on the reference topics). Both flags
+are refused for `environment:=physical`. `./scripts/test-sim.sh --detector PARAMS --observation`
+passes them through, and `test-sim.sh observe` runs `test/observation_smoke.py`.
+
 Every node (mission, authority, perception, the session monitor) is given the `task`
 parameter for any task, so a task of the registry cannot run silently as Qualification; an
 unknown task fails at launch, before a session is created. Only course-mark tasks (Basic)
@@ -1105,7 +1120,7 @@ directory is written:
 | Request | Why |
 | --- | --- |
 | `task:=basic_heat`, or any other task | Basic Heat on the car is Increment 3 (D8). |
-| `odom_error:=` anything but none, `bypass_tracker:=`, `detector:=true`, Basic options (including `marks:=`), `camera:=false` or `lidar:=false` | Simulation-only arguments; the car has the real camera and LiDAR. |
+| `odom_error:=` anything but none, `bypass_tracker:=`, `detector:=true`, `observation:=true`, Basic options (including `marks:=`), `camera:=false` or `lidar:=false` | Simulation-only arguments; the car has the real camera and LiDAR. |
 | A camera calibration that is missing, malformed, or for another image size or camera name | `load_camera_calibration`; `camera_intrinsics` writes it. |
 | A missing actuator calibration, or one the C++ loader or its caps check refuses for the profile's `max_speed_mps` and the car's `max_steering` | Run through the installed `calibration_check`. If the measured steering lock is below the car's `vehicle.max_steering_rad` (0.514), the message says to lower `vehicle.max_steering_rad` and `vehicle.min_turn_radius_m` together; the check has no tolerance. |
 | A practice cruise speed below the calibration's minimum moving speed | The car would never move. |

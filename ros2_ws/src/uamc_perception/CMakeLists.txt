@@ -52,6 +52,15 @@ target_compile_features(detection_core PUBLIC cxx_std_17)
 set_target_properties(detection_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_link_libraries(detection_core PUBLIC ${OpenCV_LIBS})
 
+# Observation cores (T8b, D5): frame voting, range (known size, LiDAR) and light state. Pure C++.
+add_library(observation_core STATIC
+  src/frame_voter.cpp src/light_state.cpp src/range_estimation.cpp src/observation_pipeline.cpp)
+target_include_directories(observation_core PUBLIC src)
+target_compile_features(observation_core PUBLIC cxx_std_17)
+set_target_properties(observation_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+ament_target_dependencies(observation_core PUBLIC tf2)
+target_link_libraries(observation_core PUBLIC camera_model uamc_assessment::uamc_assessment ${OpenCV_LIBS})
+
 # NCNN is optional: without it the detector node still builds and runs idle (it says so), and the
 # NCNN backend and its test are skipped. `-Dncnn_DIR=<prefix>/lib/cmake/ncnn` (or the prefix in
 # CMAKE_PREFIX_PATH) selects a user-prefix install; the package README says how to get one.
@@ -86,6 +95,17 @@ if(ncnn_FOUND)
 endif()
 rclcpp_components_register_node(detector_node PLUGIN "uamc::detection::DetectorNode" EXECUTABLE object_detector)
 
+# The observation node (T8b): one composable component, also run standalone as `observation_node`.
+add_library(observation_component SHARED src/observation_node.cpp)
+target_compile_features(observation_component PUBLIC cxx_std_17)
+target_include_directories(observation_component PUBLIC src)
+ament_target_dependencies(observation_component PUBLIC
+  cv_bridge rclcpp rclcpp_components sensor_msgs tf2 tf2_geometry_msgs tf2_ros uamc_interfaces
+  vision_msgs)
+target_link_libraries(observation_component PUBLIC observation_core landmark_events)
+rclcpp_components_register_node(observation_component PLUGIN "uamc::observation::ObservationNode"
+  EXECUTABLE observation_node)
+
 add_executable(lane_perception src/lane_perception.cpp)
 target_compile_features(lane_perception PRIVATE cxx_std_17)
 ament_target_dependencies(lane_perception
@@ -107,6 +127,13 @@ if(BUILD_TESTING)
   target_link_libraries(landmark_events_test landmark_events)
   ament_add_gtest(camera_model_test test/test_camera_model.cpp)
   target_link_libraries(camera_model_test course_observations camera_model)
+  foreach(name frame_voter light_state range_estimation observation_pipeline)
+    ament_add_gtest(${name}_test test/test_${name}.cpp)
+    target_link_libraries(${name}_test observation_core)
+  endforeach()
+  ament_add_gtest(observation_node_test test/test_observation_node.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=80 TIMEOUT 120)
+  target_link_libraries(observation_node_test observation_component)
   ament_add_gtest(detection_core_test test/test_detection_core.cpp)
   target_link_libraries(detection_core_test detection_core)
   ament_add_gtest(detector_node_test test/test_detector_node.cpp
@@ -126,6 +153,7 @@ endif()
 install(DIRECTORY include/ DESTINATION include)
 install(TARGETS sample EXPORT export_uamc_perception)
 install(TARGETS lane_perception stopping_assessment DESTINATION lib/${PROJECT_NAME})
+install(TARGETS observation_component ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 install(TARGETS detector_node ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 if(ncnn_FOUND)
   install(TARGETS detect_image DESTINATION lib/${PROJECT_NAME})

@@ -38,3 +38,11 @@ def test_session_record_says_simulation_only_and_truth():
     assert record['parameters'] == truth_config.DEFAULTS
     assert '/perception/landmarks' in record['topics'] and '/sim/truth' in record['inputs']
     assert 'Nothing recorded from it is perception evidence' in record['note']
+
+
+def test_truth_reference_topics_never_overlap_the_topics_consumers_read():
+    # With the camera observation node on (T8b) the truth observer's signs and signals move here.
+    assert truth_config.TRUTH_REFERENCE_PARAMETERS == {
+        'signs_topic': '/sim/truth_signs', 'signals_topic': '/sim/truth_signals'}
+    assert not set(truth_config.TRUTH_REFERENCE_TOPICS) & set(truth_config.TOPICS)
+    assert set(truth_config.OBSERVATION_TOPICS) == {'/perception/objects'}

@@ -3,7 +3,9 @@
 # column per line here, and the detector refuses a model whose output does not match.
 #
 # The nine TechFest sign faces, by the names the course overlay's `signs[].type` uses
-# (uamc_course; the sim's sign textures are stop, yield (the priority stand-in), roundabout, parking).
+# (uamc_course). These are the organiser's own names ("Priority sign", not give way or yield) and the
+# one canonical set: the sim's sign textures (uamc_sim textures/, drawn by sign_art.py) use the same
+# names, a test pins that, and there is no alias table. The sim draws four of the nine today.
 stop
 parking
 priority

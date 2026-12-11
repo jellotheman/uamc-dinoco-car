@@ -43,6 +43,71 @@ std::string LandmarkBinder::bind(
   return best;
 }
 
+namespace
+{
+// The smallest route position of `landmark` inside [route_s - behind_m, route_s + max_ahead_m].
+std::optional<double> next_pass(
+  const uamc_course::ArcLengthPath & route, const uamc_course::Landmark & landmark, double route_s,
+  double max_ahead_m, double behind_m)
+{
+  std::optional<double> best;
+  for (const double s : route.s_of_edge_offset(landmark.edge, landmark.offset_m)) {
+    if (s >= route_s - behind_m && s <= route_s + max_ahead_m && (!best || s < *best)) {
+      best = s;
+    }
+  }
+  return best;
+}
+}  // namespace
+
+std::string LandmarkBinder::bind_next_sign(
+  const std::string & sign_type, double route_s, double max_ahead_m, double behind_m) const
+{
+  std::string best;
+  double best_s = 0.0;
+  for (const auto & sign : course_->overlay().signs) {
+    if (sign.type != sign_type) {
+      continue;
+    }
+    const auto * landmark = course_->find_landmark(sign.id);
+    if (landmark == nullptr) {
+      continue;
+    }
+    if (const auto s = next_pass(*route_, *landmark, route_s, max_ahead_m, behind_m);
+      s && (best.empty() || *s < best_s))
+    {
+      best = sign.id;
+      best_s = *s;
+    }
+  }
+  return best;
+}
+
+std::optional<SignalBinding> LandmarkBinder::bind_next_signal(
+  double route_s, double max_ahead_m, double behind_m) const
+{
+  std::optional<SignalBinding> best;
+  double best_s = 0.0;
+  for (const auto & signal : course_->overlay().signals) {
+    const auto * landmark = course_->find_landmark(signal.stop_line);
+    if (landmark == nullptr) {
+      continue;
+    }
+    if (const auto s = next_pass(*route_, *landmark, route_s, max_ahead_m, behind_m);
+      s && (!best || *s < best_s))
+    {
+      SignalBinding binding;
+      binding.signal_id = signal.id;
+      for (const auto & movement : signal.movements) {
+        binding.movement_ids.push_back(movement.id);
+      }
+      best = std::move(binding);
+      best_s = *s;
+    }
+  }
+  return best;
+}
+
 std::vector<LandmarkEvent> landmark_events(
   const CourseMarkings & marks, const std_msgs::msg::Header & header,
   const LandmarkContext & context, double ahead_sigma_m)

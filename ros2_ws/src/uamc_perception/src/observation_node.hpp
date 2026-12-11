@@ -1,0 +1,84 @@
+// The observation node (T8b, D5): the detector's boxes in, typed team observations out
+// (SignObservation, SignalObservation, ObjectObservation, source camera). It votes across frames,
+// places things by known size or by the LiDAR, reads light state from the housing crop, and binds
+// a confirmed sign or light to the next matching overlay landmark on the route. Consumers read
+// ObservationMeta and never branch on the source.
+#pragma once
+
+#include <deque>
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "rclcpp/rclcpp.hpp"
+#include "sensor_msgs/msg/camera_info.hpp"
+#include "sensor_msgs/msg/image.hpp"
+#include "sensor_msgs/msg/laser_scan.hpp"
+#include "tf2_ros/buffer.h"
+#include "tf2_ros/transform_listener.h"
+#include "uamc_interfaces/msg/object_observation.hpp"
+#include "uamc_interfaces/msg/route_progress.hpp"
+#include "uamc_interfaces/msg/signal_observation.hpp"
+#include "uamc_interfaces/msg/sign_observation.hpp"
+#include "vision_msgs/msg/detection2_d_array.hpp"
+
+#include "landmark_events.hpp"
+#include "observation_pipeline.hpp"
+
+namespace uamc::observation
+{
+
+class ObservationNode : public rclcpp::Node
+{
+public:
+  explicit ObservationNode(const rclcpp::NodeOptions & options);
+
+  /// Detection messages turned into observations so far (for the tests).
+  uint64_t frames_processed() const {return frames_processed_;}
+
+private:
+  void on_detections(vision_msgs::msg::Detection2DArray::ConstSharedPtr detections);
+  std::optional<CameraGeometry> camera_for(const sensor_msgs::msg::Image & image) const;
+  std::optional<std::vector<BodyPoint>> scan_near(const rclcpp::Time & stamp);
+  std::optional<double> route_s(const rclcpp::Time & stamp) const;
+  void configure_binder();
+  void report(const rclcpp::Time & now);
+
+  PipelineConfig config_;
+  std::unique_ptr<ObservationPipeline> pipeline_;
+
+  tf2_ros::Buffer transforms_;
+  tf2_ros::TransformListener listener_;
+  sensor_msgs::msg::CameraInfo::ConstSharedPtr camera_info_;
+  CameraCalibrationResult calibration_;
+  std::deque<sensor_msgs::msg::Image::ConstSharedPtr> images_;
+  size_t image_buffer_ = 8;
+  sensor_msgs::msg::LaserScan::ConstSharedPtr scan_;
+  double scan_max_skew_s_ = 0.2;
+  double max_gap_s_ = 1.0;
+  std::optional<rclcpp::Time> last_stamp_;
+
+  std::unique_ptr<LandmarkBinder> binder_;
+  uamc_interfaces::msg::RouteProgress::ConstSharedPtr progress_;
+  double max_progress_age_s_ = 1.0;
+  double bind_ahead_m_ = 3.0;
+  double bind_behind_m_ = 0.5;
+
+  rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr detections_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr info_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
+  rclcpp::Subscription<uamc_interfaces::msg::RouteProgress>::SharedPtr progress_sub_;
+  rclcpp::Publisher<uamc_interfaces::msg::SignObservation>::SharedPtr signs_pub_;
+  rclcpp::Publisher<uamc_interfaces::msg::SignalObservation>::SharedPtr signals_pub_;
+  rclcpp::Publisher<uamc_interfaces::msg::ObjectObservation>::SharedPtr objects_pub_;
+  rclcpp::TimerBase::SharedPtr watchdog_;
+
+  uint64_t frames_processed_ = 0;
+  uint64_t frames_since_report_ = 0;
+  uint64_t unplaced_since_report_ = 0;
+  rclcpp::Time last_report_;
+  bool saw_detections_ = false;
+};
+
+}  // namespace uamc::observation

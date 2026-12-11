@@ -20,6 +20,12 @@ namespace uamc
 // position is `route_s`: the landmark of that kind whose position on the route is nearest to
 // `route_s + ahead_m` and within `tolerance_m` is it. The ground ahead follows the route only
 // approximately, so the tolerance is generous; the matcher's own gate does the rest.
+struct SignalBinding
+{
+  std::string signal_id;
+  std::vector<std::string> movement_ids;
+};
+
 class LandmarkBinder
 {
 public:
@@ -29,6 +35,18 @@ public:
 
   // The landmark ID, or an empty string when no landmark of `kind` is near.
   std::string bind(uamc_course::LandmarkKind kind, double ahead_m, double route_s) const;
+
+  // The overlay sign of overlay type `sign_type` that is next on the route: its position is
+  // within `max_ahead_m` in front of `route_s` (or `behind_m` behind it, since it stays in view
+  // for a moment after the car passes). The sign's detected range is never used, so it cannot
+  // become a stop distance (D5); only the route cursor and the overlay decide. Empty when none.
+  std::string bind_next_sign(
+    const std::string & sign_type, double route_s, double max_ahead_m, double behind_m = 0.5) const;
+
+  // The signal of the overlay whose stop line is next on the route (same window), with every
+  // movement it controls: one head shows one state to all its movements.
+  std::optional<SignalBinding> bind_next_signal(
+    double route_s, double max_ahead_m, double behind_m = 0.5) const;
 
 private:
   std::shared_ptr<const uamc_course::CourseSnapshot> course_;

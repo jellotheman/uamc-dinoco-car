@@ -62,8 +62,9 @@ built. CI has no NCNN, so it runs the skipped-NCNN case.
 
 Increment 3 (Intermediate Heat) is **partial**: stages S and A (course model,
 behaviour layer, course matcher, course-driven sim, operator course view) are
-done in simulation and replay; stage B has T7 (white marks) and T8a (the 2-D detector
-node, opt-in with `detector:=true`; T8b and T8c are not built); stages C (junction, roundabout,
+done in simulation and replay; stage B has T7 (white marks), T8a (the 2-D detector
+node, opt-in with `detector:=true`) and T8b (the camera observation node, opt-in with
+`observation:=true`; T8c, the dataset and trained model, is not built); stages C (junction, roundabout,
 parking, end-to-end) and D (car checks) are not started. So the checks below
 cover the foundations only. There is no `test-sim.sh intermediate` mode yet (T12
 adds it), the `course` and `localize` modes run the Qualification task or a
@@ -81,7 +82,7 @@ which the `course` mode runs on its own recording of the route drive). Prints a 
 summary table and exits non-zero if any case fails.
 
 ```bash
-./scripts/test-sim.sh [quick|basic|qual|all|course|localize] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
+./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Modes:**
@@ -104,7 +105,18 @@ summary table and exits non-zero if any case fails.
     `start_junction` for a car placed at `start_route`: its first snap must be
     rejected and the status LOST. About 8 minutes; not part of `quick`/`all`.
     See the [bringup README](../../ros2_ws/src/uamc_bringup/README.md#course-matcher-sim-check-sim-only).
+  - `observe`: the camera observation node's check (T8b, sim only): the Intermediate scene
+    with `detector:=true observation:=true`, the car placed 0.5 to 2.0 m in front of each sign
+    and the junction's light, twice: with an **oracle detector** (boxes projected from the true
+    poses, so it measures the vote, range and light state alone) and with the configured model
+    (`--detector PARAMS`, default the local COCO smoke model). It writes numbers to
+    `<evidence-dir>/observe/{oracle,model}/check.json` and keeps the recordings; detection is
+    reported, not asserted. About 10 minutes; not part of `quick`/`all`. See the
+    [perception README](../../ros2_ws/src/uamc_perception/README.md#camera-observation-node-t8b-d5-sim-and-replay-only-until-the-car).
 - **Options:**
+  - `--detector PARAMS [--observation]`: also run the 2-D detector (`detector:=true
+    detector_params:=PARAMS`) and, with `--observation`, the camera observation node, beside
+    the quick, basic and qual cases. Off by default; the truth observer stays the source.
   - `--tracker lane_steering|rpp`: Lane tracker for every case of the mode, passed
     to `practice.launch.py` as `tracker:=`. Without it the launch default
     (`lane_steering`) runs, so `quick`, `basic` and `qual` are unchanged.

@@ -445,6 +445,86 @@ def test_course_session_records_the_truth_observer_and_the_declared_start(
     assert float(spawn[spawn.index('-y') + 1]) == pytest.approx(settings['scene']['spawn']['y'])
 
 
+def test_observation_session_runs_the_camera_node_and_moves_the_truth_signs_aside(
+        practice, simulator, tmp_path, monkeypatch):
+    from ament_index_python.packages import get_package_prefix, get_package_share_path
+    bringup, context, directory = practice
+    fixture_prefix = bringup.get_package_prefix
+    monkeypatch.setattr(bringup, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else fixture_prefix(name)))
+    context.launch_configurations.update(
+        obstacle='absent', course='intermediate', detector='true', observation='true')
+    with (patch.object(bringup, 'Node', wraps=bringup.Node) as nodes,
+          patch.object(bringup, 'ExecuteProcess', wraps=ExecuteProcess) as processes):
+        actions = bringup.assemble(context)
+    settings_path, = (directory / 'recordings').glob('*/session.json')
+    settings = json.loads(settings_path.read_text())
+
+    # The session says the camera node ran and where the truth observer's copies went.
+    observation = settings['observation']
+    assert observation['enabled'] and observation['source'] == 'camera'
+    assert observation['truth_reference_topics'] == ['/sim/truth_signs', '/sim/truth_signals']
+    assert Path(observation['params_file']).name == 'observation.yaml'
+
+    # Recorded (the camera's signs and signals, the objects, the truth reference) and optional.
+    recorder, = processes.call_args_list
+    recorded = recorder.kwargs['cmd']
+    for topic in ('/perception/signs', '/perception/signals', '/perception/objects',
+                  '/sim/truth_signs', '/sim/truth_signals', '/perception/detections'):
+        assert topic in recorded
+    monitor = next(c.kwargs for c in nodes.call_args_list if c.kwargs['executable'] == 'session_monitor')
+    assert not {'/perception/objects', '/sim/truth_signs', '/sim/truth_signals', '/perception/signs'} & set(
+        monitor['parameters'][0]['required_topics'])
+
+    # The node is started with the course and the route, so it can bind to the overlay.
+    node = next(c.kwargs for c in nodes.call_args_list if c.kwargs['executable'] == 'observation_node')
+    assert node['package'] == 'uamc_perception'
+    file, parameters = node['parameters']
+    assert file == observation['params_file'] and parameters['use_sim_time'] is True
+    course = settings['scene']['course']
+    assert parameters['route_to'] == course['route']['to'] and parameters['route_via'] == course['route']['via']
+    assert Path(parameters['overlay_file']).is_file() and Path(parameters['graph_file']).is_file()
+
+    # The simulator started by the session publishes the truth observer's signs and signals aside.
+    simulation, = (a for a in actions if isinstance(a, IncludeLaunchDescription))
+    launch, sim_context = simulator
+    monkeypatch.setattr(launch, 'get_package_share_path',
+                        lambda name: SIM if name == 'uamc_sim' else get_package_share_path(name))
+    monkeypatch.setattr(launch, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else str(tmp_path)))
+    sim_context.launch_configurations.update(dict(simulation.launch_arguments))
+    sim_context.launch_configurations.update(
+        obstacle='absent', camera='true', lidar='false', course='intermediate')
+    _, sim_nodes, _ = simulator_artifacts(launch, sim_context)
+    parameters, = sim_nodes['truth_observer']['parameters']
+    assert parameters['signs_topic'] == '/sim/truth_signs'
+    assert parameters['signals_topic'] == '/sim/truth_signals'
+
+
+def test_the_truth_observer_keeps_the_perception_topics_when_the_camera_node_is_off(simulator, tmp_path, monkeypatch):
+    from ament_index_python.packages import get_package_prefix, get_package_share_path
+    launch, context = simulator
+    monkeypatch.setattr(launch, 'get_package_share_path',
+                        lambda name: SIM if name == 'uamc_sim' else get_package_share_path(name))
+    monkeypatch.setattr(launch, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else str(tmp_path)))
+    context.launch_configurations.update(course='intermediate')
+    _, nodes, _ = simulator_artifacts(launch, context)
+    parameters, = nodes['truth_observer']['parameters']
+    assert 'signs_topic' not in parameters and 'signals_topic' not in parameters
+
+
+def test_observation_needs_the_detector_and_the_simulator(practice):
+    bringup, context, directory = practice
+    context.launch_configurations.update(observation='true')
+    with pytest.raises(ValueError, match='needs detector:=true'):
+        bringup.assemble(context)
+    context.launch_configurations.update(environment='physical', detector='true')
+    with pytest.raises(ValueError, match='simulation only'):
+        bringup.assemble(context)
+    assert not (directory / 'recordings').exists()
+
+
 def test_course_session_needs_the_qualification_task_and_no_obstacle(practice, monkeypatch):
     from ament_index_python.packages import get_package_prefix
     bringup, context, directory = practice

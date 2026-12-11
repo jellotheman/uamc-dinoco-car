@@ -45,6 +45,9 @@ COURSE_TOPICS = ('/sim/signal_truth', *truth_config.TOPICS, *truth_config.LOCALI
 
 # The opt-in 2-D detector (T8a, `detector:=true`) records its Detection2DArray; replayed when present.
 DETECTOR_TOPICS = ('/perception/detections',)
+# The camera observation node (T8b, `observation:=true`) records its objects, and in a course
+# session the truth observer's signs and signals moved to reference topics; replayed when present.
+OBSERVATION_TOPICS = (*truth_config.OBSERVATION_TOPICS, *truth_config.TRUTH_REFERENCE_TOPICS)
 
 VERSIONED_VIEW_TOPICS = (
     '/perception/stopping', '/mission/status', '/mission/result', '/authority/status',
@@ -125,7 +128,7 @@ def assemble(context):
     reader = SequentialReader()
     reader.open(StorageOptions(uri=str(bag)), ConverterOptions('', ''))
     recorded = validate_topics(reader.get_all_topics_and_types())
-    topics += tuple(name for name in (*COURSE_TOPICS, *DETECTOR_TOPICS) if name in recorded)
+    topics += tuple(name for name in (*COURSE_TOPICS, *DETECTOR_TOPICS, *OBSERVATION_TOPICS) if name in recorded)
     legacy = [
         '/historical' + name if name.startswith('/drive/') else name
         for name in VERSIONED_VIEW_TOPICS

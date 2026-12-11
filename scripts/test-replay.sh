@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-replay.sh [--record PATH | --course] [--expect N] [--install-base DIR] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-replay.sh [--record PATH | --course] [--camera-observations DETECTOR_PARAMS] [--expect N] [--install-base DIR] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run isolated read-only replay verification (domain 97) alongside a separate
 disarmed live Gazebo graph (--live). If --record is omitted, first generates a
@@ -15,6 +15,12 @@ Options:
                        recording (Intermediate course, Qualification operator stop, so
                        --expect 2) and replay it: the truth observer's topics, the route
                        truth, the matcher's route progress and the course view are checked
+  --camera-observations PARAMS
+                       With a generated recording: also run the detector (object_detector
+                       parameter file PARAMS) and the camera observation node (T8b) in the
+                       session, so the replay carries and checks /perception/detections,
+                       /perception/objects, the camera's signs and signals and (with
+                       --course) the truth observer's reference topics
   --expect N           Recorded terminal outcome the replay must show with --record
                        (default 1, Qualification success; 2 for an operator stop; 0
                        for no terminal result)
@@ -28,6 +34,7 @@ EOF
 record_dir=''
 expect=1
 course=false
+camera_params=''
 install_base=''
 domain=''
 evidence_dir=''
@@ -43,6 +50,11 @@ while (( $# > 0 )); do
       course=true
       expect=2
       shift
+      ;;
+    --camera-observations)
+      [[ $# -ge 2 && -f "$2" ]] || { echo '--camera-observations requires an object_detector parameter file.' >&2; exit 2; }
+      camera_params=$(realpath -- "$2")
+      shift 2
       ;;
     --expect)
       [[ $# -ge 2 && "$2" =~ ^[0-3]$ ]] || { echo '--expect requires an outcome from 0 to 3.' >&2; exit 2; }
@@ -242,6 +254,9 @@ if [[ -z "$record_dir" ]]; then
     echo '==> Generating fresh course-session recording (Intermediate, operator stop) for replay'
   else
     echo '==> Generating fresh Qualification nominal recording for replay'
+  fi
+  if [[ -n "$camera_params" ]]; then
+    smoke_args+=(--launch-arg detector=true --launch-arg "detector_params=$camera_params" --launch-arg observation=true)
   fi
   mkdir -p "$evidence_dir/source"
   python3 "$practice_smoke" "$scenario" "$evidence_dir/source" "${smoke_args[@]}"

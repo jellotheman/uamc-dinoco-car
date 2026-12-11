@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course|localize] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run live Gazebo simulation smoke scenarios sequentially and immediately score
 each fresh recording against ground truth.
@@ -25,6 +25,14 @@ Modes (default: quick):
            error at most 0.15 m after each landmark snap and 0.30 m between
            snaps; then a second run with a wrong declared start, whose first
            snap must be rejected. Not part of quick/all.
+  observe  Camera observation node check (T8b, sim only): the Intermediate scene with
+           the detector and the observation node, the car placed at a series of
+           distances in front of each sign and the junction's light. Run twice: with an
+           oracle detector (boxes projected from the true poses, which measures voting,
+           range and light state alone) and with the configured model (--detector
+           PARAMS, default the local COCO smoke model, which measures what it finds).
+           Writes numbers to check.json; detection is reported, never asserted. Not
+           part of quick/all.
 
 Options:
   --tracker NAME       Lane tracker for every case, passed to practice.launch.py as
@@ -48,6 +56,11 @@ Options:
                        white (D6: a white stop bar and white crosswalk stripes, with lane
                        perception detecting white). Only with the basic mode: the
                        Qualification scene has no course marks. Magenta finish in both.
+  --detector PARAMS    Also run the 2-D detector (T8a, sim only), passed to practice.launch.py as
+                       detector:=true detector_params:=PARAMS (an object_detector parameter
+                       file). Off by default. With observe: the model run's parameters.
+  --observation        With --detector: also run the camera observation node (T8b), passed as
+                       observation:=true. Off by default; the truth observer stays the source.
   --install-base DIR   Prebuilt colcon install directory (default: clean temp build)
   --incremental [DIR]  Development shortcut: bring the persistent test-ros.sh
                        --incremental workspace up to date (default
@@ -68,10 +81,12 @@ evidence_dir=''
 # practice.launch.py arguments chosen by options, as NAME=VALUE. Both smoke scripts take them
 # unchanged (--launch-arg), so a new launch-level option is one validated case below.
 declare -a launch_options=()
+detector_params=''
+observation=0
 
 while (( $# > 0 )); do
   case "$1" in
-    quick|basic|qual|all|course|localize)
+    quick|basic|qual|all|course|localize|observe)
       if [[ -n "$mode" ]]; then
         echo "Multiple modes specified: '$mode' and '$1'." >&2
         exit 2
@@ -87,7 +102,7 @@ while (( $# > 0 )); do
     --incremental)
       incremental=1
       shift
-      if (( $# > 0 )) && [[ "$1" != -* ]] && [[ ! "$1" =~ ^(quick|basic|qual|all|course|localize)$ ]]; then
+      if (( $# > 0 )) && [[ "$1" != -* ]] && [[ ! "$1" =~ ^(quick|basic|qual|all|course|localize|observe)$ ]]; then
         incremental_dir=$1
         shift
       fi
@@ -124,6 +139,15 @@ while (( $# > 0 )); do
       esac
       shift 2
       ;;
+    --detector)
+      [[ $# -ge 2 && -f "$2" ]] || { echo '--detector requires an object_detector parameter file.' >&2; exit 2; }
+      detector_params=$(realpath -- "$2")
+      shift 2
+      ;;
+    --observation)
+      observation=1
+      shift
+      ;;
     --domain)
       [[ $# -ge 2 ]] || { echo '--domain requires a domain ID.' >&2; exit 2; }
       domain=$2
@@ -147,6 +171,20 @@ while (( $# > 0 )); do
 done
 
 mode=${mode:-quick}
+if (( observation )) && [[ -z "$detector_params" && "$mode" != observe ]]; then
+  echo '--observation reads the detector: give --detector PARAMS too.' >&2
+  exit 2
+fi
+if [[ -n "$detector_params" && "$mode" != observe ]]; then
+  launch_options+=("detector=true" "detector_params=$detector_params")
+  if (( observation )); then
+    launch_options+=("observation=true")
+  fi
+fi
+if [[ "$mode" =~ ^(course|localize)$ ]] && [[ -n "$detector_params" ]]; then
+  echo "--detector does not apply to the $mode mode." >&2
+  exit 2
+fi
 for option in ${launch_options[@]+"${launch_options[@]}"}; do
   if [[ "$option" == marks=* && "$mode" != basic ]]; then
     echo "--marks applies to the Basic cases only: use it with the basic mode, not '$mode'." >&2
@@ -306,6 +344,18 @@ if [[ "$mode" == 'course' ]]; then
   echo "==> [course] intermediate scene smoke"
   python3 "$repo_root/ros2_ws/src/uamc_sim/test/course_smoke.py" "$evidence_dir/course/intermediate"
   echo "==> course smoke passed (frames and check.json in $evidence_dir/course/intermediate)"
+  exit 0
+fi
+
+if [[ "$mode" == 'observe' ]]; then
+  smoke="$repo_root/ros2_ws/src/uamc_bringup/test/observation_smoke.py"
+  model_args=()
+  [[ -n "$detector_params" ]] && model_args=(--detector-params "$detector_params")
+  echo "==> [observe] oracle detector (perfect boxes from the true poses): the observation step alone"
+  python3 "$smoke" "$evidence_dir/observe/oracle" --detector oracle
+  echo "==> [observe] configured model: what it finds and what the observation node makes of it"
+  python3 "$smoke" "$evidence_dir/observe/model" --detector model ${model_args[@]+"${model_args[@]}"}
+  echo "==> observe checks ran (numbers in $evidence_dir/observe/*/check.json, recordings beside them)"
   exit 0
 fi
 

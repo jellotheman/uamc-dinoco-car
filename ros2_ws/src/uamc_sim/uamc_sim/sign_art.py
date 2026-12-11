@@ -37,7 +37,7 @@ def stop():
     return image
 
 
-def yield_sign():
+def priority():
     image, draw = _plate()
     draw.polygon(_polygon(128, 152, 132, 3, math.pi / 2), fill=RED)
     draw.polygon(_polygon(128, 152, 88, 3, math.pi / 2), fill=WHITE)
@@ -67,7 +67,7 @@ def parking():
     return image
 
 
-ART = {'stop': stop, 'yield': yield_sign, 'roundabout': roundabout, 'parking': parking}
+ART = {'stop': stop, 'priority': priority, 'roundabout': roundabout, 'parking': parking}
 
 
 def main(argv=None):

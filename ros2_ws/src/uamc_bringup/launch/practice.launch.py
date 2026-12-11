@@ -51,6 +51,10 @@ COURSE_TOPICS = ('/sim/signal_truth', *truth_config.TOPICS, *truth_config.LOCALI
 # The 2-D detector (T8a) is opt-in (`detector:=true`); with a model it publishes these, without one
 # it publishes nothing, so they are optional and recorded only when the detector is on.
 DETECTOR_TOPICS = ('/perception/detections',)
+# The camera observation node (T8b, `observation:=true`, needs the detector) publishes the typed
+# observations, and in a course session the truth observer's signs and signals move to reference
+# topics. Recorded only then, so optional.
+OBSERVATION_TOPICS = ('/perception/signs', '/perception/signals', *truth_config.OBSERVATION_TOPICS)
 BASIC_DIAGNOSTICS = (
     '/perception/course_features', '/perception/crossing_occupancy',
 )
@@ -58,7 +62,8 @@ BASIC_DIAGNOSTICS = (
 # /sim/signal_truth only exists in a course scene (sim light scheduler); the Qualification and Basic scenes never publish it.
 # The truth observer's topics exist only in a course session (the sim-only truth observer, D11).
 OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf', '/odometry/filtered', '/sim/signal_truth',
-                          *truth_config.TOPICS, *truth_config.LOCALIZATION_TOPICS, *DETECTOR_TOPICS)
+                          *truth_config.TOPICS, *truth_config.LOCALIZATION_TOPICS, *DETECTOR_TOPICS,
+                          *OBSERVATION_TOPICS, *truth_config.TRUTH_REFERENCE_TOPICS)
 RECORD_SERVICES = (
     '/authority/arm', '/authority/reset', '/authority/stop', '/authority/register_run',
     '/authority/cancel_run', '/authority/complete_run', '/authority/fault_run',
@@ -255,9 +260,11 @@ def assemble(context):
         return LaunchConfiguration(name, default=default).perform(context)
 
     detector = value('detector', 'false') == 'true'
+    observation = value('observation', 'false') == 'true'
     if value('environment', 'simulation') == 'physical':
-        if detector:
-            raise ValueError('detector:=true is simulation only for now (the car run is C5/T12)')
+        if detector or observation:
+            raise ValueError('detector:=true and observation:=true are simulation only for now '
+                             '(the car run is C5/T12)')
         return assemble_physical(context, value, {
             'task': value('task', 'obstacle_stop'), 'obstacle': value('obstacle'),
             'tracker': value('tracker', DEFAULT_TRACKER),
@@ -330,6 +337,12 @@ def assemble(context):
         if value('camera') == 'false':
             raise ValueError('detector:=true needs the camera')
         record_topics = (*record_topics, *DETECTOR_TOPICS)
+    if observation:
+        if not detector:
+            raise ValueError('observation:=true reads the detector: it needs detector:=true')
+        record_topics = (*record_topics, *(t for t in OBSERVATION_TOPICS if t not in record_topics))
+        if course:
+            record_topics = (*record_topics, *truth_config.TRUTH_REFERENCE_TOPICS)
 
     # One practice graph per domain, with a separate Gazebo partition per launch.
     lock = claim_domain(domain)
@@ -380,6 +393,20 @@ def assemble(context):
             'topic': DETECTOR_TOPICS[0],
             'note': 'The 2-D detector ran alongside the session. It publishes only when its '
                     'model loads, and no driving node reads it.',
+        }
+    observation_params = ''
+    if observation:
+        observation_params = value('observation_params', '') or str(
+            get_package_share_path('uamc_perception') / 'config/observation.yaml')
+        if not Path(observation_params).is_file():
+            raise ValueError(f'observation_params: {observation_params} is not a file')
+        settings['observation'] = {
+            'enabled': True, 'params_file': observation_params, 'source': 'camera',
+            'topics': list(OBSERVATION_TOPICS),
+            'truth_reference_topics': list(truth_config.TRUTH_REFERENCE_TOPICS) if course else [],
+            'note': 'The camera observation node publishes /perception/signs, /perception/signals '
+                    'and /perception/objects from the 2-D detector. In a course session the truth '
+                    "observer's signs and signals are on the reference topics instead.",
         }
     settings_path.write_text(json.dumps(settings, indent=2) + '\n')
     # Mission is told the trackers from the snapshot just written. The Nav2 host reads its
@@ -503,6 +530,25 @@ def assemble(context):
             prefix=owner_prefix, output='screen',
             parameters=[detector_params, {'use_sim_time': True}],
         ))
+    if observation:
+        # Opt-in camera observation node (T8b). A course session also gives it the course and the
+        # route, so a confirmed sign or light is bound to the next overlay landmark on it.
+        bind = {}
+        if course:
+            declared = effective.scene['course']
+            course_data = get_package_share_path('uamc_course') / 'data'
+            manifest = load_manifest(declared['name'], sim_share)
+            bind = {
+                'graph_file': str(course_data / manifest['course']['graph']),
+                'overlay_file': str(course_data / manifest['course']['overlay']),
+                'route_start_id': declared['start']['start'],
+                'route_via': declared['route']['via'], 'route_to': declared['route']['to'],
+            }
+        children.append(Node(
+            package='uamc_perception', executable='observation_node', exec_name='observation_node',
+            prefix=owner_prefix, output='screen',
+            parameters=[observation_params, {'use_sim_time': True, **bind}],
+        ))
     if value('headless') != 'true':
         children.append(Node(
             package='uamc_operator', executable='practice_view', exec_name='practice_view',
@@ -581,6 +627,18 @@ def generate_launch_description():
                               description='detector:=true: a ROS parameter YAML for object_detector '
                                           '(default uamc_perception config/detector.yaml, which has no '
                                           'model, so the detector idles)'),
+        DeclareLaunchArgument('observation', default_value='false', choices=['true', 'false'],
+                              description='Sim only, needs detector:=true: also run the camera '
+                                          'observation node (uamc_perception observation_node, T8b): '
+                                          'votes, ranges and light states from the detector, published '
+                                          'as /perception/signs, /perception/signals and '
+                                          '/perception/objects with source camera. In a course session '
+                                          "the truth observer's signs and signals move to "
+                                          '/sim/truth_signs and /sim/truth_signals'),
+        DeclareLaunchArgument('observation_params', default_value='',
+                              description='observation:=true: a ROS parameter YAML for '
+                                          'observation_node (default uamc_perception '
+                                          'config/observation.yaml)'),
         DeclareLaunchArgument('camera', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('lidar', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('omit_record_topic', default_value='', description='Recorder fault trial'),

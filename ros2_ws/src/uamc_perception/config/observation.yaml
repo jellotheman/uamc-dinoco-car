@@ -1,0 +1,45 @@
+# Parameters of the observation node (`observation_node`, T8b, D5): frame voting, range and light
+# state on the detector's boxes. It publishes the typed observations (source camera) the truth
+# observer publishes in the sim. Pass it with `--ros-args --params-file` or the practice launch's
+# `observation_params:=`. Every value here is provisional until C3 (real props, real camera).
+observation_node:
+  ros__parameters:
+    detections_topic: /perception/detections
+    image_topic: /camera/image_raw
+    camera_info_topic: /camera/camera_info
+    scan_topic: /scan
+    signs_topic: /perception/signs
+    signals_topic: /perception/signals
+    objects_topic: /perception/objects
+    # What the detector's class names mean (the model's class list decides the names). Every
+    # other class is a sign and is published under its own name, the overlay's `signs[].type`.
+    light_class: traffic_light
+    pedestrian_class: pedestrian
+    car_class: obstacle_car
+    # Real sizes for range from apparent size (organiser's racetrack page): the printed sign face
+    # is 60 x 60 mm, the light housing 24 cm tall.
+    sign_height_m: 0.06
+    light_height_m: 0.24
+    # Frame voting: an item is published once it is in `required` of the last `window` processed
+    # detector frames. Signs and lights 3 of 5, pedestrians and obstacle cars 2 of 3.
+    sign_window: 5
+    sign_required: 3
+    signal_window: 5
+    signal_required: 3
+    object_window: 3
+    object_required: 2
+    pixel_sigma_px: 1.5       # error of a box's height, for the range variance
+    min_box_height_px: 6.0    # smaller boxes give no known-size range
+    light_min_peak: 110       # the lit lamp must reach this brightness (0-255) in its band
+    light_min_contrast: 50    # and beat the next band by this much
+    lidar_margin_rad: 0.03    # widen the box's bearing span by this at each side
+    lidar_min_points: 3
+    lidar_cluster_gap_m: 0.10
+    scan_max_skew_s: 0.2      # a scan this close to the image is used for ranging
+    max_gap_s: 1.0            # a longer gap between detector frames restarts the voting
+    image_buffer: 8           # images kept to find the one a detection came from
+    # Binding a confirmed sign or light to the overlay needs the course (the same parameters as
+    # the course matcher); the practice launch fills them in a course session.
+    bind_ahead_m: 3.0
+    bind_behind_m: 0.5
+    route_progress_max_age_s: 1.0

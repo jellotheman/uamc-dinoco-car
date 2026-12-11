@@ -73,7 +73,7 @@ See [practice interfaces](../uamc_interfaces/README.md) for message bindings and
 and the obstacle car in the camera image and publishes `vision_msgs/Detection2DArray` on
 `/perception/detections` ([contract](../../../docs/design/interface-control.md#if-observations)).
 It is the first of three D5 parts: T8b (the observation node: voting, range, light state
-by brightness and hue in the housing crop) reads this topic, and T8c (dataset generator,
+by brightness and hue in the housing crop; [below](#camera-observation-node-t8b-d5-sim-and-replay-only-until-the-car)) reads this topic, and T8c (dataset generator,
 Colab notebook, offline evaluation) trains and measures the model. Light state is not a class.
 
 **Off by default.** Nothing starts it unless asked: `practice.launch.py ... detector:=true
@@ -105,8 +105,9 @@ configuration: any YOLOX-layout NCNN export works with its class list.
 `crosswalk`, `highway_entrance`, `highway_exit`, `roundabout`, `one_way`, `no_entry`,
 `traffic_light`, `pedestrian`, `obstacle_car`. The sign names follow the organiser's nine sign
 faces and the overlay's free-form `signs[].type`; the simulator draws only four of them today
-(`stop`, `roundabout`, `parking` and a `yield` triangle standing in for `priority`; T8c decides
-whether the dataset renames or aliases it). `obstacle_car` plus a LiDAR range is the camera
+(`stop`, `roundabout`, `parking` and a triangle for `priority`: the texture file is named
+`priority`, as the organiser's site and this list name it, and a uamc_sim test pins that every
+texture name is a class here, so there is one name and no alias). `obstacle_car` plus a LiDAR range is the camera
 option for low obstacles (G1) and the Grand Finale's moving-traffic input (observation node).
 
 **Code layout.** `detection_core` (static library, OpenCV only, no NCNN and no ROS):
@@ -185,6 +186,90 @@ failing or throwing loaders, an unreadable class list, header and stamp copying,
 and pixel boxes, latest-frame-only, rate pacing, zero stamps, wrong tensor shape);
 `ncnn_backend_test` (NCNN builds only: a weightless network shows channel order, RGB swap, mean
 and norm, threads, the Focus layer, missing and invalid files).
+
+## Camera observation node (T8b, D5, sim and replay only until the car)
+
+`observation_node` turns the detector's boxes into the typed team observations: it votes across
+frames, places what it confirms, reads the light, and publishes `SignObservation`
+(`/perception/signs`), `SignalObservation` (`/perception/signals`) and `ObjectObservation`
+(`/perception/objects`) with `meta.source = SOURCE_CAMERA`, `source_id = "observation_node"`, the
+detection's image stamp and `base_link` geometry. Consumers read the same types the truth observer
+publishes and never branch on the source. Contract:
+[IF-OBSERVATIONS](../../../docs/design/interface-control.md#if-observations).
+
+**Off by default, truth observer stays the default source.** `practice.launch.py
+detector:=true observation:=true [observation_params:=FILE]` (sim only; `environment:=physical`
+refuses it) starts it beside the detector. In a course session the truth observer's signs and
+signals then move to `/sim/truth_signs` and `/sim/truth_signals` (recorded as the reference), so two
+sources never share a topic; without `observation:=true` nothing changes. It can also run alone
+(`ros2 run uamc_perception observation_node --ros-args --params-file config/observation.yaml`) or as
+the component `uamc::observation::ObservationNode` (library `libobservation_component.so`).
+`./scripts/test-sim.sh --detector PARAMS --observation` passes both flags to the quick, basic and
+qual cases; `test-sim.sh observe` runs the node's own check (below).
+
+**Inputs.** `/perception/detections` (a detector frame, the clock of the voting), the
+`/camera/image_raw` frame with the same stamp (kept in a ring of `image_buffer` = 8; a detection
+whose image has gone gets no light state), `/camera/camera_info` and the TF from `base_link` to the
+image frame at the image's stamp (the shared camera model, `read_camera_calibration`), `/scan`
+(the nearest scan within `scan_max_skew_s`, 0.2 s) and, in a course session,
+`/localization/route_progress`. No detections, no output: with the detector idle the node publishes
+nothing and says so after 10 s. An empty detector frame is a frame (empty observations, so a vote
+window moves on). A gap over `max_gap_s` or a clock that goes back resets the voting.
+
+**Cores (pure C++, no ROS, `observation_core`, each unit-tested).**
+- `frame_voter` (`FrameVoter`): an item is confirmed when it is in `required` of the last `window`
+  processed frames: signs and lights 3 of 5, pedestrians and obstacle cars 2 of 3. It is
+  published only while it is also in the current frame, so a range is never older than the frame
+  it is stamped with. One instance of a class at a time (the best-scoring one); two signs of the
+  same class in view are voted as one (Grand Finale traffic will need tracking: `track_id` stays 0).
+- `range_estimation`: `place_by_known_size` (signs 6 cm, light housing 24 cm, from the box height:
+  depth = fy x height / pixels, the box centre's ray undistorted through the calibration and moved
+  to `base_link`; variance from a 1.5 px box-height error) and `place_by_lidar` (the box's left and
+  right edges as bearings from the camera, the nearest cluster of at least 3 scan returns inside,
+  its centroid; the seam for low obstacles, G1, and moving traffic, the Grand Finale). Range and
+  bearing are polar about the `base_link` origin, as T3a states. A sign's range names where it is;
+  it is never a stop distance (D5).
+- `light_state` (`read_light_state`): one function on the housing crop, not detector classes. The
+  crop is split into three bands, red over yellow over green; the lit lamp is the band whose
+  brightest 10 % is at least `light_min_peak` (110) and beats the others by `light_min_contrast`
+  (50); the state is that lamp's position, and the hue of its coloured pixels, when readable,
+  must agree or the answer is Unknown (which means hold). A lamp washed to white by an LED keeps
+  its state by position alone, at lower confidence (`hue_seen` false). Dark, uniformly bright
+  (sun) or two lit lamps give Unknown. The voting then needs 3 of 5 frames of the same state; a
+  housing in view with no confirmed state is published as `UNKNOWN`, explicitly.
+- `observation_pipeline` (`ObservationPipeline`): one frame in, voted and placed signs, light
+  states and objects out; the node only moves messages in and out.
+
+**Binding to the overlay.** With `graph_file`, `overlay_file`, `route_start_id`, `route_via`,
+`route_to` (the practice launch fills them in a course session) and a fresh route progress, a
+confirmed sign gets the landmark ID of the next overlay sign **of its type** on the route within
+`bind_ahead_m` (3 m) ahead or `bind_behind_m` (0.5 m) behind (`LandmarkBinder::bind_next_sign`),
+and a light gets the next overlay signal's ID and all its movements (`bind_next_signal`; the
+head shows one state to all of them). Without a course the IDs stay empty ("could not be
+associated"). Binding uses the route cursor and the overlay's own type, never the range.
+
+**Class names.** The model's class list decides the names: every class that is not
+`light_class`, `pedestrian_class` or `car_class` is a sign and is published under its own name,
+the overlay's `signs[].type` (so `priority`, one canonical name, see the classes above). With the
+COCO smoke model, `pedestrian_class: person`, `car_class: car` map its names; the stop sign comes
+out as `stop_sign` (there is no alias table).
+
+**Parameters:** `config/observation.yaml` (topics, class names, real sizes, vote windows, light
+and LiDAR thresholds, binding window). Everything is provisional until C3.
+
+**Sim check** (`test-sim.sh observe`, `uamc_bringup/test/observation_smoke.py`): the car is placed
+at 0.5 to 2.0 m in front of each sign and the junction's light of the Intermediate scene, twice:
+with an oracle detector (boxes projected from the true poses, which measures voting, range and
+light state alone) and with the configured model. The numbers are in the
+[decisions log](../../../docs/wiki/2026-12-10-increment-03-decisions.md#implementation-log). Only
+the COCO smoke model exists, so sign detection is partial, and nothing here is a detection
+accuracy: that is T8c's table and C3's real props. The sim has no pedestrian or second vehicle
+yet (T11), so the LiDAR object path is unit- and node-tested, not driven in the sim.
+
+**Tests:** `frame_voter_test`, `range_estimation_test`, `light_state_test`,
+`observation_pipeline_test` (synthetic frames, rendered housings, a LiDAR wall), `observation_node_test`
+(domain 80: typed output with source camera and the image's stamp, no detections no output, empty
+frame, no TF) and the binder cases in `landmark_events_test`.
 
 ## Camera model
 

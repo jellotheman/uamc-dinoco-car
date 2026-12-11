@@ -170,11 +170,16 @@ def _start(context):
                 'truth_observer': truth_config.session_record(observer_parameters),
             }, indent=2) + '\n')
         course_data = get_package_share_path('uamc_course') / 'data'
+        # The camera observation node (T8b) publishes /perception/signs and /perception/signals; the
+        # truth observer's copies then go to the reference topics.
+        camera_observes = (settings.get('observation', {}).get('enabled', False) if settings is not None
+                           else LaunchConfiguration('camera_observations').perform(context) == 'true')
+        reference = truth_config.TRUTH_REFERENCE_PARAMETERS if camera_observes else {}
         observer = Node(
             package='uamc_sim', executable='truth_observer', name='truth_observer',
             prefix=owner_prefix, output='screen',
             parameters=[{
-                **observer_parameters, 'use_sim_time': True, 'session_file': str(session_file),
+                **observer_parameters, **reference, 'use_sim_time': True, 'session_file': str(session_file),
                 'graph_file': str(course_data / manifest['course']['graph']),
                 'overlay_file': str(course_data / manifest['course']['overlay']),
                 'scene_manifest': str(work / 'scene_manifest.json'),
@@ -218,6 +223,11 @@ def generate_launch_description():
         *[DeclareLaunchArgument(name, default_value='', description=(
             f'Course scenes: truth observer {parameter} (blank keeps the default '
             f'{truth_config.DEFAULTS[parameter]})')) for name, parameter in truth_config.ARGUMENTS.items()],
+        DeclareLaunchArgument('camera_observations', default_value='false', choices=['true', 'false'],
+                              description='Course scenes: the camera observation node publishes '
+                                          '/perception/signs and /perception/signals (T8b), so the '
+                                          'truth observer publishes its copies on /sim/truth_signs and '
+                                          '/sim/truth_signals instead. Off by default'),
         DeclareLaunchArgument('camera', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('lidar', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('headless_rendering', default_value='true',

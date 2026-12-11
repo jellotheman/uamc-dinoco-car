@@ -105,8 +105,12 @@ public:
     route_ = route;
     observer_ = std::make_unique<uamc_sim::TruthObserver>(
       uamc_sim::build_scene(*course, YAML::LoadFile(index_path), camera, route, config), config);
-    signs_ = create_publisher<SignObservation>("/perception/signs", 10);
-    signals_ = create_publisher<SignalObservation>("/perception/signals", 10);
+    // Moved off /perception/signs and /perception/signals while the camera observation node
+    // publishes them (T8b); the defaults are the topics every consumer reads.
+    signs_ = create_publisher<SignObservation>(
+      declare_parameter<std::string>("signs_topic", "/perception/signs"), 10);
+    signals_ = create_publisher<SignalObservation>(
+      declare_parameter<std::string>("signals_topic", "/perception/signals"), 10);
     bays_ = create_publisher<BayObservation>("/perception/bays", 10);
     zones_ = create_publisher<ZoneObservation>("/perception/zones", 10);
     landmarks_ = create_publisher<LandmarkEvent>("/perception/landmarks", 20);

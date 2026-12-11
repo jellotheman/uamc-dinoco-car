@@ -41,6 +41,13 @@ TOPICS = ('/perception/signs', '/perception/signals', '/perception/bays', '/perc
           '/perception/landmarks')
 # The truth of where the car is on the route (truth observer) and the course matcher's estimate of
 # it (T5), both `RouteProgress`; a course session records both so a localizer can be scored.
+# With the camera observation node on (T8b, `observation:=true`) it publishes /perception/signs and
+# /perception/signals, and the truth observer's copies of those two move here, so the two sources
+# never share a topic and a run can compare them. Recorded as the reference, never read by drive.
+TRUTH_REFERENCE_PARAMETERS = {'signs_topic': '/sim/truth_signs', 'signals_topic': '/sim/truth_signals'}
+TRUTH_REFERENCE_TOPICS = tuple(TRUTH_REFERENCE_PARAMETERS.values())
+# What only the camera observation node publishes (pedestrians and obstacle cars, with LiDAR range).
+OBSERVATION_TOPICS = ('/perception/objects',)
 LOCALIZATION_TOPICS = ('/sim/route_truth', '/localization/route_progress')
 INPUT_TOPICS = ('/sim/truth', '/sim/signal_truth')
 

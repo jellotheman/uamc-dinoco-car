@@ -1,0 +1,271 @@
+// The observation node over ROS: detections, the image they came from, camera_info, TF and a scan
+// in; typed observations out, source camera, the image's own stamp (T8b, D5).
+#include <chrono>
+#include <cmath>
+#include <thread>
+#include <vector>
+
+#include "cv_bridge/cv_bridge.hpp"
+#include "gtest/gtest.h"
+#include "rclcpp/rclcpp.hpp"
+#include "sensor_msgs/msg/camera_info.hpp"
+#include "sensor_msgs/msg/image.hpp"
+#include "sensor_msgs/msg/laser_scan.hpp"
+#include "tf2_ros/static_transform_broadcaster.h"
+#include "uamc_interfaces/msg/object_instance.hpp"
+#include "uamc_interfaces/msg/object_observation.hpp"
+#include "uamc_interfaces/msg/observation_meta.hpp"
+#include "uamc_interfaces/msg/signal_observation.hpp"
+#include "uamc_interfaces/msg/sign_observation.hpp"
+#include "vision_msgs/msg/detection2_d_array.hpp"
+
+#include "observation_fixture.hpp"
+#include "observation_node.hpp"
+
+namespace uamc::observation
+{
+namespace
+{
+using namespace std::chrono_literals;
+using uamc_interfaces::msg::ObservationMeta;
+
+class ObservationNodeTest : public ::testing::Test
+{
+protected:
+  static void SetUpTestSuite() {rclcpp::init(0, nullptr);}
+  static void TearDownTestSuite() {rclcpp::shutdown();}
+
+  void SetUp() override
+  {
+    helper_ = std::make_shared<rclcpp::Node>("observation_test_helper");
+    image_pub_ = helper_->create_publisher<sensor_msgs::msg::Image>("/camera/image_raw", rclcpp::SensorDataQoS());
+    info_pub_ = helper_->create_publisher<sensor_msgs::msg::CameraInfo>(
+      "/camera/camera_info", rclcpp::SensorDataQoS());
+    scan_pub_ = helper_->create_publisher<sensor_msgs::msg::LaserScan>("/scan", rclcpp::SensorDataQoS());
+    detections_pub_ = helper_->create_publisher<vision_msgs::msg::Detection2DArray>(
+      "/perception/detections", rclcpp::QoS(5));
+    signs_sub_ = helper_->create_subscription<uamc_interfaces::msg::SignObservation>(
+      "/perception/signs", 10, [this](uamc_interfaces::msg::SignObservation::ConstSharedPtr m) {signs_.push_back(*m);});
+    signals_sub_ = helper_->create_subscription<uamc_interfaces::msg::SignalObservation>(
+      "/perception/signals", 10,
+      [this](uamc_interfaces::msg::SignalObservation::ConstSharedPtr m) {signals_.push_back(*m);});
+    objects_sub_ = helper_->create_subscription<uamc_interfaces::msg::ObjectObservation>(
+      "/perception/objects", 10,
+      [this](uamc_interfaces::msg::ObjectObservation::ConstSharedPtr m) {objects_.push_back(*m);});
+
+    // base_link -> the camera's optical frame, and base_link -> laser (identity).
+    const CameraGeometry camera = sim_camera();
+    const tf2::Transform body_from_camera = camera.camera_from_body.inverse();
+    broadcaster_ = std::make_shared<tf2_ros::StaticTransformBroadcaster>(helper_);
+    geometry_msgs::msg::TransformStamped cam;
+    cam.header.frame_id = "base_link";
+    cam.child_frame_id = "camera_optical";
+    cam.transform.translation.x = body_from_camera.getOrigin().x();
+    cam.transform.translation.y = body_from_camera.getOrigin().y();
+    cam.transform.translation.z = body_from_camera.getOrigin().z();
+    const auto q = body_from_camera.getRotation();
+    cam.transform.rotation.x = q.x();
+    cam.transform.rotation.y = q.y();
+    cam.transform.rotation.z = q.z();
+    cam.transform.rotation.w = q.w();
+    geometry_msgs::msg::TransformStamped laser;
+    laser.header.frame_id = "base_link";
+    laser.child_frame_id = "laser";
+    laser.transform.rotation.w = 1.0;
+    broadcaster_->sendTransform(std::vector<geometry_msgs::msg::TransformStamped>{cam, laser});
+  }
+
+  rclcpp::NodeOptions options() const
+  {
+    rclcpp::NodeOptions o;
+    o.parameter_overrides({rclcpp::Parameter("scan_max_skew_s", 5.0)});
+    return o;
+  }
+
+  template<typename Predicate>
+  bool spin_until(Predicate done, std::chrono::milliseconds limit = 5000ms)
+  {
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(helper_);
+    executor.add_node(node_);
+    const auto end = std::chrono::steady_clock::now() + limit;
+    while (!done() && std::chrono::steady_clock::now() < end) {
+      executor.spin_some(20ms);
+    }
+    executor.remove_node(helper_);
+    executor.remove_node(node_);
+    return done();
+  }
+
+  // One camera frame at `stamp`: image, detections, info; a scan with a wall for the pedestrian.
+  void send_frame(int stamp_ms, const cv::Mat & image, std::vector<Detected> boxes, bool scan)
+  {
+    std_msgs::msg::Header header;
+    header.stamp.sec = 100 + stamp_ms / 1000;
+    header.stamp.nanosec = static_cast<uint32_t>(stamp_ms % 1000) * 1000000U;
+    header.frame_id = "camera_optical";
+    sensor_msgs::msg::CameraInfo info;
+    info.header = header;
+    info.width = kWidth;
+    info.height = kHeight;
+    info.k = {kFocal, 0, 320, 0, kFocal, 240, 0, 0, 1};
+    info.p = {kFocal, 0, 320, 0, 0, kFocal, 240, 0, 0, 0, 1, 0};
+    info.distortion_model = "plumb_bob";
+    info.d = {0, 0, 0, 0, 0};
+    info_pub_->publish(info);
+    auto message = cv_bridge::CvImage(header, "bgr8", image).toImageMsg();
+    image_pub_->publish(*message);
+    if (scan) {
+      sensor_msgs::msg::LaserScan s;
+      s.header = header;
+      s.header.frame_id = "laser";
+      s.angle_min = -0.5F;
+      s.angle_increment = 0.01F;
+      s.range_min = 0.05F;
+      s.range_max = 8.0F;
+      for (int i = 0; i < 100; ++i) {
+        const double angle = -0.5 + 0.01 * i;
+        s.ranges.push_back(static_cast<float>(std::abs(angle) < 0.07 ? 1.23 / std::cos(angle) : 3.0));
+      }
+      scan_pub_->publish(s);
+    }
+    std::this_thread::sleep_for(30ms);
+    spin_until([] {return false;}, 60ms);  // deliver the image and scan before the detections
+    vision_msgs::msg::Detection2DArray array;
+    array.header = header;
+    for (const auto & b : boxes) {
+      vision_msgs::msg::Detection2D d;
+      d.header = header;
+      vision_msgs::msg::ObjectHypothesisWithPose h;
+      h.hypothesis.class_id = b.class_name;
+      h.hypothesis.score = b.score;
+      d.results.push_back(h);
+      d.bbox.center.position.x = b.box.cx;
+      d.bbox.center.position.y = b.box.cy;
+      d.bbox.size_x = b.box.width;
+      d.bbox.size_y = b.box.height;
+      array.detections.push_back(d);
+    }
+    detections_pub_->publish(array);
+  }
+
+  std::shared_ptr<rclcpp::Node> helper_;
+  std::shared_ptr<ObservationNode> node_;
+  std::shared_ptr<tf2_ros::StaticTransformBroadcaster> broadcaster_;
+  rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr image_pub_;
+  rclcpp::Publisher<sensor_msgs::msg::CameraInfo>::SharedPtr info_pub_;
+  rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr scan_pub_;
+  rclcpp::Publisher<vision_msgs::msg::Detection2DArray>::SharedPtr detections_pub_;
+  rclcpp::Subscription<uamc_interfaces::msg::SignObservation>::SharedPtr signs_sub_;
+  rclcpp::Subscription<uamc_interfaces::msg::SignalObservation>::SharedPtr signals_sub_;
+  rclcpp::Subscription<uamc_interfaces::msg::ObjectObservation>::SharedPtr objects_sub_;
+  std::vector<uamc_interfaces::msg::SignObservation> signs_;
+  std::vector<uamc_interfaces::msg::SignalObservation> signals_;
+  std::vector<uamc_interfaces::msg::ObjectObservation> objects_;
+};
+
+TEST_F(ObservationNodeTest, SignsLightsAndPedestriansComeOutTypedWithSourceCameraAndTheImageStamp)
+{
+  node_ = std::make_shared<ObservationNode>(options());
+  const CameraGeometry camera = sim_camera();
+  for (int i = 0; i < 3; ++i) {
+    cv::Mat image(kHeight, kWidth, CV_8UC3, cv::Scalar(120, 120, 120));
+    std::vector<Detected> boxes;
+    boxes.push_back({"stop", 0.8, sign_box(camera, 1.0, -0.25, 0.20, 0.06)});
+    boxes.push_back({"traffic_light", 0.8, draw_housing(image, camera, 1.2, 0.25, 0, cv::Scalar(0, 0, 255))});
+    const auto left = project(camera, 1.23, 0.06, 0.15);
+    const auto right = project(camera, 1.23, -0.06, 0.15);
+    boxes.push_back({"pedestrian", 0.6, {0.5 * (left.first + right.first), left.second,
+        std::abs(left.first - right.first), 100}});
+    send_frame(i * 150, image, boxes, true);
+    spin_until([&] {return node_->frames_processed() >= static_cast<uint64_t>(i + 1);});
+  }
+  ASSERT_TRUE(spin_until([&] {return signs_.size() >= 3 && signals_.size() >= 3 && objects_.size() >= 3;}));
+
+  const auto & signs = signs_.back();
+  EXPECT_EQ(signs.meta.source, ObservationMeta::SOURCE_CAMERA);
+  EXPECT_EQ(signs.meta.source_id, "observation_node");
+  EXPECT_TRUE(signs.meta.valid);
+  EXPECT_EQ(signs.header.frame_id, "base_link");
+  EXPECT_EQ(signs.header.stamp.sec, 100);
+  EXPECT_EQ(signs.header.stamp.nanosec, 300000000U) << "the image's own stamp, not the time of processing";
+  ASSERT_EQ(signs.signs.size(), 1u);
+  EXPECT_EQ(signs.signs[0].sign_class, "stop");
+  EXPECT_EQ(signs.signs[0].votes, 3);
+  EXPECT_EQ(signs.signs[0].vote_window, 5);
+  EXPECT_TRUE(signs.signs[0].range_valid);
+  EXPECT_NEAR(signs.signs[0].range_m, std::hypot(1.0, 0.25), 0.1);
+  EXPECT_TRUE(signs.signs[0].landmark_id.empty()) << "no course configured";
+  EXPECT_TRUE(signs_.front().signs.empty()) << "an unconfirmed sign is not published";
+
+  const auto & signals = signals_.back();
+  EXPECT_EQ(signals.meta.source, ObservationMeta::SOURCE_CAMERA);
+  ASSERT_EQ(signals.signals.size(), 1u);
+  EXPECT_EQ(signals.signals[0].state, uamc_interfaces::msg::SignalState::RED);
+
+  const auto & objects = objects_.back();
+  EXPECT_EQ(objects.meta.source, ObservationMeta::SOURCE_CAMERA);
+  ASSERT_EQ(objects.objects.size(), 1u);
+  EXPECT_EQ(objects.objects[0].object_class, uamc_interfaces::msg::ObjectInstance::CLASS_PEDESTRIAN);
+  EXPECT_NEAR(objects.objects[0].pose.pose.position.x, 1.23, 0.05);
+  EXPECT_FALSE(objects.objects[0].velocity_valid);
+  EXPECT_GT(objects.objects[0].pose.covariance[0], 0.0);
+}
+
+TEST_F(ObservationNodeTest, PublishesNothingWhileThereAreNoDetections)
+{
+  node_ = std::make_shared<ObservationNode>(options());
+  spin_until([] {return false;}, 300ms);
+  EXPECT_TRUE(signs_.empty() && signals_.empty() && objects_.empty());
+  EXPECT_EQ(node_->frames_processed(), 0u);
+}
+
+TEST_F(ObservationNodeTest, AnEmptyDetectionFrameIsAnEmptyObservationNotSilence)
+{
+  node_ = std::make_shared<ObservationNode>(options());
+  send_frame(0, cv::Mat(kHeight, kWidth, CV_8UC3, cv::Scalar(120, 120, 120)), {}, false);
+  ASSERT_TRUE(spin_until([&] {return !signs_.empty() && !signals_.empty() && !objects_.empty();}));
+  EXPECT_TRUE(signs_[0].signs.empty());
+  EXPECT_TRUE(signals_[0].signals.empty());
+  EXPECT_TRUE(objects_[0].objects.empty());
+  EXPECT_TRUE(signs_[0].meta.valid);
+}
+
+TEST_F(ObservationNodeTest, WithoutATransformASignIsStillConfirmedWithNoRange)
+{
+  // A node whose image frame has no TF: use a frame the broadcaster does not know.
+  node_ = std::make_shared<ObservationNode>(options());
+  const CameraGeometry camera = sim_camera();
+  for (int i = 0; i < 3; ++i) {
+    std_msgs::msg::Header header;
+    header.stamp.sec = 200;
+    header.stamp.nanosec = static_cast<uint32_t>(i) * 100000000U;
+    header.frame_id = "unknown_optical";
+    cv::Mat image(kHeight, kWidth, CV_8UC3, cv::Scalar(120, 120, 120));
+    image_pub_->publish(*cv_bridge::CvImage(header, "bgr8", image).toImageMsg());
+    spin_until([] {return false;}, 60ms);
+    vision_msgs::msg::Detection2DArray array;
+    array.header = header;
+    vision_msgs::msg::Detection2D d;
+    d.header = header;
+    vision_msgs::msg::ObjectHypothesisWithPose h;
+    h.hypothesis.class_id = "parking";
+    h.hypothesis.score = 0.7;
+    d.results.push_back(h);
+    const auto box = sign_box(camera, 1.0, 0.0, 0.2, 0.06);
+    d.bbox.center.position.x = box.cx;
+    d.bbox.center.position.y = box.cy;
+    d.bbox.size_x = box.width;
+    d.bbox.size_y = box.height;
+    array.detections.push_back(d);
+    detections_pub_->publish(array);
+    spin_until([&] {return node_->frames_processed() >= static_cast<uint64_t>(i + 1);});
+  }
+  ASSERT_TRUE(spin_until([&] {return signs_.size() >= 3;}));
+  ASSERT_EQ(signs_.back().signs.size(), 1u);
+  EXPECT_FALSE(signs_.back().signs[0].range_valid);
+  EXPECT_FALSE(signs_.back().meta.reason.empty());
+}
+
+}  // namespace
+}  // namespace uamc::observation

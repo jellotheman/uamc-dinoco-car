@@ -154,6 +154,32 @@ motion path reads it.
 - **QoS.** Reliable, depth 5. Light state is not a class (T8b reads the crop).
 - Recorded and replayed only in a session started with `detector:=true`.
 
+**Camera observations (T8b).** The observation node (`uamc_perception` `observation_node`, off
+unless started with `observation:=true`, which needs `detector:=true`) publishes the typed layer
+from the detector's boxes, `meta.source = SOURCE_CAMERA`, `meta.source_id = "observation_node"`:
+`/perception/signs` (`SignObservation`), `/perception/signals` (`SignalObservation`) and
+`/perception/objects` (`ObjectObservation`: pedestrians and obstacle cars, `CLASS_PEDESTRIAN` and
+`CLASS_CAR`). The header carries the detection's image stamp and `base_link`; `meta.inputs` names
+the image (and the scan used for range). One message per processed detector frame, empty when
+nothing is confirmed; no detector messages, no observation messages.
+- **Voting.** Signs and lights are confirmed at 3 of the last 5 detector frames, pedestrians and
+  cars at 2 of 3, and published only while also in the current frame. `SignInstance.votes` and
+  `vote_window` are those numbers. One instance per class at a time.
+- **Range.** Signs and the light housing by known size (6 cm face, 24 cm housing) through the
+  shared camera model; pedestrians and cars from the LiDAR returns inside the box's bearing
+  span. `range_m` and `bearing_rad` are polar about the `base_link` origin; `range_valid` is
+  false when no calibration, transform, scan or large enough box exists. A sign's range is not a
+  stop distance. An object with no LiDAR range is not published (its absence is logged).
+- **Light state.** Read from the housing crop (brightness per lamp band, hue, lamp position) and
+  voted 3 of 5; a housing in view with no confirmed state is `UNKNOWN`, explicit and meaning
+  hold. `movement_id` and `signal_id` are filled only with a course and a fresh route progress
+  (the next overlay signal ahead and all its movements); otherwise empty.
+- **Landmark binding.** A confirmed sign gets the `landmark_id` of the next overlay sign of its
+  type on the route (route cursor and overlay, not range); empty without a course.
+- **Truth reference.** When the camera node runs in a course session, the truth observer's signs
+  and signals are published on `/sim/truth_signs` and `/sim/truth_signals` instead, so a topic
+  never mixes sources.
+
 ### IF-LANE
 
 **Lane perception → mission, reference generation, tracking and authorization.**

@@ -57,6 +57,9 @@ struct Rectangle
     overlay.stop_lines.push_back({"sl_1", 1, 4.0, "stop"});
     overlay.crosswalks.push_back({"cw_3", 3, 4.0, 0.3});
     overlay.signs.push_back({"sign_2", "stop", 2, 3.0});
+    overlay.signs.push_back({"sign_3", "roundabout", 3, 5.0});
+    overlay.stop_lines.push_back({"sl_sig", 3, 2.0, "signal"});
+    overlay.signals.push_back({"tl_3", "sl_sig", {{"tl_3_to_4", 3, 4}}});
     course = uamc_course::CourseSnapshot::build(
       uamc_course::parse_graphml(xml.str(), "rectangle"), std::move(overlay));
     const auto built = uamc_course::build_reference(*course, {1, 2, 3, 4});
@@ -135,6 +138,45 @@ TEST(LandmarkBinder, NamesNothingWhenNoLandmarkOfThatKindIsNearOrTheKindIsWrong)
   EXPECT_TRUE(binder.bind(uamc_course::LandmarkKind::StopLine, 1.0, 0.0).empty());
   EXPECT_TRUE(binder.bind(uamc_course::LandmarkKind::Crosswalk, 1.0, 3.0).empty())
     << "the stop line is not a crosswalk";
+}
+
+TEST(LandmarkBinder, BindsAConfirmedSignToTheNextOneOfThatTypeAheadOnTheRoute)
+{
+  const Rectangle rectangle;
+  const LandmarkBinder binder(rectangle.course, rectangle.route);
+  const double stop_s = rectangle.route->s_of_edge_offset(2, 3.0).front();
+  const double round_s = rectangle.route->s_of_edge_offset(3, 5.0).front();
+  // The matching sign is found by its overlay type, in front of the car, whatever the range read.
+  EXPECT_EQ(binder.bind_next_sign("stop", stop_s - 1.0, 3.0), "sign_2");
+  EXPECT_EQ(binder.bind_next_sign("roundabout", round_s - 1.0, 3.0), "sign_3");
+  // Just passed it: still in view for a moment, so a short way behind still binds.
+  EXPECT_EQ(binder.bind_next_sign("stop", stop_s + 0.3, 3.0), "sign_2");
+}
+
+TEST(LandmarkBinder, ASignOfAnotherTypeTooFarAheadOrBehindIsNotBound)
+{
+  const Rectangle rectangle;
+  const LandmarkBinder binder(rectangle.course, rectangle.route);
+  const double stop_s = rectangle.route->s_of_edge_offset(2, 3.0).front();
+  EXPECT_TRUE(binder.bind_next_sign("parking", stop_s - 1.0, 3.0).empty()) << "no such type";
+  EXPECT_TRUE(binder.bind_next_sign("stop", stop_s - 4.0, 3.0).empty()) << "too far ahead";
+  EXPECT_TRUE(binder.bind_next_sign("stop", stop_s + 2.0, 3.0).empty()) << "already behind";
+  EXPECT_TRUE(binder.bind_next_sign("roundabout", stop_s - 1.0, 3.0).empty())
+    << "the roundabout sign is not the next sign of its type within reach";
+}
+
+TEST(LandmarkBinder, BindsALightToTheNextSignalAheadWithAllItsMovements)
+{
+  const Rectangle rectangle;
+  const LandmarkBinder binder(rectangle.course, rectangle.route);
+  const double light_s = rectangle.route->s_of_edge_offset(3, 2.0).front();
+  const auto bound = binder.bind_next_signal(light_s - 1.5, 3.0);
+  ASSERT_TRUE(bound.has_value());
+  EXPECT_EQ(bound->signal_id, "tl_3");
+  ASSERT_EQ(bound->movement_ids.size(), 1u);
+  EXPECT_EQ(bound->movement_ids[0], "tl_3_to_4");
+  EXPECT_FALSE(binder.bind_next_signal(light_s - 5.0, 3.0).has_value());
+  EXPECT_FALSE(binder.bind_next_signal(light_s + 2.0, 3.0).has_value());
 }
 
 TEST(LandmarkEvents, ABinderAndARoutePositionFillTheLandmarkIdOfStopLineAndCrosswalk)
