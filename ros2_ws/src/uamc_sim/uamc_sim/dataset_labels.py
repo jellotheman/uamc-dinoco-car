@@ -9,7 +9,7 @@ numbers.
 
 A sign is labelled on its FACE only (the 6 cm square, not the pole), a signal head over its whole
 housing. A thing is labelled when its face looks at the camera (the truth observer's 75 degree
-limit), it lies ahead of the camera, at least `MIN_VISIBLE_FRACTION` of its box is inside the
+limit, measured from the lens), it lies ahead of the camera, at least `MIN_VISIBLE_FRACTION` of its box is inside the
 image and the box is at least `MIN_BOX_PX` in both directions. Occlusion by other models is not
 modelled (the scene is sparse; the README says so).
 """
@@ -95,17 +95,28 @@ def _box_corners(x, y, yaw, half_depth, half_width, z0, z1):
     return corners
 
 
-def _faces_camera(thing, car_x, car_y):
-    wx, wy = car_x - thing['x'], car_y - thing['y']
+def faces_camera(thing, camera, pose):
+    """Whether the thing's face looks at the camera's lens within the truth observer's limit.
+
+    This is the one Python copy of the truth observer's rule (`faces_camera` in
+    uamc_sim/src/truth_observer.cpp): the angle is measured from the lens position, not from
+    `base_link`, and the limit itself is accepted (>=). Both tests pin the same numbers."""
+    car_x, car_y, car_yaw = pose
+    ox, oy = camera.camera_origin_in_body[0], camera.camera_origin_in_body[1]
+    lens_x = car_x + ox * math.cos(car_yaw) - oy * math.sin(car_yaw)
+    lens_y = car_y + ox * math.sin(car_yaw) + oy * math.cos(car_yaw)
+    wx, wy = lens_x - thing['x'], lens_y - thing['y']
     length = math.hypot(wx, wy)
+    if length < 1e-9:
+        return True
     # The face's outward normal is the model's -x axis.
-    return length > 1e-6 and (-math.cos(thing['yaw']) * wx - math.sin(thing['yaw']) * wy) / length \
-        > math.cos(MAX_VIEW_ANGLE_RAD)
+    return (-math.cos(thing['yaw']) * wx - math.sin(thing['yaw']) * wy) / length \
+        >= math.cos(MAX_VIEW_ANGLE_RAD)
 
 
 def _label_one(object_id, class_name, thing, corners_world, camera, pose, axle_height_m, lamp_state):
     car_x, car_y, car_yaw = pose
-    if not _faces_camera(thing, car_x, car_y):
+    if not faces_camera(thing, camera, pose):
         return None
     c, s = math.cos(car_yaw), math.sin(car_yaw)
     body = [(dx * c + dy * s, -dx * s + dy * c, z - axle_height_m)
@@ -115,8 +126,8 @@ def _label_one(object_id, class_name, thing, corners_world, camera, pose, axle_h
         return None
     us, vs = [p[0] for p in pixels], [p[1] for p in pixels]
     full = (max(us) - min(us)) * (max(vs) - min(vs))
-    x1, x2 = max(0.0, min(us)), min(camera.width - 1.0, max(us))
-    y1, y2 = max(0.0, min(vs)), min(camera.height - 1.0, max(vs))
+    x1, x2 = max(0.0, min(us)), min(float(camera.width), max(us))
+    y1, y2 = max(0.0, min(vs)), min(float(camera.height), max(vs))
     if x2 - x1 < MIN_BOX_PX or y2 - y1 < MIN_BOX_PX or full <= 0:
         return None
     fraction = (x2 - x1) * (y2 - y1) / full

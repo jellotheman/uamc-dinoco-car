@@ -137,3 +137,24 @@ def test_a_camera_built_from_the_tf_transform_matches_the_origin_form():
     translation = -camera.camera_from_body @ camera.camera_origin_in_body
     again = dl.CameraView.from_transform(camera.k, 640, 480, camera.camera_from_body, translation)
     assert np.allclose(again.camera_origin_in_body, camera.camera_origin_in_body)
+
+
+# Stage B review S7: the facing rule is the truth observer's (measured from the lens, limit accepted).
+# The same cases are pinned in test_truth_observer.cpp (FacingTheCameraIsMeasuredFromTheLens).
+def _lens_at_angle(degrees, distance=2.0):
+    """A car (yaw 0) whose lens is `distance` from a thing at the origin, `degrees` off its normal."""
+    a = math.radians(degrees)
+    lens = (-distance * math.cos(a), distance * math.sin(a))
+    return (lens[0] - 0.23, lens[1], 0.0)   # the camera is 0.23 m ahead of base_link
+
+
+def test_facing_is_measured_from_the_lens_like_the_truth_observer():
+    thing = {'x': 0.0, 'y': 0.0, 'yaw': 0.0}
+    camera = sim_camera()
+    assert dl.faces_camera(thing, camera, _lens_at_angle(74.5))
+    assert not dl.faces_camera(thing, camera, _lens_at_angle(75.5)), \
+        'base_link is inside the limit here but the lens is outside it'
+    assert dl.faces_camera(thing, camera, _lens_at_angle(0.0))
+    assert not dl.faces_camera(thing, camera, _lens_at_angle(120.0))
+    # The limit itself is accepted (>=), as in the C++ rule.
+    assert dl.faces_camera(thing, camera, _lens_at_angle(math.degrees(dl.MAX_VIEW_ANGLE_RAD) - 1e-9))

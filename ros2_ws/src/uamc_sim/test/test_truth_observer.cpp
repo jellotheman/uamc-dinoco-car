@@ -127,6 +127,24 @@ TEST(Visibility, AboveTheVerticalFieldIsNotSeen)
   EXPECT_TRUE(view_of(camera, {0, 0, 0}, {0.6, 0.0, 0.0}).in_fov);
 }
 
+// The dataset labels' Python rule is pinned to these same numbers (test_dataset_labels.py,
+// test_facing_is_measured_from_the_lens_like_the_truth_observer): the angle is the lens's, not
+// base_link's, and the limit itself counts as facing.
+TEST(Visibility, FacingTheCameraIsMeasuredFromTheLens)
+{
+  const CameraModel camera = default_camera();
+  const auto car_with_lens_at = [](double degrees) {
+      const double a = degrees * kPi / 180.0;
+      return Pose2{-2.0 * std::cos(a) - 0.23, 2.0 * std::sin(a), 0.0};
+    };
+  const double limit = 75.0;
+  EXPECT_TRUE(faces_camera(camera, car_with_lens_at(74.5), 0.0, 0.0, 0.0, limit * kPi / 180.0));
+  EXPECT_FALSE(faces_camera(camera, car_with_lens_at(75.5), 0.0, 0.0, 0.0, limit * kPi / 180.0));
+  EXPECT_TRUE(faces_camera(camera, car_with_lens_at(0.0), 0.0, 0.0, 0.0, limit * kPi / 180.0));
+  EXPECT_FALSE(faces_camera(camera, car_with_lens_at(120.0), 0.0, 0.0, 0.0, limit * kPi / 180.0));
+  EXPECT_TRUE(faces_camera(camera, car_with_lens_at(limit - 1e-9), 0.0, 0.0, 0.0, limit * kPi / 180.0));
+}
+
 TEST(Visibility, SignalHeadNeedsViewRangeAndFace)
 {
   TruthScene scene;
