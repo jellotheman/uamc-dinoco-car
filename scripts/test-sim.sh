@@ -31,8 +31,9 @@ Modes (default: quick):
            oracle detector (boxes projected from the true poses, which measures voting,
            range and light state alone) and with the configured model (--detector
            PARAMS, default the local COCO smoke model, which measures what it finds).
-           Writes numbers to check.json; detection is reported, never asserted. Not
-           part of quick/all.
+           Writes numbers to check.json; detection is reported, never asserted. The
+           oracle run keeps no recording (it is not camera evidence). Not part of
+           quick/all.
 
 Options:
   --tracker NAME       Lane tracker for every case, passed to practice.launch.py as
@@ -355,7 +356,7 @@ if [[ "$mode" == 'observe' ]]; then
   python3 "$smoke" "$evidence_dir/observe/oracle" --detector oracle
   echo "==> [observe] configured model: what it finds and what the observation node makes of it"
   python3 "$smoke" "$evidence_dir/observe/model" --detector model ${model_args[@]+"${model_args[@]}"}
-  echo "==> observe checks ran (numbers in $evidence_dir/observe/*/check.json, recordings beside them)"
+  echo "==> observe checks ran (numbers in $evidence_dir/observe/*/check.json, the model run's recording beside them)"
   exit 0
 fi
 

@@ -5,6 +5,7 @@
 
 #include "gtest/gtest.h"
 
+#include "opencv2/imgcodecs.hpp"
 #include "opencv2/imgproc.hpp"
 #include "course_observations.hpp"
 
@@ -430,6 +431,59 @@ TEST(WhiteMarkings, AStopLineJustBeforeACrosswalkIsToldApartFromItsFirstStripe)
   ASSERT_TRUE(marks.crosswalk.observed);
   EXPECT_NEAR(marks.stop_line.distance_m, 0.40, 0.02);
   EXPECT_NEAR(marks.crosswalk.distance_m, 0.52, 0.02);
+}
+
+// The white Basic run lost its clearance when the first stripe of a four-stripe crosswalk was
+// reported as a stop line at the crosswalk's own distance: a stripe never becomes a stop line.
+TEST(WhiteMarkings, TheFirstStripeOfALongCrosswalkIsNeverAStopLine)
+{
+  for (const double first_depth : {0.05, 0.06, 0.07}) {
+    auto image = lane_with_lines();
+    paint_ground(image, 0.80, first_depth, -0.14, 0.14);
+    for (const double near : {0.91, 1.02, 1.13}) {
+      paint_ground(image, near, 0.05, -0.14, 0.14);
+    }
+    const auto marks = observe_course_markings(image, downward_camera(), white());
+    EXPECT_FALSE(marks.stop_line.observed) << first_depth;
+    ASSERT_TRUE(marks.crosswalk.observed) << first_depth;
+    EXPECT_NEAR(marks.crosswalk.distance_m, 0.80, 0.02);
+  }
+}
+
+// A crosswalk read straight is a crosswalk; a turned reading of the same stripes must not add a stop
+// line from one of them (the Basic crossing's occupant hides the middle of the stripes).
+TEST(WhiteMarkings, ATurnedReadingNeverAddsAStopLineToACrosswalkReadStraight)
+{
+  for (const int stripes : {3, 4, 5, 6}) {
+    for (const double hole : {0.0, 0.16}) {
+      auto image = lane_with_lines();
+      for (int i = 0; i < stripes; ++i) {
+        paint_ground(image, 0.80 + 0.11 * i, 0.05, -0.14, 0.14);
+      }
+      if (hole > 0.0) {
+        paint_ground(image, 0.78, 0.11 * stripes, -hole / 2, hole / 2, ASPHALT);
+      }
+      const auto marks = observe_course_markings(image, downward_camera(), white());
+      EXPECT_FALSE(marks.stop_line.observed) << stripes << " stripes, hole " << hole;
+      EXPECT_TRUE(marks.crosswalk.observed) << stripes << " stripes, hole " << hole;
+    }
+  }
+}
+
+// A frame recorded in the white Basic run (the crossing's occupant, the blue box, hides the middle of
+// the far crosswalk). The straight reading finds the crosswalk; a turned reading used to add a stop line
+// at the crosswalk's own distance from one stripe, which ended every white Basic run.
+TEST(WhiteMarkings, ARecordedCrosswalkBehindTheOccupantHasNoStopLine)
+{
+  const cv::Mat image = cv::imread(std::string(UAMC_PERCEPTION_TEST_DATA) + "/white_crosswalk_behind_occupant.png");
+  ASSERT_FALSE(image.empty());
+  tf2::Transform body_from_link(tf2::Quaternion(0, 0.14943813247359927, 0, 0.9887710779360422), tf2::Vector3(0.23, 0, 0.17));
+  tf2::Transform link_from_optical(tf2::Quaternion(-0.5, 0.5, -0.5, 0.5), tf2::Vector3(0, 0, 0));
+  const GroundProjection projection{(body_from_link * link_from_optical).inverse(), 343.496, 343.496, 320, 240, 0.045};
+  const auto marks = observe_course_markings(image, projection, white());
+  EXPECT_FALSE(marks.stop_line.observed);
+  ASSERT_TRUE(marks.crosswalk.observed);
+  EXPECT_NEAR(marks.crosswalk.distance_m, 1.13, 0.03);
 }
 
 TEST(WhiteMarkings, TurnedReadingsAddNoEventToPlainLanesAtAnyAngle)

@@ -1,6 +1,6 @@
 # T8c: offline accuracy on a generated sample hold-out (2026-12-11)
 
-Increment 3 ticket T8c, decision D5. Baseline `6370adc`, commit: the `T8c:` commit on `increment-3` (not
+Increment 3 ticket T8c, decision D5. Baseline `6370adc`, commit: `5c582b6` on `increment-3` (not
 pushed). **Simulation only. No model trained on our classes exists yet**: these tables measure the pipeline
 (generator, evaluation, range and light-state steps) and the COCO smoke model, not a detector accuracy.
 Nothing here is evidence about the car's camera or real props (C3).
@@ -171,3 +171,10 @@ produces the table above; the COCO model's failure on our classes is measured, n
 **Needs the car, or a trained model:** any detection accuracy on our classes (the Colab run is the user's);
 the five unpainted sign classes, pedestrian and obstacle car (artwork, T11, C3 photos); real lighting, real
 LEDs, glare, motion blur and the real camera (C3); the Pi's speed (S3, C5).
+
+**Also open (stage B review S10):** closed-loop detection while the car drives the route. `test-sim.sh observe`
+teleports the car to fixed poses and the offline evaluation reads still frames; neither shows a detector keeping
+up with the car on the route. It needs a trained model, so T8 stays unticked in the plan. Since the stage B
+review (`R3:` commits) a box cut by the top or bottom image edge gets no range and no light read, so the
+0.5 m housing row stays empty on purpose, and a light is never read as green from the lamp position alone
+(it needs a green hue), which the idealised-lamp 30 of 30 figure above did not exercise.

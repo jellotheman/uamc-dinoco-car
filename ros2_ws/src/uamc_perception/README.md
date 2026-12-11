@@ -23,8 +23,8 @@ The white detector samples the same ground grid (1 cm, through the shared
 `GroundProjection` and camera model, forward 0.40 to 1.50 m) and treats a ground sample
 as white when every channel is at least `lane_min_brightness` (145) and the channels
 differ by at most 50. A row is *wide* when its white, ignoring runs under 5 cm (lane
-lines, a dashed centre line), reaches across 75 % of the 0.35 m lane (and not more than
-0.34 m) and is at least 20 % of its extent, so a doll standing on a crosswalk still
+lines, a dashed centre line), reaches across 70 % of the 0.35 m lane (and not more than
+0.37 m) and is at least 20 % of its extent, so a doll standing on a crosswalk still
 leaves its stripes readable. Consecutive wide rows form a band 2 to 10 cm deep.
 - **Stop line:** a band with no other chunky white within 4 to 15 cm either side and
   whose far side is in view; a lone bar near the far limit is left undecided, since the
@@ -33,6 +33,24 @@ leaves its stripes readable. Consecutive wide rows form a band 2 to 10 cm deep.
 - **Crosswalk:** two or more bands, 2 to 12 cm apart, with pitches within a factor 1.4
   (the real crosswalk's 3 cm stripes and 4 cm gaps are inside this; C3 checks the range
   at which they resolve).
+- **Lane lines and a bar that touches them:** a column that is white in at least half of the rows
+  in view is a lane line (or the dashed centre line) and is set aside before the rows are read, so
+  a bar that touches the lines, or is blurred into them, is as wide as the lane between them.
+- **Angled approach:** the ground is also read turned by 0.2 and 0.4 rad either side (the smallest
+  turn that finds any mark wins and the others are not consulted: a turned reading of a straight
+  crosswalk took one stripe for a stop line and ended every white Basic run), because a grid row cuts a bar of depth d at heading t over
+  d / sin t only. Sim tests cover bars at 10, 15 and 20 degrees and a crosswalk at 10, 15 and 20.
+- **Stop line before a crosswalk:** in a group of four or more bands the first is a stop line, not a
+  stripe, only when its depth differs by 3 cm from the stripes' (the gap is not used: a stripe split by
+  blur or an occupant must never become a stop line).
+- **Confirmation:** the stop line and the crosswalk are each reported only when seen in 3 of the
+  last 5 frames and in this frame (`MarkConfirmation`, the shared `FrameVoter`; parameters
+  `course_mark_vote_window` and `course_mark_vote_required`), so one glare frame cannot latch the
+  Basic mission. The colour paint is reported frame by frame as before.
+- **Limits until C3:** a stop line separated from a crosswalk by under 2 cm, an approach beyond
+  about 25 degrees, or stripes and bars wider than the 0.37 m lane are not read; real paint
+  widths, glare and blur are measured at C3. The car has no white-paint switch yet (`marks` is
+  sim only, `physical_practice.py`): its Basic runs the colour detector (C3 item).
 - **Edge:** the near edge of the band, fitted as for colour marks (forward, lateral,
   heading); glare blobs, which are round, fail the straight-edge fit.
 - **Finish:** still the magenta colour mark in both paints, because the organiser's
@@ -208,8 +226,8 @@ the component `uamc::observation::ObservationNode` (library `libobservation_comp
 qual cases; `test-sim.sh observe` runs the node's own check (below).
 
 **Inputs.** `/perception/detections` (a detector frame, the clock of the voting), the
-`/camera/image_raw` frame with the same stamp (kept in a ring of `image_buffer` = 8; a detection
-whose image has gone gets no light state), `/camera/camera_info` and the TF from `base_link` to the
+`/camera/image_raw` frame with the same stamp (kept for `image_buffer_s` = 1.0 s by stamp, at most `image_buffer_max` = 150; a detection
+whose image has gone gets no light state and is counted in the 10 s report), `/camera/camera_info` and the TF from `base_link` to the
 image frame at the image's stamp (the shared camera model, `read_camera_calibration`), `/scan`
 (the nearest scan within `scan_max_skew_s`, 0.2 s) and, in a course session,
 `/localization/route_progress`. No detections, no output: with the detector idle the node publishes
@@ -248,7 +266,12 @@ confirmed sign gets the landmark ID of the next overlay sign **of its type** on 
 `bind_ahead_m` (3 m) ahead or `bind_behind_m` (0.5 m) behind (`LandmarkBinder::bind_next_sign`),
 and a light gets the next overlay signal's ID and all its movements (`bind_next_signal`; the
 head shows one state to all of them). Without a course the IDs stay empty ("could not be
-associated"). Binding uses the route cursor and the overlay's own type, never the range.
+associated"). Binding uses the route cursor and the overlay's own type, never the range. `RouteBinding`
+(`route_binding.hpp`) owns the parameters, the snapshot, the route and the progress-age gate for both
+this node and the lane node. Limits: `bind` takes the nearest landmark within 0.75 m while
+`bind_next_*` take the next one in a window, and a wrong ID is rejected by the matcher's jump gate,
+not by the binder; the binder does not compare a detected head's position with the overlay head's
+pose, so with two heads in view the nearer stop line's ID is used (open for T10/T12).
 
 **Class names.** The model's class list decides the names: every class that is not
 `light_class`, `pedestrian_class` or `car_class` is a sign and is published under its own name,
@@ -296,7 +319,13 @@ and no new decode:
 
 `./scripts/dataset.sh evaluate DATASET --mode oracle|model [--detector-params FILE]` runs both; the model's
 options are read from the same parameter file `object_detector` uses (`uamc_sim.eval_args`), so the model
-evaluated is the model the node would load. The steps from a trained model to a table are in the
+evaluated is the model the node would load, including its `strides`. The range and light-state steps run
+with the observation node's own values: `--observation-params FILE` (default the installed
+`config/observation.yaml`) is turned into `--obs name=value` options by `uamc_sim.eval_args`, and
+`pipeline_config_from` (`observation_pipeline.hpp`) maps those names onto `PipelineConfig` for the node
+(ROS parameters) and the evaluation alike, so the table judges the light reader and range that run.
+Matching is greedy in file order, not best IoU first, which matters only for overlapping objects of one
+class. The steps from a trained model to a table are in the
 [training README](../uamc_sim/training/README.md#steps). Tests: `evaluation_core_test` (the objects file,
 bands, IoU, found sign range, the three lamp states through the light-state core, a missed sign, a box that is
 too loose, a confusion, one detection per object, the results columns).

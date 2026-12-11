@@ -334,7 +334,7 @@ and puts the car at random poses with `set_pose`, as the T8b smoke does.
   geometry function as the world writer) and labelled from the poses the generator spawned them at.
 - **Sign FACE only.** A sign's box is its 6 cm face, not the pole (the COCO model's boxes include the pole and
   that cost 0.54 m of range error in T8b); a signal head's box is the whole 24 cm housing. A thing is labelled
-  when its face looks at the camera (the truth observer's 75 degree limit), it is ahead of the camera, at
+  when its face looks at the lens within the truth observer's 75 degree limit (measured from the lens and the limit accepted, the same numbers pinned in `test_truth_observer.cpp` and `test_dataset_labels.py`; `observation_smoke.py` uses these labels for its oracle boxes), it is ahead of the camera, at
   least 70 % of its box is in the image and the box is at least 8 px each way. Occlusion by other models is
   not modelled (the scene is sparse). Class indices are lines of
   [`uamc_classes.txt`](../uamc_perception/config/uamc_classes.txt).

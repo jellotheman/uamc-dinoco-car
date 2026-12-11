@@ -153,6 +153,8 @@ if(BUILD_TESTING)
   target_link_libraries(sample_freshness_test sample)
   ament_add_gtest(course_observations_test test/test_course_observations.cpp)
   target_link_libraries(course_observations_test course_observations)
+  target_compile_definitions(course_observations_test PRIVATE
+    UAMC_PERCEPTION_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
   ament_add_gtest(landmark_events_test test/test_landmark_events.cpp)
   target_link_libraries(landmark_events_test landmark_events)
   ament_add_gtest(camera_model_test test/test_camera_model.cpp)

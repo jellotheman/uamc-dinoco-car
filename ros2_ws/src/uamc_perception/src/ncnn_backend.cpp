@@ -10,7 +10,9 @@ namespace
 // YOLOX and YOLOv5 start with a "Focus" slice: every second pixel in four phases stacked as
 // channels. The common conversion paths (onnx2ncnn, and a one-line edit of pnnx's output) name it
 // YoloV5Focus, which NCNN does not ship as a layer; it is registered here. Phase order: (row 0,
-// col 0), (row 1, col 0), (row 0, col 1), (row 1, col 1), as in the YOLO reference code.
+// col 0), (row 1, col 0), (row 0, col 1), (row 1, col 1), as in the YOLO reference code. The layer
+// behaves like the YoloV5Focus layer of NCNN's YOLOX example (NCNN is BSD 3-Clause, Copyright
+// (C) Tencent); it is written here from that behaviour and the phase order above, not copied.
 class YoloV5Focus : public ncnn::Layer
 {
 public:

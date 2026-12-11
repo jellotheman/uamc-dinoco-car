@@ -84,7 +84,16 @@ signals and objects (and the truth reference topics in a course session), all op
 session monitor; `session.json` gets an `observation` block; replay plays them and the replay
 check asserts each message's source against its topic (camera and `observation_node` on the
 three topics of a session with an `observation` block, truth on the reference topics). Both flags
-are refused for `environment:=physical`. `./scripts/test-sim.sh --detector PARAMS --observation`
+are refused for `environment:=physical`. In a course session `observation:=true` also refuses a
+detector parameter file that names no model (the default `detector.yaml`): the truth observer's
+signs and signals would move to `/sim/truth_*` and nothing would publish the real topics. The
+sim check that publishes the detections itself (`test-sim.sh observe`, oracle run) passes
+`oracle_detections:=true`; that session is marked `oracle: true` in `session.json`
+(`observation.source` is `oracle`), keeps no bag, and `replay_smoke.py` refuses it, so oracle
+output is never camera evidence (D11). Detector and observation topic lists are defined once in
+`uamc_sim` `truth_config` (`DETECTOR_TOPICS`, `CAMERA_OBSERVATION_TOPICS`, `REPLAYED_OBSERVATION_TOPICS`),
+and the course, route and graph parameters for the matcher and the observation node come from
+one `course_binding()` in `practice.launch.py`. `./scripts/test-sim.sh --detector PARAMS --observation`
 passes them through, and `test-sim.sh observe` runs `test/observation_smoke.py`.
 
 Every node (mission, authority, perception, the session monitor) is given the `task`

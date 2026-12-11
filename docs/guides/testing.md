@@ -122,7 +122,9 @@ summary table and exits non-zero if any case fails.
     and the junction's light, twice: with an **oracle detector** (boxes projected from the true
     poses, so it measures the vote, range and light state alone) and with the configured model
     (`--detector PARAMS`, default the local COCO smoke model). It writes numbers to
-    `<evidence-dir>/observe/{oracle,model}/check.json` and keeps the recordings; detection is
+    `<evidence-dir>/observe/{oracle,model}/check.json` and keeps the model run's recording (the
+    oracle run keeps none: its boxes come from the true poses, so it is not camera evidence);
+    detection is
     reported, not asserted. About 10 minutes; not part of `quick`/`all`. See the
     [perception README](../../ros2_ws/src/uamc_perception/README.md#camera-observation-node-t8b-d5-sim-and-replay-only-until-the-car).
 - **Options:**
@@ -299,7 +301,7 @@ live Gazebo graph (`--live`), checking clock isolation, historical topic
 playback, lane recomputation, and absence of live authority leaks.
 
 ```bash
-./scripts/test-replay.sh [--record PATH | --course] [--expect N] [--install-base DIR] [--domain ID] [--evidence-dir DIR]
+./scripts/test-replay.sh [--record PATH | --course | --marks white] [--camera-observations DETECTOR_PARAMS] [--expect N] [--install-base DIR] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Options:**
@@ -309,6 +311,14 @@ playback, lane recomputation, and absence of live authority leaks.
   - `--course`: Generate a fresh course-session recording (the Intermediate
     course, a Qualification operator stop, so it sets `--expect 2`) instead of
     the Qualification one, and replay it. Ignored when `--record` is given.
+  - `--marks white`: Generate a fresh Basic recording on the white-marked scene
+    (`basic_smoke.py nominal`, outcome 1) and replay it. The replay must carry the lane
+    node's camera `/perception/landmarks` events (source camera) or it fails.
+  - `--camera-observations DETECTOR_PARAMS`: With a generated recording, also run the
+    detector (a parameter file that names a model) and the camera observation node, and
+    require `/perception/detections` and `/perception/signals` to be recorded and replayed.
+    A model-less file is refused at launch in a course session, and an empty topic fails
+    the run, so it cannot pass with nothing checked (`replay_smoke.py --require-replayed`).
   - `--expect N`: The terminal outcome the recording must replay (default `1`,
     Qualification success; `2` operator stop, `0` none). A course-session
     recording made by `practice_smoke.py operator_stop` needs `--expect 2`.

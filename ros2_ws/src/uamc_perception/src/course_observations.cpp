@@ -141,9 +141,10 @@ constexpr int WHITE_LINE_MIN_ROWS = 40;
 // 20 degrees either side.
 constexpr std::array<double, 5> WHITE_TURNS_RAD{0.0, 0.2, -0.2, 0.4, -0.4};
 // A leading band is a stop line standing before a crosswalk, not its first stripe, when its depth
-// or its gap to the next band differs this much from the stripes (grid steps are 1 cm).
-constexpr double WHITE_LEAD_DEPTH_DIFF_M = 0.02;
-constexpr double WHITE_LEAD_GAP_DIFF_M = 0.03;
+// is this much deeper or shallower than the stripes. The gap is deliberately not used: a stripe
+// that is split by blur or by an occupant must never be taken for a stop line (a stop line stops
+// the mission), and the first stripe's gap varies by a grid step or two.
+constexpr double WHITE_LEAD_DEPTH_DIFF_M = 0.03;
 constexpr double WHITE_MIN_RUN_M = 0.05;
 // The share of the row's extent that must be white: a doll or a car standing on a crosswalk hides
 // the middle of the stripes behind it, so a stripe can be little more than its two ends.
@@ -367,26 +368,18 @@ CourseMark white_edge(const WhiteGrid & grid, const Band & band)
   return fit_edge(points, true, {WHITE_MAX_EXTENT_M + 0.02, WHITE_MAX_YAW_RAD});
 }
 
-// Whether the first band of a group of at least four is not one of its stripes: its depth or
-// its gap to the next band differs from the others'.
+// Whether the first band of a group of at least four is not one of its stripes: its depth
+// differs from the others'.
 bool lead_is_apart(const std::vector<Band> & bands, std::size_t begin, std::size_t end)
 {
   std::vector<double> depths;
-  std::vector<double> gaps;
   for (std::size_t i = begin + 1; i < end; ++i) {
     depths.push_back((bands[i].last_row - bands[i].first_row + 1) * GRID_STEP_M);
-    if (i + 1 < end) {
-      gaps.push_back((bands[i + 1].first_row - bands[i].last_row - 1) * GRID_STEP_M);
-    }
   }
-  const auto median = [](std::vector<double> values) {
-      std::sort(values.begin(), values.end());
-      return values[values.size() / 2];
-    };
+  std::sort(depths.begin(), depths.end());
+  const double median_depth = depths[depths.size() / 2];
   const double lead_depth = (bands[begin].last_row - bands[begin].first_row + 1) * GRID_STEP_M;
-  const double lead_gap = (bands[begin + 1].first_row - bands[begin].last_row - 1) * GRID_STEP_M;
-  return std::abs(lead_depth - median(depths)) >= WHITE_LEAD_DEPTH_DIFF_M - 1e-9 ||
-         std::abs(lead_gap - median(gaps)) >= WHITE_LEAD_GAP_DIFF_M - 1e-9;
+  return std::abs(lead_depth - median_depth) >= WHITE_LEAD_DEPTH_DIFF_M - 1e-9;
 }
 
 // A mark whose edge could not be fitted is no mark: a later turn may still find it.
@@ -464,7 +457,10 @@ void observe_white_marks(
   std::optional<CourseMark> crosswalk;
   for (const double turn : WHITE_TURNS_RAD) {
     observe_white_marks_turned(bgr, projection, minimum, turn, stop, crosswalk);
-    if (stop && crosswalk) {
+    // The smallest turn that finds a mark wins and the others are not consulted: a turned reading
+    // of a crosswalk straight ahead can take one of its stripes for a lone bar, and a stop line
+    // that is not there stops the mission.
+    if (stop || crosswalk) {
       break;
     }
   }
