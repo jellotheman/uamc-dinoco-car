@@ -46,6 +46,14 @@ target_compile_features(landmark_events PUBLIC cxx_std_17)
 ament_target_dependencies(landmark_events PUBLIC std_msgs uamc_interfaces)
 target_link_libraries(landmark_events PUBLIC course_observations uamc_course::uamc_course)
 
+# The course, route and route position a node binds landmarks with (lane and observation nodes).
+add_library(route_binding STATIC src/route_binding.cpp)
+target_include_directories(route_binding PUBLIC src)
+target_compile_features(route_binding PUBLIC cxx_std_17)
+set_target_properties(route_binding PROPERTIES POSITION_INDEPENDENT_CODE ON)
+ament_target_dependencies(route_binding PUBLIC rclcpp uamc_interfaces)
+target_link_libraries(route_binding PUBLIC landmark_events)
+
 add_library(camera_model STATIC src/camera_model.cpp)
 target_include_directories(camera_model PUBLIC src)
 target_compile_features(camera_model PUBLIC cxx_std_17)
@@ -124,7 +132,7 @@ target_include_directories(observation_component PUBLIC src)
 ament_target_dependencies(observation_component PUBLIC
   cv_bridge rclcpp rclcpp_components sensor_msgs tf2 tf2_geometry_msgs tf2_ros uamc_interfaces
   vision_msgs)
-target_link_libraries(observation_component PUBLIC observation_core landmark_events)
+target_link_libraries(observation_component PUBLIC observation_core route_binding)
 rclcpp_components_register_node(observation_component PLUGIN "uamc::observation::ObservationNode"
   EXECUTABLE observation_node)
 
@@ -132,7 +140,7 @@ add_executable(lane_perception src/lane_perception.cpp)
 target_compile_features(lane_perception PRIVATE cxx_std_17)
 ament_target_dependencies(lane_perception
   cv_bridge geometry_msgs nav_msgs rclcpp sensor_msgs tf2 tf2_geometry_msgs tf2_ros uamc_interfaces)
-target_link_libraries(lane_perception course_observations camera_model landmark_events)
+target_link_libraries(lane_perception course_observations camera_model route_binding)
 
 add_executable(stopping_assessment src/stopping_assessment.cpp)
 ament_target_dependencies(stopping_assessment

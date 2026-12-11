@@ -256,6 +256,20 @@ def course_scene(name, sim_share, qualification_scene):
     }
 
 
+def course_binding(effective, sim_share):
+    """The course, route and graph files a node needs to name landmarks (the matcher, the observation
+    node): one place builds them from the effective session's declared course."""
+    declared = effective.scene['course']
+    course_data = get_package_share_path('uamc_course') / 'data'
+    manifest = load_manifest(declared['name'], sim_share)
+    return {
+        'graph_file': str(course_data / manifest['course']['graph']),
+        'overlay_file': str(course_data / manifest['course']['overlay']),
+        'route_start_id': declared['start']['start'],
+        'route_via': declared['route']['via'], 'route_to': declared['route']['to'],
+    }
+
+
 def assemble(context):
     def value(name, default=None):
         return LaunchConfiguration(name, default=default).perform(context)
@@ -514,20 +528,11 @@ def assemble(context):
         # The course matcher (T5) localizes the car on the declared route from `odom` and the
         # truth observer's landmark events; the task is Qualification, which declares no start,
         # so the scene manifest's start is given explicitly. Nothing in the motion path reads it.
-        declared = effective.scene['course']
-        course_data = get_package_share_path('uamc_course') / 'data'
-        manifest = load_manifest(declared['name'], sim_share)
+        binding = course_binding(effective, sim_share)
         children.append(Node(
             package='uamc_localization', executable='course_matcher', exec_name='course_matcher',
             prefix=owner_prefix, output='screen',
-            parameters=[{
-                'use_sim_time': True,
-                'graph_file': str(course_data / manifest['course']['graph']),
-                'overlay_file': str(course_data / manifest['course']['overlay']),
-                'start_id': declared['start']['start'],
-                'route_start_id': declared['start']['start'],
-                'route_via': declared['route']['via'], 'route_to': declared['route']['to'],
-            }],
+            parameters=[{'use_sim_time': True, **binding, 'start_id': binding['route_start_id']}],
         ))
     if detector:
         # Opt-in 2-D detector (T8a). It starts idle, with a logged reason, if no model is configured.
@@ -539,17 +544,7 @@ def assemble(context):
     if observation:
         # Opt-in camera observation node (T8b). A course session also gives it the course and the
         # route, so a confirmed sign or light is bound to the next overlay landmark on it.
-        bind = {}
-        if course:
-            declared = effective.scene['course']
-            course_data = get_package_share_path('uamc_course') / 'data'
-            manifest = load_manifest(declared['name'], sim_share)
-            bind = {
-                'graph_file': str(course_data / manifest['course']['graph']),
-                'overlay_file': str(course_data / manifest['course']['overlay']),
-                'route_start_id': declared['start']['start'],
-                'route_via': declared['route']['via'], 'route_to': declared['route']['to'],
-            }
+        bind = course_binding(effective, sim_share) if course else {}
         children.append(Node(
             package='uamc_perception', executable='observation_node', exec_name='observation_node',
             prefix=owner_prefix, output='screen',

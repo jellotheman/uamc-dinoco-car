@@ -23,6 +23,7 @@
 #include "vision_msgs/msg/detection2_d_array.hpp"
 
 #include "landmark_events.hpp"
+#include "route_binding.hpp"
 #include "observation_pipeline.hpp"
 
 namespace uamc::observation
@@ -42,8 +43,6 @@ private:
   void on_detections(vision_msgs::msg::Detection2DArray::ConstSharedPtr detections);
   std::optional<CameraGeometry> camera_for(const sensor_msgs::msg::Image & image) const;
   std::optional<std::vector<BodyPoint>> scan_near(const rclcpp::Time & stamp);
-  std::optional<double> route_s(const rclcpp::Time & stamp) const;
-  void configure_binder();
   void report(const rclcpp::Time & now);
 
   PipelineConfig config_;
@@ -61,9 +60,7 @@ private:
   double max_gap_s_ = 1.0;
   std::optional<rclcpp::Time> last_stamp_;
 
-  std::unique_ptr<LandmarkBinder> binder_;
-  uamc_interfaces::msg::RouteProgress::ConstSharedPtr progress_;
-  double max_progress_age_s_ = 1.0;
+  std::unique_ptr<RouteBinding> binding_;
   double bind_ahead_m_ = 3.0;
   double bind_behind_m_ = 0.5;
 
@@ -71,7 +68,6 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
   rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr info_sub_;
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
-  rclcpp::Subscription<uamc_interfaces::msg::RouteProgress>::SharedPtr progress_sub_;
   rclcpp::Publisher<uamc_interfaces::msg::SignObservation>::SharedPtr signs_pub_;
   rclcpp::Publisher<uamc_interfaces::msg::SignalObservation>::SharedPtr signals_pub_;
   rclcpp::Publisher<uamc_interfaces::msg::ObjectObservation>::SharedPtr objects_pub_;

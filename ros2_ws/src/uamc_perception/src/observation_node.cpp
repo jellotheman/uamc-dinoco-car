@@ -76,7 +76,7 @@ ObservationNode::ObservationNode(const rclcpp::NodeOptions & options)
   bind_ahead_m_ = declare_parameter<double>("bind_ahead_m", bind_ahead_m_);
   bind_behind_m_ = declare_parameter<double>("bind_behind_m", bind_behind_m_);
   pipeline_ = std::make_unique<ObservationPipeline>(config_);
-  configure_binder();
+  binding_ = std::make_unique<RouteBinding>(*this);
 
   const auto topic = [this](const char * name, const char * fallback) {
       return declare_parameter<std::string>(name, fallback);
@@ -114,39 +114,7 @@ ObservationNode::ObservationNode(const rclcpp::NodeOptions & options)
     "Observation node (source camera): signs %d of %d, lights %d of %d, objects %d of %d frames; "
     "%s", config_.sign_rule.required, config_.sign_rule.window, config_.signal_rule.required,
     config_.signal_rule.window, config_.object_rule.required, config_.object_rule.window,
-    binder_ ? "binding to the overlay along the route" : "no course: landmark and signal IDs stay empty");
-}
-
-void ObservationNode::configure_binder()
-{
-  const auto graph = declare_parameter<std::string>("graph_file", "");
-  const auto overlay = declare_parameter<std::string>("overlay_file", "");
-  const auto start = declare_parameter<std::string>("route_start_id", "");
-  const auto via = declare_parameter("route_via", std::vector<std::string>{});
-  const auto to = declare_parameter<std::string>("route_to", "");
-  max_progress_age_s_ = declare_parameter<double>("route_progress_max_age_s", 1.0);
-  if (graph.empty() || overlay.empty()) {
-    return;
-  }
-  auto course = uamc_course::CourseSnapshot::build(
-    uamc_course::load_graphml_file(graph), uamc_course::load_overlay_file(overlay));
-  std::shared_ptr<const uamc_course::ArcLengthPath> route =
-    uamc_course::plan_route_reference(*course, start, via, to);
-  binder_ = std::make_unique<LandmarkBinder>(std::move(course), std::move(route));
-  progress_sub_ = create_subscription<RouteProgress>(
-    "/localization/route_progress", 5,
-    [this](RouteProgress::ConstSharedPtr message) {progress_ = std::move(message);});
-}
-
-std::optional<double> ObservationNode::route_s(const rclcpp::Time & stamp) const
-{
-  if (!binder_ || !progress_ ||
-    (progress_->status != RouteProgress::LOCALISED && progress_->status != RouteProgress::DEAD_RECKONING))
-  {
-    return std::nullopt;
-  }
-  const double age = std::abs((stamp - rclcpp::Time(progress_->header.stamp)).seconds());
-  return age <= max_progress_age_s_ ? std::optional<double>(progress_->route_s_m) : std::nullopt;
+    binding_->binder() ? "binding to the overlay along the route" : "no course: landmark and signal IDs stay empty");
 }
 
 std::optional<CameraGeometry> ObservationNode::camera_for(const sensor_msgs::msg::Image & image) const
@@ -245,7 +213,7 @@ void ObservationNode::on_detections(vision_msgs::msg::Detection2DArray::ConstSha
   ++frames_since_report_;
   unplaced_since_report_ += result.unplaced.size();
 
-  const auto bound_s = route_s(stamp);
+  const auto bound_s = binding_->route_s(stamp);
   const auto source_note = [&](ObservationMeta & meta) {
       meta.reason = note;
       if (frame.scan) {
@@ -272,8 +240,8 @@ void ObservationNode::on_detections(vision_msgs::msg::Detection2DArray::ConstSha
     }
     // Which overlay sign this is comes from the route cursor and the overlay's own type, never
     // from the range (D5): the range is no distance to stop at.
-    if (binder_ && bound_s) {
-      item.landmark_id = binder_->bind_next_sign(s.sign_class, *bound_s, bind_ahead_m_, bind_behind_m_);
+    if (binding_->binder() && bound_s) {
+      item.landmark_id = binding_->binder()->bind_next_sign(s.sign_class, *bound_s, bind_ahead_m_, bind_behind_m_);
     }
     signs.signs.push_back(std::move(item));
   }
@@ -284,8 +252,8 @@ void ObservationNode::on_detections(vision_msgs::msg::Detection2DArray::ConstSha
   source_note(signals.meta);
   for (const auto & s : result.signals) {
     std::vector<std::pair<std::string, std::string>> targets;  // movement, signal
-    if (binder_ && bound_s) {
-      if (const auto bound = binder_->bind_next_signal(*bound_s, bind_ahead_m_, bind_behind_m_)) {
+    if (binding_->binder() && bound_s) {
+      if (const auto bound = binding_->binder()->bind_next_signal(*bound_s, bind_ahead_m_, bind_behind_m_)) {
         for (const auto & movement : bound->movement_ids) {
           targets.emplace_back(movement, bound->signal_id);
         }
