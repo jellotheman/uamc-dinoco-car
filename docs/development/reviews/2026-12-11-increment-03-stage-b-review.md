@@ -439,3 +439,40 @@ These are worker results. All runs were `--incremental`, and no clean gate has r
   - A clean `all` on an idle machine is still owed at the stage gate.
 - **T8a–c:** `test-ros` passed (1887, 1955 and 2014 tests, 0 failures); quick, basic, course
   and replays pass. No non-incremental `test-ros` has run.
+
+## Fixes applied
+
+Fixed on `increment-3` in the `R3:` commits after `714a18b` (`git log 714a18b..HEAD`). Details and checks
+are in the "Review fixes (R3)" entry of the [decisions log](../../wiki/2026-12-10-increment-03-decisions.md).
+Two findings the review did not list came out of the gate and are in the log entry: a turned white reading
+added a stop line to a crosswalk, and the gate caught it.
+
+| Finding | Result |
+| --- | --- |
+| M1 (light never GREEN from position alone) | Fixed (`35e5137`). Position alone gives red or yellow; green needs a green hue, else Unknown. Tests: white bottom band over a dim red lamp, green washed to white. |
+| M2 (oracle boxes recorded as camera evidence) | Fixed (`b48ec19`). The oracle run keeps no bag and marks its `session.json` `oracle: true`; the launch records `oracle` when `oracle_detections:=true`; `replay_smoke.py` refuses an oracle session. |
+| S1 (edge-clipped boxes) | Fixed (`35e5137`). `place_by_known_size` refuses a box within 2 px of the top or bottom edge; the light crop is not read. |
+| S2 (white detector geometry) | Fixed (`1f8f803`, `627a0f8`). Lane-line columns are masked, the ground is read turned by 0.2 and 0.4 rad (smallest turn that finds a mark wins), a deeper lead band is a stop line before a crosswalk. Tests at 10, 15 and 20 degrees, a bar touching the lines, and a recorded sim frame. Limits recorded "until C3". |
+| S3 (one frame latches the mission) | Fixed (`1f8f803`). White stop line and crosswalk go through `FrameVoter` 3 of 5 (`MarkConfirmation`); colour unchanged. |
+| S4 (image buffer by count) | Fixed (`38d85fe`). `image_buffer_s` (1 s) by stamp; misses counted in the 10 s report; late-detection node test. |
+| S5 (evaluation ignores `observation.yaml`) | Fixed (`38d85fe`). `pipeline_config_from(ParameterSource)` is shared by the node and `evaluate_detector` (`--obs`); `strides` passed; `dataset.sh --observation-params`. |
+| S6 (binding ignores the light's position) | Skipped. It needs the overlay head poses and a second head in view; the Intermediate scene has one signalised junction, so it cannot misbind today. Recorded as open for T10/T12 in the perception README. |
+| S7 (second projection and visibility rule) | Fixed (`ca31160`, `b48ec19`). `dataset_labels.faces_camera` measures from the lens and accepts `>=`, pinned to the same numbers in `test_truth_observer.cpp`; `observation_smoke` uses `dataset_labels`. Owner: `dataset_labels` (Python), `truth_observer` (C++). |
+| S8 (replay gate cannot generate the new topics) | Fixed (`b48ec19`). `test-replay.sh --marks white`; `--camera-observations` requires non-empty detections and signals (`--require-replayed`) and a model-less detector is refused at launch. |
+| S9 (binder setup copied) | Fixed (`b6ae0e7`). `RouteBinding` used by both nodes; one `course_binding()` in the launch. |
+| S10 (closed-loop detection not listed open) | Fixed (docs). Listed open in D5 and the T8c accuracy page; T8 stays unticked. |
+| S11 (observation hands topics to an idle node) | Fixed (`b48ec19`). A course session refuses `observation:=true` unless the detector names a model or `oracle_detections:=true`. |
+| S12 (no pre-T7 recording replayed) | Skipped. No archived pre-`0c2bc61` Basic recording is kept on this machine; the fallback `recorded.get('course_mark_paint', 'colour')` is unit-tested in `test_replay_launch.py`. Needs one old archive at the stage gate. |
+| N1 (stripe count comment) | Fixed. The header says two or more (a far view shows two); the scene validator still asks for three. |
+| N2 (two binder selection rules) | Fixed (documented in the perception README: the matcher's jump gate rejects a wrong ID). |
+| N3 (greedy matching) | Fixed (documented in the perception README). |
+| N4 (clip convention) | Fixed (`ca31160`). |
+| N5 (box types and IoU) | Skipped. Three small types over three contexts; merging touches `detection_core` and the evaluation tests for no behaviour change. |
+| N6 (class list parsed three times) | Skipped. Needs a shared Python reader and an `observation.yaml` derived "not signs" list; do it with the next class change. |
+| N7 (repeated constants) | Skipped. Same reason as N6; no mismatch today. |
+| N8 (topic lists defined twice) | Fixed. Defined once in `truth_config` (`DETECTOR_TOPICS`, `CAMERA_OBSERVATION_TOPICS`, `REPLAYED_OBSERVATION_TOPICS`). |
+| N9 (`TRUTH_OBSERVATIONS` name) | Fixed. Renamed `OBSERVATION_TOPICS` in `replay_smoke.py`. |
+| N10 (`image_to_bgr`) | Skipped. Not tested against the `cv_bridge` Python build in the dataset environment; a four-line helper with tests. |
+| N11 (hashes, T7 sentence) | Fixed in the decisions page (hashes, D6 limits). The plan checklist is the coordinator's. |
+| N12 (Focus layer licence) | Fixed. Attribution note added; the layer is written from behaviour and phase order. |
+| N13 (white paint on the car) | Fixed (docs). Recorded as a C3 item in the perception README and D6 row. |
