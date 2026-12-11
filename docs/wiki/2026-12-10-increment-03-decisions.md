@@ -10,6 +10,30 @@ decision is **proposed** until the user confirms it. When one is
 confirmed, changed or dropped, add a dated line under it and leave the original
 text as written.
 
+## Status on 2026-12-11 (stages S and A done in sim)
+
+Increment 3 is partial. Stages S and A are done in simulation and replay on
+`increment-3` at `f22c8a0` (not pushed; S3 waits for the Pi). Stages B (T7, T8),
+C (T9–T12) and D (C1–C5) are not started. Nothing is physical evidence. ☑ means
+implemented as far as stage A goes; ☐ means not implemented, or only partly,
+with the note saying what remains. The [handoff](../development/handoffs/2026-12-11-increment-03-stages-s-a.md)
+has the gate table and open items.
+
+| D# | Decision (short) | Accepted | Implemented by (tickets, commits) | Done |
+| --- | --- | --- | --- | --- |
+| D1 | Behaviour layer: rule handlers and an arbiter inside mission | 2026-12-10 (Q1) | T4 `43f5ced`, R1 `d4f7f93`. Qualification and Basic ported. The signal, roundabout and parking handlers are T9–T11. | ☑ |
+| D2 | One course model shared by every consumer | 2026-12-10 | S1 `dee1962` (own Dijkstra behind `RouteProvider`), T1 `a415a3a`, T2 `42a7c93`. | ☑ |
+| D3 | Route-relative localization with landmark corrections and a `map` frame | 2026-12-10 | T5 `7d8256d`, R2 `3b063e4`. Partial: smoothing of a correction over 0.3–0.5 m is not implemented (`map` to `odom` steps at a snap); lateral `d` and `psi` need the lane tracker on the car; no second EKF. | ☐ partial |
+| D4 | Authority and stopping generalised, gate kept | 2026-12-10 | T3a `98cb3f9`, T3b `605eed7`, R1. Reverse stays refused until T11 (rear stopping arc). | ☑ |
+| D5 | One small detector on the Pi's CPU plus an observation step | 2026-12-10 | Not started: T8; S3 waits for the Pi. The observation messages exist (T3a). | ☐ |
+| D6 | White stop lines and crosswalks as a perception change | 2026-12-10 | Not started: T7. | ☐ |
+| D7 | Parking: geometric maneuver with closed-loop correction | 2026-12-10 (reverse by default, Q7) | Not started: T11. The task definition carries the reverse flag; C1 and C2 need the car. | ☐ |
+| D8 | Sim world built from the course model | 2026-12-10 | S2 `2f70ae1` (feasibility), T6a `d901be7`, T6b `c35f454`. The Intermediate scene with scheduled lights exists; scene assets for T7 (white marks) and T11 (occupied bays) come with those tickets. | ☑ |
+| D9 | Signals, roundabout and junction movement | 2026-12-10 | Not started: T9, T10. Their inputs (T2 movements, T5 route progress, T6 observations) exist. | ☐ |
+| D10 | Traffic side is a course setting (keep-left) | 2026-12-10 (Q6) | T1 `a415a3a` (reverses every edge), T4 (bypass side from it). | ☑ |
+| D11 | Sim truth observer, so behaviour and perception are proven separately | 2026-12-10 (go-ahead) | T6b `c35f454`, R2 `2ebd073` (`uamc_sim_guard`). Perception evidence still needs the real detectors (T8, T12). | ☑ |
+| D12 | Start pose declared by the task | 2026-12-10 (go-ahead) | T5 `7d8256d` (`start_id` in the task definition), R2 `3b063e4` (start on Arm). A random start is Increment 4–5 work. | ☑ |
+
 The evidence comes from five research pages written the same day:
 
 - [AD reference study](../reference/ad-reference-study.md) (Simon Li's ROS 1

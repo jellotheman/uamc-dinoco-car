@@ -99,9 +99,20 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
 ## Design decisions
 
 - [2026-12-10 Increment 3 decisions](2026-12-10-increment-03-decisions.md)
-  records the proposed behaviour layer, course model, route-relative
-  localization, authority generalisation, detector, parking, sim, traffic-side,
-  truth-observer and start-pose choices (D1–D12) and the user questions Q1–Q7.
+  records the behaviour layer, course model, route-relative localization,
+  authority generalisation, detector, parking, sim, traffic-side,
+  truth-observer and start-pose choices (D1–D12), the user questions Q1–Q7,
+  a [status table](2026-12-10-increment-03-decisions.md#status-on-2026-12-11-stages-s-and-a-done-in-sim)
+  (stages S and A done in simulation; D3 smoothing, D5–D7 and D9 not done) and
+  the per-ticket [implementation log](2026-12-10-increment-03-decisions.md#implementation-log)
+  (S1, S2, T3a, T1, T3b, T4, T2, T6a–c, T5, O1 and the two review fixes).
+  Increment 3 is partial: stages B–D are not started.
+  Related records: the [stages S and A handoff](../development/handoffs/2026-12-11-increment-03-stages-s-a.md),
+  [review half 1](../development/reviews/2026-12-11-increment-03-stage-a-review-half-1.md),
+  [review half 2](../development/reviews/2026-12-11-increment-03-stage-a-review-half-2.md),
+  and the S2 and O1 screenshots in [assets](assets/): the sign and light renders
+  ([montage](assets/s2-montage-red-green-0.5-2.0m.png)) and the
+  [operator course view](assets/o1-operator-course-view.png).
 - [2026-12-10 Increment 3 codebase survey](2026-12-10-increment-03-codebase-survey.md)
   maps the runtime graph, mission, authority, perception, tracking, interfaces
   and sim at `96c4f69`, and where Increments 3–5 attach or will meet resistance.

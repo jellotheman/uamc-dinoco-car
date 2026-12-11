@@ -1,13 +1,26 @@
 # Increment 3: Intermediate Navigation Heat plan
 
-**Status: stages S and A in progress (2026-12-10).** The user gave the go-ahead
-for stages S and A only; stages B–D wait for a later go-ahead. Decisions are on the
+**Status (2026-12-11): stages S and A are done in simulation and replay, on
+`increment-3` at `f22c8a0` (not pushed); Increment 3 is partial.** S3 waits for a
+powered Pi. Stages B (T7, T8), C (T9–T12) and D (C1–C5) are not started and
+wait for a later go-ahead. Nothing here is physical evidence. The
+[handoff](../handoffs/2026-12-11-increment-03-stages-s-a.md) has the checkpoint,
+gate table and open items. The user gave the go-ahead on 2026-12-10 for stages
+S and A only. Decisions are on the
 [Increment 3 decisions page](../../wiki/2026-12-10-increment-03-decisions.md):
 - **Agreed by the user:** D1–D9 as proposed. D10 decided keep-left (Q6), and D7
   defaults to reverse parking because neighbouring bays may be occupied (Q7).
 - **Added in the review passes, accepted with the go-ahead:** D11 (the sim
   truth observer) and D12 (start pose).
 - **Still due from the organiser:** the red bus lane and fog zone rules.
+
+| Stage | Tickets | State |
+| --- | --- | --- |
+| S: spikes | S1, S2 | Done (`dee1962`, `2f70ae1`). S3 waits for the Pi. |
+| A: foundations | T3a, T1, T3b, T4, T2, T6, T5, O1 | Done in sim; reviewed in two halves (`9858c06`, `9cf7a81`) and fixed (R1 `d4f7f93`, R2 `f22c8a0`). Final gate on `f22c8a0`: see the handoff. |
+| B: perception | T7, T8 | Not started. |
+| C: capabilities | T9–T12 | Not started. |
+| D: car checks | C1–C5 | Not started; need the car. |
 
 Branch `increment-3`, worktree `/home/sreer/projects/uamc-increment-3`, forked
 from `A6-phys` at `96c4f69` on 2026-12-10 (the user chose a fork over merging
@@ -168,22 +181,22 @@ half), and after T1, T2, T5, T6 and O1.
 
 | # | Spike | Settles | Output | Needs | Done |
 | --- | --- | --- | --- | --- | --- |
-| **S1** | Load the TechFest GraphML into `nav2_route` 1.3.14 (GeoJSON conversion) and check co-located junction nodes and edge metadata. | D2: Route Server or our own planner behind `RouteProvider` | Findings on the decisions page | Nothing | ☐ |
-| **S2** | In headless Gazebo Harmonic: a textured sign, a light that changes colour on a schedule, and what the sim camera sees at 0.5–2 m. | D8 feasibility; sim camera pitch and field of view for signs and lights | A throwaway world and screenshots outside `ros2_ws`, plus findings | Nothing | ☐ |
+| **S1** | Load the TechFest GraphML into `nav2_route` 1.3.14 (GeoJSON conversion) and check co-located junction nodes and edge metadata. | D2: Route Server or our own planner behind `RouteProvider` | Findings on the decisions page | Nothing | ☑ `dee1962` |
+| **S2** | In headless Gazebo Harmonic: a textured sign, a light that changes colour on a schedule, and what the sim camera sees at 0.5–2 m. | D8 feasibility; sim camera pitch and field of view for signs and lights | A throwaway world and screenshots outside `ros2_ws`, plus findings | Nothing | ☑ `2f70ae1` |
 | **S3** | *Waits: the Pi is unpowered while the car is packed (Q4, 2026-12-10). Implementation goes ahead on the published numbers.* YOLOX-nano and YOLO-Fastest v2 through NCNN on the Pi 5 at 416 × 320 and 352, alone and with the sensor graph running. | D5: model and input size, CPU budget | Latency and CPU table | The Pi powered (Q4), not the car | ☐ |
 
 ### Stage A: foundations (generic, serve Increments 3–5; all sim-provable)
 
 | # | Ticket | Decision, requirements | Depends on | Done when | Done |
 | --- | --- | --- | --- | --- | --- |
-| **T1** | **Course model library.** Load the GraphML and a YAML overlay (with lane-use rules and typed zones, for the bus-lane and fog rules), apply the traffic-side setting (D10: keep-left reverses every edge), validate them, plan routes over directed edge IDs, and produce one typed course snapshot. Include the real TechFest GraphML as a test fixture with its MIT licence. | D2; IF-COURSE; REQ-ROUTE-01 | S1 | Unit tests: load, checksum, co-located nodes kept, legal and illegal routes, overlay validation. `test-ros.sh`. | ☐ |
-| **T2** | **Reference builder.** Build a smooth path per route movement with a curvature check against the 0.411 m radius, and per-point attributes (speed hint, `dotted`, direction). Output the existing `ReferencePath` through the reference adapter. | D2; IF-REFERENCE | T1 | Unit tests over every movement of the real graph: no point under the minimum radius after smoothing, or a named refusal. | ☐ |
-| **T3a** | **Interface set.** New messages, defined once so that later tickets build against them: generic task state (task ID, active handler and phase, `epoch`, route edge and `s`, reason); route progress; landmark event; typed observations for signal state per movement, sign, bay occupancy, ring-zone occupancy and objects. Field-by-field review against IF-COURSE, IF-STATE and IF-OBSERVATIONS in [interface control](../../design/interface-control.md). | D4; IF-OBSERVATIONS, IF-STATE | — | Messages build; interface README updated; `test-ros.sh`. | ☐ |
-| **T3b** | **Task-neutral authority and stopping.** Per-task required-input table replacing `basic_`; `epoch` order replacing phase order; "current reference source" replacing the lane gate; stopping assessment for any declared source; finish rules as data. Basic and Qualification ported to the T3a task state with no behaviour change. Closes G6 *Generic task-state interface*. | D4 | T3a | `test-ros.sh`; `test-sim.sh all` passes with unchanged scorer verdicts; `test-replay.sh`. | ☐ |
-| **T4** | **Behaviour layer.** Run and route machine, rule-handler interface, arbiter, per-tick decision record, and one task registry replacing the task-name checks spread over six places (survey §9.2, item 11). Port Qualification and Basic (stop sign, crosswalk, bypass) to handlers with no behaviour change. The bypass side comes from the course's traffic side (D10). | D1 | T1, T3b | Handler unit tests with injected time; `test-sim.sh all` unchanged; the decision record appears in a recording. | ☐ |
-| **T5** | **Course matcher.** Route-relative localization publishing `map → odom` and route progress, with landmark snaps from T3a landmark events (any source: truth observer, T7, T8), a jump gate and correction age in the record. Starts from the task's declared start pose (D12). | D3, D12 | T1, T2, T3a; T6 for the sim check | Synthetic tests (odometry with drift plus landmark events). In sim with `odom_error:=car_like` over the T6 scene: along-route error at most 0.15 m just after each snap and at most 0.30 m between snaps; a deliberately wrong start is rejected at the first snap. The bounds are provisional until C4. | ☐ |
-| **T6** | **Course-driven sim and per-event scorer.** World writer from the course snapshot (keep-left, a section of the real graph: junction, roundabout, bays, stop lines, crosswalks, signs, scheduled lights); a shared scorer core keyed by overlay IDs; a **sim truth observer** that publishes T3a observations and landmark events from the course and `/sim/truth`, with stated noise and dropouts (D11). The old scenes stay. | D8, D11; REQ-COMB-03 groundwork | T1, T3a, S2 | The Intermediate scene launches headless. The scorer core reproduces `score_basic` and `score_practice` verdicts on the existing cases. | ☐ |
-| **O1** | **Operator view for course sessions** (added 2026-12-11 at the user's request; pulls the generic part of T12's operator work forward). Draw the course from the exported snapshot (lanes, junction, roundabout, bays, lights, the planned route), the car from sim truth and from `map` once T5 lands, the active handler, phase, reason and epoch from `/mission/task_state`, the latest decision record, signal states and landmark passes. Live and replay. Old scenes unchanged. | T12 groundwork | T4, T5, T6 | Launch test on `course:=intermediate`; offscreen screenshot; replay of a course recording; `test-sim.sh quick` unchanged. | ☐ |
+| **T1** | **Course model library.** Load the GraphML and a YAML overlay (with lane-use rules and typed zones, for the bus-lane and fog rules), apply the traffic-side setting (D10: keep-left reverses every edge), validate them, plan routes over directed edge IDs, and produce one typed course snapshot. Include the real TechFest GraphML as a test fixture with its MIT licence. | D2; IF-COURSE; REQ-ROUTE-01 | S1 | Unit tests: load, checksum, co-located nodes kept, legal and illegal routes, overlay validation. `test-ros.sh`. | ☑ `a415a3a` |
+| **T2** | **Reference builder.** Build a smooth path per route movement with a curvature check against the 0.411 m radius, and per-point attributes (speed hint, `dotted`, direction). Output the existing `ReferencePath` through the reference adapter. | D2; IF-REFERENCE | T1 | Unit tests over every movement of the real graph: no point under the minimum radius after smoothing, or a named refusal. | ☑ `42a7c93` |
+| **T3a** | **Interface set.** New messages, defined once so that later tickets build against them: generic task state (task ID, active handler and phase, `epoch`, route edge and `s`, reason); route progress; landmark event; typed observations for signal state per movement, sign, bay occupancy, ring-zone occupancy and objects. Field-by-field review against IF-COURSE, IF-STATE and IF-OBSERVATIONS in [interface control](../../design/interface-control.md). | D4; IF-OBSERVATIONS, IF-STATE | — | Messages build; interface README updated; `test-ros.sh`. | ☑ `98cb3f9` |
+| **T3b** | **Task-neutral authority and stopping.** Per-task required-input table replacing `basic_`; `epoch` order replacing phase order; "current reference source" replacing the lane gate; stopping assessment for any declared source; finish rules as data. Basic and Qualification ported to the T3a task state with no behaviour change. Closes G6 *Generic task-state interface*. | D4 | T3a | `test-ros.sh`; `test-sim.sh all` passes with unchanged scorer verdicts; `test-replay.sh`. | ☑ `605eed7` |
+| **T4** | **Behaviour layer.** Run and route machine, rule-handler interface, arbiter, per-tick decision record, and one task registry replacing the task-name checks spread over six places (survey §9.2, item 11). Port Qualification and Basic (stop sign, crosswalk, bypass) to handlers with no behaviour change. The bypass side comes from the course's traffic side (D10). | D1 | T1, T3b | Handler unit tests with injected time; `test-sim.sh all` unchanged; the decision record appears in a recording. | ☑ `43f5ced` |
+| **T5** | **Course matcher.** Route-relative localization publishing `map → odom` and route progress, with landmark snaps from T3a landmark events (any source: truth observer, T7, T8), a jump gate and correction age in the record. Starts from the task's declared start pose (D12). | D3, D12 | T1, T2, T3a; T6 for the sim check | Synthetic tests (odometry with drift plus landmark events). In sim with `odom_error:=car_like` over the T6 scene: along-route error at most 0.15 m just after each snap and at most 0.30 m between snaps; a deliberately wrong start is rejected at the first snap. The bounds are provisional until C4. | ☑ `7d8256d` |
+| **T6** | **Course-driven sim and per-event scorer.** World writer from the course snapshot (keep-left, a section of the real graph: junction, roundabout, bays, stop lines, crosswalks, signs, scheduled lights); a shared scorer core keyed by overlay IDs; a **sim truth observer** that publishes T3a observations and landmark events from the course and `/sim/truth`, with stated noise and dropouts (D11). The old scenes stay. | D8, D11; REQ-COMB-03 groundwork | T1, T3a, S2 | The Intermediate scene launches headless. The scorer core reproduces `score_basic` and `score_practice` verdicts on the existing cases. | ☑ `d901be7`, `c35f454`, `58d1e1c` |
+| **O1** | **Operator view for course sessions** (added 2026-12-11 at the user's request; pulls the generic part of T12's operator work forward). Draw the course from the exported snapshot (lanes, junction, roundabout, bays, lights, the planned route), the car from sim truth and from `map` once T5 lands, the active handler, phase, reason and epoch from `/mission/task_state`, the latest decision record, signal states and landmark passes. Live and replay. Old scenes unchanged. | T12 groundwork | T4, T5, T6 | Launch test on `course:=intermediate`; offscreen screenshot; replay of a course recording; `test-sim.sh quick` unchanged. | ☑ `d81fcbb` |
 
 ### Stage B: perception (sim-provable; the car decides real accuracy)
 
@@ -246,16 +259,57 @@ The pre-Increment 3 plan stays the home of every open item until it closes
 
 | Item (group) | Ticket | Done |
 | --- | --- | --- |
-| Generic task-state interface (G6) | T3a and T3b close it | ☐ |
+| Generic task-state interface (G6) | T3a and T3b close it | ☑ `98cb3f9`, `605eed7` (confirmed by review half 1, ticked in `73c6475`) |
 | Basic on the car: white marks (G7) | T7 closes the sim half; C3 starts the car half | ☐ |
 | Low obstacles invisible to the LiDAR (G1) | T8's camera obstacle source is the camera option; deciding on the LiDAR mount stays with the car work | ☐ |
-| No car pose in the operator view (G6) | T12 (draws from `map`) | ☐ |
-| Sim courses don't stress odometry (G5) | T6 (roundabout and junction turns) | ☐ |
-| Duplicate yaw helpers (G6) | T4 or T5, where the code is touched | ☐ |
+| No car pose in the operator view (G6) | T12 (draws from `map`) | ☐ Partly: O1 draws the car from the `map` to `base_link` transform in course sessions (`d81fcbb`, R2). Qualification and Basic windows still draw from `/sim/truth`; T12 finishes it. |
+| Sim courses don't stress odometry (G5) | T6 (roundabout and junction turns) | ☑ `c35f454`, `7d8256d`: the 77-edge Intermediate route (junction, ring, bays) is driven under `odom_error:=car_like` by `test-sim.sh localize`, and it separates trackers (pure pursuit leaves 1.02 m between snaps; RPP 0.154 m). Sim only. |
+| Duplicate yaw helpers (G6) | T4 or T5, where the code is touched | ☐ Partly closed by R1 (`d4f7f93`): angle wrapping and quaternion-to-yaw live in `uamc_assessment/angle.hpp`. The yaw-to-quaternion lines in `nav2_controller_tracker.cpp` remain. |
 | Grand Finale overtaking (G7) | Not built here. T4 keeps bypass a heat-neutral maneuver handler. | ☐ |
 
 When the pre-Increment 3 plan closes, its remaining open items move into this
 plan under their owners.
+
+## What stage A taught, for the stages that follow
+
+Stage A is done in simulation (S3 pending the Pi). Later stages must know:
+
+- **T5 needs a lateral measurement on the car.** The matcher knows only the
+  distance along the route unless it gets the sideways offset `d` and heading
+  `psi` from the lane tracker. In the sim a pure-pursuit driver swung up to
+  0.6 m off the route after the junction corner and the matcher read 1 m
+  too far; Nav2 RPP held the route (after-snap error at most 0.093 m,
+  between snaps 0.154 m with `car_like` odometry). Landmark density (a 19 m gap
+  has no overlay landmark) and the real miss rate are C4 questions.
+- **D3 smoothing is not done.** `map` to `odom` steps at an accepted snap and
+  is held between snaps. T9 revisits it when a route tracker reads `s`.
+- **T2 refuses some movements.** Under the 0.411 m minimum radius: 14
+  keep-right and 13 keep-left movements, at nodes 186, 187, 199, 200, 206–208,
+  210, 242, 245, 262, 270, 402 and 482. The roundabout and the junction near
+  nodes 57–60 build. A route through a refused node needs a hand-written arc
+  or more nodes.
+- **O1 is generic.** It draws the course, route, task, decision, progress,
+  signals and landmark passes. Signal, roundabout and parking views remain
+  T9–T12 work; the Qualification and Basic windows do not yet show the task
+  panel.
+- **T7 and T8 publish the existing topics.** `/perception/landmarks`, `signs`,
+  `signals`, `bays` and `zones` already carry the truth observer's output
+  (`source = truth`). Detectors publish the same types with another `source`;
+  nothing downstream branches on it. The replay check asserts truth only on
+  those topics today: revisit it when a second publisher exists (T7).
+- **The course run in the sim uses the Qualification task** on the Intermediate
+  scene (`practice.launch.py course:=intermediate obstacle:=absent`). The
+  Intermediate task and its mission arrive at T12. The sim route driver
+  (`sim_route_driver`) is a sim-only stand-in with no mission or authority; it
+  goes when T9 gives the route a real task.
+- **One owner per idea** (see the [handoff](../handoffs/2026-12-11-increment-03-stages-s-a.md#6-the-ownership-rule-and-seams-for-stage-b-and-c-workers)):
+  extend `uamc_task`, `uamc_course`, `ArcLengthPath`, the scorer core and
+  `uamc_sim_guard`; do not add a second copy.
+- **Flaky timing tests.** `PacedRun.QEndsTheRunCleanlyAtAPause` (bound now
+  60 s), `mission_nav2_host_test` and the sustained Basic bypass test failed
+  once each under load and pass alone. Rerun a failure alone before treating
+  it as a regression.
+- **Skipped nits** are listed in the two reviews' "Fixes applied" sections.
 
 ## What this sets up for Increments 4 and 5
 
@@ -297,17 +351,17 @@ more, and likely to be split when it starts.
 
 | Ticket | Size | Done |
 | --- | --- | --- |
-| S1 | S | ☐ |
-| S2 | S | ☐ |
+| S1 | S | ☑ `dee1962` |
+| S2 | S | ☑ `2f70ae1` |
 | S3 | S | ☐ |
-| T1 | M | ☐ |
-| T2 | M | ☐ |
-| T3a | S | ☐ |
-| T3b | L | ☐ |
-| T4 | L | ☐ |
-| T5 | M | ☐ |
-| T6 | L | ☐ |
-| O1 | M | ☐ |
+| T1 | M | ☑ `a415a3a` |
+| T2 | M | ☑ `42a7c93` |
+| T3a | S | ☑ `98cb3f9` |
+| T3b | L | ☑ `605eed7` |
+| T4 | L | ☑ `43f5ced` |
+| T5 | M | ☑ `7d8256d` |
+| T6 | L | ☑ `d901be7`, `c35f454`, `58d1e1c` |
+| O1 | M | ☑ `d81fcbb` |
 | T7 | M | ☐ |
 | T8 | L | ☐ |
 | T9 | M | ☐ |
