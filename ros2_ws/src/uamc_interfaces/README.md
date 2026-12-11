@@ -34,14 +34,21 @@ migration; its schema remains available for archived service events.
 
 ## Increment 3 interface set
 
-Declared by T3a; no node publishes these yet (so no topic is recorded), and the
-existing messages are unchanged. Edge, landmark, movement, signal, bay and zone
+Declared by T3a (`98cb3f9`); the existing messages are unchanged. Publishers
+today: mission publishes `TaskState` (`/mission/task_state`) and `DecisionRecord`
+(`/mission/decision_record`) for Qualification and Basic; the course matcher
+publishes `RouteProgress` (`/localization/route_progress`); the sim-only truth
+observer publishes the observations and `LandmarkEvent` on `/perception/*` and
+its own `RouteProgress` on `/sim/route_truth`. Detectors (T7, T8) are not built.
+Rebuild cost: a change here rebuilds every package that depends on it, so an
+edit costs a near-full incremental build (see the
+[testing guide](../../../docs/guides/testing.md#changing-uamc_interfaces)). Edge, landmark, movement, signal, bay and zone
 fields hold the stable string IDs of the course overlay. See the
 [ICD binding](../../../docs/design/interface-control.md#increment-3-interface-set-t3a).
 
 | Message | Purpose |
 | --- | --- |
-| `TaskState` (with `NamedSourceRef`) | Generic task state replacing `BasicStateV2` in T3b: `task_id`, `handler`, `phase` and `phase_id`, `state` (Travel, Hold, Finish, Fault), `hold`, `epoch` (never decreases) with `epoch_since` (today's `reference_since`), `progress_m`, route edge and `s`, `reverse_allowed`, `finish_status`, named `sources` (Basic camera and scan), `evidence_coverage` (Basic bypass coverage), `reason`. The task definition (required inputs, finish rule, start pose, handlers) is configuration, not a message. |
+| `TaskState` (with `NamedSourceRef`) | Generic task state that replaced `BasicStateV2` in T3b (`BasicStateV2` now only decodes archived recordings): `task_id`, `handler`, `phase` and `phase_id`, `state` (Travel, Hold, Finish, Fault), `hold`, `epoch` (never decreases) with `epoch_since` (today's `reference_since`), `progress_m`, route edge and `s`, `reverse_allowed`, `finish_status`, named `sources` (Basic camera and scan), `evidence_coverage` (Basic bypass coverage), `reason`. The task definition (required inputs, finish rule, start pose, handlers) is configuration, not a message. |
 | `RouteProgress` | Edge, `s` along the edge and `route_s_m` along the whole route, `d`, heading error, `status` (uninitialised, acquiring, localised, dead reckoning, lost), correction age and size, snaps accepted and rejected. |
 | `LandmarkEvent` | Overlay landmark seen or crossed: kind, body-relative `ahead_m`, optional along-route `s`, variance, confidence. |
 | `ObservationMeta` | Source (`SOURCE_CAMERA`, `LIDAR`, `WIFI`, `TRUTH`, `FUSED`), producer, input `SourceRef`s, validity. Used by every observation, so truth and camera publishers differ only in this field. |

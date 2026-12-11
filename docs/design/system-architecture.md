@@ -99,6 +99,21 @@ any permitted maneuver.
 [Maneuver reference](interface-control.md#if-reference) ·
 [Stopping assessment](interface-control.md#if-obstacle)
 
+**Where this stands (2026-12-11, Increment 3 partial).** In simulation the
+course layer exists as separate owners: a ROS-free course library
+(`uamc_course`, the one reader of the graph and overlay, with route planning
+and reference building), task definitions read by mission and authority
+(`uamc_task`), a behaviour layer inside mission (rule handlers, a fixed arbiter
+and a per-tick decision record), a course matcher (`uamc_localization`:
+route progress and the `map` frame from odometry and landmark events), and a
+course-driven sim world with a sim-only truth observer standing in for the
+detectors. Perception stays separable from behaviour: the truth observer's
+output is never perception evidence. Not built: the detectors, the signal,
+roundabout and parking handlers, reverse driving, and any physical evidence
+(stages B to D). The
+[Increment 3 plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md)
+holds the status.
+
 ### Run state and permission to move
 
 Mission progress, permission and measured motion remain independently

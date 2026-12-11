@@ -8,7 +8,7 @@ repository root.
 | What you changed | Run |
 | --- | --- |
 | ROS C++/Python code, nodes, `.msg`/`.srv`/`.action`, or launch assembly | `./scripts/test-ros.sh` |
-| Driving, mission, authority, perception, tracking, sim, or live launch | `./scripts/test-ros.sh` then `./scripts/test-sim.sh quick` (`basic`, `qual`, or `all` for broader changes) |
+| Driving, mission, authority, perception, tracking, sim, or live launch | `./scripts/test-ros.sh` then `./scripts/test-sim.sh quick` (`basic`, `qual`, or `all` for broader changes; `course` for the Intermediate scene, truth observer or light scheduler; `localize` for the course matcher or `uamc_course`) |
 | Replay, recording, archive decoding, or operator playback | `./scripts/test-ros.sh` then `./scripts/test-replay.sh` |
 | Firmware (`ros2_ws/src/uamc_firmware/`) | `./scripts/test-firmware.sh` |
 | Offline scorers (`score_basic`, `score_practice`) or archived `.msg` schemas | `./scripts/test-ros.sh` then `./scripts/test-scorer-compat.sh` |
@@ -28,7 +28,7 @@ the clean gates once before you report or merge.
 
 ## `./scripts/test-ros.sh` (alias `./scripts/verify-jazzy.sh`)
 
-Clean ROS 2 Jazzy build of all 9 ROS packages and full execution of every
+Clean ROS 2 Jazzy build of all 14 ROS packages and full execution of every
 registered `gtest` and `pytest` suite in an isolated environment (ignoring
 sourced overlays and local colcon defaults). `./scripts/verify-jazzy.sh`
 delegates directly to `test-ros.sh` for CI compatibility.
@@ -46,6 +46,18 @@ delegates directly to `test-ros.sh` for CI compatibility.
   (under `${TMPDIR:-/tmp}/uamc-jazzy.XXXXXXXX`) and keeps it for inspection:
   - Full test summary: `<dir>/log/test-result.txt`
   - Per-package build/test logs: `<dir>/log/build_*/` and `<dir>/log/test_*/`
+
+## Increment 3 status in these checks
+
+Increment 3 (Intermediate Heat) is **partial**: stages S and A (course model,
+behaviour layer, course matcher, course-driven sim, operator course view) are
+done in simulation and replay; stages B (perception), C (junction, roundabout,
+parking, end-to-end) and D (car checks) are not started. So the checks below
+cover the foundations only. There is no `test-sim.sh intermediate` mode yet (T12
+adds it), the `course` and `localize` modes run the Qualification task or a
+sim-only driver on the Intermediate scene, and nothing in them is physical
+evidence. See the [Increment 3 plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md)
+and the [stage A handoff](../development/handoffs/2026-12-11-increment-03-stages-s-a.md).
 
 ## `./scripts/test-sim.sh`
 
@@ -107,6 +119,13 @@ summary table and exits non-zero if any case fails.
     picks an unused domain starting at `108` with `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST`.
   - `--evidence-dir DIR`: Keep outputs in a chosen directory instead of
     `${TMPDIR:-/tmp}/uamc-sim.XXXXXXXX`.
+- **Reuse one install across modes.** Build once, then pass the same install to
+  every mode and to the replay check instead of rebuilding for each gate (the
+  stage A gate ran `test-sim.sh all`, `course`, `localize --odom-error car_like`,
+  `test-replay.sh` and `test-replay.sh --course` on one clean `test-ros.sh`
+  install, about 11 minutes of sim and replay after the 14.5 minute clean build):
+  `./scripts/test-ros.sh`, then `./scripts/test-sim.sh all --install-base
+  <printed dir>/install`. Run one Gazebo at a time.
 - **Tracker benchmark:** `./scripts/benchmark-trackers.sh --out DIR --tracker lane_steering|rpp
   [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like]
   [--mode quick|basic|qual|all] [--repeat N] [--incremental]` runs
@@ -123,6 +142,9 @@ summary table and exits non-zero if any case fails.
   - `check.json`: Live probe trace and checks (plus `probe-error.log` on Basic failure)
   - `score.json`: Ground-truth scorer output (`geometry_pass` or `pass`)
   - `<timestamp>-<id>/`: Full saved bag and `session.json`
+  - `course` and `localize` modes write `<evidence-dir>/course/` and
+    `<evidence-dir>/localize/<nominal|wrong_start>/` with the same kinds of
+    files (`score.json` holds the per-event verdicts).
 
 ## Fast development loop (opt-in)
 
@@ -233,13 +255,16 @@ live Gazebo graph (`--live`), checking clock isolation, historical topic
 playback, lane recomputation, and absence of live authority leaks.
 
 ```bash
-./scripts/test-replay.sh [--record PATH] [--expect N] [--install-base DIR] [--domain ID] [--evidence-dir DIR]
+./scripts/test-replay.sh [--record PATH | --course] [--expect N] [--install-base DIR] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Options:**
   - `--record PATH`: Closed session directory containing `session.json` and
     `bag/`. If omitted, first runs `practice_smoke.py nominal` to generate a
     fresh closed recording.
+  - `--course`: Generate a fresh course-session recording (the Intermediate
+    course, a Qualification operator stop, so it sets `--expect 2`) instead of
+    the Qualification one, and replay it. Ignored when `--record` is given.
   - `--expect N`: The terminal outcome the recording must replay (default `1`,
     Qualification success; `2` operator stop, `0` none). A course-session
     recording made by `practice_smoke.py operator_stop` needs `--expect 2`.
@@ -271,6 +296,59 @@ playback, lane recomputation, and absence of live authority leaks.
   - `live.log`: Concurrent disarmed Gazebo graph log
   - `check.json`: Observed clock publishers, sample counts, recomputed lanes,
     and live isolation counts
+
+## Changing `uamc_interfaces`
+
+A change to a `.msg`, `.srv` or `.action` in `uamc_interfaces` rebuilds that
+package and every package that uses it (mission, authority, bringup, operator,
+perception, the course matcher and more), because the generated headers change.
+The T3a interface set cost a near-full rebuild. Plan an interface change as one commit, run
+`./scripts/test-ros.sh --incremental` (not `--packages-select`, which limits
+testing only, not building), and then the sim and replay checks that match. A
+new topic must also be added to the recorder list and the replay check in the
+same ticket.
+
+## Pinned ROS test domains
+
+Tests that start ROS nodes pin a localhost `ROS_DOMAIN_ID` in their
+`CMakeLists.txt` so that parallel ctest runs do not meet. Pick a free one for a
+new test and add it here. `97` is replay only, never a test. `test-sim.sh`
+and `test-replay.sh --live` pick an unused domain from `108` upward unless
+`--domain` is given.
+
+| Domain | Test |
+| --- | --- |
+| 78 | Default of the smoke scripts and of `replay_smoke.py`'s live graph when run alone |
+| 80 | `uamc_operator` `view_launch_test` |
+| 81 | `uamc_mission` `basic_mission_bypass_test` |
+| 82 | `uamc_localization` `course_matcher_node_test` |
+| 83 | `uamc_bringup` `mission_authority_contract_test` |
+| 84 | `uamc_bringup` `test_sensor_bridge_node` |
+| 85 | `uamc_bringup` `test_scan_watchdog` |
+| 86 | `uamc_bringup` `ekf_synthetic_test` |
+| 87 | `uamc_bringup` `costmap_synthetic_test` |
+| 88 | `uamc_bringup` `test_sim_odom_relay` |
+| 89 | `uamc_tracking_nav2` `nav2_host_test`, `nav2_host_process_test` |
+| 90 | `uamc_mission` `mission_nav2_host_test` |
+| 91 | The Pi container (`car_probe`, `pi-setup.sh`), not a test |
+| 92 | `uamc_bringup` `trackers_config_test` |
+| 93 | `uamc_mission` `bypass_tracking_test` |
+| 94 | `uamc_bringup` `test_vehicle_link` |
+| 95 | `uamc_perception` `lane_perception_node_test` |
+| 96 | `uamc_bringup` `camera_scripts_test` |
+| 97 | Isolated replay only |
+
+Check before adding: `grep -rn ROS_DOMAIN_ID ros2_ws/src --include=CMakeLists.txt`.
+
+## Timing tests that can fail under load
+
+Three tests wait on wall-clock windows and each failed once on a busy machine
+while passing alone: `PacedRun.QEndsTheRunCleanlyAtAPause` (actuator sweep; its
+prompt wait is now 60 s), `mission_nav2_host_test` `DoesNotHoldOnAStaleLane`
+(180 ms and 230 ms windows against a 310 ms lane limit) and
+`mission_authority_contract_test` `test_sustained_basic_bypass_past_freshness_window`.
+Rerun a failing one alone before treating it as a regression. `replay_smoke.py`
+once lost an early landmark message; it now waits for every recorded topic.
 
 ## `./scripts/test-firmware.sh`
 

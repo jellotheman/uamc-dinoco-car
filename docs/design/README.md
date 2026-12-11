@@ -61,6 +61,15 @@ maneuver limits for the selected profile.
 | [Semifinal](concept-of-operations.md#complete-a-combined-course) | Complete the earlier events in one continuous circuit while obeying applicable speed zones. Repeat from a fresh start. | Carry progress and applicable rules across transitions and holds. Exercise different valid placements or timing and retain evidence of scored events, interventions and the run outcome. | [Requirements](system-requirements.md#semifinal) · [Run contract](interface-control.md#if-run) |
 | [Grand Finale](concept-of-operations.md#respond-to-moving-traffic-and-a-changed-course-rule) | Run the full circuit with moving traffic, a pass when legal and clear, and the organizer's announced rule. | Qualify moving-object and gap evidence. Rehearse following, stopping, passing and returning to the lane. Test a practice rule change and check what the actual rule requires when announced. | [Requirements](system-requirements.md#grand-finale) · [Design decisions](system-architecture.md#competition-capabilities-and-decisions) |
 
+**Increment 3 status (2026-12-11).** Intermediate Navigation Heat is partial:
+the foundations (course model, behaviour layer, route localization, course-driven
+simulation, per-event scoring and an operator course view) are done in
+simulation and replay. The detectors, the signal, roundabout and parking
+behaviours, the end-to-end Intermediate run and every car check are not started.
+Nothing is physical evidence. See the
+[plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md) and
+the [stage A handoff](../development/handoffs/2026-12-11-increment-03-stages-s-a.md).
+
 The brief specifies the round sequence on p. 4 and scores speed-zone
 compliance on p. 6. Include speed-zone behavior wherever the selected
 course and rules require it. The brief calls for onboard autonomy and a

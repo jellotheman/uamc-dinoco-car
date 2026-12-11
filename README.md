@@ -16,3 +16,12 @@ platform is ROS 2 Jazzy, C++17 and Gazebo Harmonic.
   requirements and verification.
 - [Development handoffs](docs/development/handoffs/README.md) and the
   [wiki](docs/wiki/index.md) record earlier work and where to resume.
+
+**Status (2026-12-11):** Qualification and Basic Heat run in simulation and
+replay. Increment 3 (Intermediate Heat) is partial: stages S and A (course
+model, behaviour layer, route localization, course-driven sim, operator course
+view) are done in simulation on branch `increment-3`; perception, junction,
+roundabout and parking (stages B and C) and the car checks (stage D) are not
+started. Nothing is physical evidence. See the
+[Increment 3 plan](docs/development/plans/2026-12-10-increment-03-intermediate-heat.md)
+and the [latest handoff](docs/development/handoffs/2026-12-11-increment-03-stages-s-a.md).

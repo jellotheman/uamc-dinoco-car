@@ -77,6 +77,35 @@ The [task definitions](uamc_task/README.md) (ROS-free) hold each task's required
 The [operator view](uamc_operator/README.md) shows the course and run. Find
 the operating scenarios and acceptance criteria in the [design overview](../../docs/design/README.md).
 
+## Increment 3 packages (partial)
+
+Increment 3 (Intermediate Heat) added four packages and extended several. It is
+**partial**: stages S and A are done in simulation and replay; perception (T7,
+T8), the junction, roundabout and parking capabilities (T9–T12) and the car
+checks are not started. None of it is physical evidence. See the
+[plan](../../docs/development/plans/2026-12-10-increment-03-intermediate-heat.md).
+
+| Package | Role | Sim only? |
+| --- | --- | --- |
+| [`uamc_course`](uamc_course/README.md) | ROS-free course model, route planning and reference builder; the one reader of the GraphML and overlay. | No |
+| [`uamc_task`](uamc_task/README.md) | ROS-free task definitions and the registry read by mission and authority. | No |
+| [`uamc_localization`](uamc_localization/README.md) | `course_matcher`: route progress and `map` to `odom`. | No (a sim check drives it with truth-observer landmarks) |
+| [`uamc_sim_guard`](uamc_sim_guard/README.md) | The one refusal for sim-only nodes outside a Simulation session. | Guards sim-only nodes |
+
+New run and check commands: `practice.launch.py course:=intermediate
+obstacle:=absent`, `./scripts/test-sim.sh course` and `localize`
+(`--odom-error car_like`), and `./scripts/test-replay.sh --course`; see the
+[testing guide](../../docs/guides/testing.md). Build notes:
+
+- Build the workspace sequentially on a 5 GB machine (`MAKEFLAGS=-j2`,
+  `--executor sequential`), as `test-ros.sh` does.
+- An edit to `uamc_interfaces` rebuilds nearly everything; see
+  [Changing `uamc_interfaces`](../../docs/guides/testing.md#changing-uamc_interfaces).
+- `uamc_operator` builds with `QT_NO_KEYWORDS` because
+  `SignalObservation.signals` collides with Qt's `signals` macro.
+- Tests that start nodes pin a domain; see the
+  [domain table](../../docs/guides/testing.md#pinned-ros-test-domains).
+
 Build the [Dinoco ESP32 sensor firmware](uamc_firmware/README.md) separately
 with Arduino IDE for physical commissioning. Follow the
 [physical verification gates](../../docs/design/verification-validation.md#evidence-by-environment)

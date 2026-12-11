@@ -54,6 +54,9 @@ records the rule effective for each affected decision. A change invalidates
 affected maneuver choices and references before motion relies on them.
 For an enforced deadline, supply mission and motion authorization with the
 deadline, its time source and expiry semantics. Practice rules and assignments are identified as team inputs.
+As of 2026-12-11 `uamc_course` loads the TechFest graph and the team's overlay
+into one typed snapshot (stable IDs, traffic side, route planning); the red bus
+lane and fog zone rules are still due from the organiser.
 The source and format of official course data, alternative route authority,
 and whether changes can apply during a run depend on the actual task.
 [Course and event dependencies](README.md#external-dependencies)
@@ -94,7 +97,13 @@ input is fused with the BNO055 yaw rate in `robot_localization`. It gives
 absolute position and a covariance that grows at rest. The sim supplies the
 same topic and transform by relaying `/sim/odometry`, never `/sim/truth`.
 Qualify available state sources for each function, including the separate
-standstill check, which this filter cannot supply.
+standstill check, which this filter cannot supply. As of 2026-12-11 (Increment
+3, simulation only) the course matcher owns the course-to-local transform: it
+publishes `RouteProgress` and the `map` to `odom` transform from
+`/odometry/filtered` and landmark events, holds the transform between landmark
+snaps, and starts a run at the task's declared start pose on Arm. Its lateral
+offset and heading error need a lane measurement on the car and are not valid
+otherwise; the bounds are provisional until the car loop (C4).
 [Motion observation](#if-feedback) ·
 [Deployment and evidence](system-architecture.md#deployment-and-evidence)
 
@@ -118,6 +127,11 @@ return to lane when passing. The immediate stopping assessment remains
 a separate required input. Qualify coverage, time alignment and uncertainty
 in the controlled traffic scenarios before enabling their maneuvers.
 [Stopping evidence](#if-obstacle)
+
+As of 2026-12-11 the only source of these observations is the sim-only truth
+observer (`source = truth`); camera, LiDAR and Wi-Fi sources, gap evidence and
+moving-traffic fields are not built (stage B, Increment 5). Consumers read
+`ObservationMeta` and must not branch on the source.
 
 ### IF-LANE
 
@@ -155,6 +169,12 @@ coverage for the actual direction and footprint, including reverse if the
 profile and task qualify it. Choose a path or trajectory binding once the
 maneuver establishes the geometry and any timing it needs.
 [Motion request](#if-request)
+
+As of 2026-12-11 `uamc_course` builds the course reference for a planned route
+(fillet-smoothed, one arc-length parameter shared with the matcher) and the
+reference adapter outputs it as `ReferencePath`. Movements tighter than the
+0.411 m minimum radius are refused by name rather than driven. Forward travel
+only; reverse remains refused until the parking stage (T11).
 
 ### IF-OBSTACLE
 
@@ -413,9 +433,13 @@ verification, including isolation and service-event evidence.
 
 These messages in `uamc_interfaces` declare the Intermediate Heat bindings of
 [IF-COURSE](#if-course), [IF-STATE](#if-state) and
-[IF-OBSERVATIONS](#if-observations). They are declarations only: no node
-publishes them yet (T3b then migrated `TaskState`, see
-[Task-neutral authority](#task-neutral-authority-t3b)), and `MissionStatusV2`
+[IF-OBSERVATIONS](#if-observations). Increment 3 is partial (stages S and A
+done in simulation, 2026-12-11): mission publishes `TaskState` and
+`DecisionRecord` (see [Task-neutral authority](#task-neutral-authority-t3b) and
+[Decision record](#decision-record-t4)), the course matcher publishes
+`RouteProgress`, and the sim-only truth observer is the only publisher of the
+observation messages and `LandmarkEvent`. Real detectors (stage B) and the
+signal, roundabout and parking uses (stage C) are not built. `MissionStatusV2`
 stays live until its consumers migrate. All IDs (edges, landmarks, movements, signals, bays,
 zones) are the stable strings of the course overlay.
 

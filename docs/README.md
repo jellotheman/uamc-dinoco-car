@@ -11,6 +11,10 @@
   calibrations and the supervised Qualification runs, step by step.
 - [Choose a lane or bypass tracker and compare them in simulation](../ros2_ws/src/uamc_bringup/README.md#trackers)
   (`tracker:=`, `bypass_tracker:=`, `odom_error:=`, `./scripts/benchmark-trackers.sh`).
+- [Run the Intermediate course scene in simulation](../ros2_ws/src/uamc_bringup/README.md#course-session-sim-only)
+  (`practice.launch.py course:=intermediate obstacle:=absent`, `test-sim.sh course`,
+  `test-sim.sh localize`, `test-replay.sh --course`). Increment 3 is partial: this is
+  sim only and the Intermediate task itself is not built yet.
 - [Run Basic Heat](../ros2_ws/src/uamc_bringup/README.md#basic-heat-practice)
   or [replay a recording](../ros2_ws/src/uamc_bringup/README.md#isolated-replay).
 - [Run the physical practice on the car](../ros2_ws/src/uamc_bringup/README.md#physical-practice-launch)
@@ -45,8 +49,11 @@
 ## Continue project work
 
 - [Development](development/README.md) links implementation plans and handoffs.
-  Start with the [physical navigation handoff](development/handoffs/2026-12-04-pre-increment-03-physical-navigation.md)
-  for the work ahead of Intermediate Heat.
+  Start with the newest handoff, the
+  [Increment 3 stages S and A handoff](development/handoffs/2026-12-11-increment-03-stages-s-a.md)
+  (Increment 3 is partial: stages S and A done in simulation, B–D not started).
+  The [physical navigation handoff](development/handoffs/2026-12-04-pre-increment-03-physical-navigation.md)
+  covers the work ahead of Intermediate Heat.
 - [Wiki](wiki/index.md) holds dated decisions, inspection findings and results
   from Chief of Staff sessions; it stays the chronological decision and
   evidence index, while current reference material lives in

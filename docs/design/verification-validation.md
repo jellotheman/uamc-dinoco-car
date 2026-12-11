@@ -144,6 +144,20 @@ under supervision, and **Physical** course runs follow commissioning.
 | REQ-FINAL-02 | Grand Finale / Sim, then Physical | Verify permission and observed gap before departure. Independently measure clearance through the permitted pass and return. For a prohibited pass and an insufficient gap, verify following or stopping behind traffic. |
 | REQ-FINAL-03 | Grand Finale / Sim, then event | Rehearse a representative rule such as a detour. Record the active rule, where it applies and the actual movement. Check the rule announced by the organizer in the full-course run. Observe an allowed movement or an explained hold or early end when progress is blocked. |
 
+**Status of the REQ-ROUTE checks (2026-12-11, Increment 3 partial).** None is
+checked yet. Stages S and A built the foundations they need and verified them
+in simulation and replay only: the course model and route planning, the
+behaviour layer and per-tick decision record, task-neutral authority, route
+localization (after a landmark, error at most 0.093 m; between landmarks at
+most 0.154 m, with the sim's car-like odometry error and provisional bounds),
+the course-driven sim with scheduled lights and a truth observer, per-event
+scoring and an operator course view. Signal, roundabout and parking handlers,
+the detectors and the end-to-end Intermediate scenario (stages B and C) are
+not started, and nothing is physical evidence. The truth observer's output is
+never perception evidence. See the
+[Increment 3 plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md)
+and the [stage A handoff](../development/handoffs/2026-12-11-increment-03-stages-s-a.md).
+
 ### Installed vehicle and competition
 
 | Requirement | First checked / method | Setup and observable pass condition |
