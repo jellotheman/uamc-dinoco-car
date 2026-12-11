@@ -35,13 +35,22 @@ Paint classify(const cv::Vec3b & bgr)
   return Paint::Other;
 }
 
-CourseMark fit_edge(const std::vector<cv::Point2d> & points, bool allow_endpoint = true)
+// How wide an edge may be and how far it may be turned. The white detector allows more of both
+// (a bar spanning the whole lane between its lines, seen at an angle).
+struct EdgeLimits
+{
+  double max_span_m{MAX_MARK_SPAN_M};
+  double max_yaw_rad{MAX_MARK_YAW_RAD};
+};
+
+CourseMark fit_edge(
+  const std::vector<cv::Point2d> & points, bool allow_endpoint = true, const EdgeLimits & limits = {})
 {
   if (points.empty()) {
     return {};
   }
   const double span = points.back().y - points.front().y;
-  if (span < MIN_MARK_SPAN_M - 1e-9 || span > MAX_MARK_SPAN_M + 1e-9) {
+  if (span < MIN_MARK_SPAN_M - 1e-9 || span > limits.max_span_m + 1e-9) {
     return {};
   }
   cv::Point2d mean;
@@ -57,7 +66,7 @@ CourseMark fit_edge(const std::vector<cv::Point2d> & points, bool allow_endpoint
   }
   const double slope = covariance / lateral_variance;
   const double yaw = -std::atan(slope);
-  if (std::abs(yaw) > MAX_MARK_YAW_RAD ||
+  if (std::abs(yaw) > limits.max_yaw_rad ||
     std::any_of(points.begin(), points.end(), [&](const auto & point) {
       return std::abs(point.x - mean.x - slope * (point.y - mean.y)) > MAX_MARK_RESIDUAL_M;
     }))
@@ -74,7 +83,7 @@ CourseMark fit_edge(const std::vector<cv::Point2d> & points, bool allow_endpoint
         const auto & endpoint = first ? points.front() : points.back();
         const auto begin = points.begin() + (first ? 1 : 0);
         const auto end = points.end() - (first ? 0 : 1);
-        const auto fit = fit_edge(std::vector<cv::Point2d>(begin, end), false);
+        const auto fit = fit_edge(std::vector<cv::Point2d>(begin, end), false, limits);
         if (fit.observed) {
           const double expected = fit.distance_m -
             std::tan(fit.yaw_rad) * (endpoint.y - fit.lateral_m);
@@ -116,8 +125,25 @@ constexpr int GRID_ROW_LAST = 150;
 constexpr int GRID_COL_FIRST = -36;
 constexpr int GRID_COL_LAST = 36;
 constexpr double WHITE_LANE_CLEAR_M = 0.35;
-constexpr double WHITE_LANE_COVER = 0.75;
-constexpr double WHITE_MAX_EXTENT_M = 0.34;
+// 70 % of the clear lane: a bar that touches a lane line loses that line's columns to the mask.
+constexpr double WHITE_LANE_COVER = 0.70;
+// A bar between its lane lines is up to the clear lane wide (0.35 m, with blur); the lane lines
+// themselves are masked out of the grid, so a bar that touches them is not a 0.39 m run.
+constexpr double WHITE_MAX_EXTENT_M = 0.37;
+constexpr double WHITE_MAX_YAW_RAD = 0.45;
+// A column that is white in at least this share of the rows in view is a lane line (or the
+// dashed centre line); it is set aside before the rows are read.
+constexpr double WHITE_LINE_COLUMN_SHARE = 0.5;
+constexpr int WHITE_LINE_MIN_ROWS = 40;
+// The ground is also read turned by these angles (a car approaching at an angle sees the bar
+// slanted, and a grid row then cuts it over only depth / sin(angle)); the smallest turn that
+// finds a mark wins. Each step covers about +-6 degrees of error, so 0, 0.2 and 0.4 rad cover
+// 20 degrees either side.
+constexpr std::array<double, 5> WHITE_TURNS_RAD{0.0, 0.2, -0.2, 0.4, -0.4};
+// A leading band is a stop line standing before a crosswalk, not its first stripe, when its depth
+// or its gap to the next band differs this much from the stripes (grid steps are 1 cm).
+constexpr double WHITE_LEAD_DEPTH_DIFF_M = 0.02;
+constexpr double WHITE_LEAD_GAP_DIFF_M = 0.03;
 constexpr double WHITE_MIN_RUN_M = 0.05;
 // The share of the row's extent that must be white: a doll or a car standing on a crosswalk hides
 // the middle of the stripes behind it, so a stripe can be little more than its two ends.
@@ -152,23 +178,61 @@ public:
   static constexpr int ROWS = GRID_ROW_LAST - GRID_ROW_FIRST + 1;
   static constexpr int COLUMNS = GRID_COL_LAST - GRID_COL_FIRST + 1;
 
-  WhiteGrid(const cv::Mat & bgr, const GroundProjection & projection, int minimum)
+  // The grid is laid on the ground turned by `turn` radians about the base_link origin: its rows
+  // run along a bar that is slanted by `turn`. Cells outside the view are Unseen.
+  WhiteGrid(const cv::Mat & bgr, const GroundProjection & projection, int minimum, double turn)
+  : cos_(std::cos(turn)), sin_(std::sin(turn))
   {
     for (int row = 0; row < ROWS; ++row) {
       for (int column = 0; column < COLUMNS; ++column) {
-        const auto pixel = projection.pixel(
-          bgr, forward(row), (column + GRID_COL_FIRST) * GRID_STEP_M);
+        const auto point = ground(row, column);
+        const auto pixel = projection.pixel(bgr, point.x, point.y);
         cells_[row][column] = !pixel ? Cell::Unseen :
           is_white(bgr.at<cv::Vec3b>(*pixel), minimum) ? Cell::White : Cell::Dark;
       }
     }
+    mask_lane_lines();
   }
 
   Cell at(int row, int column) const {return cells_[row][column];}
-  static double forward(int row) {return (row + GRID_ROW_FIRST) * GRID_STEP_M;}
-  static double left(int column) {return (column + GRID_COL_FIRST) * GRID_STEP_M;}
+  // Where a cell is on the ground in base_link: forward in x, left in y.
+  cv::Point2d ground(int row, int column) const
+  {
+    const double f = (row + GRID_ROW_FIRST) * GRID_STEP_M;
+    const double l = (column + GRID_COL_FIRST) * GRID_STEP_M;
+    return {f * cos_ - l * sin_, f * sin_ + l * cos_};
+  }
 
 private:
+  // Lane lines run the length of the grid when it is turned with the car, so a column that is
+  // white over half the rows in view is a line: it is set aside, and a bar that touches the lines
+  // (or is blurred into them) is then only as wide as the lane between them.
+  void mask_lane_lines()
+  {
+    std::array<bool, COLUMNS> line{};
+    for (int column = 0; column < COLUMNS; ++column) {
+      int seen = 0;
+      int white = 0;
+      for (int row = 0; row < ROWS; ++row) {
+        seen += cells_[row][column] != Cell::Unseen;
+        white += cells_[row][column] == Cell::White;
+      }
+      line[column] = seen >= WHITE_LINE_MIN_ROWS && white >= WHITE_LINE_COLUMN_SHARE * seen;
+    }
+    for (int column = 0; column < COLUMNS; ++column) {
+      if (!line[column]) {
+        continue;
+      }
+      for (int row = 0; row < ROWS; ++row) {
+        if (cells_[row][column] == Cell::White) {
+          cells_[row][column] = Cell::Dark;
+        }
+      }
+    }
+  }
+
+  double cos_;
+  double sin_;
   Cell cells_[ROWS][COLUMNS];
 };
 
@@ -290,7 +354,8 @@ CourseMark white_edge(const WhiteGrid & grid, const Band & band)
     const int to = std::min(WhiteGrid::ROWS - 1, band.first_row + WHITE_EDGE_WINDOW_ROWS);
     for (int row = from; row <= to; ++row) {
       if (grid.at(row, column) == Cell::White && grid.at(row - 1, column) == Cell::Dark) {
-        points.emplace_back(WhiteGrid::forward(row), WhiteGrid::left(column));
+        const auto point = grid.ground(row, column);
+        points.emplace_back(point.x, point.y);
         break;
       }
     }
@@ -299,13 +364,45 @@ CourseMark white_edge(const WhiteGrid & grid, const Band & band)
   if (points.size() < WHITE_MIN_FILL * columns) {
     return {};
   }
-  return fit_edge(points);
+  return fit_edge(points, true, {WHITE_MAX_EXTENT_M + 0.02, WHITE_MAX_YAW_RAD});
 }
 
-void observe_white_marks(
-  const cv::Mat & bgr, const GroundProjection & projection, int minimum, CourseMarkings & result)
+// Whether the first band of a group of at least four is not one of its stripes: its depth or
+// its gap to the next band differs from the others'.
+bool lead_is_apart(const std::vector<Band> & bands, std::size_t begin, std::size_t end)
 {
-  const WhiteGrid grid(bgr, projection, minimum);
+  std::vector<double> depths;
+  std::vector<double> gaps;
+  for (std::size_t i = begin + 1; i < end; ++i) {
+    depths.push_back((bands[i].last_row - bands[i].first_row + 1) * GRID_STEP_M);
+    if (i + 1 < end) {
+      gaps.push_back((bands[i + 1].first_row - bands[i].last_row - 1) * GRID_STEP_M);
+    }
+  }
+  const auto median = [](std::vector<double> values) {
+      std::sort(values.begin(), values.end());
+      return values[values.size() / 2];
+    };
+  const double lead_depth = (bands[begin].last_row - bands[begin].first_row + 1) * GRID_STEP_M;
+  const double lead_gap = (bands[begin + 1].first_row - bands[begin].last_row - 1) * GRID_STEP_M;
+  return std::abs(lead_depth - median(depths)) >= WHITE_LEAD_DEPTH_DIFF_M - 1e-9 ||
+         std::abs(lead_gap - median(gaps)) >= WHITE_LEAD_GAP_DIFF_M - 1e-9;
+}
+
+// A mark whose edge could not be fitted is no mark: a later turn may still find it.
+void keep(std::optional<CourseMark> & slot, const CourseMark & mark)
+{
+  if (mark.observed) {
+    slot = mark;
+  }
+}
+
+// One reading of the ground turned by `turn`; fills only the marks it finds.
+void observe_white_marks_turned(
+  const cv::Mat & bgr, const GroundProjection & projection, int minimum, double turn,
+  std::optional<CourseMark> & stop, std::optional<CourseMark> & crosswalk)
+{
+  const WhiteGrid grid(bgr, projection, minimum, turn);
   std::vector<Band> bands;
   for (const auto & band : find_bands(grid)) {
     const double depth = (band.last_row - band.first_row + 1) * GRID_STEP_M;
@@ -316,8 +413,6 @@ void observe_white_marks(
   const int gap_min = static_cast<int>(std::lround(WHITE_GAP_MIN_M / GRID_STEP_M));
   const int gap_max = static_cast<int>(std::lround(WHITE_GAP_MAX_M / GRID_STEP_M));
   const int isolation_rows = static_cast<int>(std::lround(WHITE_ISOLATION_M / GRID_STEP_M));
-  std::optional<CourseMark> stop;
-  std::optional<CourseMark> crosswalk;
   for (std::size_t begin = 0; begin < bands.size();) {
     std::size_t end = begin + 1;
     while (end < bands.size()) {
@@ -333,21 +428,45 @@ void observe_white_marks(
     const bool decided = bands[end - 1].last_row + 1 + isolation_rows < WhiteGrid::ROWS;
     if (count == 1 && decided) {
       if (!stop && isolated(grid, bands[begin])) {
-        stop = white_edge(grid, bands[begin]);
+        keep(stop, white_edge(grid, bands[begin]));
       }
     } else if (count >= static_cast<std::size_t>(WHITE_STRIPES_MIN)) {
-      double smallest = 1e9;
-      double largest = 0.0;
-      for (std::size_t i = begin + 1; i < end; ++i) {
-        const double pitch = bands[i].first_row - bands[i - 1].first_row;
-        smallest = std::min(smallest, pitch);
-        largest = std::max(largest, pitch);
+      const auto regular = [&bands](std::size_t from, std::size_t to) {
+          double smallest = 1e9;
+          double largest = 0.0;
+          for (std::size_t i = from + 1; i < to; ++i) {
+            const double pitch = bands[i].first_row - bands[i - 1].first_row;
+            smallest = std::min(smallest, pitch);
+            largest = std::max(largest, pitch);
+          }
+          return largest <= WHITE_PITCH_RATIO_MAX * smallest;
+        };
+      std::size_t first_stripe = begin;
+      if (count >= 4 && lead_is_apart(bands, begin, end)) {
+        // A stop line standing close before a crosswalk joined its group: it is the lead band.
+        if (!stop && regular(begin + 1, end)) {
+          keep(stop, white_edge(grid, bands[begin]));
+          first_stripe = begin + 1;
+        }
       }
-      if (!crosswalk && largest <= WHITE_PITCH_RATIO_MAX * smallest) {
-        crosswalk = white_edge(grid, bands[begin]);
+      if (!crosswalk && regular(first_stripe, end)) {
+        keep(crosswalk, white_edge(grid, bands[first_stripe]));
       }
     }
     begin = end;
+  }
+}
+
+void observe_white_marks(
+  const cv::Mat & bgr, const GroundProjection & projection, int minimum, CourseMarkings & result)
+{
+  std::optional<CourseMark> stop;
+  std::optional<CourseMark> crosswalk;
+  for (const double turn : WHITE_TURNS_RAD) {
+    observe_white_marks_turned(bgr, projection, minimum, turn, stop, crosswalk);
+    if (stop && crosswalk) {
+      break;
+    }
   }
   if (stop) {
     result.stop_line = *stop;
@@ -429,6 +548,28 @@ CourseMarkings observe_course_markings(
     result.crosswalk = fit_edge(candidates[1]);
   }
   return result;
+}
+
+MarkConfirmation::MarkConfirmation(observation::VoteRule rule)
+: voter_(rule)
+{
+}
+
+void MarkConfirmation::reset() {voter_.reset();}
+
+CourseMarkings MarkConfirmation::confirm(const CourseMarkings & marks)
+{
+  std::vector<observation::Hit> hits;
+  if (marks.stop_line.observed) {hits.push_back({"stop_line", 1.0, 0});}
+  if (marks.crosswalk.observed) {hits.push_back({"crosswalk", 1.0, 1});}
+  CourseMarkings out = marks;
+  out.stop_line.observed = out.crosswalk.observed = false;
+  for (const auto & vote : voter_.push(hits)) {
+    if (!vote.confirmed || !vote.present) {continue;}
+    if (vote.key == "stop_line") {out.stop_line = marks.stop_line;}
+    if (vote.key == "crosswalk") {out.crosswalk = marks.crosswalk;}
+  }
+  return out;
 }
 
 bool course_pair_matches(const Time & camera_stamp, const Time & scan_stamp, double max_skew_s)

@@ -341,6 +341,158 @@ TEST(WhiteMarkings, ATiltedStopLineReportsItsHeading)
   EXPECT_NEAR(std::abs(marks.stop_line.yaw_rad), 0.095, 0.04);
 }
 
+// A lane seen by a car turned `phi` radians from it: paint in the lane's own frame (u along the
+// lane, v across it) lands on the ground rotated by phi.
+void paint_lane_rect(
+  cv::Mat & image, double phi, double u0, double u1, double v0, double v1,
+  const cv::Scalar & colour = WHITE_PAINT)
+{
+  std::vector<cv::Point> polygon;
+  for (const auto & [u, v] : {std::pair{u0, v0}, std::pair{u1, v0}, std::pair{u1, v1}, std::pair{u0, v1}}) {
+    const double f = u * std::cos(phi) - v * std::sin(phi);
+    const double l = u * std::sin(phi) + v * std::cos(phi);
+    polygon.emplace_back(static_cast<int>(std::lround(300 - 300 * l)), static_cast<int>(std::lround(600 - 300 * f)));
+  }
+  cv::fillConvexPoly(image, polygon, colour);
+}
+
+cv::Mat lane_turned(double phi)
+{
+  cv::Mat image(720, 600, CV_8UC3, ASPHALT);
+  paint_lane_rect(image, phi, 0.20, 1.60, -0.195, -0.175);
+  paint_lane_rect(image, phi, 0.20, 1.60, 0.175, 0.195);
+  return image;
+}
+
+// S2 (stage B review): the stop line stays a stop line when the car approaches at an angle.
+TEST(WhiteMarkings, AStopLineIsFoundWhenTheCarApproachesAtAnAngle)
+{
+  for (const double degrees : {10.0, 15.0, 20.0, -10.0, -15.0, -20.0}) {
+    const double phi = degrees * M_PI / 180.0;
+    auto image = lane_turned(phi);
+    paint_lane_rect(image, phi, 0.85, 0.91, -0.14, 0.14);
+    const auto marks = observe_course_markings(image, downward_camera(), white());
+    ASSERT_TRUE(marks.stop_line.observed) << degrees << " degrees";
+    EXPECT_FALSE(marks.crosswalk.observed) << degrees << " degrees";
+    // The bar's near-edge centre is (0.85, 0) in the lane's frame.
+    EXPECT_NEAR(marks.stop_line.distance_m, 0.85 * std::cos(phi), 0.04) << degrees;
+    EXPECT_NEAR(marks.stop_line.yaw_rad, phi, 0.07) << degrees;
+  }
+}
+
+TEST(WhiteMarkings, ACrosswalkIsFoundWhenTheCarApproachesAtAnAngle)
+{
+  for (const double degrees : {10.0, -15.0, 20.0}) {
+    const double phi = degrees * M_PI / 180.0;
+    auto image = lane_turned(phi);
+    for (const double near : {0.90, 1.01, 1.12}) {
+      paint_lane_rect(image, phi, near, near + 0.05, -0.14, 0.14);
+    }
+    const auto marks = observe_course_markings(image, downward_camera(), white());
+    ASSERT_TRUE(marks.crosswalk.observed) << degrees << " degrees";
+    EXPECT_FALSE(marks.stop_line.observed) << degrees << " degrees";
+  }
+}
+
+TEST(WhiteMarkings, ABarTouchingTheLaneLinesIsStillAStopLine)
+{
+  for (const double gap : {0.0, 0.035}) {
+    auto image = lane_with_lines();
+    paint_ground(image, 0.80, 0.06, -0.175 + gap, 0.175 - gap);
+    const auto marks = observe_course_markings(image, downward_camera(), white());
+    ASSERT_TRUE(marks.stop_line.observed) << "gap " << gap;
+    EXPECT_NEAR(marks.stop_line.distance_m, 0.80, 0.02);
+    EXPECT_NEAR(marks.stop_line.lateral_m, 0.0, 0.02);
+  }
+}
+
+TEST(WhiteMarkings, ACrosswalkWithItsStripesTouchingTheLinesIsStillACrosswalk)
+{
+  auto image = lane_with_lines();
+  for (const double near : {0.90, 1.01, 1.12}) {
+    paint_ground(image, near, 0.05, -0.175, 0.175);
+  }
+  const auto marks = observe_course_markings(image, downward_camera(), white());
+  ASSERT_TRUE(marks.crosswalk.observed);
+  EXPECT_NEAR(marks.crosswalk.distance_m, 0.90, 0.02);
+}
+
+TEST(WhiteMarkings, AStopLineJustBeforeACrosswalkIsToldApartFromItsFirstStripe)
+{
+  // An 8 cm bar 4 cm before three 5 cm stripes: it would join their group.
+  auto image = lane_with_lines();
+  paint_ground(image, 0.40, 0.08, -0.14, 0.14);
+  for (const double near : {0.52, 0.63, 0.74}) {
+    paint_ground(image, near, 0.05, -0.14, 0.14);
+  }
+  const auto marks = observe_course_markings(image, downward_camera(), white());
+  ASSERT_TRUE(marks.stop_line.observed);
+  ASSERT_TRUE(marks.crosswalk.observed);
+  EXPECT_NEAR(marks.stop_line.distance_m, 0.40, 0.02);
+  EXPECT_NEAR(marks.crosswalk.distance_m, 0.52, 0.02);
+}
+
+TEST(WhiteMarkings, TurnedReadingsAddNoEventToPlainLanesAtAnyAngle)
+{
+  for (const double degrees : {0.0, 10.0, -20.0}) {
+    const double phi = degrees * M_PI / 180.0;
+    auto image = lane_turned(phi);
+    for (double near = 0.30; near < 1.40; near += 0.16) {
+      paint_lane_rect(image, phi, near, near + 0.08, -0.01, 0.01);
+    }
+    const auto marks = observe_course_markings(image, downward_camera(), white());
+    EXPECT_FALSE(marks.stop_line.observed) << degrees;
+    EXPECT_FALSE(marks.crosswalk.observed) << degrees;
+  }
+}
+
+// S3 (stage B review): white paint is easy to confuse (glare, a white object), so a white stop
+// line or crosswalk is confirmed over several frames before it reaches the mission.
+CourseMarkings marks_with(bool stop, bool crosswalk, double distance = 0.8)
+{
+  CourseMarkings marks;
+  marks.valid = true;
+  marks.stop_line.observed = stop;
+  marks.stop_line.distance_m = distance;
+  marks.crosswalk.observed = crosswalk;
+  marks.crosswalk.distance_m = distance;
+  marks.finish.observed = true;
+  return marks;
+}
+
+TEST(MarkConfirmation, AStopLineNeedsThreeOfFiveFramesAndKeepsTheCurrentDistance)
+{
+  MarkConfirmation confirm;
+  EXPECT_FALSE(confirm.confirm(marks_with(true, false, 0.90)).stop_line.observed);
+  EXPECT_FALSE(confirm.confirm(marks_with(true, false, 0.88)).stop_line.observed);
+  const auto third = confirm.confirm(marks_with(true, false, 0.86));
+  ASSERT_TRUE(third.stop_line.observed);
+  EXPECT_NEAR(third.stop_line.distance_m, 0.86, 1e-9) << "the current frame's own reading";
+  EXPECT_TRUE(third.finish.observed) << "the finish is not voted";
+  // A confirmed mark that is not in this frame is not reported.
+  EXPECT_FALSE(confirm.confirm(marks_with(false, false)).stop_line.observed);
+}
+
+TEST(MarkConfirmation, ASingleGlareFrameNeverGetsThrough)
+{
+  MarkConfirmation confirm;
+  EXPECT_FALSE(confirm.confirm(marks_with(true, true)).stop_line.observed);
+  for (int i = 0; i < 6; ++i) {
+    const auto marks = confirm.confirm(marks_with(false, false));
+    EXPECT_FALSE(marks.stop_line.observed);
+    EXPECT_FALSE(marks.crosswalk.observed);
+  }
+}
+
+TEST(MarkConfirmation, TheStopLineAndTheCrosswalkAreVotedApart)
+{
+  MarkConfirmation confirm;
+  CourseMarkings last;
+  for (int i = 0; i < 3; ++i) {last = confirm.confirm(marks_with(true, i == 2));}
+  EXPECT_TRUE(last.stop_line.observed);
+  EXPECT_FALSE(last.crosswalk.observed) << "one crosswalk frame";
+}
+
 TEST(WhiteMarkings, FinishStaysMagentaAndTheColourPaintIsNotAStopLineOrCrosswalk)
 {
   auto image = lane_with_lines();

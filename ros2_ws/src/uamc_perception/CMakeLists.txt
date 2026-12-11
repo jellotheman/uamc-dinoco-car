@@ -28,10 +28,16 @@ target_include_directories(sample INTERFACE
 target_link_libraries(sample INTERFACE
   builtin_interfaces::builtin_interfaces__rosidl_generator_cpp)
 
+# Frame voting: the one voter, shared by the observation core and the white-mark confirmation.
+add_library(frame_voter STATIC src/frame_voter.cpp)
+target_include_directories(frame_voter PUBLIC src)
+target_compile_features(frame_voter PUBLIC cxx_std_17)
+set_target_properties(frame_voter PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 add_library(course_observations STATIC src/course_observations.cpp)
 target_include_directories(course_observations PUBLIC src)
 ament_target_dependencies(course_observations tf2)
-target_link_libraries(course_observations sample uamc_assessment::uamc_assessment ${OpenCV_LIBS})
+target_link_libraries(course_observations frame_voter sample uamc_assessment::uamc_assessment ${OpenCV_LIBS})
 
 # Seen marks to T3a landmark events (source camera), and binding a mark to an overlay landmark ID.
 add_library(landmark_events STATIC src/landmark_events.cpp)
@@ -54,12 +60,12 @@ target_link_libraries(detection_core PUBLIC ${OpenCV_LIBS})
 
 # Observation cores (T8b, D5): frame voting, range (known size, LiDAR) and light state. Pure C++.
 add_library(observation_core STATIC
-  src/frame_voter.cpp src/light_state.cpp src/range_estimation.cpp src/observation_pipeline.cpp)
+  src/light_state.cpp src/range_estimation.cpp src/observation_pipeline.cpp)
 target_include_directories(observation_core PUBLIC src)
 target_compile_features(observation_core PUBLIC cxx_std_17)
 set_target_properties(observation_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 ament_target_dependencies(observation_core PUBLIC tf2)
-target_link_libraries(observation_core PUBLIC camera_model uamc_assessment::uamc_assessment ${OpenCV_LIBS})
+target_link_libraries(observation_core PUBLIC frame_voter camera_model uamc_assessment::uamc_assessment ${OpenCV_LIBS})
 
 # Offline evaluation (T8c, D5): per object and distance band, found or not, range and light state
 # through the same cores. Pure C++; `evaluate_detector` (below) is the command line around it.

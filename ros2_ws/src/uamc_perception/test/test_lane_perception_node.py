@@ -208,7 +208,7 @@ def render_marks(distortion, stop_forward=0.80):
     return image
 
 
-def observe_marks(tmp_path, image, parameters, wait_s=10.0):
+def observe_marks(tmp_path, image, parameters, wait_s=10.0, wanted=3):
     """Publish one fixed colour scene until course features arrive; return what the node published."""
     arguments = [item for name, value in parameters.items() for item in ('-p', f'{name}:={value}')]
     with lane_perception(tmp_path, arguments):
@@ -240,7 +240,7 @@ def observe_marks(tmp_path, image, parameters, wait_s=10.0):
                 infos.publish(camera_info(stamp, np.zeros(5)))
                 images.publish(message)
                 executor.spin_once(timeout_sec=0.1)
-                if len([f for f in features if f.valid]) >= 3:
+                if len([f for f in features if f.valid]) >= wanted:
                     break
             executor.spin_once(timeout_sec=0.2)
             return [f for f in features if f.valid], landmarks
@@ -254,8 +254,10 @@ MARK_PARAMETERS = {'observe_course_marks': 'true', 'course_mark_paint': 'white',
 
 
 def test_white_stop_line_is_reported_and_published_as_a_camera_landmark_event(tmp_path):
-    features, landmarks = observe_marks(tmp_path, render_marks(np.zeros(5)), MARK_PARAMETERS)
-    assert features, 'no valid course features'
+    features, landmarks = observe_marks(tmp_path, render_marks(np.zeros(5)), MARK_PARAMETERS, wanted=6)
+    assert len(features) >= 4, 'too few valid course features'
+    # White paint is confirmed over 3 of 5 frames: the first frame alone is not reported.
+    assert not features[0].stop_line_observed
     assert all(f.stop_line_observed for f in features[-2:])
     assert features[-1].stop_line_distance_m == pytest.approx(0.80, abs=0.03)
     assert not features[-1].crosswalk_observed
@@ -278,6 +280,6 @@ def test_colour_mode_ignores_white_paint_and_publishes_no_landmark_events_by_def
 
 def test_landmark_events_are_opt_in_even_for_white_marks(tmp_path):
     parameters = {'observe_course_marks': 'true', 'course_mark_paint': 'white'}
-    features, landmarks = observe_marks(tmp_path, render_marks(np.zeros(5)), parameters)
+    features, landmarks = observe_marks(tmp_path, render_marks(np.zeros(5)), parameters, wanted=6)
     assert features and features[-1].stop_line_observed
     assert landmarks == [], 'the truth observer owns /perception/landmarks unless this node is asked'

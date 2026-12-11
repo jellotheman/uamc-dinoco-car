@@ -66,6 +66,13 @@ public:
     }
     mark_options_.paint = paint == "white" ? MarkPaint::White : MarkPaint::Colour;
     mark_options_.white_min_level = minimum_brightness_;
+    if (mark_options_.paint == MarkPaint::White) {
+      // White paint is confirmed over frames (a glare frame must not latch the mission); the
+      // colour paint is reported frame by frame as before.
+      const int window = static_cast<int>(declare_parameter("course_mark_vote_window", 5));
+      const int required = static_cast<int>(declare_parameter("course_mark_vote_required", 3));
+      confirmation_ = std::make_unique<MarkConfirmation>(observation::VoteRule{window, required});
+    }
     if (declare_parameter("observe_course_marks", false)) {
       features_ = create_publisher<CourseFeatures>("/perception/course_features", 5);
       // Off by default: in a course session the truth observer already publishes the landmark
@@ -146,7 +153,10 @@ private:
     }
     try {
       const auto color = cv_bridge::toCvShare(image, sensor_msgs::image_encodings::BGR8);
-      const auto marks = observe_course_markings(color->image, projection, mark_options_);
+      auto marks = observe_course_markings(color->image, projection, mark_options_);
+      if (confirmation_) {
+        marks = confirmation_->confirm(marks);
+      }
       message.valid = marks.valid;
       message.stop_line_observed = marks.stop_line.observed;
       message.stop_line_distance_m = marks.stop_line.distance_m;
@@ -316,6 +326,7 @@ private:
   rclcpp::Subscription<RouteProgress>::SharedPtr progress_;
   RouteProgress::ConstSharedPtr route_progress_;
   std::unique_ptr<LandmarkBinder> binder_;
+  std::unique_ptr<MarkConfirmation> confirmation_;
   double max_progress_age_s_{1.0};
   MarkOptions mark_options_;
 };
