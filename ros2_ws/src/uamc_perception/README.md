@@ -56,3 +56,9 @@ TF lookup at acquisition time, and assessment provenance.
 The shared sample header applies ROS time to source age and steady time to
 source advancement. The stopping node, mission and authority each apply it
 to their own inputs. See the [interface control document](../../../docs/design/interface-control.md#shared-conventions).
+
+## Stopping assessment sources
+
+`stopping_assessment` answers a `/drive/request` whose `source` is a reference source
+the `task` parameter's definition ([`uamc_task`](../uamc_task/README.md)) declares,
+not only `lane_tracker`.

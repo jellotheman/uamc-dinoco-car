@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
+#include "uamc_interfaces/msg/basic_state_v2.hpp"
 
 namespace uamc
 {
@@ -27,6 +28,42 @@ constexpr double ALIGNMENT_REALIGN_HEADING_RAD = 0.04;
 // deviations mean the live lane no longer describes the clearance-checked path.
 constexpr double BYPASS_DRIFT_LATERAL_M = 0.03;
 constexpr double BYPASS_DRIFT_HEADING_RAD = 0.10;
+
+// TaskState.phase_id for Basic is the archived BasicStateV2 phase number; pin the two together.
+using Archived = uamc_interfaces::msg::BasicStateV2;
+using StateMsg = uamc_interfaces::msg::TaskState;
+static_assert(static_cast<int>(BasicPhase::ApproachStop) == Archived::APPROACH_STOP);
+static_assert(static_cast<int>(BasicPhase::StopIntersection) == Archived::STOP_INTERSECTION);
+static_assert(static_cast<int>(BasicPhase::ApproachCrosswalk) == Archived::APPROACH_CROSSWALK);
+static_assert(static_cast<int>(BasicPhase::YieldCrosswalk) == Archived::YIELD_CROSSWALK);
+static_assert(static_cast<int>(BasicPhase::ApproachObstruction) == Archived::APPROACH_OBSTRUCTION);
+static_assert(static_cast<int>(BasicPhase::WaitBypass) == Archived::WAIT_BYPASS);
+static_assert(static_cast<int>(BasicPhase::Bypass) == Archived::BYPASS);
+static_assert(static_cast<int>(BasicPhase::VerifyLaneReturn) == Archived::VERIFY_LANE_RETURN);
+static_assert(static_cast<int>(BasicPhase::ApproachFinish) == Archived::APPROACH_FINISH);
+static_assert(static_cast<int>(BasicPhase::StopAtFinish) == Archived::STOP_AT_FINISH);
+static_assert(static_cast<int>(BasicPhase::Fault) == Archived::FAULT);
+static_assert(static_cast<int>(Coverage::Unknown) == StateMsg::COVERAGE_UNKNOWN);
+static_assert(static_cast<int>(Coverage::Clear) == StateMsg::COVERAGE_CLEAR);
+static_assert(static_cast<int>(Coverage::Occupied) == StateMsg::COVERAGE_OCCUPIED);
+
+const char * phase_name(BasicPhase phase)
+{
+  switch (phase) {
+    case BasicPhase::ApproachStop: return "APPROACH_STOP";
+    case BasicPhase::StopIntersection: return "STOP_INTERSECTION";
+    case BasicPhase::ApproachCrosswalk: return "APPROACH_CROSSWALK";
+    case BasicPhase::YieldCrosswalk: return "YIELD_CROSSWALK";
+    case BasicPhase::ApproachObstruction: return "APPROACH_OBSTRUCTION";
+    case BasicPhase::WaitBypass: return "WAIT_BYPASS";
+    case BasicPhase::Bypass: return "BYPASS";
+    case BasicPhase::VerifyLaneReturn: return "VERIFY_LANE_RETURN";
+    case BasicPhase::ApproachFinish: return "APPROACH_FINISH";
+    case BasicPhase::StopAtFinish: return "STOP_AT_FINISH";
+    case BasicPhase::Fault: return "FAULT";
+  }
+  return "";
+}
 
 bool nearby_stamps(const Time & left, const Time & right, double max_skew)
 {
@@ -160,7 +197,7 @@ BasicCourse::BasicCourse(
     throw std::invalid_argument("Invalid Basic mission course or vehicle profile");
   }
 
-  publisher_ = node.create_publisher<State>("/mission/basic_state", 10);
+  publisher_ = node.create_publisher<State>("/mission/task_state", 10);
   course_sub_ = node.create_subscription<Features>("/perception/course_features", 5,
     [this](Features::ConstSharedPtr message) {
       course_.update(message, message->header.stamp);
@@ -201,6 +238,7 @@ void BasicCourse::end()
   candidate_.reset();
   bypass_started_m_.reset();
   reference_since_ = Time{};
+  epoch_ = 0;
 }
 
 void BasicCourse::observe_lane(const Lane::ConstSharedPtr & message)
@@ -259,6 +297,8 @@ void BasicCourse::publish_idle(const rclcpp::Time & time, const Status & status)
   state.header.stamp = time;
   state.header.frame_id = "base_link";
   state.identity.session_id = status.identity.session_id;
+  state.task_id = "basic_heat";
+  state.state = State::STATE_HOLD;
   state.hold = true;
   state.reason = status.reason;
   publisher_->publish(state);
@@ -550,6 +590,7 @@ void BasicCourse::publish_state(
     hold != (last_decision_->task.state != TaskState::Travel))
   {
     reference_since_ = time;
+    ++epoch_;
   }
   State state;
   state.header.stamp = time;
@@ -557,12 +598,28 @@ void BasicCourse::publish_state(
   state.identity.session_id = status.identity.session_id;
   state.identity.arm_id = status.identity.arm_id;
   state.identity.run_id = status.identity.run_id;
-  state.phase = static_cast<std::uint8_t>(decision.phase);
+  state.task_id = "basic_heat";
+  state.handler = "basic_policy";
+  state.phase = phase_name(decision.phase);
+  state.phase_id = static_cast<std::uint16_t>(decision.phase);
+  state.state = decision.phase == BasicPhase::Fault ? State::STATE_FAULT :
+    decision.task.state == TaskState::Finish ? State::STATE_FINISH :
+    hold ? State::STATE_HOLD : State::STATE_TRAVEL;
   state.hold = hold;
+  state.epoch = epoch_;
+  state.epoch_since = reference_since_;
   state.progress_m = status.progress_m;
-  state.reference_since = reference_since_;
-  state.camera_source.stamp = course_.stamp;
-  state.scan_source.stamp = scan_.stamp;
+  // The finish is awaited while the stop-at-finish phase holds; proven once the policy finishes.
+  state.finish_status = decision.phase == BasicPhase::StopAtFinish && hold ?
+    (decision.task.state == TaskState::Finish ? State::FINISH_PROVEN : State::FINISH_IN_BAND) :
+    State::FINISH_NOT_REACHED;
+  state.sources.resize(2);
+  state.sources[0].name = "camera";
+  state.sources[1].name = "scan";
+  auto & camera_stamp = state.sources[0].source.stamp;
+  auto & scan_stamp = state.sources[1].source.stamp;
+  camera_stamp = course_.stamp;
+  scan_stamp = scan_.stamp;
   const bool near_intersection = (decision.phase == BasicPhase::StopIntersection ||
     (decision.phase == BasicPhase::ApproachCrosswalk && last_decision_ &&
     last_decision_->phase == BasicPhase::StopIntersection)) && evidence.intersection_stamp_ns > 0;
@@ -570,13 +627,13 @@ void BasicCourse::publish_state(
     (decision.phase == BasicPhase::ApproachObstruction && last_decision_ &&
     last_decision_->phase == BasicPhase::YieldCrosswalk)) && evidence.crosswalk_stamp_ns > 0;
   if (near_intersection || near_crosswalk) {
-    state.camera_source.stamp = (*occupancy_.value)->camera_stamp;
-    state.scan_source.stamp = occupancy_.stamp;
+    camera_stamp = (*occupancy_.value)->camera_stamp;
+    scan_stamp = occupancy_.stamp;
   }
 
   if (decision.phase == BasicPhase::WaitBypass || decision.phase == BasicPhase::Bypass)
   {
-    state.bypass_coverage = static_cast<std::uint8_t>(
+    state.evidence_coverage = static_cast<std::uint8_t>(
       candidate_ ? candidate_->coverage : uamc_assessment::Coverage::Unknown);
     const bool departure = decision.phase == BasicPhase::Bypass &&
       (!last_decision_ || last_decision_->phase != BasicPhase::Bypass);
@@ -585,9 +642,9 @@ void BasicCourse::publish_state(
     {
       // Preserve the checked-path provenance on the departure decision; later
       // bypass states carry current observations, not a new path assessment.
-      state.camera_source.stamp = candidate_->lane_stamp;
+      camera_stamp = candidate_->lane_stamp;
       if (stamp_ns(candidate_->scan_stamp) > 0) {
-        state.scan_source.stamp = candidate_->scan_stamp;
+        scan_stamp = candidate_->scan_stamp;
       }
     }
   }

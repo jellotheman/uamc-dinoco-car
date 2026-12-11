@@ -18,7 +18,6 @@
 #include "uamc_interfaces/msg/authority_status_v2.hpp"
 #include "uamc_interfaces/msg/authorized_drive_v2.hpp"
 #include "uamc_interfaces/msg/backend_status.hpp"
-#include "uamc_interfaces/msg/basic_state_v2.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
 #include "uamc_interfaces/msg/drive_intent_v2.hpp"
 #include "uamc_interfaces/msg/drive_request_v2.hpp"
@@ -27,6 +26,7 @@
 #include "uamc_interfaces/msg/recorder_status.hpp"
 #include "uamc_interfaces/msg/run_identity.hpp"
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
+#include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_interfaces/srv/arm_authority.hpp"
 #include "uamc_interfaces/srv/reset_authority.hpp"
 #include "uamc_interfaces/srv/stop_authority.hpp"
@@ -35,13 +35,14 @@
 #include "uamc_interfaces/srv/complete_run.hpp"
 #include "uamc_interfaces/srv/fault_run.hpp"
 #include "uamc_perception/sample.hpp"
+#include "uamc_task/task_definition.hpp"
+#include "authority_rules.hpp"
 
 namespace uamc::authority
 {
 using AuthorityStatus = uamc_interfaces::msg::AuthorityStatusV2;
 using Authorized = uamc_interfaces::msg::AuthorizedDriveV2;
 using Backend = uamc_interfaces::msg::BackendStatus;
-using BasicState = uamc_interfaces::msg::BasicStateV2;
 using CourseFeatures = uamc_interfaces::msg::CourseFeatures;
 using Intent = uamc_interfaces::msg::DriveIntentV2;
 using Lane = uamc_interfaces::msg::LaneObservation;
@@ -97,7 +98,7 @@ private:
     std::string backend_session_id;
     bool backend_session_changed{false};
     SteadyClock::time_point deadline{};
-    Sample<BasicState> basic_state;
+    Sample<TaskState> task_state;
   };
 
   struct Active
@@ -108,12 +109,12 @@ private:
     bool backend_session_changed{false};
     SteadyClock::time_point activated_at{};
     std::optional<SteadyClock::time_point> unmatched_since;
-    std::optional<SteadyClock::time_point> basic_unmatched_since;
+    std::optional<SteadyClock::time_point> state_unmatched_since;
     std::optional<int64_t> finish_hold_since;
     std::optional<int64_t> finish_dwell_since;
     bool finish_dwell_complete{false};
     Sample<Intent> intent;
-    Sample<BasicState> basic_state;
+    Sample<TaskState> task_state;
     Sample<Assessment> candidate;
     Sample<Assessment> proven_finish;
     std::deque<PendingRequest> requests;
@@ -160,12 +161,13 @@ private:
   void update_readiness(
     Sample<Message> & sample, const Message & message, bool same_source, double timeout);
   void receive_intent(const Intent & message);
-  void receive_basic_state(const BasicState & message);
-  bool basic_state_current(const Active & active, int64_t ros_now) const;
-  bool basic_intent_joined(const Active & active, int64_t ros_now) const;
-  void await_basic_join(
+  void receive_task_state(const TaskState & message);
+  bool task_state_current(const Active & active, int64_t ros_now) const;
+  bool task_intent_joined(const Active & active, int64_t ros_now) const;
+  const std::deque<int64_t> * source_history(const std::string & name) const;
+  void await_task_join(
     Active & active, SteadyClock::time_point wall, int64_t ros_now, const std::string & reason);
-  bool request_in_basic_epoch(const Active & active, const Request & request) const;
+  bool request_in_epoch(const Active & active, const Request & request) const;
   void receive_request(Request::ConstSharedPtr message);
   void receive_assessment(const Assessment & message);
   double stopping_distance(double speed) const;
@@ -173,6 +175,7 @@ private:
   bool valid_motion(const Motion & motion) const;
   std::string blocker(int64_t ros_now, bool check_starting) const;
   void tick();
+  const ReferenceInput * request_reference(const Request & request) const;
   const PendingRequest * find_request(const Active & active, const Time & stamp) const;
   bool request_current(
     const PendingRequest & request, int64_t ros_now, SteadyClock::time_point wall) const;
@@ -202,8 +205,8 @@ private:
   }
 
   // Continuous measured proof for completion.
-  bool basic_finish_hold(const Active & active, int64_t ros_now) const;
-  bool basic_finish_marker(const Active & active, int64_t ros_now) const;
+  bool finish_awaited(const Active & active, int64_t ros_now) const;
+  bool finish_marker(const Active & active, int64_t ros_now) const;
   void receive_motion(const Motion & message);
   void invalidate_finish_dwell();
   void recheck_finish_dwell(int64_t ros_now);
@@ -224,7 +227,9 @@ private:
   uint64_t sequence_{};
   int64_t clock_ros_{};
   std::atomic<bool> clock_reset_{false};
-  bool basic_{false};
+  const uamc::task::TaskDefinition * task_{};
+  bool needs_task_state_{false};
+  bool needs_course_{false};
   SteadyClock::time_point clock_advanced_{};
   double speed_{};
   double max_speed_{};
@@ -241,9 +246,10 @@ private:
   double stop_far_{};
   double finish_near_{};
   double finish_far_{};
-  Sample<bool> lane_;
+  // The task definition's finish rule with its band as configured for this session.
+  uamc::task::FinishRule finish_rule_;
+  ReferenceSources references_;
   Sample<bool> scan_;
-  std::deque<int64_t> lane_history_;
   std::deque<int64_t> scan_history_;
   std::deque<int64_t> course_history_;
   Sample<Backend> backend_;
@@ -252,13 +258,13 @@ private:
   Sample<CourseFeatures> course_;
   Sample<Assessment> starting_;
 
-  rclcpp::Subscription<Lane>::SharedPtr lane_sub_;
+  rclcpp::Subscription<Lane>::SharedPtr lane_sub_;  // the "lane_tracker" reference source
   rclcpp::Subscription<Scan>::SharedPtr scan_sub_;
   rclcpp::Subscription<Backend>::SharedPtr backend_sub_;
   rclcpp::Subscription<Motion>::SharedPtr motion_sub_;
   rclcpp::Subscription<Recorder>::SharedPtr recorder_sub_;
   rclcpp::Subscription<Intent>::SharedPtr intent_sub_;
-  rclcpp::Subscription<BasicState>::SharedPtr basic_sub_;
+  rclcpp::Subscription<TaskState>::SharedPtr task_state_sub_;
   rclcpp::Subscription<CourseFeatures>::SharedPtr course_sub_;
   rclcpp::Subscription<Request>::SharedPtr request_sub_;
   rclcpp::Subscription<Assessment>::SharedPtr assessment_sub_;

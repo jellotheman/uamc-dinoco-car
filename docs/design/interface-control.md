@@ -414,8 +414,9 @@ verification, including isolation and service-event evidence.
 These messages in `uamc_interfaces` declare the Intermediate Heat bindings of
 [IF-COURSE](#if-course), [IF-STATE](#if-state) and
 [IF-OBSERVATIONS](#if-observations). They are declarations only: no node
-publishes them yet, and `BasicStateV2` and `MissionStatusV2` stay live until
-the consumers migrate. All IDs (edges, landmarks, movements, signals, bays,
+publishes them yet (T3b then migrated `TaskState`, see
+[Task-neutral authority](#task-neutral-authority-t3b)), and `MissionStatusV2`
+stays live until its consumers migrate. All IDs (edges, landmarks, movements, signals, bays,
 zones) are the stable strings of the course overlay.
 
 | Message | Binds |
@@ -443,6 +444,37 @@ Field-by-field review (2026-12-10). Mismatches left open:
   deferred to Increment 5.
 - `TaskState.epoch` is a counter. Basic's `reference_since` stamp is kept as
   `epoch_since`, so freshness rules that compare request stamps to it carry over.
+
+### Task-neutral authority (T3b)
+
+`/mission/task_state` (`TaskState`) replaces `/mission/basic_state`
+(`BasicStateV2`). Mission publishes it for Basic (every tick, idle states
+included) and for Qualification. `BasicStateV2` stays only to decode archived
+recordings (`uamc_bringup` `archive.py`, `score_basic`). Mapping for Basic:
+`phase_id` is the old phase number, `epoch_since` the old `reference_since`,
+`epoch` counts its changes, `sources` carries `camera` and `scan`, `evidence_coverage`
+the bypass coverage, `state` is `STATE_FAULT` in the old FAULT phase, and
+`finish_status` is not `NOT_REACHED` while the stop-at-finish phase holds.
+
+Motion authority reads a per-task definition (`uamc_task`) instead of a Basic
+flag:
+
+- **Required inputs.** The definition lists the inputs a run needs (scan; for
+  Basic also course features and a joined `TaskState`) and the `TaskState`
+  sources that must be named, fresh and in authority's own history.
+- **Epoch order.** An accepted state keeps its handler, phase and hold within
+  an epoch, progress only rises within an epoch, and an epoch never goes down.
+  A later epoch may revisit any phase and must begin after the previous state.
+- **Reference source.** A run needs at least one declared reference source
+  current. A `DriveRequestV2` names its source in `source` and binds it with
+  the stamp in `lane_source` (the field name predates other sources). The
+  stopping assessment answers every request whose source the task declares.
+  Only `lane_tracker` exists today.
+- **Finish rule.** Data in the definition: an obstacle band (Qualification) or
+  a marker band (Basic), with the band values still session parameters.
+- **Reverse.** A negative request is refused unless the definition and the live
+  `TaskState.reverse_allowed` both allow it. Nothing does; even then no
+  authority is given until a rear stopping arc exists.
 
 ## First practice bindings
 

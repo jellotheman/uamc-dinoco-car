@@ -37,12 +37,12 @@ RECORD_TOPICS = (
     '/clock', '/tf_static', '/tf', '/camera/image_raw', '/camera/camera_info', '/scan',
     '/imu/data', '/sim/truth', '/sim/odometry', '/sim/cmd_vel', '/sim/backend',
     '/feedback/motion', '/perception/lane', '/perception/stopping',
-    '/mission/intent', '/mission/status', '/mission/result', '/drive/request',
+    '/mission/intent', '/mission/status', '/mission/result', '/mission/task_state', '/drive/request',
     '/drive/authorized', '/authority/status', '/session/setup', '/session/recorder',
     '/odometry/filtered',
 )
 BASIC_DIAGNOSTICS = (
-    '/perception/course_features', '/perception/crossing_occupancy', '/mission/basic_state',
+    '/perception/course_features', '/perception/crossing_occupancy',
 )
 # /odometry/filtered is recorded for the tracker benchmark (odom against truth), not required.
 OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf', '/odometry/filtered')

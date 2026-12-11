@@ -10,7 +10,7 @@
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
-#include "uamc_interfaces/msg/basic_state_v2.hpp"
+#include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
 #include "uamc_interfaces/msg/crossing_occupancy.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
@@ -66,7 +66,7 @@ public:
     std::optional<MeasuredMotion> motion);
 
 private:
-  using State = uamc_interfaces::msg::BasicStateV2;
+  using State = uamc_interfaces::msg::TaskState;
   using Features = uamc_interfaces::msg::CourseFeatures;
   using Occupancy = uamc_interfaces::msg::CrossingOccupancy;
   using Scan = sensor_msgs::msg::LaserScan;
@@ -132,6 +132,8 @@ private:
   std::optional<BypassCandidate> candidate_;
   std::optional<double> bypass_started_m_;  // Bypass departure anchor, set once when the policy departs.
   Time reference_since_{};
+  // Counts the changes of reference_since_ in this run (TaskState.epoch).
+  std::uint32_t epoch_{};
 
   rclcpp::Subscription<Features>::SharedPtr course_sub_;
   rclcpp::Subscription<Occupancy>::SharedPtr occupancy_sub_;

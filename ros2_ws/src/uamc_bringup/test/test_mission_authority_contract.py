@@ -36,6 +36,7 @@ from uamc_interfaces.msg import (
     MotionFeedback,
     RecorderStatus,
     StoppingAssessmentV2,
+    TaskState,
 )
 from uamc_interfaces.srv import ArmAuthority, StopAuthority
 import yaml
@@ -168,7 +169,7 @@ class ContractHarness:
 
         self.lock = threading.RLock()
         self.authority_status: AuthorityStatusV2 | None = None
-        self.basic_state: BasicStateV2 | None = None
+        self.basic_state: TaskState | None = None
         self.mission_status: MissionStatusV2 | None = None
         self.mission_result: MissionStatusV2 | None = None
         self.latest_authorized: AuthorizedDriveV2 | None = None
@@ -213,7 +214,7 @@ class ContractHarness:
         self.scan_pub = self.node.create_publisher(LaserScan, '/scan', qos_profile_sensor_data)
 
         self.node.create_subscription(AuthorityStatusV2, '/authority/status', self._on_authority, 10)
-        self.node.create_subscription(BasicStateV2, '/mission/basic_state', self._on_basic_state, 10)
+        self.node.create_subscription(TaskState, '/mission/task_state', self._on_basic_state, 10)
         self.node.create_subscription(MissionStatusV2, '/mission/status', self._on_mission_status, 10)
         self.node.create_subscription(
             MissionStatusV2, '/mission/result', self._on_mission_result, result_qos)
@@ -239,7 +240,7 @@ class ContractHarness:
         with self.lock:
             self.authority_status = msg
 
-    def _on_basic_state(self, msg: BasicStateV2) -> None:
+    def _on_basic_state(self, msg: TaskState) -> None:
         with self.lock:
             self.basic_state = msg
 
@@ -474,7 +475,7 @@ class ContractHarness:
         self.wait_until(
             lambda: (
                 self.basic_state is not None
-                and self.basic_state.phase == BasicStateV2.APPROACH_CROSSWALK
+                and self.basic_state.phase_id == BasicStateV2.APPROACH_CROSSWALK
             ),
             4.0,
             'BasicStateV2 APPROACH_CROSSWALK',
@@ -508,7 +509,7 @@ class ContractHarness:
         self.wait_until(
             lambda: (
                 self.basic_state is not None
-                and self.basic_state.phase == BasicStateV2.YIELD_CROSSWALK
+                and self.basic_state.phase_id == BasicStateV2.YIELD_CROSSWALK
             ),
             3.0,
             'BasicStateV2 YIELD_CROSSWALK',
@@ -518,7 +519,7 @@ class ContractHarness:
         self.wait_until(
             lambda: (
                 self.basic_state is not None
-                and self.basic_state.phase == BasicStateV2.APPROACH_OBSTRUCTION
+                and self.basic_state.phase_id == BasicStateV2.APPROACH_OBSTRUCTION
             ),
             4.0,
             'BasicStateV2 APPROACH_OBSTRUCTION',
@@ -554,7 +555,7 @@ class ContractHarness:
         self.wait_until(
             lambda: (
                 self.basic_state is not None
-                and self.basic_state.phase == BasicStateV2.WAIT_BYPASS
+                and self.basic_state.phase_id == BasicStateV2.WAIT_BYPASS
             ),
             3.0,
             'BasicStateV2 WAIT_BYPASS',
@@ -562,7 +563,7 @@ class ContractHarness:
         self.wait_until(
             lambda: (
                 self.basic_state is not None
-                and self.basic_state.phase == BasicStateV2.BYPASS
+                and self.basic_state.phase_id == BasicStateV2.BYPASS
                 and not self.basic_state.hold
                 and self.authority_status is not None
                 and self.authority_status.permitted
@@ -617,7 +618,7 @@ def test_sustained_basic_bypass_past_freshness_window(tmp_path):
             assert auth.armed, f'Authority disarmed during bypass: {auth.reason} / {auth.revoked_reason}'
             assert not auth.faulted, f'Authority faulted during bypass: {auth.reason}'
             assert auth.permitted, f'Authority withdrew permission during bypass: {auth.reason}'
-            assert basic is not None and basic.phase == BasicStateV2.BYPASS, f'Left BYPASS: {basic}'
+            assert basic is not None and basic.phase_id == BasicStateV2.BYPASS, f'Left BYPASS: {basic}'
             if now_ns >= post_window_ns and authorized is not None:
                 if time_to_ns(authorized.command.header.stamp) >= post_window_ns and authorized.command.drive.speed > 0.0:
                     saw_nonzero_after_window = True
@@ -663,7 +664,7 @@ def test_direct_authority_stop_agrees_across_action_and_result(tmp_path):
         harness.wait_until(
             lambda: (
                 harness.basic_state is not None
-                and harness.basic_state.phase == BasicStateV2.APPROACH_CROSSWALK
+                and harness.basic_state.phase_id == BasicStateV2.APPROACH_CROSSWALK
                 and harness.authority_status is not None
                 and harness.authority_status.permitted
                 and harness.latest_authorized is not None

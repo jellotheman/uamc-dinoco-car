@@ -18,6 +18,7 @@
 #include "uamc_interfaces/msg/drive_request_v2.hpp"
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
 #include "uamc_perception/sample.hpp"
+#include "uamc_task/task_definition.hpp"
 
 #include "course_observations.hpp"
 
@@ -47,6 +48,12 @@ public:
   : Node("stopping_assessment"), transforms_(get_clock()), listener_(transforms_)
   {
     session_ = declare_parameter("session_id", std::string{});
+    // Requests from any reference source the task declares are assessed; the source names come
+    // from the task definition, not from this node.
+    task_ = uamc::task::find_task(declare_parameter("task", std::string("obstacle_stop")));
+    if (!task_) {
+      throw std::invalid_argument("Unknown practice task");
+    }
     wheelbase_ = declare_parameter("wheelbase", 0.232);
     footprint_ = {
       declare_parameter("footprint_front", 0.3),
@@ -107,7 +114,7 @@ public:
       "/drive/request", rclcpp::QoS(5), [this](Request::ConstSharedPtr request) {
         const auto & steering = request->command.drive.steering_angle;
         const int64_t now_ns = now().nanoseconds();
-        if (request->source == "lane_tracker" && request->identity.session_id == session_ &&
+        if (task_->has_reference_source(request->source) && request->identity.session_id == session_ &&
           !request->identity.run_id.empty() && std::isfinite(steering) &&
           std::abs(steering) <= max_steering_ + 1e-6 &&
           current_stamp(request->command.header.stamp, now_ns, command_timeout_) &&
@@ -215,6 +222,7 @@ private:
   }
 
   std::string session_;
+  const uamc::task::TaskDefinition * task_{};
   double wheelbase_{};
   double horizon_{};
   double max_steering_{};

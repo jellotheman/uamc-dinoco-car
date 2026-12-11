@@ -11,18 +11,6 @@ namespace uamc::authority
 {
 using namespace std::chrono_literals;
 
-namespace
-{
-void remember(std::deque<int64_t> & history, int64_t stamp)
-{
-  if (history.empty() || stamp > history.back()) {
-    history.push_back(stamp);
-    if (history.size() > 32) {
-      history.pop_front();
-    }
-  }
-}
-}  // namespace
 
 MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
 : Node("motion_authority", options)
@@ -53,19 +41,40 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
     throw std::invalid_argument("Invalid simulated motion authority profile or session");
   }
 
-  const auto task = declare_parameter("task", std::string("obstacle_stop"));
-  basic_ = task == "basic_heat";
-  if (basic_) {
-    finish_near_ = declare_parameter("basic_finish_marker_distance_min_m", 0.44);
-    finish_far_ = declare_parameter("basic_finish_marker_distance_max_m", 0.62);
+  const auto task_id = declare_parameter("task", std::string("obstacle_stop"));
+  task_ = uamc::task::find_task(task_id);
+  if (!task_) {
+    throw std::invalid_argument("Unknown practice task");
+  }
+  needs_task_state_ = task_->requires_input(uamc::task::Input::TaskState);
+  needs_course_ = task_->requires_input(uamc::task::Input::CourseFeatures);
+  const auto & finish = task_->finish;
+  if (!finish.near_param.empty()) {
+    // The parameter may already be declared as a profile limit (the Qualification band).
+    finish_near_ = has_parameter(finish.near_param) ? get_parameter(finish.near_param).as_double() :
+      declare_parameter(finish.near_param, finish.near_m);
+    finish_far_ = has_parameter(finish.far_param) ? get_parameter(finish.far_param).as_double() :
+      declare_parameter(finish.far_param, finish.far_m);
+  } else {
+    finish_near_ = finish.near_m;
+    finish_far_ = finish.far_m;
+  }
+  finish_rule_ = finish;
+  finish_rule_.near_m = finish_near_;
+  finish_rule_.far_m = finish_far_;
+  if (finish.kind == uamc::task::FinishKind::MarkerBand) {
     const double front = declare_parameter("footprint_front", 0.30);
     if (!(front > 0.0 && front < finish_near_ && finish_near_ < finish_far_ &&
       finish_far_ <= 0.65))
     {
       throw std::invalid_argument("Invalid Basic finish band");
     }
-    basic_sub_ = create_subscription<BasicState>("/mission/basic_state", 10,
-      [this](const BasicState & message) {receive_basic_state(message);});
+  }
+  if (needs_task_state_) {
+    task_state_sub_ = create_subscription<TaskState>("/mission/task_state", 10,
+      [this](const TaskState & message) {receive_task_state(message);});
+  }
+  if (needs_course_) {
     course_sub_ = create_subscription<CourseFeatures>("/perception/course_features", 5,
       [this](const CourseFeatures & message) {
         update_finish_input(course_, message, message.header.stamp, sensor_timeout_);
@@ -75,17 +84,22 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
           remember(course_history_, stamp_ns(message.header.stamp));
         }
       });
-  } else if (task != "obstacle_stop") {
-    throw std::invalid_argument("Unknown practice task");
   }
 
   authorized_ = create_publisher<Authorized>("/drive/authorized", rclcpp::QoS(1));
   status_ = create_publisher<AuthorityStatus>("/authority/status", 10);
+  for (const auto & source : task_->reference_sources) {
+    if (source != "lane_tracker") {
+      throw std::invalid_argument("Unknown reference source: " + source);
+    }
+    references_.declare(source, "Lane");
+  }
   lane_sub_ = create_subscription<Lane>("/perception/lane", 5, [this](const Lane & message) {
-    update_finish_input(lane_, message.valid && message.path.header.frame_id == "base_link",
+    auto & lane = *references_.find("lane_tracker");
+    update_finish_input(lane.sample, message.valid && message.path.header.frame_id == "base_link",
       message.path.header.stamp, sensor_timeout_);
-    if (lane_.stamp == message.path.header.stamp && lane_.value.value_or(false)) {
-      remember(lane_history_, stamp_ns(message.path.header.stamp));
+    if (lane.sample.stamp == message.path.header.stamp && lane.sample.value.value_or(false)) {
+      lane.remember(stamp_ns(message.path.header.stamp));
       observe_candidate_sources();
     }
   });

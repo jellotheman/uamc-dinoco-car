@@ -722,3 +722,62 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
     distance beyond 2 m and lateral offset, and keep real photos in the mix
     because the sim lamps are cleaner than real ones. The domain gap stays
     the main risk. Everything here is sim-only.
+
+- **2026-12-11, T3b task-neutral authority and stopping.** Commit: see the
+  `T3b:` commit on `increment-3`.
+  - **Task definition.** New ROS-free package `uamc_task`: one `TaskDefinition`
+    type and registry (`find_task`) holding per task the ID, required inputs
+    with a freshness class, reference sources, the `TaskState` sources to join,
+    the finish rule (kind, default band, overriding session parameters) and
+    the reverse flag. Qualification (`obstacle_stop`) and Basic (`basic_heat`)
+    are compiled-in constants; band values stay session parameters. Chosen over
+    `uamc_assessment` (stopping geometry, wrong subject) so mission, authority
+    and perception depend on it without a cycle. T4 adds the handler list here,
+    T5 the start pose; neither adds a second registry. The task ID stays the
+    action goal string, so Qualification is `obstacle_stop` (the `TaskState.msg`
+    comment said `qualification`).
+  - **Authority.** The `basic_` boolean is gone. Required inputs come from the
+    definition; `/mission/task_state` replaces `/mission/basic_state` and is
+    ordered by `epoch` (`order_task_state`: same epoch keeps handler, phase and
+    hold, progress only rises; a higher epoch may revisit any phase but must
+    begin after the previous state; an epoch never goes down). The lane gate is
+    "at least one declared reference source current", and a request is bound to
+    the source it names (`lane_source` is that stamp for any source; the field
+    name predates it). `finish_awaited` uses `TaskState.finish_status`, not the
+    Basic phase number. The finish check follows the definition's rule kind.
+    A negative request is refused unless definition and live state both allow
+    reverse; even then it is held neutral until T11 adds a rear stopping arc.
+  - **Stopping assessment.** Answers requests from any source the task declares.
+  - **Mission.** Basic publishes `TaskState` (`phase_id` = old phase, `epoch`
+    counts old `reference_since` changes, sources `camera` and `scan`,
+    `finish_status` IN_BAND while stop-at-finish holds, `state` FAULT in the
+    fault phase); `static_assert`s pin phase numbers to `BasicStateV2` (also
+    closes the survey's missing-assert note). Qualification publishes an
+    informational `TaskState` that authority does not join, so its behaviour
+    is unchanged.
+  - **Recording, replay, scorer.** `/mission/task_state` is recorded for both
+    tasks (sim and physical launch) and replayed; `/mission/basic_state` stays in
+    replay only for archived recordings. `score_basic` reads either topic
+    (`BasicStateView` adapts `TaskState`).
+  - **Inherited dwell gap.** Already closed: authority's finish dwell
+    (`finish_dwell_since`) is continuous and reset by motion, stale or lost
+    evidence, and the existing terminal-continuity tests cover it. Nothing added.
+  - **Tests.** `uamc_task` 6; `test_authority_rules` 9 (epoch accept/reject
+    incl. revisit, reverse gate, reference-source gate with two sources); five
+    node cases (revisit at a higher epoch, epoch going down, phase change in
+    one epoch, undeclared source, reverse). Existing authority, mission and
+    contract tests ported. Written alongside the refactor, not red first.
+  - **Checks.** `test-ros.sh --incremental` (authority/task, then
+    perception/mission/bringup: 1352 tests, 0 failures, 2 skipped).
+    `test-sim.sh all` on one install: baseline (2f70ae1 code) 9 of 10, with
+    `basic stale` failing in the scorer's receipt-timing check (0.204 s against
+    0.20 s, a flake). After the change all 4 Qualification cases passed in the
+    run; the six Basic recordings first failed to score because `BasicStateView`
+    broke the scorer's receipt lookup (fixed), and rescoring those same
+    recordings offline passes all six, `stale` included. Verdicts match the
+    baseline; metrics differ only by run-to-run timing. `test-replay.sh` passes
+    for a Qualification and a Basic (new `task_state`) recording;
+    `test-scorer-compat.sh` matches 13 of 13 against a baseline captured with
+    the pre-change scorers. Evidence: `increment-03-evidence/T3b/`. The scorer
+    fix was made after the sim run, so a final clean `test-sim.sh all` belongs
+    to the stage-end gate.

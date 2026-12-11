@@ -25,6 +25,7 @@
 #include "uamc_interfaces/msg/motion_feedback.hpp"
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
 #include "uamc_interfaces/srv/register_run.hpp"
+#include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_interfaces/srv/cancel_run.hpp"
 #include "uamc_interfaces/srv/complete_run.hpp"
 #include "uamc_interfaces/srv/fault_run.hpp"
@@ -56,6 +57,7 @@ using Intent = uamc_interfaces::msg::DriveIntentV2;
 using Motion = uamc_interfaces::msg::MotionFeedback;
 using Request = uamc_interfaces::msg::DriveRequestV2;
 using Status = uamc_interfaces::msg::MissionStatusV2;
+using TaskStateMsg = uamc_interfaces::msg::TaskState;
 using GoalHandle = rclcpp_action::ServerGoalHandle<Drive>;
 
 // How far an image stamp may lead the newest odom -> base_link transform (about 1.5 odometry
@@ -164,6 +166,10 @@ public:
     requests_ = create_publisher<Request>("/drive/request", 5);
     statuses_ = create_publisher<Status>("/mission/status", 10);
     results_ = create_publisher<Status>("/mission/result", rclcpp::QoS(10).transient_local());
+    if (state_.task == "obstacle_stop") {
+      // Basic publishes its own TaskState (BasicCourse); Qualification's is informational.
+      task_states_ = create_publisher<TaskStateMsg>("/mission/task_state", 10);
+    }
 
     // Latest odometry only matters to an odom-frame tracker; a body-frame
     // tracker never reads it, so its absence changes nothing.
@@ -376,6 +382,8 @@ private:
       basic_course_->start();
     } else {
       qualification_.emplace(drive_limits_);
+      qualification_epoch_ = 0;
+      qualification_hold_.reset();
     }
     previous_publish_ = 0;
     terminal_driver_.emplace(run, goal.arm_id, *registration_revision);
@@ -539,6 +547,7 @@ private:
     }
 
     publish_command(ros_now, decision, decision.hold_steering_rad.value_or(*desired));
+    publish_qualification_state(ros_now, decision);
     drive_terminal(decision);
   }
 
@@ -552,6 +561,35 @@ private:
       return std::nullopt;
     }
     return MeasuredMotion{stamp_ns(motion_.stamp), motion_.value->speed_mps};
+  }
+
+  // Qualification's task state: no phase machine, so the epoch counts the hold changes.
+  void publish_qualification_state(const rclcpp::Time & time, const TaskDecision & decision)
+  {
+    const bool hold = decision.state != TaskState::Travel;
+    if (!qualification_hold_ || *qualification_hold_ != hold) {
+      qualification_hold_ = hold;
+      ++qualification_epoch_;
+      qualification_epoch_since_ = time;
+    }
+    TaskStateMsg message;
+    message.header.stamp = time;
+    message.header.frame_id = "base_link";
+    message.identity = state_.identity;
+    message.task_id = state_.task;
+    message.handler = "qualification_policy";
+    message.phase = state_.phase;
+    message.state = decision.state == TaskState::Finish ? TaskStateMsg::STATE_FINISH :
+      decision.state == TaskState::Fault ? TaskStateMsg::STATE_FAULT :
+      hold ? TaskStateMsg::STATE_HOLD : TaskStateMsg::STATE_TRAVEL;
+    message.hold = hold;
+    message.epoch = qualification_epoch_;
+    message.epoch_since = qualification_epoch_since_;
+    message.progress_m = state_.progress_m;
+    message.finish_status = decision.state == TaskState::Finish ?
+      TaskStateMsg::FINISH_PROVEN : TaskStateMsg::FINISH_NOT_REACHED;
+    message.reason = state_.reason;
+    task_states_->publish(message);
   }
 
   void publish_command(const rclcpp::Time & ros_now, const TaskDecision & decision, double steering)
@@ -768,6 +806,9 @@ private:
   DriveLimits drive_limits_{};
   std::optional<QualificationPolicy> qualification_;
   std::unique_ptr<BasicCourse> basic_course_;
+  std::uint32_t qualification_epoch_{0};
+  rclcpp::Time qualification_epoch_since_;
+  std::optional<bool> qualification_hold_;
   double timeout_{};
 
   rclcpp::Subscription<Lane>::SharedPtr lane_sub_;
@@ -779,6 +820,7 @@ private:
   rclcpp::Publisher<Request>::SharedPtr requests_;
   rclcpp::Publisher<Status>::SharedPtr statuses_;
   rclcpp::Publisher<Status>::SharedPtr results_;
+  rclcpp::Publisher<TaskStateMsg>::SharedPtr task_states_;
   rclcpp::CallbackGroup::SharedPtr control_group_;
   rclcpp::Client<Register>::SharedPtr register_;
   rclcpp::Client<Cancel>::SharedPtr cancel_;

@@ -14,6 +14,7 @@ find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(uamc_assessment REQUIRED)
 find_package(uamc_interfaces REQUIRED)
+find_package(uamc_task REQUIRED)
 
 add_library(sample INTERFACE)
 target_compile_features(sample INTERFACE cxx_std_17)
@@ -42,7 +43,7 @@ target_link_libraries(lane_perception course_observations camera_model)
 add_executable(stopping_assessment src/stopping_assessment.cpp)
 ament_target_dependencies(stopping_assessment
   geometry_msgs rclcpp sensor_msgs tf2 tf2_geometry_msgs tf2_ros uamc_interfaces)
-target_link_libraries(stopping_assessment course_observations)
+target_link_libraries(stopping_assessment course_observations uamc_task::uamc_task)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

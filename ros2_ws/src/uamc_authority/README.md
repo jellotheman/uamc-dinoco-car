@@ -41,5 +41,23 @@ defines authority and provenance requirements. See the
 - [Finish proof](src/motion_authority_finish.cpp) tracks the measured dwell,
   checks Qualification obstacle or Basic marker evidence, and handles Complete
   and Fault requests.
+- [Task-neutral rules](src/authority_rules.hpp): epoch order for task states,
+  the reverse gate and the reference-source gate, tested without a node in
+  [test_authority_rules.cpp](test/test_authority_rules.cpp).
 - [Terminal continuity tests](test/test_terminal_continuity.cpp) exercise
   completion proof, source ordering, clock and Stop behavior.
+
+## Task-neutral behaviour (T3b)
+
+The `task` parameter selects a definition from [`uamc_task`](../uamc_task/README.md)
+(`obstacle_stop` for Qualification, `basic_heat` for Basic); there is no Basic
+flag. The definition decides which inputs a run needs, which `/mission/task_state`
+sources are joined, which reference sources may steer, how the run finishes
+and whether reverse can ever be requested. Behaviour for the two existing tasks
+is unchanged. What differs from before: a state is ordered by `epoch`, not by
+phase, so a revisit at a higher epoch is accepted; at least one declared
+reference source must be current, and a request is bound to the source it names;
+a negative-speed request is refused unless the definition and the live state allow
+reverse (nothing does yet). The finish dwell was already continuous in authority
+(`finish_dwell_since`, reset by any motion, stale or lost evidence), which closes the
+Increment 2 "inherited Qualification gate" note.

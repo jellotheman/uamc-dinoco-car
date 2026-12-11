@@ -1,6 +1,7 @@
 #include <chrono>
 #include <cstdint>
 #include <future>
+#include <optional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -23,6 +24,7 @@
 #include "uamc_interfaces/msg/motion_feedback.hpp"
 #include "uamc_interfaces/msg/recorder_status.hpp"
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
+#include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_interfaces/srv/change_authority.hpp"
 #include "uamc_interfaces/srv/arm_authority.hpp"
 #include "uamc_interfaces/srv/reset_authority.hpp"
@@ -40,7 +42,9 @@ using Control = uamc_interfaces::srv::ChangeAuthority;
 using Status = uamc_interfaces::msg::AuthorityStatusV2;
 using Authorized = uamc_interfaces::msg::AuthorizedDriveV2;
 using Backend = uamc_interfaces::msg::BackendStatus;
+// BasicStateV2 only supplies the Basic phase numbers (TaskState.phase_id uses them).
 using BasicState = uamc_interfaces::msg::BasicStateV2;
+using TaskState = uamc_interfaces::msg::TaskState;
 using CourseFeatures = uamc_interfaces::msg::CourseFeatures;
 using Intent = uamc_interfaces::msg::DriveIntentV2;
 using Lane = uamc_interfaces::msg::LaneObservation;
@@ -50,6 +54,37 @@ using Request = uamc_interfaces::msg::DriveRequestV2;
 using Scan = sensor_msgs::msg::LaserScan;
 using Assessment = uamc_interfaces::msg::StoppingAssessmentV2;
 using Outcome = uamc_interfaces::action::DrivePractice::Result;
+
+// A Basic task state as mission publishes it: epoch counts the changes of epoch_since, the
+// finish is awaited while the stop-at-finish phase holds, and the state is fault in FAULT.
+TaskState basic_task_state(
+  const builtin_interfaces::msg::Time & stamp, const uamc_interfaces::msg::RunIdentity & identity,
+  std::uint8_t phase, bool hold, double progress, std::uint32_t epoch,
+  const builtin_interfaces::msg::Time & epoch_since, const builtin_interfaces::msg::Time & camera,
+  const builtin_interfaces::msg::Time & scan)
+{
+  TaskState state;
+  state.header.stamp = stamp;
+  state.header.frame_id = "base_link";
+  state.identity = identity;
+  state.task_id = "basic_heat";
+  state.handler = "basic_policy";
+  state.phase_id = phase;
+  state.state = phase == BasicState::FAULT ? TaskState::STATE_FAULT :
+    hold ? TaskState::STATE_HOLD : TaskState::STATE_TRAVEL;
+  state.hold = hold;
+  state.epoch = epoch;
+  state.epoch_since = epoch_since;
+  state.progress_m = progress;
+  state.finish_status = phase == BasicState::STOP_AT_FINISH && hold ?
+    TaskState::FINISH_IN_BAND : TaskState::FINISH_NOT_REACHED;
+  state.sources.resize(2);
+  state.sources[0].name = "camera";
+  state.sources[0].source.stamp = camera;
+  state.sources[1].name = "scan";
+  state.sources[1].source.stamp = scan;
+  return state;
+}
 
 class TerminalContinuity : public testing::Test
 {
@@ -104,7 +139,7 @@ protected:
     assessment_ = node_->create_publisher<Assessment>("/perception/stopping", 10);
     if (basic_task()) {
       course_ = node_->create_publisher<CourseFeatures>("/perception/course_features", 5);
-      basic_ = node_->create_publisher<BasicState>("/mission/basic_state", 10);
+      basic_ = node_->create_publisher<TaskState>("/mission/task_state", 10);
     }
     status_sub_ = node_->create_subscription<Status>("/authority/status", 20,
       [this](const Status & message) {
@@ -231,7 +266,8 @@ protected:
     request.identity.arm_id = intent.identity.arm_id;
     request.identity.run_id = intent.identity.run_id;
     request.lane_source.stamp = now;
-    request.source = "lane_tracker";
+    request.source = request_source_;
+    request.command.drive.speed = reverse_request_ ? -0.12 : request.command.drive.speed;
     if (delivery == Delivery::InOrder) {
       request_->publish(request);
       executor_->spin_some();
@@ -249,24 +285,19 @@ protected:
 
   void publish_basic_state(const Intent & intent)
   {
-    BasicState state;
-    state.header = intent.header;
-    state.header.frame_id = "base_link";
-    state.identity.session_id = intent.identity.session_id;
-    state.identity.arm_id = intent.identity.arm_id;
-    state.identity.run_id = intent.identity.run_id;
-    state.phase = basic_phase_;
-    state.hold = intent.hold;
-    if (last_basic_phase_ != basic_phase_ || last_basic_hold_ != state.hold) {
+    if (last_basic_phase_ != basic_phase_ || last_basic_hold_ != intent.hold) {
       basic_epoch_ = intent.header.stamp;
+      ++basic_epoch_count_;
       last_basic_phase_ = basic_phase_;
-      last_basic_hold_ = state.hold;
+      last_basic_hold_ = intent.hold;
     }
-    state.reference_since = basic_epoch_;
     if (!freeze_basic_camera_) {basic_camera_stamp_ = intent.header.stamp;}
     if (!freeze_basic_scan_) {basic_scan_stamp_ = intent.header.stamp;}
-    state.camera_source.stamp = basic_camera_stamp_;
-    state.scan_source.stamp = basic_scan_stamp_;
+    auto state = basic_task_state(
+      intent.header.stamp, intent.identity, basic_phase_, intent.hold, 0.0, basic_epoch_count_,
+      basic_epoch_, basic_camera_stamp_, basic_scan_stamp_);
+    if (fixed_epoch_) {state.epoch = *fixed_epoch_;}
+    state.reverse_allowed = state_allows_reverse_;
     basic_->publish(state);
   }
 
@@ -367,7 +398,7 @@ protected:
   rclcpp::Publisher<Intent>::SharedPtr intent_;
   rclcpp::Publisher<Request>::SharedPtr request_;
   rclcpp::Publisher<Assessment>::SharedPtr assessment_;
-  rclcpp::Publisher<BasicState>::SharedPtr basic_;
+  rclcpp::Publisher<TaskState>::SharedPtr basic_;
   rclcpp::Publisher<CourseFeatures>::SharedPtr course_;
   rclcpp::Subscription<Status>::SharedPtr status_sub_;
   rclcpp::Subscription<Authorized>::SharedPtr authorized_sub_;
@@ -376,9 +407,16 @@ protected:
   std::vector<Authorized> authorized_log_;
   builtin_interfaces::msg::Time last_readiness_stamp_;
   builtin_interfaces::msg::Time basic_epoch_;
+  std::uint32_t basic_epoch_count_{};
   builtin_interfaces::msg::Time basic_camera_stamp_;
   builtin_interfaces::msg::Time basic_scan_stamp_;
   bool freeze_basic_camera_{};
+  // Test knobs: the reference source a request names, the epoch number the task state claims
+  // whatever the phase did, and whether requests ask for reverse.
+  std::string request_source_{"lane_tracker"};
+  std::optional<std::uint32_t> fixed_epoch_;
+  bool reverse_request_{false};
+  bool state_allows_reverse_{false};
   bool freeze_basic_scan_{};
   std::uint8_t basic_phase_{BasicState::STOP_INTERSECTION};
   std::uint8_t last_basic_phase_{BasicState::FAULT};
@@ -482,6 +520,120 @@ TEST_F(BasicTerminalContinuity, ACurrentOldRequestCannotDriveAfterAReferenceTran
   refresh(Assessment::CLEAR, false);
   wait_for_next_status();
   EXPECT_TRUE(status_.permitted) << status_.reason;
+}
+
+TEST_F(BasicTerminalContinuity, RevisitingAnEarlierPhaseInALaterEpochIsAccepted)
+{
+  basic_phase_ = BasicState::BYPASS;
+  refresh(Assessment::CLEAR, false);
+  wait_for_next_status();
+  ASSERT_TRUE(status_.permitted) << status_.reason;
+  const auto first_epoch = basic_epoch_count_;
+
+  // A retry or a roundabout re-yield goes back to an earlier phase. The old phase order
+  // rejected this; epoch order accepts it because the epoch rose.
+  basic_phase_ = BasicState::APPROACH_CROSSWALK;
+  refresh(Assessment::CLEAR, false);
+  wait_for_next_status();
+  ASSERT_GT(basic_epoch_count_, first_epoch);
+  EXPECT_TRUE(status_.permitted) << status_.reason;
+  EXPECT_TRUE(status_.armed) << status_.revoked_reason;
+}
+
+TEST_F(BasicTerminalContinuity, AnEpochThatGoesDownIsRejected)
+{
+  basic_phase_ = BasicState::BYPASS;
+  refresh(Assessment::CLEAR, false);
+  wait_for_next_status();
+  ASSERT_TRUE(status_.permitted) << status_.reason;
+
+  fixed_epoch_ = basic_epoch_count_ - 1;
+  basic_phase_ = BasicState::APPROACH_CROSSWALK;
+  const auto end = Clock::now() + 500ms;
+  while (Clock::now() < end && status_.armed) {
+    refresh(Assessment::CLEAR, false);
+    feedback(0.0);
+    pump_for(8ms);
+  }
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_EQ(status_.revoked_reason,
+    "Waiting for matching current Basic state, intent and observations");
+}
+
+TEST_F(BasicTerminalContinuity, APhaseChangeWithinTheSameEpochIsRejected)
+{
+  basic_phase_ = BasicState::BYPASS;
+  refresh(Assessment::CLEAR, false);
+  wait_for_next_status();
+  ASSERT_TRUE(status_.permitted) << status_.reason;
+
+  fixed_epoch_ = basic_epoch_count_;
+  basic_phase_ = BasicState::VERIFY_LANE_RETURN;
+  const auto end = Clock::now() + 500ms;
+  while (Clock::now() < end && status_.armed) {
+    refresh(Assessment::CLEAR, false);
+    feedback(0.0);
+    pump_for(8ms);
+  }
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+}
+
+TEST_F(BasicTerminalContinuity, ARequestFromAnUndeclaredReferenceSourceCannotDrive)
+{
+  basic_phase_ = BasicState::BYPASS;
+  request_source_ = "course_reference";
+  const auto end = Clock::now() + 500ms;
+  while (Clock::now() < end && status_.armed) {
+    refresh(Assessment::CLEAR, false);
+    feedback(0.0);
+    pump_for(8ms);
+    EXPECT_FALSE(status_.permitted);
+  }
+  EXPECT_FALSE(status_.armed);
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+}
+
+TEST_F(BasicTerminalContinuity, ReverseIsRefusedWhenTheTaskStateDoesNotAllowIt)
+{
+  basic_phase_ = BasicState::BYPASS;
+  refresh(Assessment::CLEAR, false);
+  wait_for_next_status();
+  ASSERT_TRUE(status_.permitted) << status_.reason;
+
+  reverse_request_ = true;
+  const auto end = Clock::now() + 500ms;
+  while (Clock::now() < end && status_.armed) {
+    refresh(Assessment::CLEAR, false);
+    feedback(0.0);
+    pump_for(8ms);
+  }
+  EXPECT_FALSE(status_.permitted);
+  for (const auto & drive : authorized_log_) {
+    EXPECT_GE(drive.command.drive.speed, 0.0);
+  }
+}
+
+TEST_F(BasicTerminalContinuity, ReverseAllowedByTheStateIsStillNotAuthorizedWithoutARearArc)
+{
+  // Definition and state both say yes only in a later task; Basic never reverses. Even if a
+  // state claimed it, the task definition forbids it, so the request cannot drive.
+  basic_phase_ = BasicState::BYPASS;
+  state_allows_reverse_ = true;
+  reverse_request_ = true;
+  const auto end = Clock::now() + 500ms;
+  while (Clock::now() < end && status_.armed) {
+    refresh(Assessment::CLEAR, false);
+    feedback(0.0);
+    pump_for(8ms);
+    EXPECT_FALSE(status_.permitted);
+  }
+  for (const auto & drive : authorized_log_) {
+    EXPECT_GE(drive.command.drive.speed, 0.0);
+  }
 }
 
 TEST_F(BasicTerminalContinuity, FinishRequiresIndependentMarkerAndFreshMeasuredDwell)
@@ -862,22 +1014,15 @@ protected:
     intent.hold = hold;
     intent.speed_cap_mps = speed_cap;
     if (basic_) {
-      BasicState state;
-      state.header = intent.header;
-      state.header.frame_id = "base_link";
-      state.identity = intent.identity;
-      state.phase = basic_phase_;
-      state.hold = hold;
-      state.progress_m = basic_progress_;
       if (last_basic_phase_ != basic_phase_ || last_basic_hold_ != hold) {
         basic_epoch_ = intent.header.stamp;
+        ++basic_epoch_count_;
         last_basic_phase_ = basic_phase_;
         last_basic_hold_ = hold;
       }
-      state.reference_since = basic_epoch_;
-      state.camera_source.stamp = last_readiness_stamp_;
-      state.scan_source.stamp = last_readiness_stamp_;
-      basic_->publish(state);
+      basic_->publish(basic_task_state(
+        intent.header.stamp, intent.identity, basic_phase_, hold, basic_progress_,
+        basic_epoch_count_, basic_epoch_, last_readiness_stamp_, last_readiness_stamp_));
     }
     intent_->publish(intent);
     if (!publish_request_and_assessment) {
@@ -1456,7 +1601,7 @@ TEST_F(BasicRunPhaseStateMachine, ReservedAndActiveBasicStateIsDiscardedAcrossEn
 {
   wait_until_ready();
 
-  // Reserve Run 1, deliver BasicState with high phase (BYPASS) and high progress (5.0 m), then Stop.
+  // Reserve Run 1, deliver TaskState with high phase (BYPASS) and high progress (5.0 m), then Stop.
   const auto arm1 = arm_cmd(status_.revision);
   ASSERT_TRUE(arm1.accepted);
   ASSERT_TRUE(register_cmd(arm1.arm_id, "basic_dispose_1").accepted);
@@ -1465,26 +1610,20 @@ TEST_F(BasicRunPhaseStateMachine, ReservedAndActiveBasicStateIsDiscardedAcrossEn
   publish_readiness();
   {
     const auto now = node_->now();
-    BasicState state;
-    state.header.stamp = now;
-    state.header.frame_id = "base_link";
-    state.identity.session_id = "test_session";
-    state.identity.arm_id = arm1.arm_id;
-    state.identity.run_id = "basic_dispose_1";
-    state.phase = basic_phase_;
-    state.hold = false;
-    state.progress_m = basic_progress_;
-    state.reference_since = now;
-    state.camera_source.stamp = last_readiness_stamp_;
-    state.scan_source.stamp = last_readiness_stamp_;
-    basic_->publish(state);
+    uamc_interfaces::msg::RunIdentity identity;
+    identity.session_id = "test_session";
+    identity.arm_id = arm1.arm_id;
+    identity.run_id = "basic_dispose_1";
+    basic_->publish(basic_task_state(
+      now, identity, basic_phase_, false, basic_progress_, 1, now, last_readiness_stamp_,
+      last_readiness_stamp_));
     executor_->spin_some();
   }
   ASSERT_TRUE(stop_cmd().accepted);
   wait_for_next_status();
 
   // Start Run 2 at lower phase (APPROACH_CROSSWALK) and lower progress (0.0 m).
-  // If Reserved::basic_state had leaked, BasicState regression checks would reject Run 2.
+  // If Reserved::task_state had leaked, the epoch checks would reject Run 2.
   const auto arm2 = arm_cmd(status_.revision);
   ASSERT_TRUE(arm2.accepted);
   ASSERT_TRUE(register_cmd(arm2.arm_id, "basic_dispose_2").accepted);

@@ -25,7 +25,7 @@ from uamc_sim.domain import REPLAY_DOMAIN
 HISTORICAL_TOPICS = (
     '/tf_static', '/tf', '/camera/image_raw', '/camera/camera_info', '/scan', '/sim/truth',
     '/feedback/motion', '/perception/lane', '/perception/stopping', '/mission/status',
-    '/mission/result', '/authority/status', '/session/setup', '/session/recorder',
+    '/mission/result', '/mission/task_state', '/authority/status', '/session/setup', '/session/recorder',
     '/drive/request', '/drive/authorized', '/odometry/filtered',
 )
 
@@ -42,6 +42,8 @@ VERSIONED_VIEW_TOPICS = (
     '/drive/request', '/drive/authorized',
 )
 
+# /mission/basic_state is the archived Basic state (before /mission/task_state); only older
+# recordings carry it.
 BASIC_DIAGNOSTICS = (
     '/perception/course_features', '/perception/crossing_occupancy', '/mission/basic_state',
 )

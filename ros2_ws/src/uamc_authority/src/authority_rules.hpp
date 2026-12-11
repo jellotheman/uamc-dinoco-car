@@ -1,0 +1,137 @@
+#ifndef UAMC_AUTHORITY__AUTHORITY_RULES_HPP_
+#define UAMC_AUTHORITY__AUTHORITY_RULES_HPP_
+
+// Task-neutral rules of motion authority that need no node: how a task state may follow the
+// previous one (epoch order), when reverse may be requested, and which reference sources are
+// current. The node applies them; test_authority_rules.cpp pins them.
+
+#include <cmath>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <string>
+#include <utility>
+
+#include "uamc_interfaces/msg/task_state.hpp"
+#include "uamc_perception/sample.hpp"
+#include "uamc_task/task_definition.hpp"
+
+namespace uamc::authority
+{
+using TaskState = uamc_interfaces::msg::TaskState;
+
+enum class StateOrder {Reject, SameEpoch, NewEpoch};
+
+// Judges `next` against the last accepted state of the same run (null for the first). Freshness
+// and run identity are the caller's. Within one epoch the handler, phase and hold may not
+// change and progress may not fall; a later epoch may change anything, because a roundabout
+// re-yield or a retry revisits a phase, but it must begin after the previous state was made,
+// and an epoch never goes down.
+inline StateOrder order_task_state(const TaskState * previous, const TaskState & next)
+{
+  const auto stamp = stamp_ns(next.header.stamp);
+  const auto since = stamp_ns(next.epoch_since);
+  if (next.header.frame_id != "base_link" || next.state > TaskState::STATE_FAULT ||
+    !std::isfinite(next.progress_m) || next.progress_m < 0.0 || !(since > 0 && since <= stamp))
+  {
+    return StateOrder::Reject;
+  }
+  if (!previous) {
+    return StateOrder::NewEpoch;
+  }
+  const auto last = stamp_ns(previous->header.stamp);
+  if (stamp <= last || next.epoch < previous->epoch) {
+    return StateOrder::Reject;
+  }
+  if (next.epoch == previous->epoch) {
+    const bool unchanged = since == stamp_ns(previous->epoch_since) &&
+      next.handler == previous->handler && next.phase_id == previous->phase_id &&
+      next.hold == previous->hold && next.progress_m >= previous->progress_m;
+    return unchanged ? StateOrder::SameEpoch : StateOrder::Reject;
+  }
+  return since > last ? StateOrder::NewEpoch : StateOrder::Reject;
+}
+
+// Negative speed needs both the task's definition and the live state to allow it.
+inline bool reverse_permitted(const uamc::task::TaskDefinition & task, const TaskState * state)
+{
+  return task.reverse_allowed && state != nullptr && state->reverse_allowed;
+}
+
+// Keeps the stamps of the last 32 distinct, increasing deliveries.
+inline void remember(std::deque<int64_t> & history, int64_t stamp)
+{
+  if (history.empty() || stamp > history.back()) {
+    history.push_back(stamp);
+    if (history.size() > 32) {
+      history.pop_front();
+    }
+  }
+}
+
+// One stamped input that may steer the vehicle (the lane today; a course reference inside a
+// junction, roundabout or bay later), with the stamps of its recent valid deliveries.
+struct ReferenceInput
+{
+  std::string label;
+  uamc::Sample<bool> sample;
+  std::deque<int64_t> history;
+
+  void remember(int64_t stamp) {uamc::authority::remember(history, stamp);}
+  bool has(const uamc::Time & stamp) const
+  {
+    for (const auto item : history) {
+      if (item == stamp_ns(stamp)) {return true;}
+    }
+    return false;
+  }
+  bool current(int64_t ros_now, double limit) const
+  {
+    return sample.current(ros_now, limit) && sample.value.value_or(false);
+  }
+};
+
+// The reference sources a task declares. The run needs at least one of them current; a request
+// is bound to the source it names, which must itself be current when the request is used.
+class ReferenceSources
+{
+public:
+  ReferenceInput & declare(const std::string & name, const std::string & label)
+  {
+    auto & input = inputs_[name];
+    input.label = label;
+    return input;
+  }
+  ReferenceInput * find(const std::string & name)
+  {
+    const auto item = inputs_.find(name);
+    return item == inputs_.end() ? nullptr : &item->second;
+  }
+  const ReferenceInput * find(const std::string & name) const
+  {
+    const auto item = inputs_.find(name);
+    return item == inputs_.end() ? nullptr : &item->second;
+  }
+  bool any_current(int64_t ros_now, double limit) const
+  {
+    for (const auto & item : inputs_) {
+      if (item.second.current(ros_now, limit)) {return true;}
+    }
+    return false;
+  }
+  // Why no source is current, naming every declared source.
+  std::string missing_reason() const
+  {
+    std::string labels;
+    for (const auto & item : inputs_) {
+      labels += (labels.empty() ? "" : " or ") + item.second.label;
+    }
+    return labels + " observation missing, invalid or stale";
+  }
+
+private:
+  std::map<std::string, ReferenceInput> inputs_;
+};
+}  // namespace uamc::authority
+
+#endif  // UAMC_AUTHORITY__AUTHORITY_RULES_HPP_

@@ -4,18 +4,19 @@
 
 namespace uamc::authority
 {
-bool MotionAuthority::basic_finish_hold(const Active & active, int64_t ros_now) const
+bool MotionAuthority::finish_awaited(const Active & active, int64_t ros_now) const
 {
-  return basic_state_current(active, ros_now) &&
-    active.basic_state.value->phase == BasicState::STOP_AT_FINISH &&
-    active.basic_state.value->hold &&
+  return task_state_current(active, ros_now) &&
+    active.task_state.value->finish_status != TaskState::FINISH_NOT_REACHED &&
+    active.task_state.value->hold &&
     active.intent.current(ros_now, command_timeout_) && active.intent.value->hold;
 }
 
-bool MotionAuthority::basic_finish_marker(const Active & active, int64_t ros_now) const
+bool MotionAuthority::finish_marker(const Active & active, int64_t ros_now) const
 {
-  if (!basic_finish_hold(active, ros_now) || !course_.current(ros_now, sensor_timeout_) ||
-    stamp_ns(course_.stamp) < stamp_ns(active.basic_state.value->reference_since))
+  const auto & rule = finish_rule_;
+  if (!finish_awaited(active, ros_now) || !course_.current(ros_now, sensor_timeout_) ||
+    stamp_ns(course_.stamp) < stamp_ns(active.task_state.value->epoch_since))
   {
     return false;
   }
@@ -24,7 +25,7 @@ bool MotionAuthority::basic_finish_marker(const Active & active, int64_t ros_now
   const double distance = camera.finish_distance_m * std::cos(yaw) +
     camera.finish_lateral_m * std::sin(yaw);
   return camera.valid && camera.finish_observed && camera.header.frame_id == "base_link" &&
-    std::abs(yaw) <= 0.35 && distance >= finish_near_ && distance <= finish_far_;
+    std::abs(yaw) <= rule.max_yaw_rad && rule.contains(distance);
 }
 
 void MotionAuthority::receive_motion(const Motion & message)
@@ -96,22 +97,31 @@ MotionAuthority::FinishEvidence MotionAuthority::finish_assessment(
     return FinishEvidence::Invalid;
   }
 
-  if (basic_) {
-    if (assessment.coverage == Assessment::OCCUPIED && assessment.contact_travel_m <= needed) {
-      return FinishEvidence::Invalid;
-    }
-  } else if (assessment.coverage != Assessment::OCCUPIED ||
-    !(assessment.nearest_separation_m >= stop_near_ &&
-    assessment.nearest_separation_m <= stop_far_))
-  {
-    return FinishEvidence::Invalid;
+  switch (finish_rule_.kind) {
+    case uamc::task::FinishKind::MarkerBand:
+      // The marker is judged from the course features; the scan must only leave room to stop.
+      if (assessment.coverage == Assessment::OCCUPIED && assessment.contact_travel_m <= needed) {
+        return FinishEvidence::Invalid;
+      }
+      break;
+    case uamc::task::FinishKind::ObstacleBand:
+      if (assessment.coverage != Assessment::OCCUPIED ||
+        !finish_rule_.contains(assessment.nearest_separation_m))
+      {
+        return FinishEvidence::Invalid;
+      }
+      break;
   }
 
   const auto * item = find_request(active, assessment.request_source.stamp);
-  if (basic_ && stamp_ns(assessment.request_source.stamp) < stamp_ns(active.basic_state.value->reference_since)) {
+  if (needs_task_state_ &&
+    stamp_ns(assessment.request_source.stamp) < stamp_ns(active.task_state.value->epoch_since))
+  {
     return FinishEvidence::Invalid;
   }
-  if (basic_ && stamp_ns(assessment.request_source.stamp) > stamp_ns(active.basic_state.stamp)) {
+  if (needs_task_state_ &&
+    stamp_ns(assessment.request_source.stamp) > stamp_ns(active.task_state.stamp))
+  {
     return FinishEvidence::AwaitingSources;
   }
   if (item && (!request_current(*item, ros_now, SteadyClock::now()) ||
@@ -119,7 +129,8 @@ MotionAuthority::FinishEvidence MotionAuthority::finish_assessment(
   {
     return FinishEvidence::Invalid;
   }
-  if (!item || !contains(lane_history_, assessment.lane_source.stamp) ||
+  if (!item || !request_reference(*item->value) ||
+    !request_reference(*item->value)->has(assessment.lane_source.stamp) ||
     !contains(scan_history_, assessment.header.stamp))
   {
     return FinishEvidence::AwaitingSources;
@@ -135,14 +146,14 @@ MotionAuthority::FinishEvidence MotionAuthority::check_finish_evidence(int64_t r
     motion_.value->speed_mps <= standstill_speed_ && active->intent.current(ros_now, command_timeout_) &&
     active->intent.value->hold && active->intent.value->speed_cap_mps == 0.0 && speed_ == 0.0 &&
     !active->requests.empty() && active->requests.back().value->command.drive.speed == 0.0 &&
-    (!basic_ || basic_finish_marker(*active, ros_now)))
+    (finish_rule_.kind != uamc::task::FinishKind::MarkerBand || finish_marker(*active, ros_now)))
   {
     const auto latest = finish_assessment(*active, active->candidate, ros_now);
     if (latest == FinishEvidence::Qualified) {
       if (active->proven_finish.stamp != active->candidate.stamp) {
         active->proven_finish = active->candidate;
       }
-      return !basic_ || basic_intent_joined(*active, ros_now) ?
+      return !needs_task_state_ || task_intent_joined(*active, ros_now) ?
         latest : FinishEvidence::AwaitingSources;
     }
     // A healthy renewal can arrive ahead of its request, lane or scan. While
@@ -169,7 +180,8 @@ void MotionAuthority::terminal_service(const uamc_interfaces::msg::RunIdentity &
     } else if (complete && revision != revision_) {
       reply.reason = "Authority revision is obsolete";
     } else if (complete && (!active->finish_dwell_complete || evidence != FinishEvidence::Qualified)) {
-      reply.reason = basic_ ? "Finish requires the current marker and continuous measured standstill" :
+      reply.reason = finish_rule_.kind == uamc::task::FinishKind::MarkerBand ?
+        "Finish requires the current marker and continuous measured standstill" :
         "Finish requires a current obstacle and continuous measured standstill";
     } else {
       revoke(complete ? Outcome::COMPLETED : Outcome::FAULTED, reason);

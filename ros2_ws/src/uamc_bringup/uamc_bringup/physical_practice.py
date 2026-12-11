@@ -60,7 +60,7 @@ RECORD_TOPICS = (
     '/imu/data_raw', '/wheel/twist', '/wheel/encoder', '/diagnostics', '/odometry/filtered',
     '/physical/backend', '/local_costmap/costmap', '/feedback/motion',
     '/perception/lane', '/perception/stopping', '/mission/intent', '/mission/status',
-    '/mission/result', '/drive/request', '/drive/authorized', '/authority/status',
+    '/mission/result', '/mission/task_state', '/drive/request', '/drive/authorized', '/authority/status',
     '/session/setup', '/session/recorder',
 )
 # Recorded when published but not needed for the recorder to count as ready.

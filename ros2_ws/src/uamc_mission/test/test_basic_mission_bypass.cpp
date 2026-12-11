@@ -25,6 +25,7 @@
 #include "uamc_interfaces/action/drive_practice.hpp"
 #include "uamc_interfaces/msg/authority_status_v2.hpp"
 #include "uamc_interfaces/msg/basic_state_v2.hpp"
+#include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
 #include "uamc_interfaces/msg/crossing_occupancy.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
@@ -44,7 +45,9 @@ using Clock = std::chrono::steady_clock;
 using Drive = uamc_interfaces::action::DrivePractice;
 using Authority = uamc_interfaces::msg::AuthorityStatusV2;
 using Assessment = uamc_interfaces::msg::StoppingAssessmentV2;
-using BasicState = uamc_interfaces::msg::BasicStateV2;
+// BasicStateV2 supplies the Basic phase numbers that TaskState.phase_id carries.
+using Phase = uamc_interfaces::msg::BasicStateV2;
+using BasicState = uamc_interfaces::msg::TaskState;
 using CourseFeatures = uamc_interfaces::msg::CourseFeatures;
 using CrossingOccupancy = uamc_interfaces::msg::CrossingOccupancy;
 using Lane = uamc_interfaces::msg::LaneObservation;
@@ -236,7 +239,7 @@ protected:
     motion_ = sim_node_->create_publisher<Motion>("/feedback/motion", 10);
     action_ = rclcpp_action::create_client<Drive>(sim_node_, "/mission/drive_practice");
 
-    basic_state_sub_ = sim_node_->create_subscription<BasicState>("/mission/basic_state", 20,
+    basic_state_sub_ = sim_node_->create_subscription<BasicState>("/mission/task_state", 20,
       [this](const BasicState & message) {
         std::lock_guard<std::mutex> lock(mutex_);
         states_.push_back(message);
@@ -452,7 +455,7 @@ protected:
   }
 
   // Wait for subscriptions to process pending messages before advancing /clock,
-  // then advance /clock and wait until PracticeMission::drive publishes BasicStateV2.
+  // then advance /clock and wait until PracticeMission::drive publishes TaskState.
   BasicState advance_tick_to(std::int64_t target_ns)
   {
     std::this_thread::sleep_for(15ms);
@@ -474,11 +477,11 @@ protected:
       std::string last = "none";
       if (!states_.empty()) {
         const auto & b = states_.back();
-        last = "phase=" + std::to_string(b.phase) + " stamp=" +
+        last = "phase=" + std::to_string(b.phase_id) + " stamp=" +
           std::to_string(to_ns(b.header.stamp)) + " run=" + b.identity.run_id +
           " reason=" + b.reason;
       }
-      ADD_FAILURE() << "Timed out waiting for BasicStateV2 at " << target_ns <<
+      ADD_FAILURE() << "Timed out waiting for TaskState at " << target_ns <<
         " (last: " << last << ")";
     }
     return result;
@@ -496,11 +499,11 @@ protected:
     publish_occupancy(t_start, t_start, true, false);
     publish_motion(t_start, 0.0);
     auto state = advance_tick_to(t_start);
-    EXPECT_EQ(state.phase, BasicState::STOP_INTERSECTION);
+    EXPECT_EQ(state.phase_id, Phase::STOP_INTERSECTION);
 
     // Wait out standstill_dwell_s() at the stop line in 40ms steps.
     std::int64_t t = t_start;
-    for (int step = 0; step < 20 && state.phase == BasicState::STOP_INTERSECTION; ++step) {
+    for (int step = 0; step < 20 && state.phase_id == Phase::STOP_INTERSECTION; ++step) {
       t += 40000000LL;
       publish_lane(t);
       publish_course(t, true, 0.50, false, 0.50);
@@ -510,7 +513,7 @@ protected:
       publish_motion(t, 0.0);
       state = advance_tick_to(t);
     }
-    EXPECT_EQ(state.phase, BasicState::APPROACH_CROSSWALK);
+    EXPECT_EQ(state.phase_id, Phase::APPROACH_CROSSWALK);
 
     // Advance progress past intersection exit (1.00m) to 1.04m.
     for (int step = 0; step < 5; ++step) {
@@ -533,10 +536,10 @@ protected:
     publish_occupancy(t, t, false, true);
     publish_motion(t, 0.0);
     state = advance_tick_to(t);
-    EXPECT_EQ(state.phase, BasicState::YIELD_CROSSWALK);
+    EXPECT_EQ(state.phase_id, Phase::YIELD_CROSSWALK);
 
     // Wait out standstill_dwell_s() at the crosswalk in 40ms steps.
-    for (int step = 0; step < 20 && state.phase == BasicState::YIELD_CROSSWALK; ++step) {
+    for (int step = 0; step < 20 && state.phase_id == Phase::YIELD_CROSSWALK; ++step) {
       t += 40000000LL;
       publish_lane(t);
       publish_course(t, false, 0.50, true, 0.50);
@@ -546,7 +549,7 @@ protected:
       publish_motion(t, 0.0);
       state = advance_tick_to(t);
     }
-    EXPECT_EQ(state.phase, BasicState::APPROACH_OBSTRUCTION);
+    EXPECT_EQ(state.phase_id, Phase::APPROACH_OBSTRUCTION);
 
     // Advance progress past crosswalk exit (1.91m) to 2.08m.
     for (int step = 0; step < 5; ++step) {
@@ -574,7 +577,7 @@ protected:
     publish_straight_occupied(clear_scan_on_entry ? t_entry : (t_entry - 10000000LL), 0.45);
     publish_motion(t_entry, 0.0);
     state = advance_tick_to(t_entry);
-    EXPECT_EQ(state.phase, BasicState::WAIT_BYPASS);
+    EXPECT_EQ(state.phase_id, Phase::WAIT_BYPASS);
     EXPECT_TRUE(state.hold);
     return state;
   }
@@ -618,7 +621,7 @@ TEST_F(BasicMissionBypass, AsyncCameraDepartsUsingCompletePairNAndPublishesStamp
   publish_straight_occupied(t_n, 0.45);
   publish_motion(t_n, 0.0);
   const auto wait_state = advance_tick_to(t_n);
-  ASSERT_EQ(wait_state.phase, BasicState::WAIT_BYPASS);
+  ASSERT_EQ(wait_state.phase_id, Phase::WAIT_BYPASS);
   EXPECT_TRUE(wait_state.hold);
 
   // Lane n+1 and clear scan n+1 arrive past dwell (t_n1 - t_n = 70ms >= 60ms)
@@ -630,11 +633,11 @@ TEST_F(BasicMissionBypass, AsyncCameraDepartsUsingCompletePairNAndPublishesStamp
   publish_scan(t_n1, -0.112);
   publish_motion(t_n1, 0.0);
   const auto first_bypass = advance_tick_to(t_n1);
-  ASSERT_EQ(first_bypass.phase, BasicState::BYPASS) << first_bypass.reason;
+  ASSERT_EQ(first_bypass.phase_id, Phase::BYPASS) << first_bypass.reason;
   EXPECT_FALSE(first_bypass.hold);
-  EXPECT_EQ(first_bypass.bypass_coverage, BasicState::CLEAR);
-  EXPECT_EQ(to_ns(first_bypass.camera_source.stamp), t_n);
-  EXPECT_EQ(to_ns(first_bypass.scan_source.stamp), t_n);
+  EXPECT_EQ(first_bypass.evidence_coverage, BasicState::COVERAGE_CLEAR);
+  EXPECT_EQ(to_ns(first_bypass.sources[0].source.stamp), t_n);
+  EXPECT_EQ(to_ns(first_bypass.sources[1].source.stamp), t_n);
 
   // Subsequent BYPASS publications carry the current course_features and scan
   // stamps rather than repeating the departure proof stamps.
@@ -645,10 +648,10 @@ TEST_F(BasicMissionBypass, AsyncCameraDepartsUsingCompletePairNAndPublishesStamp
   publish_straight_occupied(t_n2, 0.45);
   publish_motion(t_n2, 0.05);
   const auto next_bypass = advance_tick_to(t_n2);
-  ASSERT_EQ(next_bypass.phase, BasicState::BYPASS) << next_bypass.reason;
+  ASSERT_EQ(next_bypass.phase_id, Phase::BYPASS) << next_bypass.reason;
   EXPECT_FALSE(next_bypass.hold);
-  EXPECT_EQ(to_ns(next_bypass.camera_source.stamp), t_n2);
-  EXPECT_EQ(to_ns(next_bypass.scan_source.stamp), t_n2);
+  EXPECT_EQ(to_ns(next_bypass.sources[0].source.stamp), t_n2);
+  EXPECT_EQ(to_ns(next_bypass.sources[1].source.stamp), t_n2);
 }
 
 TEST_F(BasicMissionBypass, NewerRawScanVetoesDeparture)
@@ -661,8 +664,8 @@ TEST_F(BasicMissionBypass, NewerRawScanVetoesDeparture)
   publish_straight_occupied(t_n, 0.45);
   publish_motion(t_n, 0.0);
   const auto wait_state = advance_tick_to(t_n);
-  ASSERT_EQ(wait_state.phase, BasicState::WAIT_BYPASS);
-  EXPECT_EQ(wait_state.bypass_coverage, BasicState::CLEAR);
+  ASSERT_EQ(wait_state.phase_id, Phase::WAIT_BYPASS);
+  EXPECT_EQ(wait_state.evidence_coverage, BasicState::COVERAGE_CLEAR);
 
   // A newer raw scan arrives past dwell (t_n1 - t_n = 70ms >= 60ms) and shows
   // the bypass path blocked before its straight assessment arrives. It must
@@ -673,9 +676,9 @@ TEST_F(BasicMissionBypass, NewerRawScanVetoesDeparture)
   publish_scan(t_n1, -0.046);
   publish_motion(t_n1, 0.0);
   const auto vetoed = advance_tick_to(t_n1);
-  EXPECT_EQ(vetoed.phase, BasicState::WAIT_BYPASS);
+  EXPECT_EQ(vetoed.phase_id, Phase::WAIT_BYPASS);
   EXPECT_TRUE(vetoed.hold);
-  EXPECT_NE(vetoed.bypass_coverage, BasicState::CLEAR);
+  EXPECT_NE(vetoed.evidence_coverage, BasicState::COVERAGE_CLEAR);
 }
 
 TEST_F(BasicMissionBypassSlowDwell, MissingAndStalePairsStayHeld)
@@ -691,7 +694,7 @@ TEST_F(BasicMissionBypassSlowDwell, MissingAndStalePairsStayHeld)
   publish_straight_occupied(t_missing, 0.45);
   publish_motion(t_missing, 0.0);
   const auto held_missing = advance_tick_to(t_missing);
-  EXPECT_EQ(held_missing.phase, BasicState::WAIT_BYPASS);
+  EXPECT_EQ(held_missing.phase_id, Phase::WAIT_BYPASS);
   EXPECT_TRUE(held_missing.hold);
 
   // Supply one complete clear pair while standstill dwell is not yet met.
@@ -702,7 +705,7 @@ TEST_F(BasicMissionBypassSlowDwell, MissingAndStalePairsStayHeld)
   publish_straight_occupied(t_pair, 0.45);
   publish_motion(t_pair, 0.0);
   const auto held_dwell = advance_tick_to(t_pair);
-  EXPECT_EQ(held_dwell.phase, BasicState::WAIT_BYPASS);
+  EXPECT_EQ(held_dwell.phase_id, Phase::WAIT_BYPASS);
   EXPECT_TRUE(held_dwell.hold);
 
   // Advance past sensor_timeout_s (0.35s) and standstill_dwell_s (0.40s) with
@@ -713,14 +716,14 @@ TEST_F(BasicMissionBypassSlowDwell, MissingAndStalePairsStayHeld)
   publish_lane(t_cam);
   publish_course(t_cam);
   publish_motion(t_cam, 0.0);
-  ASSERT_EQ(advance_tick_to(t_cam).phase, BasicState::WAIT_BYPASS);
+  ASSERT_EQ(advance_tick_to(t_cam).phase_id, Phase::WAIT_BYPASS);
 
   const std::int64_t t_scan = t_entry + 440000000LL;
   publish_scan(t_scan, -0.112);
   publish_straight_occupied(t_scan, 0.45);
   publish_motion(t_scan, 0.0);
   const auto held_stale = advance_tick_to(t_scan);
-  EXPECT_EQ(held_stale.phase, BasicState::WAIT_BYPASS);
+  EXPECT_EQ(held_stale.phase_id, Phase::WAIT_BYPASS);
   EXPECT_TRUE(held_stale.hold);
 }
 }  // namespace

@@ -132,3 +132,13 @@ The [interface control document](../../../docs/design/interface-control.md#if-ru
 defines run identity and outcomes. The
 [verification gate](../../../docs/design/verification-validation.md#first-increment-acceptance)
 defines scoring. This package implements a simulation profile only.
+
+## Task state (`/mission/task_state`)
+
+Mission publishes a generic `TaskState` for both tasks, replacing `/mission/basic_state`.
+Basic publishes one every tick (idle states, with no run identity, included); its
+`phase_id` is the Basic phase number, `epoch` counts phase or hold changes, and
+`sources` names the camera and scan the decision used. Qualification publishes one
+during a run (phase from the mission status, `epoch` counts hold changes);
+authority does not join it. Motion authority consumes the Basic state, the scorer reads
+it, and archived recordings keep their `BasicStateV2`.

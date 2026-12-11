@@ -242,7 +242,8 @@ def score_basic(settings, measurement, samples, trace, shared):
 
 
 
-BASIC_STATE = '/mission/basic_state'
+BASIC_STATE = '/mission/basic_state'  # archived recordings (before the generic task state)
+TASK_STATE = '/mission/task_state'
 FEATURES = '/perception/course_features'
 OCCUPANCY = '/perception/crossing_occupancy'
 CONTROL_EVENTS = '/authority/control/_service_event'
@@ -250,13 +251,55 @@ REGISTER_EVENTS = '/authority/register_run/_service_event'
 START_EVENTS = '/mission/drive_practice/_action/send_goal/_service_event'
 CANCEL_EVENTS = '/mission/drive_practice/_action/cancel_goal/_service_event'
 EXTRA_TOPICS = {
-    BASIC_STATE, FEATURES, OCCUPANCY, CONTROL_EVENTS, REGISTER_EVENTS, START_EVENTS, CANCEL_EVENTS, '/scan', '/clock',
+    BASIC_STATE, TASK_STATE, FEATURES, OCCUPANCY, CONTROL_EVENTS, REGISTER_EVENTS, START_EVENTS, CANCEL_EVENTS, '/scan', '/clock',
     '/mission/intent', '/authority/status', '/sim/cmd_vel', '/perception/stopping',
 }
 
 
 def stamp_ns(time):
     return time.sec * 1_000_000_000 + time.nanosec
+
+
+class BasicStateView:
+    """A recorded TaskState read as the Basic state the proofs were written against.
+
+    New recordings carry /mission/task_state; recordings made before it carry /mission/basic_state,
+    which the proofs read directly. phase_id is the Basic phase number, epoch_since the
+    reference_since, and the camera and scan stamps are the sources named "camera" and "scan".
+    """
+    APPROACH_STOP, STOP_INTERSECTION, APPROACH_CROSSWALK, YIELD_CROSSWALK = 0, 1, 2, 3
+    APPROACH_OBSTRUCTION, WAIT_BYPASS, BYPASS, VERIFY_LANE_RETURN = 4, 5, 6, 7
+    APPROACH_FINISH, STOP_AT_FINISH, FAULT = 8, 9, 10
+    UNKNOWN, CLEAR, OCCUPIED = 0, 1, 2
+
+    def __init__(self, message):
+        self._message = message
+
+    def _source(self, name):
+        return next(item.source.stamp for item in self._message.sources if item.name == name)
+
+    @property
+    def phase(self):
+        return self._message.phase_id
+
+    @property
+    def reference_since(self):
+        return self._message.epoch_since
+
+    @property
+    def bypass_coverage(self):
+        return self._message.evidence_coverage
+
+    @property
+    def camera_stamp(self):
+        return self._source('camera')
+
+    @property
+    def scan_stamp(self):
+        return self._source('scan')
+
+    def __getattr__(self, name):
+        return getattr(self._message, name)
 
 
 def stamp_s(message):
@@ -324,7 +367,7 @@ def check_receipts(decoded, receipt_times, trace, measurement):
     continuous(clock_samples, begin, tail, early, '/clock simulation-time samples')
     by_message = {}
     for topic in (
-        BASIC_STATE, FEATURES, OCCUPANCY, '/scan', '/mission/status', '/mission/intent',
+        BASIC_STATE, TASK_STATE, FEATURES, OCCUPANCY, '/scan', '/mission/status', '/mission/intent',
         '/mission/result', '/authority/status', '/drive/authorized', '/feedback/motion', '/sim/truth',
     ):
         pairs = zip(decoded[topic], receipt_times.get(topic, ()), strict=True)
@@ -729,8 +772,9 @@ def course_proof(decoded, received, settings, trace, measurement):
     case, end = trace['case'], trace['result_s']
     basic = settings['scene']['basic']
     sensor_age = settings['limits']['sensor_timeout_s']
+    recorded_states = decoded[BASIC_STATE] or decoded[TASK_STATE]
     states = [
-        m for m in decoded[BASIC_STATE] if
+        m for m in recorded_states if
         m.session_id == settings['session_id'] and m.arm_id == trace['arm_id']
         and m.run_id == trace['run_id'] and trace['start_s'] <= stamp_s(m) <= end
     ]
@@ -886,6 +930,8 @@ def score(directory, probe_path, shared):
     settings, counts, decoded = shared['open_record'](
         directory, extra_topics=EXTRA_TOPICS, receipt_times=receipt_times, topic_types=topic_types,
     )
+    # Wrap once, so the receipt times (keyed by object) still find each state.
+    decoded[TASK_STATE] = [BasicStateView(m) for m in decoded[TASK_STATE]]
     probe = validate_probe(directory, settings, probe_path)
     trace = dict(probe)
     measurement = limits_for_score(settings)
