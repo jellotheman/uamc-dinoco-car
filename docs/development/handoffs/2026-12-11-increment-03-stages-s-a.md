@@ -91,9 +91,10 @@ Everything above is simulation and replay. Specifically:
 ## 5. Open items
 
 - **S3 (detector speed on the Pi 5)** waits for a powered Pi (Q4).
-- **D3 smoothing is not implemented.** `map` to `odom` is held between snaps
-  and steps at an accepted snap (REP-105 allows a step in `map`; the tracker
-  does not read it). Revisit at T9 when a route tracker uses `s`.
+- **D3 smoothing is done** (the `D3:` commit after `1be6dc7`). `map` to `odom` is held
+  between snaps and, at an accepted snap, blends to its new value over
+  `correction_blend_m` (0.4 m) of odometry travel; `RouteProgress` takes the
+  correction at once. Sim-checked only; the 0.4 m is not measured on the car.
 - **Lateral `d` and heading `psi` on the car.** With no lane measurement the
   matcher knows only travelled distance. It needs the lane tracker's offset on
   the car (C4). In the sim a pure-pursuit driver swung 0.6 m off the route in

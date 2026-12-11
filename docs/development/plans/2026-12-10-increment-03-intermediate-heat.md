@@ -281,8 +281,11 @@ Stage A is done in simulation (S3 pending the Pi). Later stages must know:
   too far; Nav2 RPP held the route (after-snap error at most 0.093 m,
   between snaps 0.154 m with `car_like` odometry). Landmark density (a 19 m gap
   has no overlay landmark) and the real miss rate are C4 questions.
-- **D3 smoothing is not done.** `map` to `odom` steps at an accepted snap and
-  is held between snaps. T9 revisits it when a route tracker reads `s`.
+- **D3 smoothing is done** (after stage A, the `D3:` commit on `increment-3`).
+  `map` to `odom` is held between snaps and blends to an accepted snap's value
+  over 0.4 m of odometry travel (`correction_blend_m`); `RouteProgress` `s`
+  takes the correction at once. Sim-checked; what remains of D3 is the lateral
+  measurement on the car.
 - **T2 refuses some movements.** Under the 0.411 m minimum radius: 14
   keep-right and 13 keep-left movements, at nodes 186, 187, 199, 200, 206–208,
   210, 242, 245, 262, 270, 402 and 482. The roundabout and the junction near
