@@ -46,6 +46,28 @@ TOPICS = ('/perception/signs', '/perception/signals', '/perception/bays', '/perc
 # never share a topic and a run can compare them. Recorded as the reference, never read by drive.
 TRUTH_REFERENCE_PARAMETERS = {'signs_topic': '/sim/truth_signs', 'signals_topic': '/sim/truth_signals'}
 TRUTH_REFERENCE_TOPICS = tuple(TRUTH_REFERENCE_PARAMETERS.values())
+# Landmark events (`LandmarkEvent`) have two possible publishers: the truth observer (oracle) and
+# the lane node's camera detector (`publish_landmarks`). One topic carries one source, enforced
+# here and again at the truth observer's startup: with camera landmarks on, the truth observer's
+# copies go to the reference topic and the matcher snaps to the camera's alone.
+LANDMARKS_TOPIC = '/perception/landmarks'
+TRUTH_LANDMARKS_TOPIC = '/sim/truth_landmarks'
+
+
+def truth_landmark_parameters(camera_landmarks):
+    """The truth observer's landmark parameters: where it publishes, and whether the camera also
+    publishes landmarks (the node refuses to share the camera's topic)."""
+    topic = TRUTH_LANDMARKS_TOPIC if camera_landmarks else LANDMARKS_TOPIC
+    check_landmark_topics(topic, camera_landmarks)
+    return {'landmarks_topic': topic, 'camera_landmarks': bool(camera_landmarks)}
+
+
+def check_landmark_topics(truth_topic, camera_landmarks):
+    if camera_landmarks and truth_topic == LANDMARKS_TOPIC:
+        raise ValueError(f'the truth observer and the camera detector would both publish {LANDMARKS_TOPIC}: '
+                         f'the truth observer must use {TRUTH_LANDMARKS_TOPIC} when camera landmarks are on')
+
+
 # What only the camera observation node publishes (pedestrians and obstacle cars, with LiDAR range).
 OBSERVATION_TOPICS = ('/perception/objects',)
 # The 2-D detector's output (T8a), recorded only when `detector:=true`.
@@ -54,7 +76,7 @@ DETECTOR_TOPICS = ('/perception/detections',)
 # and signals topics are the truth observer's too, one source per topic) and the object topic.
 CAMERA_OBSERVATION_TOPICS = ('/perception/signs', '/perception/signals', *OBSERVATION_TOPICS)
 # What a replay carries beyond the course topics when the recording has them.
-REPLAYED_OBSERVATION_TOPICS = (*OBSERVATION_TOPICS, *TRUTH_REFERENCE_TOPICS)
+REPLAYED_OBSERVATION_TOPICS = (*OBSERVATION_TOPICS, *TRUTH_REFERENCE_TOPICS, TRUTH_LANDMARKS_TOPIC)
 LOCALIZATION_TOPICS = ('/sim/route_truth', '/localization/route_progress')
 INPUT_TOPICS = ('/sim/truth', '/sim/signal_truth')
 

@@ -40,6 +40,8 @@ COURSE_TOPIC_TYPES = {
     # truth observer's signs and signals moved aside while it publishes the real ones.
     '/perception/objects': ObjectObservation,
     '/sim/truth_signs': SignObservation, '/sim/truth_signals': SignalObservation,
+    # Truth landmark events moved aside while the lane node publishes the camera's (T8f-a).
+    '/sim/truth_landmarks': LandmarkEvent,
 }
 
 
@@ -47,7 +49,8 @@ COURSE_TOPIC_TYPES = {
 # `meta.source`, and a message's source must be one a producer of its topic can state.
 OBSERVATION_TOPICS = {'/sim/signal_truth', '/perception/signs', '/perception/signals',
                       '/perception/bays', '/perception/zones', '/perception/landmarks',
-                      '/sim/truth_signs', '/sim/truth_signals', '/perception/objects'}
+                      '/sim/truth_signs', '/sim/truth_signals', '/sim/truth_landmarks',
+                      '/perception/objects'}
 
 
 @contextmanager

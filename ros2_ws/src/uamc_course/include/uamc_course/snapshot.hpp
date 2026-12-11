@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -102,6 +103,14 @@ public:
   /// Indices into edges() leaving node `node_index`, in file order.
   const std::vector<std::size_t> & out_edges(std::size_t node_index) const;
 
+  /// The edges a zone covers: its `edges` plus, for a polygon, every edge whose midpoint lies
+  /// inside it (even-odd rule). Empty for an unknown zone ID. Resolved once, in `build`.
+  const std::vector<EdgeId> & zone_edges(const std::string & zone_id) const;
+
+  /// The speed limit (m/s) on each limited edge: the lowest `speed_limit` zone rule covering it.
+  /// The one encoding of a speed limit; the reference path carries it as `speed_hint_mps`.
+  const std::map<EdgeId, double> & speed_limits() const {return speed_limits_;}
+
   /// Edge IDs of every closure with active == true.
   std::vector<EdgeId> active_closed_edges() const;
 
@@ -114,6 +123,8 @@ private:
   std::vector<Landmark> landmarks_;
   std::vector<Junction> junctions_;
   std::vector<RoundaboutGeometry> roundabouts_;
+  std::map<std::string, std::vector<EdgeId>> zone_edges_;
+  std::map<EdgeId, double> speed_limits_;
   std::unordered_map<NodeId, std::size_t> node_index_;
   std::unordered_map<EdgeId, std::size_t> edge_index_;
   std::vector<std::vector<std::size_t>> out_edges_;

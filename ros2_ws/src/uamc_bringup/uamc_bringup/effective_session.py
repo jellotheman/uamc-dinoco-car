@@ -433,6 +433,11 @@ class EffectiveSession:
             parameters.update(_basic_parameters(self.scene['basic']))
         return {**parameters, 'session_id': session_id}
 
+    @property
+    def camera_landmarks(self):
+        """Whether the lane node publishes camera landmark events (`publish_landmarks`)."""
+        return bool(self.parameters(session_id='').get('publish_landmarks', False))
+
     def tracker_snapshot(self):
         """What drives the lane and the Basic bypass: the selection and the entry that was run."""
         return {

@@ -147,8 +147,8 @@ BasicCourse::BasicCourse(
   limits_.intersection_allowed = node.declare_parameter("basic_intersection_allowed", true);
   limits_.bypass_allowed = node.declare_parameter("basic_bypass_allowed", true);
   footprint_ = {
-    parameter("footprint_front", 0.30), parameter("footprint_rear", 0.10),
-    parameter("footprint_half_width", 0.125)
+    node.declare_parameter<double>("footprint_front"), node.declare_parameter<double>("footprint_rear"),
+    node.declare_parameter<double>("footprint_half_width")
   };
   limits_.footprint_front_m = footprint_.front;
   limits_.footprint_rear_m = footprint_.rear;

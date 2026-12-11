@@ -103,13 +103,13 @@ public:
     state_.phase = "idle";
     state_.reason = "Waiting for Arm and Start";
     tracking_config_.name = "lane";
-    tracking_config_.wheelbase_m = declare_parameter("wheelbase", 0.232);
+    tracking_config_.wheelbase_m = declare_parameter<double>("wheelbase");
     tracking_config_.lookahead_m = declare_parameter("lookahead_m", 0.60);
     const auto tracker_class = declare_parameter("tracker", std::string("uamc_tracking/PurePursuitTracker"));
     tracking_config_.parameters_file = declare_parameter("tracker_parameters_file", std::string{});
     const auto max_speed = declare_parameter("max_speed", 0.24);
     drive_limits_.cruise_speed_mps = declare_parameter("cruise_speed_mps", 0.16);
-    tracking_config_.max_steering_rad = declare_parameter("max_steering", 0.5);
+    tracking_config_.max_steering_rad = declare_parameter<double>("max_steering");
     timeout_ = declare_parameter("sensor_timeout_s", 0.35);
     // The Nav2 host's costmap activates in the background in about 2.5 s; 10 s is four times that
     // and still short of the costmap's own 30 s transform wait, so a host that never comes up

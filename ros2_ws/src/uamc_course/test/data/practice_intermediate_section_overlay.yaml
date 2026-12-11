@@ -87,15 +87,19 @@ zones:
     kind: bus_lane
     edges: [1256, 1257]
     rules:
-      - {type: lane_use, params: {allowed: bus_only, penalty: closed}}
+      - {type: lane_use, params: {allowed: bus_only, penalty: infraction}}
   - id: z_fog_example
     kind: fog
     polygon: [[6.5, 0.2], [9.0, 0.2], [9.0, 1.5], [6.5, 1.5]]
     rules:
       - {type: visibility, params: {max_range_m: 0.8}}
-
-speed_hints:
-  - {id: sh_ring, edges: [1362, 1364, 1365, 1367, 1368, 1369, 1371, 1372], speed_mps: 0.5}
+  # The one speed encoding: a zone with a speed_limit rule (here the ring edges; a polygon-only zone
+  # works the same, resolved to the edges whose midpoint it contains).
+  - id: z_ring_speed
+    kind: speed
+    edges: [1362, 1364, 1365, 1367, 1368, 1369, 1371, 1372]
+    rules:
+      - {type: speed_limit, params: {speed_mps: "0.5"}}
 
 closures:
   - {id: closure_example, edges: [1257], active: false, reason: "surprise-rule example, off"}

@@ -5,8 +5,7 @@
 #include <vector>
 
 #include "uamc_assessment/angle.hpp"
-#include "uamc_course/graph.hpp"
-#include "uamc_course/overlay.hpp"
+#include "uamc_course/course_route.hpp"
 #include "uamc_task/task_definition.hpp"
 
 namespace uamc_localization
@@ -36,13 +35,12 @@ CourseMatcher::CourseMatcher(const rclcpp::NodeOptions & options)
   const auto text = [this](const char * name, const std::string & fallback = "") {
       return declare_parameter<std::string>(name, fallback);
     };
-  const std::string graph = text("graph_file");
-  const std::string overlay = text("overlay_file");
+  auto setup = uamc_course::declare_route_setup(*this);
+  if (!setup) {
+    throw std::runtime_error("course matcher: graph_file and overlay_file are required");
+  }
   const std::string task = text("task");
   const std::string declared = text("start_id");
-  const std::string route_start = text("route_start_id");
-  const auto via = declare_parameter("route_via", std::vector<std::string>{});
-  const std::string to = text("route_to");
   route_id_ = text("route_id", "route");
   publish_tf_ = declare_parameter("publish_tf", true);
   start_on_arm_ = declare_parameter("start_on_arm", true);
@@ -62,10 +60,6 @@ CourseMatcher::CourseMatcher(const rclcpp::NodeOptions & options)
   config.lost_after_rejections = static_cast<int>(
     declare_parameter<int64_t>("lost_after_rejections", config.lost_after_rejections));
 
-  course_ = uamc_course::CourseSnapshot::build(
-    uamc_course::load_graphml_file(graph), uamc_course::load_overlay_file(overlay));
-  course_revision_ = course_->revision();
-
   // D12: the start is declared by the task. An explicit `start_id` (a simulation check placing the
   // car elsewhere, or a launch that knows better) wins over the task definition's.
   start_id_ = declared;
@@ -76,11 +70,17 @@ CourseMatcher::CourseMatcher(const rclcpp::NodeOptions & options)
       throw std::runtime_error("course matcher: unknown task '" + task + "'");
     }
   }
-  const std::string planned_from = route_start.empty() ? start_id_ : route_start;
-  if (planned_from.empty()) {
+  if (setup->start_id.empty()) {
+    setup->start_id = start_id_;
+  }
+  if (setup->start_id.empty()) {
     throw std::runtime_error("course matcher: no route start (set the task's start or route_start_id)");
   }
-  const auto path = uamc_course::plan_route_reference(*course_, planned_from, via, to);
+  const std::string planned_from = setup->start_id;
+  auto route = uamc_course::build_course_route(*setup);
+  course_ = route.course;
+  course_revision_ = course_->revision();
+  const auto path = route.path;
   localizer_ = std::make_unique<RouteLocalizer>(course_, path, config);
   start_problem_ = start_on_arm_ ? "waiting for the run to be armed" : "waiting for odometry";
 

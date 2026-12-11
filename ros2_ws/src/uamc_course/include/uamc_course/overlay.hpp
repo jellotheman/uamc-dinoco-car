@@ -97,7 +97,7 @@ struct Roundabout
 /// rules (red bus lane, fog, passing permission) need data, not a new struct.
 struct ZoneRule
 {
-  std::string type;  ///< for example "lane_use", "speed_limit", "no_passing"
+  std::string type;  ///< for example "lane_use", "speed_limit" (needs `speed_mps`), "no_passing"
   std::map<std::string, std::string> params;
 };
 
@@ -109,13 +109,6 @@ struct Zone
   std::vector<Point2> polygon;
   std::vector<EdgeId> edges;
   std::vector<ZoneRule> rules;
-};
-
-struct SpeedHint
-{
-  std::string id;
-  std::vector<EdgeId> edges;
-  double speed_mps = 0.0;
 };
 
 /// Edges the planner must not use while active (Grand Finale surprise rule).
@@ -157,7 +150,6 @@ struct Overlay
   std::vector<ParkingBay> parking_bays;
   std::vector<Roundabout> roundabouts;
   std::vector<Zone> zones;
-  std::vector<SpeedHint> speed_hints;
   std::vector<Closure> closures;
 };
 

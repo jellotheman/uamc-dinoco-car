@@ -48,33 +48,6 @@ double tan_half(double turn)
   return a > PI / 2.0 - 1e-9 ? 1e9 : std::tan(a);
 }
 
-std::map<EdgeId, double> speed_hints(const CourseSnapshot & course)
-{
-  std::map<EdgeId, double> hints;
-  const auto add = [&hints](EdgeId edge, double speed) {
-      const auto it = hints.find(edge);
-      if (it == hints.end() || speed < it->second) {hints[edge] = speed;}
-    };
-  for (const auto & hint : course.overlay().speed_hints) {
-    for (const auto edge : hint.edges) {add(edge, hint.speed_mps);}
-  }
-  // A zone may carry a `speed_limit` rule with a `speed_mps` parameter.
-  for (const auto & zone : course.overlay().zones) {
-    for (const auto & rule : zone.rules) {
-      if (rule.type != "speed_limit") {continue;}
-      const auto it = rule.params.find("speed_mps");
-      if (it == rule.params.end()) {continue;}
-      try {
-        const double speed = std::stod(it->second);
-        for (const auto edge : zone.edges) {add(edge, speed);}
-      } catch (const std::exception &) {
-        // A malformed parameter gives no hint; the snapshot does not judge it.
-      }
-    }
-  }
-  return hints;
-}
-
 ReferencePoint evaluate(const Primitive & p, double u)
 {
   ReferencePoint pt;
@@ -341,7 +314,7 @@ ReferenceOutcome build_reference(
     }
   }
 
-  const auto hints = speed_hints(course);
+  const auto & hints = course.speed_limits();
   double total = 0.0;
   for (const auto & p : prims) {total += p.length;}
   std::vector<ReferencePoint> points;
@@ -375,7 +348,7 @@ ReferenceOutcome build_reference(
 
 std::shared_ptr<const ArcLengthPath> plan_route_reference(
   const CourseSnapshot & course, const std::string & start_id, const std::vector<NodeId> & via,
-  const NodeId & to, std::vector<EdgeId> * edges, const ReferenceConfig & config)
+  const NodeId & to, const ReferenceConfig & config, std::vector<EdgeId> * edges)
 {
   const StartPose * start = course.find_start(start_id);
   if (start == nullptr) {

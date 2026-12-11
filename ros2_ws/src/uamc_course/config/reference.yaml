@@ -1,0 +1,12 @@
+# The reference path every route is drawn with (T8f-a). One source for every node and tool that
+# plans a route: the matcher, the truth observer, the lane and observation nodes, the sim route
+# driver, `course_export`, the sim world writer and the scorer. Launches read it and pass it as
+# `route_min_radius_m` and `route_spacing_m`; the nodes have no default for the radius and refuse
+# to start without it.
+#
+# min_radius_m is the car's minimum turning radius, the one measured value
+# (uamc_bringup/config/physical_vehicle.yaml `vehicle.min_turn_radius_m`, A4 on the car). A test in
+# uamc_bringup pins the two together; when C4 re-measures the car, change both.
+min_radius_m: 0.411
+# Resample spacing along the drawn path.
+spacing_m: 0.05

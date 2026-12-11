@@ -199,9 +199,11 @@ std::string snapshot_to_json(const CourseSnapshot & course)
           j.close('}');
         });
     });
-  list(j, "speed_hints", o.speed_hints, [&](const SpeedHint & s) {
-      j.field("id", s.id).field("speed_mps", s.speed_mps);
-      edge_ids(j, "edges", s.edges);
+  // The one speed encoding: zone `speed_limit` rules resolved to edges (lowest where they overlap).
+  const std::vector<std::pair<EdgeId, double>> limits(
+    course.speed_limits().begin(), course.speed_limits().end());
+  list(j, "speed_limits", limits, [&](const std::pair<EdgeId, double> & limit) {
+      j.field("edge", limit.first).field("speed_mps", limit.second);
     });
   list(j, "closures", o.closures, [&](const Closure & c) {
       j.field("id", c.id).field("active", c.active).field("reason", c.reason);
@@ -212,10 +214,11 @@ std::string snapshot_to_json(const CourseSnapshot & course)
 }
 
 std::string snapshot_to_json(
-  const CourseSnapshot & course, const PlannedRoute & route, double spacing_m)
+  const CourseSnapshot & course, const PlannedRoute & route, const ReferenceConfig & config,
+  double spacing_m)
 {
   std::vector<EdgeId> edges;
-  const auto path = plan_route_reference(course, route.start_id, route.via, route.to, &edges);
+  const auto path = plan_route_reference(course, route.start_id, route.via, route.to, config, &edges);
   Json j;
   j.open('{');
   j.field("start", route.start_id);

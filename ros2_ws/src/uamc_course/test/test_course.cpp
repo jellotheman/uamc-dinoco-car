@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -405,7 +407,7 @@ TEST(Overlay, PracticeSectionLoadsAndResolves)
   EXPECT_EQ(overlay.roundabouts[0].entries.size(), 3U);
   EXPECT_EQ(overlay.parking_bays.size(), 2U);
   EXPECT_EQ(overlay.parking_bays[1].entry, "reverse");
-  ASSERT_EQ(overlay.zones.size(), 3U);
+  ASSERT_EQ(overlay.zones.size(), 4U);
   EXPECT_EQ(overlay.zones[1].kind, "bus_lane");
   EXPECT_EQ(overlay.zones[1].rules.at(0).params.at("allowed"), "bus_only");
   EXPECT_EQ(overlay.zones[2].polygon.size(), 4U);
@@ -513,6 +515,70 @@ TEST(OverlayValidation, ClosuresFeedThePlanner)
   EXPECT_EQ(course->active_closed_edges(), (std::vector<EdgeId>{3}));
 }
 
+// A speed limit and a closure each have one encoding (T8f-a): a zone `speed_limit` rule and a
+// `closures` entry. A malformed or empty speed zone is an error, never a missing limit.
+std::shared_ptr<const CourseSnapshot> square_course(const std::string & zones)
+{
+  const auto xml = tiny_graphml(
+    {{"A", {0, 0}}, {"B", {1, 0}}, {"C", {1, 1}}, {"D", {5, 5}}},
+    {{"A", "B", "1"}, {"B", "C", "2"}, {"C", "D", "3"}});
+  return CourseSnapshot::build(parse_graphml(xml, "d"), overlay_from(zones));
+}
+
+TEST(OverlayValidation, APolygonOnlySpeedZoneLimitsTheEdgesInsideIt)
+{
+  // Edge 1's midpoint (0.5, 0) and edge 2's (1, 0.5) are inside; edge 3's (3, 3) is not.
+  const auto course = square_course(
+    "zones:\n  - id: z\n    kind: speed\n    polygon: [[-0.2, -0.2], [1.2, -0.2], [1.2, 1.2], [-0.2, 1.2]]\n"
+    "    rules:\n      - {type: speed_limit, params: {speed_mps: \"0.3\"}}\n");
+  EXPECT_EQ(course->zone_edges("z"), (std::vector<EdgeId>{1, 2}));
+  EXPECT_EQ(course->speed_limits(), (std::map<EdgeId, double>{{1, 0.3}, {2, 0.3}}));
+}
+
+TEST(OverlayValidation, OverlappingSpeedZonesKeepTheLowestLimit)
+{
+  const auto course = square_course(
+    "zones:\n  - {id: a, kind: speed, edges: [1, 2], rules: [{type: speed_limit, params: {speed_mps: \"0.5\"}}]}\n"
+    "  - {id: b, kind: speed, edges: [2], rules: [{type: speed_limit, params: {speed_mps: \"0.2\"}}]}\n");
+  EXPECT_EQ(course->speed_limits(), (std::map<EdgeId, double>{{1, 0.5}, {2, 0.2}}));
+}
+
+TEST(OverlayValidation, AMalformedOrEmptySpeedZoneIsRefused)
+{
+  for (const std::string speed : {"fast", "0", "-1", "0.3m", "nan", ""}) {
+    try {
+      square_course(
+        "zones:\n  - {id: z, kind: speed, edges: [1], rules: [{type: speed_limit, params: {speed_mps: \"" +
+        speed + "\"}}]}\n");
+      FAIL() << "speed_mps '" << speed << "' was accepted";
+    } catch (const CourseError & error) {
+      EXPECT_TRUE(error.has_code("overlay.value")) << speed;
+    }
+  }
+  EXPECT_THROW(
+    square_course("zones:\n  - {id: z, kind: speed, edges: [1], rules: [{type: speed_limit}]}\n"),
+    CourseError);
+  // A polygon that contains no edge midpoint gives no limit, which is an error.
+  EXPECT_THROW(
+    square_course(
+      "zones:\n  - id: z\n    kind: speed\n    polygon: [[10, 10], [11, 10], [11, 11]]\n"
+      "    rules:\n      - {type: speed_limit, params: {speed_mps: \"0.3\"}}\n"),
+    CourseError);
+}
+
+TEST(OverlayValidation, TheOldSpeedHintsListAndAClosedZoneRuleAreRefused)
+{
+  EXPECT_THROW(
+    square_course("speed_hints:\n  - {id: sh, edges: [1], speed_mps: 0.5}\n"), CourseError);
+  try {
+    square_course(
+      "zones:\n  - {id: z, kind: bus_lane, edges: [1], rules: [{type: lane_use, params: {penalty: closed}}]}\n");
+    FAIL();
+  } catch (const CourseError & error) {
+    EXPECT_TRUE(error.has_code("overlay.value"));
+  }
+}
+
 TEST(OverlayValidation, AcceptsEmptyAndRejectsMalformedYaml)
 {
   EXPECT_NO_THROW(overlay_from(""));
@@ -601,6 +667,18 @@ TEST(OverlayValidation, ZoneNeedsGeometryAndRules)
 {
   const auto overlay = overlay_from("zones:\n  - {id: z, kind: fog}\n");
   EXPECT_TRUE(has_code(issues_of_build(real_graph(), overlay), "overlay.value"));
+}
+
+// T8f-a: the one parse of an edge ID carried as text in ROS messages.
+TEST(EdgeIdText, ParsesWholeNumbersInRangeAndNothingElse)
+{
+  EXPECT_EQ(parse_edge_id("1069"), std::optional<EdgeId>(1069));
+  EXPECT_EQ(parse_edge_id("0"), std::optional<EdgeId>(0));
+  EXPECT_EQ(parse_edge_id("65535"), std::optional<EdgeId>(65535));
+  for (const std::string bad : {"", "65536", "-1", "12a", " 12", "1.5", "edge"}) {
+    EXPECT_FALSE(parse_edge_id(bad)) << bad;
+  }
+  EXPECT_EQ(edge_id_text(1069), "1069");
 }
 
 }  // namespace

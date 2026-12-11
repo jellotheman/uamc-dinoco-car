@@ -78,7 +78,7 @@ ros2 run uamc_localization course_matcher --ros-args -p use_sim_time:=true \
 | `graph_file`, `overlay_file` | The course (only T1 parses them). |
 | `task` | Task ID or alias: its definition's `start_id` is the declared start (D12). |
 | `start_id` | Overrides the task's start (a simulation check placing the car elsewhere; the sim course session, whose Qualification task declares none). |
-| `route_start_id` (default: the declared start), `route_via`, `route_to` | The route, planned with `plan_route_reference` (the same call the truth observer makes) from the node of that start. |
+| `route_start_id` (default: the declared start), `route_via`, `route_to`, `route_min_radius_m` (required), `route_spacing_m` | The route, planned by `uamc_course::build_course_route` from the node of that start: the same setup, radius and spacing as the truth observer, the lane and observation nodes and the sim route driver ([one route setup](../uamc_course/README.md#one-route-setup)), so every `route_s` is on one arc length. The node does not start without `route_min_radius_m`. |
 | `odometry_topic` (`/odometry/filtered`), `publish_tf`, `route_id` | |
 | Estimator bounds | `start_sigma_m`, `odom_scale_sigma`, `gate_sigmas`, `min_gate_m`, `max_gate_m`, `default_ahead_sigma_m`, `beside_lane_sigma_m` (0.25 m added to a sign's or bay's range sigma), `lateral_valid_travel_m`, `dead_reckoning_after_m`, `lost_after_rejections` (defaults above, all provisional until C4). |
 | `correction_blend_m` (0.4) | Odometry travel over which `map` to `odom` blends to an accepted snap (D3). 0 steps it. Provisional until C4. |

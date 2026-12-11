@@ -270,6 +270,18 @@ recording and the evidence).
 | `/perception/zones` | `ZoneObservation` | Each polygon zone of the overlay with any sample point (vertices, centroid) in view: `CLEAR` (`occupied_zones` is the hook), `coverage` the fraction seen. Edge-only zones (bus lane) are not reported |
 | `/perception/landmarks` | `LandmarkEvent` | `EVENT_OBSERVED` when a stop line, crosswalk, sign or bay first comes into view (range, aligned with the direction of travel; signs also facing the lens), `EVENT_CROSSED` when the rear axle reaches it with the footprint over it (stop lines and crosswalks: lane half width plus the footprint half width sideways; signs and bays: 0.6 m abeam). A crossing needs the car to have been before it; it re-arms once the landmark is 0.15 m ahead again. Crosswalks are crossed at their near edge. Landmarks of other movements that the car passes (the ring's other entry line and sign, the junction's crosswalk) are reported too, with `along_route_valid` false: a consumer keys by ID and route. `along_route_valid`, `edge_id` and `s_m` come from T2's `ArcLengthPath` for landmarks on the route (`s_of_edge_offset`; bays by projection onto their route edge), with `s_variance_m2` |
 
+**One source per landmark topic (T8f-a).** `/perception/landmarks` can have two publishers: this
+node and the lane node's camera detector (`publish_landmarks`). They never share the topic: with
+camera landmarks on (`camera_landmarks` in the session, or the standalone launch's
+`camera_landmarks:=true`), the truth observer's events move to `/sim/truth_landmarks` (parameter
+`landmarks_topic`, recorded and replayed as a reference) and the matcher snaps to the camera's
+alone. The launch picks the topic (`truth_config.truth_landmark_parameters`) and the node refuses
+to start with `camera_landmarks` true and `landmarks_topic` still `/perception/landmarks`. The
+node takes its route from the same parameters as every route node
+(`graph_file`, `overlay_file`, `route_start_id`, `route_via`, `route_to`, `route_min_radius_m`,
+[one route setup](../uamc_course/README.md#one-route-setup)); the launches build them with
+`uamc_sim.course_route.route_parameters`. It no longer reads the scene manifest.
+
 The camera is the simulator's own: `profile.yaml` (`camera_x`, `camera_z` above the
 rear axle height, `camera_pitch` down, `camera_horizontal_fov`, and the vertical
 field of view from the image aspect), so a changed profile changes what is seen.

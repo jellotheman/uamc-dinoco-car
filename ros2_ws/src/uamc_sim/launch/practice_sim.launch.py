@@ -19,6 +19,7 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 from uamc_sim import truth_config
+from uamc_sim.course_route import route_parameters
 from uamc_sim.course_world import load_course_scene, write_course_world
 from uamc_sim.scene import write_world
 from uamc_sim.domain import live_domain
@@ -169,20 +170,21 @@ def _start(context):
                 'scene': manifest['scene_revision'], 'gz_partition': partition,
                 'truth_observer': truth_config.session_record(observer_parameters),
             }, indent=2) + '\n')
-        course_data = get_package_share_path('uamc_course') / 'data'
         # The camera observation node (T8b) publishes /perception/signs and /perception/signals; the
         # truth observer's copies then go to the reference topics.
         camera_observes = (settings.get('observation', {}).get('enabled', False) if settings is not None
                            else LaunchConfiguration('camera_observations').perform(context) == 'true')
         reference = truth_config.TRUTH_REFERENCE_PARAMETERS if camera_observes else {}
+        # The lane node's camera landmarks (T7) and the truth observer's never share a topic.
+        camera_landmarks = (settings.get('camera_landmarks', False) if settings is not None
+                            else LaunchConfiguration('camera_landmarks').perform(context) == 'true')
+        reference = {**reference, **truth_config.truth_landmark_parameters(camera_landmarks)}
         observer = Node(
             package='uamc_sim', executable='truth_observer', name='truth_observer',
             prefix=owner_prefix, output='screen',
             parameters=[{
                 **observer_parameters, **reference, 'use_sim_time': True, 'session_file': str(session_file),
-                'graph_file': str(course_data / manifest['course']['graph']),
-                'overlay_file': str(course_data / manifest['course']['overlay']),
-                'scene_manifest': str(work / 'scene_manifest.json'),
+                **route_parameters(manifest),
                 'world_index': str(work / 'course_world_index.json'),
                 'profile_file': str(profile)}],
             additional_env=gazebo_env)
@@ -227,6 +229,9 @@ def generate_launch_description():
         *[DeclareLaunchArgument(name, default_value='', description=(
             f'Course scenes: truth observer {parameter} (blank keeps the default '
             f'{truth_config.DEFAULTS[parameter]})')) for name, parameter in truth_config.ARGUMENTS.items()],
+        DeclareLaunchArgument('camera_landmarks', default_value='false', choices=['true', 'false'],
+                              description='Set when the lane node publishes camera landmark events: the '
+                                          "truth observer's move to /sim/truth_landmarks"),
         DeclareLaunchArgument('camera_observations', default_value='false', choices=['true', 'false'],
                               description='Course scenes: the camera observation node publishes '
                                           '/perception/signs and /perception/signals (T8b), so the '

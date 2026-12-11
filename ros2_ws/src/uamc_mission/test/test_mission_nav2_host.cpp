@@ -137,7 +137,9 @@ protected:
     const std::string file = "/tmp/uamc_mission_nav2_host_params.yaml";
     std::ofstream(file) << PARAMETERS;
     std::vector<rclcpp::Parameter> overrides{
-      {"session_id", SESSION}, {"task", task()}, {"tracker", "uamc_tracking_nav2/Nav2ControllerTracker"},
+      {"session_id", SESSION}, {"task", task()},
+      {"wheelbase", 0.232}, {"max_steering", 0.5}, {"footprint_front", 0.30}, {"footprint_rear", 0.10},
+      {"footprint_half_width", 0.125}, {"tracker", "uamc_tracking_nav2/Nav2ControllerTracker"},
       {"tracker_parameters_file", file}};
     for (auto & parameter : extra_parameters(file)) {
       overrides.push_back(std::move(parameter));

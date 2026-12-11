@@ -54,14 +54,14 @@ public:
     if (!task_) {
       throw std::invalid_argument("Unknown practice task");
     }
-    wheelbase_ = declare_parameter("wheelbase", 0.232);
+    wheelbase_ = declare_parameter<double>("wheelbase");
     footprint_ = {
-      declare_parameter("footprint_front", 0.3),
-      declare_parameter("footprint_rear", 0.1),
-      declare_parameter("footprint_half_width", 0.125)
+      declare_parameter<double>("footprint_front"),
+      declare_parameter<double>("footprint_rear"),
+      declare_parameter<double>("footprint_half_width")
     };
     horizon_ = declare_parameter("assessment_horizon_m", 0.85);
-    max_steering_ = declare_parameter("max_steering", 0.5);
+    max_steering_ = declare_parameter<double>("max_steering");
     sensor_timeout_ = declare_parameter("sensor_timeout_s", 0.35);
     command_timeout_ = declare_parameter("command_timeout_s", 0.2);
     const double positive_limits[] = {

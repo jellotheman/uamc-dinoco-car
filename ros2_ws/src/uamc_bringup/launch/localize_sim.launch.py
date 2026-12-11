@@ -15,12 +15,14 @@ the car's route driving comes with T9 onward.
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_path
+import yaml
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from uamc_bringup.effective_session import ODOM_ERROR_PRESETS
 from uamc_bringup.tracker_params import load_trackers, write_parameters_file
+from uamc_sim.course_route import route_parameters
 from uamc_sim.course_world import load_manifest
 
 
@@ -36,17 +38,17 @@ def assemble(context):
         raise ValueError('session_file is required: the route driver refuses to start without a '
                          'Simulation session file')
     share = get_package_share_path('uamc_sim')
-    data = get_package_share_path('uamc_course') / 'data'
     manifest = load_manifest(value('course'), share)
-    files = {'graph_file': str(data / manifest['course']['graph']),
-             'overlay_file': str(data / manifest['course']['overlay'])}
-    route = {'route_start_id': manifest['start'], 'route_via': manifest['route']['via'],
-             'route_to': manifest['route']['to']}
+    # One route setup for the matcher and the driver: the same files, route and reference path.
+    route = route_parameters(manifest)
+    # The driver's steering geometry is the simulator vehicle's: the node has no default for it.
+    profile = yaml.safe_load((share / 'config/profile.yaml').read_text())
     declared = value('declared_start') or manifest['start']
     # The tracker is an entry of config/trackers.yaml, as in the practice launch (the route
     # driver's instance is named `route`).
     entry = load_trackers(get_package_share_path('uamc_bringup') / 'config/trackers.yaml')[value('tracker')]
-    driver = {'tracker_class': entry['class']}
+    driver = {'tracker_class': entry['class'], 'wheelbase': profile['wheelbase'],
+              'max_steering': profile['max_steering']}
     if 'host' in entry:
         tracker_file = Path(session_file).with_name('tracker_route.yaml')
         write_parameters_file(entry, 'route', tracker_file, use_sim_time=True)
@@ -56,12 +58,12 @@ def assemble(context):
              output='screen', parameters=[{'use_sim_time': True, **ODOM_ERROR_PRESETS[odom_error]}]),
         Node(package='uamc_localization', executable='course_matcher', name='course_matcher',
              output='screen',
-             parameters=[{'use_sim_time': True, **files, **route, 'start_id': declared,
+             parameters=[{'use_sim_time': True, **route, 'start_id': declared,
                           # No authority in this check: the run starts at the first odometry.
                           'start_on_arm': False}]),
         Node(package='uamc_mission', executable='sim_route_driver', name='sim_route_driver',
              output='screen',
-             parameters=[{'use_sim_time': True, **files, **route, 'session_file': session_file, **driver}]),
+             parameters=[{'use_sim_time': True, **route, 'session_file': session_file, **driver}]),
     ]
 
 

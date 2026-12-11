@@ -215,6 +215,8 @@ protected:
   {
     auto mission_options = rclcpp::NodeOptions().parameter_overrides({
       {"session_id", "basic_bypass_session"},
+      {"wheelbase", 0.232}, {"max_steering", 0.5}, {"footprint_front", 0.30}, {"footprint_rear", 0.10},
+      {"footprint_half_width", 0.125},
       {"task", "basic_heat"},
       {"sensor_timeout_s", sensor_timeout_s()},
       {"standstill_dwell_s", standstill_dwell_s()},

@@ -182,7 +182,7 @@ Overlay parse_overlay(const std::string & text, const std::string & label)
   }
   reader.map_with_keys(
     root, "overlay", {"course", "starts", "stop_lines", "signals", "crosswalks", "signs",
-      "parking_bays", "roundabouts", "zones", "speed_hints", "closures"});
+      "parking_bays", "roundabouts", "zones", "closures"});
 
   // course header
   const YAML::Node course = root["course"];
@@ -356,15 +356,6 @@ Overlay parse_overlay(const std::string & text, const std::string & label)
       overlay.zones.push_back(std::move(z));
     });
 
-  each_item(root, "speed_hints", reader, [&](const YAML::Node & n, const std::string & path) {
-      if (!reader.map_with_keys(n, path, {"id", "edges", "speed_mps"})) {return;}
-      SpeedHint h;
-      reader.required(n, "id", path, h.id);
-      reader.required_list(n, "edges", path, h.edges);
-      reader.required(n, "speed_mps", path, h.speed_mps);
-      overlay.speed_hints.push_back(std::move(h));
-    });
-
   each_item(root, "closures", reader, [&](const YAML::Node & n, const std::string & path) {
       if (!reader.map_with_keys(n, path, {"id", "edges", "active", "reason"})) {return;}
       Closure c;
@@ -398,7 +389,6 @@ Overlay parse_overlay(const std::string & text, const std::string & label)
     for (const auto & p : i.exits) {claim(p.id, "roundabout exit");}
   }
   for (const auto & i : overlay.zones) {claim(i.id, "zone");}
-  for (const auto & i : overlay.speed_hints) {claim(i.id, "speed hint");}
   for (const auto & i : overlay.closures) {claim(i.id, "closure");}
 
   if (!issues.empty()) {throw CourseError(std::move(issues));}

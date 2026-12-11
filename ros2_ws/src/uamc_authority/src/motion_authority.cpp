@@ -17,7 +17,7 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
 {
   session_id_ = declare_parameter("session_id", std::string{});
   max_speed_ = declare_parameter("max_speed", 0.24);
-  max_steering_ = declare_parameter("max_steering", 0.5);
+  max_steering_ = declare_parameter<double>("max_steering");
   acceleration_ = declare_parameter("max_acceleration", 0.55);
   deceleration_ = declare_parameter("max_deceleration", 1.0);
   sensor_timeout_ = declare_parameter("sensor_timeout_s", 0.35);
@@ -65,7 +65,7 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
   finish_rule_.near_m = finish_near_;
   finish_rule_.far_m = finish_far_;
   if (finish.kind == uamc::task::FinishKind::MarkerBand) {
-    const double front = declare_parameter("footprint_front", 0.30);
+    const double front = declare_parameter<double>("footprint_front");
     if (!(front > 0.0 && front < finish_near_ && finish_near_ < finish_far_ &&
       finish_far_ <= 0.65))
     {

@@ -485,7 +485,7 @@ TEST(Route, TheIntermediateRouteIsConnectedAndT2BuildsItWithoutRefusals)
   std::vector<uamc_course::EdgeId> edges;
   const auto path = uamc_course::plan_route_reference(
     *course, m["start"].as<std::string>(), route["via"].as<std::vector<std::string>>(),
-    route["to"].as<std::string>(), &edges);
+    route["to"].as<std::string>(), uamc_course::ReferenceConfig{}, &edges);
   ASSERT_TRUE(path);
   EXPECT_TRUE(uamc_course::route_is_legal(*course, edges));
   EXPECT_GT(path->length(), 20.0);
@@ -551,7 +551,7 @@ TEST(Route, LandmarksOnTheRouteGetAlongRoutePositionsInOrder)
   const YAML::Node m = manifest();
   const auto path = uamc_course::plan_route_reference(
     *course, m["start"].as<std::string>(), m["route"]["via"].as<std::vector<std::string>>(),
-    m["route"]["to"].as<std::string>());
+    m["route"]["to"].as<std::string>(), uamc_course::ReferenceConfig{});
 
   // A world index with a pose for everything the overlay names; the poses are irrelevant to
   // the along-route values, which come from edge and offset.

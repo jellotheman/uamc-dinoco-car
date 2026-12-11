@@ -109,7 +109,7 @@ TEST(SnapshotJson, PlannedRouteIsTheReferenceThePlannerDraws)
 {
   const auto course = practice_course();
   const PlannedRoute route{"start_route", {"318", "333"}, "227"};
-  const std::string json = snapshot_to_json(*course, route);
+  const std::string json = snapshot_to_json(*course, route, ReferenceConfig{});
   EXPECT_TRUE(balanced(json));
   EXPECT_EQ(json.back(), '\n');
   // The plain snapshot is still in it, and the route sits beside it.
@@ -117,7 +117,7 @@ TEST(SnapshotJson, PlannedRouteIsTheReferenceThePlannerDraws)
   EXPECT_NE(json.find("\"planned_route\":{\"start\":\"start_route\",\"via\":[\"318\",\"333\"],"
       "\"to\":\"227\",\"length_m\":"), std::string::npos);
   std::vector<EdgeId> edges;
-  const auto path = plan_route_reference(*course, "start_route", {"318", "333"}, "227", &edges);
+  const auto path = plan_route_reference(*course, "start_route", {"318", "333"}, "227", ReferenceConfig{}, &edges);
   EXPECT_NE(json.find("\"edges\":[" + std::to_string(edges.front())), std::string::npos);
   // The last path point is the route's end: [x, y, yaw, s] with s the whole length.
   char tail[64];
@@ -138,7 +138,7 @@ TEST(SnapshotJson, PlannedRouteIsTheReferenceThePlannerDraws)
   const std::size_t points = std::count(json.begin(), json.end(), '[');
   EXPECT_LT(points, path->points().size());  // spacing thins the path
   EXPECT_THROW(
-    snapshot_to_json(*course, PlannedRoute{"no_such_start", {}, "227"}), std::runtime_error);
+    snapshot_to_json(*course, PlannedRoute{"no_such_start", {}, "227"}, ReferenceConfig{}), std::runtime_error);
 }
 
 }  // namespace

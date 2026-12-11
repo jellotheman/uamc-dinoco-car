@@ -18,10 +18,7 @@
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "uamc_assessment/angle.hpp"
-#include "uamc_course/graph.hpp"
-#include "uamc_course/overlay.hpp"
-#include "uamc_course/reference.hpp"
-#include "uamc_course/snapshot.hpp"
+#include "uamc_course/course_route.hpp"
 #include "uamc_interfaces/msg/bay_observation.hpp"
 #include "uamc_interfaces/msg/landmark_event.hpp"
 #include "uamc_interfaces/msg/observation_meta.hpp"
@@ -60,9 +57,10 @@ public:
       };
     const std::string session = text("session_file");
     uamc_sim_guard::require_simulation("truth observer", session, get_parameter("use_sim_time").as_bool());
-    const std::string graph = text("graph_file");
-    const std::string overlay = text("overlay_file");
-    const std::string manifest_path = text("scene_manifest");
+    const auto setup = uamc_course::declare_route_setup(*this);
+    if (!setup) {
+      throw std::runtime_error("truth observer: graph_file and overlay_file are required");
+    }
     const std::string index_path = text("world_index");
     const std::string profile_path = text("profile_file");
 
@@ -92,19 +90,12 @@ public:
     const YAML::Node profile = YAML::LoadFile(profile_path);
     config.footprint_half_width_m = profile["footprint_half_width"].as<double>();
     const auto camera = uamc_sim::camera_from_profile(profile);
-    const auto course = uamc_course::CourseSnapshot::build(
-      uamc_course::load_graphml_file(graph), uamc_course::load_overlay_file(overlay));
-    const YAML::Node manifest = YAML::LoadFile(manifest_path);
-    std::shared_ptr<const uamc_course::ArcLengthPath> route;
-    if (manifest["route"]) {
-      route = uamc_course::plan_route_reference(
-        *course, manifest["start"].as<std::string>(),
-        manifest["route"]["via"].as<std::vector<std::string>>(),
-        manifest["route"]["to"].as<std::string>());
-    }
-    route_ = route;
+    // The same route, on the same arc length, as the course matcher and the camera nodes.
+    const auto planned = uamc_course::build_course_route(*setup);
+    route_ = planned.path;
     observer_ = std::make_unique<uamc_sim::TruthObserver>(
-      uamc_sim::build_scene(*course, YAML::LoadFile(index_path), camera, route, config), config);
+      uamc_sim::build_scene(
+        *planned.course, YAML::LoadFile(index_path), camera, planned.path, config), config);
     // Moved off /perception/signs and /perception/signals while the camera observation node
     // publishes them (T8b); the defaults are the topics every consumer reads.
     signs_ = create_publisher<SignObservation>(
@@ -113,7 +104,15 @@ public:
       declare_parameter<std::string>("signals_topic", "/perception/signals"), 10);
     bays_ = create_publisher<BayObservation>("/perception/bays", 10);
     zones_ = create_publisher<ZoneObservation>("/perception/zones", 10);
-    landmarks_ = create_publisher<LandmarkEvent>("/perception/landmarks", 20);
+    // One topic, one source: with the camera's landmark events on (`camera_landmarks`), the truth
+    // observer's go elsewhere (T8f-a; the launch passes both, this refuses a mismatch).
+    const auto landmarks_topic = declare_parameter<std::string>("landmarks_topic", "/perception/landmarks");
+    if (declare_parameter("camera_landmarks", false) && landmarks_topic == "/perception/landmarks") {
+      throw std::invalid_argument(
+        "truth observer: the camera also publishes /perception/landmarks; set landmarks_topic "
+        "to /sim/truth_landmarks");
+    }
+    landmarks_ = create_publisher<LandmarkEvent>(landmarks_topic, 20);
     route_truth_ = create_publisher<uamc_interfaces::msg::RouteProgress>("/sim/route_truth", 20);
     pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
       "/sim/truth", 10, [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr m) {pose_ = *m;});
@@ -126,7 +125,7 @@ public:
       get_logger(),
       "Truth observer (SIMULATION ONLY, source=truth): route %s, seed %lu, dropout %.3f, "
       "range sigma %.3f m, bearing sigma %.3f rad, along sigma %.3f m, latency %.2f s",
-      route ? "planned" : "none", config.seed, config.dropout_probability, config.range_sigma_m,
+      "planned", config.seed, config.dropout_probability, config.range_sigma_m,
       config.bearing_sigma_rad, config.along_sigma_m, latency_s_);
   }
 

@@ -42,6 +42,7 @@ public:
         {"route_start_id", "start_route"},
         {"route_via", std::vector<std::string>{"318", "333"}},
         {"route_to", "227"},
+        {"route_min_radius_m", 0.411},
         {"start_on_arm", start_on_arm},
       });
     matcher = std::make_shared<uamc_localization::CourseMatcher>(options);
@@ -60,7 +61,7 @@ public:
     const auto course = uamc_course::CourseSnapshot::build(
       uamc_course::load_graphml_file(kData + "/Competition_track_graph.graphml"),
       uamc_course::load_overlay_file(kData + "/practice_intermediate_section_overlay.yaml"));
-    path = uamc_course::plan_route_reference(*course, "start_route", {"318", "333"}, "227");
+    path = uamc_course::plan_route_reference(*course, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{});
     localizer_index = std::make_unique<uamc_localization::LandmarkIndex>(*course, *path);
     if (arm_now) {
       arm("arm-1");
@@ -284,6 +285,7 @@ TEST_F(MatcherNode, NoDeclaredStartMeansUninitialisedWithAReason)
       {"route_start_id", "start_route"},
       {"route_via", std::vector<std::string>{"318", "333"}},
       {"route_to", "227"},
+        {"route_min_radius_m", 0.411},
     });
   auto matcher = std::make_shared<uamc_localization::CourseMatcher>(options);
   EXPECT_EQ(matcher->localizer().progress().status, uamc_localization::Status::Uninitialised);

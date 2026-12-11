@@ -18,6 +18,8 @@ import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_prefix, get_package_share_path
 
+from uamc_sim.course_route import reference_config
+
 CLEAR_LANE_M = 0.35
 PAINT_M = 0.02
 # Lane boundary lines sit this far either side of a lane centreline (an edge).
@@ -87,14 +89,18 @@ def _text(tag, text):
     return element
 
 
-def export_snapshot(graph_path, overlay_path, executable, route=None):
+def export_snapshot(graph_path, overlay_path, executable, route=None, reference=None):
     """Run uamc_course's exporter and return the snapshot document. `route` is (start id, via
     nodes, to node): the document then also holds `planned_route` (edges and the drawn path),
-    planned by the same code the truth observer and the course matcher use."""
+    planned by the same code the truth observer and the course matcher use, with `reference` (the
+    radius and spacing of uamc_course's config/reference.yaml, read when not given)."""
     command = [str(executable), '--graph', str(graph_path), '--overlay', str(overlay_path)]
     if route is not None:
         start, via, to = route
-        command += ['--route-start', start, '--route-via', ','.join(via), '--route-to', to]
+        reference = reference or reference_config()
+        command += ['--route-start', start, '--route-via', ','.join(via), '--route-to', to,
+                    '--min-radius', str(reference['min_radius_m']),
+                    '--spacing', str(reference['spacing_m'])]
     done = subprocess.run(command, capture_output=True, text=True, check=False)
     if done.returncode != 0:
         raise SceneError(f'course_export failed: {done.stderr.strip()}')
@@ -120,7 +126,8 @@ def load_course_scene(name, sim_share, course_share, exporter, with_route=False)
     route = (manifest['start'], manifest['route']['via'], manifest['route']['to']) \
         if with_route else None
     snapshot = export_snapshot(
-        data / manifest['course']['graph'], data / manifest['course']['overlay'], exporter, route)
+        data / manifest['course']['graph'], data / manifest['course']['overlay'], exporter, route,
+        reference_config(course_share) if route else None)
     return manifest, snapshot, data
 
 
