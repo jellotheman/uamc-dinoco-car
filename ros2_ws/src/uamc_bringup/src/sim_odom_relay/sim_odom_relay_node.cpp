@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "geometry_msgs/msg/transform_stamped.hpp"
+#include "uamc_assessment/angle.hpp"
 
 namespace uamc::bringup
 {
@@ -53,7 +54,7 @@ void SimOdomRelay::relay(const nav_msgs::msg::Odometry & message)
   OdometrySample measured;
   measured.x = position.x;
   measured.y = position.y;
-  measured.yaw = yaw_from_quaternion(q.x, q.y, q.z, q.w);
+  measured.yaw = uamc_assessment::yaw_from_quaternion(q.x, q.y, q.z, q.w);
   measured.twist = {linear.x, linear.y, linear.z, angular.x, angular.y, angular.z};
   measured.pose_covariance = message.pose.covariance;
   measured.twist_covariance = message.twist.covariance;

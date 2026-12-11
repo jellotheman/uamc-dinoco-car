@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "basic_course.hpp"
+#include "task_state_publisher.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
@@ -33,15 +34,14 @@
 #include "nav_msgs/msg/odometry.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
+#include "uamc_assessment/angle.hpp"
 #include "uamc_mission/body_reference.hpp"
 #include "uamc_mission/diagnostic_trust.hpp"
 #include "uamc_mission/reference_adapter.hpp"
 #include "uamc_mission/steering_hold.hpp"
 #include "uamc_tracking/tracker.hpp"
 #include "uamc_mission/course_context.hpp"
-#include "uamc_mission/decision_record.hpp"
 #include "uamc_mission/qualification_policy.hpp"
-#include "uamc_mission/run_machine.hpp"
 #include "uamc_task/task_definition.hpp"
 #include "uamc_perception/sample.hpp"
 #include "uamc_mission/terminal_driver.hpp"
@@ -71,10 +71,10 @@ constexpr std::int64_t ODOM_LEAD_TOLERANCE_NS = 50'000'000;
 // lookahead of its own.
 constexpr double BYPASS_LOOKAHEAD_M = 0.35;
 
-// Heading about +z of a unit quaternion (the one yaw helper in mission).
+// Heading about +z of a unit quaternion.
 double yaw_of(const geometry_msgs::msg::Quaternion & q)
 {
-  return std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+  return uamc_assessment::yaw_from_quaternion(q.x, q.y, q.z, q.w);
 }
 
 class PracticeMission : public rclcpp::Node
@@ -98,6 +98,8 @@ public:
       throw std::invalid_argument("Practice task handlers match neither course policy");
     }
     const bool has_bypass = task_->has_handler(kinds::Bypass);
+    // One publisher of the task state and the decision record for either task.
+    task_states_.emplace(*this, task_->id, course_);
     state_.phase = "idle";
     state_.reason = "Waiting for Arm and Start";
     tracking_config_.name = "lane";
@@ -181,20 +183,13 @@ public:
             return track_reference(*bypass_tracker_, *bypass_adapter_, body, now_ns, now_ns);
           },
           bypass_tracker_->reference_frame() == ReferenceFrame::Odom},
-        drive_limits_, timeout_, *task_, course_);
+        drive_limits_, timeout_, *task_, course_, *task_states_);
     }
 
     intents_ = create_publisher<Intent>("/mission/intent", 5);
     requests_ = create_publisher<Request>("/drive/request", 5);
     statuses_ = create_publisher<Status>("/mission/status", 10);
     results_ = create_publisher<Status>("/mission/result", rclcpp::QoS(10).transient_local());
-    if (qualification_rules) {
-      // Basic publishes its own TaskState and DecisionRecord (BasicCourse); Qualification's
-      // state is informational.
-      task_states_ = create_publisher<TaskStateMsg>("/mission/task_state", 10);
-      decision_records_ = create_publisher<uamc_interfaces::msg::DecisionRecord>(
-        "/mission/decision_record", 10);
-    }
 
     // Latest odometry only matters to an odom-frame tracker; a body-frame
     // tracker never reads it, so its absence changes nothing.
@@ -403,13 +398,11 @@ private:
     steering_hold_.reset();
     cannot_track_reason_.clear();
     run_started_ns_ = now().nanoseconds();
-    run_.start();
+    task_states_->start();
     if (basic_course_) {
       basic_course_->start();
     } else {
-      qualification_.emplace(drive_limits_);
-      qualification_epoch_ = 0;
-      qualification_hold_.reset();
+      qualification_.emplace(drive_limits_, task_->handlers);
     }
     previous_publish_ = 0;
     terminal_driver_.emplace(run, goal.arm_id, *registration_revision);
@@ -442,7 +435,6 @@ private:
     }
     recent_motion_ = current;
     last_speed_ = message.speed_mps;
-    run_.route().observe_progress(state_.progress_m);
     record_task_motion(MeasuredMotion{current, message.speed_mps}, continuous);
   }
 
@@ -528,18 +520,21 @@ private:
           state_.reason = "Tracker not ready at the startup deadline: " + cannot_track_reason_;
           publish_intent(ros_now, true, 0.0);
           publish_request(ros_now, 0.0, 0.0);
+          task_states_->publish_run_record(
+            ros_now, state_.identity, state_.reason.c_str(), true, kLaneSource);
           request_terminal(Terminal::Fault, state_.reason);
           return;
         }
         publish_intent(ros_now, true, 0.0);
         publish_request(ros_now, 0.0, 0.0);
+        task_states_->publish_run_record(
+          ros_now, state_.identity, cannot_track_reason_.c_str(), false, kLaneSource);
         return;
       }
     }
     if (basic_course_) {
       const auto command = basic_course_->step(ros_now, state_, lane_, desired, fresh_motion(now_ns));
       const auto & decision = command.decision;
-      run_.observe(decision.task.state);
       state_.phase = decision.activity;
       state_.reason = decision.reason;
       publish_command(ros_now, decision.task, command.steering_rad);
@@ -552,6 +547,8 @@ private:
     }
     if (!desired) {
       publish_intent(ros_now, true, 0.0);
+      task_states_->publish_run_record(
+        ros_now, state_.identity, "Waiting for a trackable lane", false, kLaneSource);
       return;
     }
     std::optional<StopAssessment> assessment;
@@ -566,14 +563,9 @@ private:
       }
     }
     const auto decision = qualification_->step(now_ns, assessment, fresh_motion(now_ns));
-    if (decision.began_hold) {
-      state_.phase = "stopping";
-      state_.reason = "Holding for measured standstill in front of obstacle";
-    } else if (decision.state == TaskState::Travel && state_.phase == "stopping") {
-      state_.phase = "driving";
-      state_.reason = "Tracking camera lane";
-    }
-    run_.observe(decision.state);
+    // The status line says what the handlers' arbitrated narrative says, as Basic's does.
+    state_.phase = qualification_->arbiter().narrative.activity;
+    state_.reason = qualification_->arbiter().narrative.reason;
 
     publish_command(ros_now, decision, decision.hold_steering_rad.value_or(*desired));
     publish_qualification_state(ros_now, decision);
@@ -592,39 +584,24 @@ private:
     return MeasuredMotion{stamp_ns(motion_.stamp), motion_.value->speed_mps};
   }
 
-  // Qualification's task state: no phase machine, so the epoch counts the hold changes.
+  // Qualification's task state: no phase machine (`phase_id` 0), so the epoch counts the hold
+  // changes.
   void publish_qualification_state(const rclcpp::Time & time, const TaskDecision & decision)
   {
     const bool hold = decision.state != TaskState::Travel;
-    if (!qualification_hold_ || *qualification_hold_ != hold) {
-      qualification_hold_ = hold;
-      ++qualification_epoch_;
-      qualification_epoch_since_ = time;
-    }
     TaskStateMsg message;
-    message.header.stamp = time;
-    message.header.frame_id = "base_link";
     message.identity = state_.identity;
-    message.task_id = state_.task;
     message.handler = qualification_->arbiter().narrator;
-    message.course_revision = course_.revision();
     message.phase = state_.phase;
     message.state = decision.state == TaskState::Finish ? TaskStateMsg::STATE_FINISH :
       decision.state == TaskState::Fault ? TaskStateMsg::STATE_FAULT :
       hold ? TaskStateMsg::STATE_HOLD : TaskStateMsg::STATE_TRAVEL;
     message.hold = hold;
-    message.epoch = qualification_epoch_;
-    message.epoch_since = qualification_epoch_since_;
     message.progress_m = state_.progress_m;
     message.finish_status = decision.state == TaskState::Finish ?
       TaskStateMsg::FINISH_PROVEN : TaskStateMsg::FINISH_NOT_REACHED;
     message.reason = state_.reason;
-    task_states_->publish(message);
-    auto record = make_decision_record(
-      message.header.stamp, message.identity, message.task_id, message.epoch,
-      qualification_->arbiter(), hold, task_->reference_sources.front(), state_.reason);
-    record.course_revision = course_.revision();
-    decision_records_->publish(record);
+    task_states_->publish(time, std::move(message), qualification_->arbiter(), kLaneSource);
   }
 
   void publish_command(const rclcpp::Time & ros_now, const TaskDecision & decision, double steering)
@@ -681,7 +658,7 @@ private:
     request.command.header.frame_id = "base_link";
     request.command.drive.speed = speed;
     request.command.drive.steering_angle = steering;
-    request.source = "lane_tracker";
+    request.source = uamc::task::to_string(kLaneSource);
     request.identity.session_id = state_.identity.session_id;
     request.identity.arm_id = state_.identity.arm_id;
     request.identity.run_id = state_.identity.run_id;
@@ -801,13 +778,11 @@ private:
     if (basic_course_) {
       basic_course_->end();
     }
-    run_.end();
     terminal_driver_.reset();
   }
 
   CourseContext course_;
   const uamc::task::TaskDefinition * task_{nullptr};
-  RunMachine run_;
   Status state_;
   std::optional<Authority> authority_;
   Sample<Lane::ConstSharedPtr> lane_;
@@ -841,11 +816,9 @@ private:
   std::int64_t run_started_ns_{0};
   double startup_hold_s_{10.0};
   DriveLimits drive_limits_{};
+  std::optional<TaskStatePublisher> task_states_;
   std::optional<QualificationPolicy> qualification_;
   std::unique_ptr<BasicCourse> basic_course_;
-  std::uint32_t qualification_epoch_{0};
-  rclcpp::Time qualification_epoch_since_;
-  std::optional<bool> qualification_hold_;
   double timeout_{};
 
   rclcpp::Subscription<Lane>::SharedPtr lane_sub_;
@@ -857,8 +830,6 @@ private:
   rclcpp::Publisher<Request>::SharedPtr requests_;
   rclcpp::Publisher<Status>::SharedPtr statuses_;
   rclcpp::Publisher<Status>::SharedPtr results_;
-  rclcpp::Publisher<TaskStateMsg>::SharedPtr task_states_;
-  rclcpp::Publisher<uamc_interfaces::msg::DecisionRecord>::SharedPtr decision_records_;
   rclcpp::CallbackGroup::SharedPtr control_group_;
   rclcpp::Client<Register>::SharedPtr register_;
   rclcpp::Client<Cancel>::SharedPtr cancel_;

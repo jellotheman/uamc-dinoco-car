@@ -34,7 +34,7 @@ struct ArbiterResult
   // narrator's, else the lane's.
   double steering_rad{0.0};
   // Whose narrative the tick carries: the hold owner, else the cap owner, else the path owner,
-  // else the first proposal.
+  // else the first proposal. `narrative` is that proposal's narrative (see `apply_settlements`).
   std::string narrator;
   Narrative narrative;
   bool restart_standstill{false};
@@ -42,6 +42,12 @@ struct ArbiterResult
   // claiming the path). The result is then a fault hold with no path owner.
   std::string error;
 };
+
+// Applies the handlers' settlements, in stack order: a revised narrative replaces the handler's
+// own in its proposal (and the tick's when the handler is the narrator), and a fault replaces
+// the tick's narrative. Returns the first fault reason asked for, or null. The one narration
+// path for every task.
+const char * apply_settlements(const std::vector<Settlement> & settlements, ArbiterResult & result);
 
 // Combines the proposals by a fixed rule:
 //   * speed: the minimum cap;

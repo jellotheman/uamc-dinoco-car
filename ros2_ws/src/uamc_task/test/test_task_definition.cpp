@@ -5,31 +5,36 @@ namespace
 {
 using namespace uamc::task;
 
-TEST(TaskDefinition, QualificationRequiresOnlyTheScanAndTheLaneSource)
+TEST(TaskDefinition, QualificationSteersFromTheLaneAndGatesOnNoTaskState)
 {
   const auto * task = find_task("obstacle_stop");
   ASSERT_NE(task, nullptr);
-  EXPECT_TRUE(task->requires_input(Input::Scan));
-  EXPECT_FALSE(task->requires_input(Input::CourseFeatures));
-  EXPECT_FALSE(task->requires_input(Input::TaskState));
-  EXPECT_TRUE(task->has_reference_source("lane_tracker"));
+  EXPECT_TRUE(task->has_reference_source(Source::LaneTracker));
   EXPECT_TRUE(task->state_sources.empty());
+  EXPECT_FALSE(task->course_marks);
   EXPECT_EQ(task->finish.kind, FinishKind::ObstacleBand);
-  EXPECT_FALSE(task->finish.needs_finish_state);
   EXPECT_FALSE(task->reverse_allowed);
 }
 
-TEST(TaskDefinition, BasicAddsCourseFeaturesAndAJoinedTaskState)
+TEST(TaskDefinition, BasicJoinsItsTaskStateToTheCameraAndTheScan)
 {
   const auto * task = find_task("basic_heat");
   ASSERT_NE(task, nullptr);
-  EXPECT_TRUE(task->requires_input(Input::Scan));
-  EXPECT_TRUE(task->requires_input(Input::CourseFeatures));
-  EXPECT_TRUE(task->requires_input(Input::TaskState));
-  EXPECT_EQ(task->state_sources, (std::vector<std::string>{"camera", "scan"}));
+  EXPECT_TRUE(task->has_reference_source(Source::LaneTracker));
+  EXPECT_EQ(task->state_sources, (std::vector<Source>{Source::Camera, Source::Scan}));
+  EXPECT_TRUE(task->course_marks);
   EXPECT_EQ(task->finish.kind, FinishKind::MarkerBand);
-  EXPECT_TRUE(task->finish.needs_finish_state);
   EXPECT_FALSE(task->reverse_allowed);
+}
+
+TEST(Source, NamesRoundTripAndUnknownNamesAreRefused)
+{
+  for (const auto source : {Source::LaneTracker, Source::Camera, Source::Scan}) {
+    EXPECT_EQ(parse_source(to_string(source)), source);
+  }
+  EXPECT_STREQ(to_string(Source::LaneTracker), "lane_tracker");
+  EXPECT_FALSE(parse_source("lane"));
+  EXPECT_FALSE(parse_source(""));
 }
 
 TEST(TaskDefinition, FinishBandsKeepTheOriginalDefaultsAndAreInclusive)
@@ -50,21 +55,17 @@ TEST(TaskDefinition, FinishBandsKeepTheOriginalDefaultsAndAreInclusive)
 TEST(TaskDefinition, UnknownTaskAndSourceAreRefused)
 {
   EXPECT_EQ(find_task("parking"), nullptr);
-  EXPECT_FALSE(find_task("basic_heat")->has_reference_source("course_reference"));
+  EXPECT_FALSE(find_task("basic_heat")->has_reference_source(Source::Scan));
 }
 
 // Motion authority and the stopping assessment both ask the definition whether a request's source
-// is declared, so a task that steers from a source other than the lane is data, not a code path.
-TEST(TaskDefinition, ATaskMayDeclareASourceOtherThanTheLane)
+// is declared, so a task that steers from another source is data, not a code path.
+TEST(TaskDefinition, ASourceIsSteeringOnlyWhenTheTaskDeclaresIt)
 {
-  TaskDefinition junction;
-  junction.reference_sources = {"lane_tracker", "course_reference"};
-  EXPECT_TRUE(junction.has_reference_source("course_reference"));
-  EXPECT_TRUE(junction.has_reference_source("lane_tracker"));
-  EXPECT_FALSE(junction.has_reference_source("parking_arc"));
-  TaskDefinition arc_only;
-  arc_only.reference_sources = {"parking_arc"};
-  EXPECT_FALSE(arc_only.has_reference_source("lane_tracker"));
+  TaskDefinition task;
+  task.reference_sources = {Source::LaneTracker};
+  EXPECT_TRUE(task.has_reference_source(Source::LaneTracker));
+  EXPECT_FALSE(task.has_reference_source(Source::Scan));
 }
 
 TEST(FinishRule, TheBandIsDataAndBothEndsAreInclusive)

@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from sys import float_info
 
-from uamc_sim import tasks
+from uamc_task import tasks
 
 
 # Live ROS double parameters declared by the adapter and practice nodes.

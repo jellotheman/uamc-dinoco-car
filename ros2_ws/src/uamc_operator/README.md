@@ -19,6 +19,10 @@ views, camera, scan and path. It reads the selected course geometry and
 session settings directly. This fits the first scene and its operator
 workflow in one window. RViz remains useful for additional ROS diagnostics.
 
+The window and the heading take their titles from the task registry
+([`uamc_task`](../uamc_task/README.md): `practice_title`); a recording of a task this build does
+not know shows a generic title.
+
 See [practice bringup](../uamc_bringup/README.md) for the launch and recording.
 
 Replay selects each affected subscription independently. The replay launch must

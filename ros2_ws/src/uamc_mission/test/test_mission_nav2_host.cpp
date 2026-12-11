@@ -25,6 +25,7 @@
 #include "tf2_ros/transform_broadcaster.h"
 #include "uamc_interfaces/action/drive_practice.hpp"
 #include "uamc_interfaces/msg/authority_status_v2.hpp"
+#include "uamc_interfaces/msg/decision_record.hpp"
 #include "uamc_interfaces/msg/drive_request_v2.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
@@ -180,6 +181,12 @@ protected:
         std::lock_guard<std::mutex> lock(mutex_);
         last_request_ = request;
         ++request_count_;
+      });
+    records_ = node_->create_subscription<uamc_interfaces::msg::DecisionRecord>(
+      "/mission/decision_record", 50,
+      [this](const uamc_interfaces::msg::DecisionRecord & record) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        records_seen_.push_back(record);
       });
     statuses_ = node_->create_subscription<Status>("/mission/status", 10,
       [this](const Status & status) {
@@ -343,6 +350,18 @@ protected:
   {
     return phase().rfind("fault", 0) == 0;
   }
+  // The decision records received so far whose first proposal came from `handler`.
+  std::vector<uamc_interfaces::msg::DecisionRecord> records_from(const std::string & handler)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<uamc_interfaces::msg::DecisionRecord> found;
+    for (const auto & record : records_seen_) {
+      if (!record.proposals.empty() && record.proposals.front().handler_id == handler) {
+        found.push_back(record);
+      }
+    }
+    return found;
+  }
   int request_count()
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -363,12 +382,14 @@ protected:
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odometry_;
   rclcpp::Subscription<Request>::SharedPtr requests_;
   rclcpp::Subscription<Status>::SharedPtr statuses_;
+  rclcpp::Subscription<uamc_interfaces::msg::DecisionRecord>::SharedPtr records_;
   rclcpp_action::Client<Drive>::SharedPtr action_;
   std::unique_ptr<rclcpp::executors::MultiThreadedExecutor> executor_;
   std::thread spin_;
   std::mutex mutex_;
   uamc_interfaces::msg::RunIdentity run_;
   Request last_request_;
+  std::vector<uamc_interfaces::msg::DecisionRecord> records_seen_;
   std::string reason_;
   std::string phase_;
   std::string status_run_;
@@ -739,6 +760,17 @@ TEST_F(BasicDrivingWithHost, FaultsWhenTheStartupHoldReachesItsDeadline)
   ASSERT_TRUE(pump_until(0.3, [this]() {return phase() == "faulted";}, 1s, 3s))
     << "reason: " << reason() << " phase: " << phase();
   EXPECT_NE(reason().find("odometry not trusted"), std::string::npos) << reason();
+
+  // Every active tick is recorded, including the ticks the car holds before any handler runs:
+  // a `run` proposal carrying the reason, then the one that faults the run.
+  const auto records = records_from("run");
+  ASSERT_GT(records.size(), 5u);
+  EXPECT_TRUE(records.front().hold);
+  EXPECT_EQ(records.front().task_id, "basic_heat");
+  EXPECT_EQ(records.front().proposals.front().reason.rfind("Cannot track:", 0), 0u)
+    << records.front().proposals.front().reason;
+  EXPECT_NE(records.back().reason.find("Tracker not ready at the startup deadline"),
+    std::string::npos) << records.back().reason;
 }
 
 // A run after a failed run starts clean: it does not inherit the previous run's cannot-track

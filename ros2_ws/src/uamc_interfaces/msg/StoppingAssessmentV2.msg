@@ -2,6 +2,8 @@
 std_msgs/Header header
 RunIdentity identity
 SourceRef request_source
+# The stamp of the request's reference source, whichever source the request names (the field
+# name predates the other sources; renaming it would break archived recordings).
 SourceRef lane_source
 float64 steering_rad
 uint8 UNKNOWN=0

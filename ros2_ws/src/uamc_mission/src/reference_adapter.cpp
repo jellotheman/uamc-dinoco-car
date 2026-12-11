@@ -4,6 +4,8 @@
 #include <cmath>
 #include <utility>
 
+#include "uamc_assessment/angle.hpp"
+
 namespace uamc
 {
 namespace
@@ -122,7 +124,7 @@ AdaptedReference ReferenceAdapter::adapt_course(
     first.motion == uamc_course::Motion::Reverse ? Direction::Reverse : Direction::Forward;
   const auto add = [&](const uamc_course::ReferencePoint & p) {
       auto pose = place(p.x, p.y, p.yaw);
-      pose.yaw = std::atan2(std::sin(pose.yaw), std::cos(pose.yaw));
+      pose.yaw = uamc_assessment::wrap_angle(pose.yaw);
       path.poses.push_back(pose);
     };
   add(first);

@@ -49,6 +49,9 @@ def main():
     parser.add_argument('--expect', type=int, choices=[0, 1, 2, 3], default=1,
                         help='Expected recorded outcome. 0 means an interrupted run with no terminal result.')
     parser.add_argument('--live', action='store_true', help='Also observe a disarmed live Gazebo session')
+    parser.add_argument('--require-decision-records', action='store_true',
+                        help='Fail if the recording lacks /mission/decision_record (for recordings '
+                             'made by the current launch; older archives predate it)')
     args = parser.parse_args()
 
     settings = json.loads((args.record / 'session.json').read_text())
@@ -196,6 +199,8 @@ def verify(args, settings, replay, executor, commands, recomputed, results, cloc
     assert all(item.path.header.stamp.sec or item.path.header.stamp.nanosec for item in valid)
     assert {item.outcome for item in results} == ({args.expect} if args.expect else set())
     assert all(decoded_fields(item).session_id == settings['session_id'] for item in results)
+    assert decision_records_recorded or not args.require_decision_records, (
+        'The recording carries no /mission/decision_record')
     if decision_records_recorded:
         # A recording that carries the behaviour layer's decision record replays it unchanged:
         # one per tick, each naming at least the live handler and a path owner.

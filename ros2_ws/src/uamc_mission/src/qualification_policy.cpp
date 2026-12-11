@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <stdexcept>
 
 #include "uamc_task/task_definition.hpp"
 
@@ -53,10 +54,29 @@ Proposal ObstacleStopHandler::propose(
   return proposal;
 }
 
-QualificationPolicy::QualificationPolicy(DriveLimits limits)
+std::unique_ptr<RuleHandler<QualificationEvidence>> make_qualification_handler(
+  std::string_view kind, DriveLimits limits)
+{
+  if (kind == uamc::task::handler_kind::ObstacleStop) {
+    return std::make_unique<ObstacleStopHandler>(limits);
+  }
+  return nullptr;
+}
+
+QualificationPolicy::QualificationPolicy(
+  DriveLimits limits, const std::vector<std::string> & handler_kinds)
 : limits_(limits), task_(limits.standstill_speed_mps, limits.standstill_dwell_s)
 {
-  stack_.add(std::make_unique<ObstacleStopHandler>(limits));
+  if (handler_kinds.empty()) {
+    throw std::invalid_argument("The Qualification task has no rule handlers");
+  }
+  for (const auto & kind : handler_kinds) {
+    auto handler = make_qualification_handler(kind, limits);
+    if (!handler) {
+      throw std::invalid_argument("Unknown Qualification rule handler kind: " + kind);
+    }
+    stack_.add(std::move(handler));
+  }
 }
 
 void QualificationPolicy::observe_motion(std::optional<MeasuredMotion> motion, bool continuous)
@@ -76,7 +96,7 @@ TaskDecision QualificationPolicy::step(
   }
   const auto outcome = task_.step(
     now_ns, {arbiter_.hold, arbiter_.speed_mps, arbiter_.steering_rad}, fresh_motion);
-  stack_.settle(input, evidence, outcome, arbiter_.proposals);
+  apply_settlements(stack_.settle(input, evidence, outcome, arbiter_.proposals), arbiter_);
   return outcome;
 }
 }  // namespace uamc

@@ -30,8 +30,8 @@ from uamc_bringup import physical_practice
 from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_parameters
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
-from uamc_sim import tasks
 from uamc_sim.domain import live_domain
+from uamc_task import tasks
 
 
 RECORD_TOPICS = (
@@ -283,7 +283,9 @@ def assemble(context):
     bag = record_dir / 'bag'
     settings_path = record_dir / 'session.json'
     revision = source_revision()
-    standard_parameters = effective.parameters(session_id=session)
+    # Every node is told the task, so a registry task without course marks cannot run as
+    # `obstacle_stop`; the session file keeps its recorded parameters for course-mark tasks only.
+    standard_parameters = {**effective.parameters(session_id=session), 'task': effective.task}
     settings = {
         'environment': 'Simulation', 'mode': 'Autonomous practice', 'task': effective.task,
         'session_id': session, 'backend_session_id': backend, 'revision': revision,
@@ -296,7 +298,6 @@ def assemble(context):
         'odom_error': effective.odom_error_snapshot(),
     }
     if basic:
-        standard_parameters['task'] = effective.task
         settings['parameters'] = standard_parameters
     settings_path.write_text(json.dumps(settings, indent=2) + '\n')
     # Mission is told the trackers from the snapshot just written. The Nav2 host reads its

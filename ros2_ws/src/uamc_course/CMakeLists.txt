@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(uamc_course LANGUAGES CXX)
 
 find_package(ament_cmake REQUIRED)
+find_package(uamc_assessment REQUIRED)
 find_package(tinyxml2 REQUIRED)
 find_package(yaml-cpp REQUIRED)
 find_package(OpenSSL REQUIRED)
@@ -18,7 +19,8 @@ target_include_directories(uamc_course PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<INSTALL_INTERFACE:include>")
 # The parsers and the hash stay private: no public header exposes their types.
-target_link_libraries(uamc_course PRIVATE tinyxml2::tinyxml2 yaml-cpp OpenSSL::Crypto)
+target_link_libraries(uamc_course PRIVATE tinyxml2::tinyxml2 yaml-cpp OpenSSL::Crypto
+  uamc_assessment::uamc_assessment)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)

@@ -23,10 +23,13 @@ using TaskState = uamc_interfaces::msg::TaskState;
 enum class StateOrder {Reject, SameEpoch, NewEpoch};
 
 // Judges `next` against the last accepted state of the same run (null for the first). Freshness
-// and run identity are the caller's. Within one epoch the handler, phase and hold may not
-// change and progress may not fall; a later epoch may change anything, because a roundabout
+// and run identity are the caller's. Progress never falls, in any epoch. Within one epoch the
+// handler, phase and hold may not change; a later epoch may change them, because a roundabout
 // re-yield or a retry revisits a phase, but it must begin after the previous state was made,
-// and an epoch never goes down.
+// and an epoch never goes down. A task that must restart progress (a revisit that re-measures
+// distance) needs an explicit flag in TaskState for authority to read; a higher epoch alone
+// does not excuse a fall. `phase_id` has no upper bound here: its range belongs to the task,
+// and `state` (bounded above) is the generic guard.
 inline StateOrder order_task_state(const TaskState * previous, const TaskState & next)
 {
   const auto stamp = stamp_ns(next.header.stamp);
@@ -40,13 +43,13 @@ inline StateOrder order_task_state(const TaskState * previous, const TaskState &
     return StateOrder::NewEpoch;
   }
   const auto last = stamp_ns(previous->header.stamp);
-  if (stamp <= last || next.epoch < previous->epoch) {
+  if (stamp <= last || next.epoch < previous->epoch || next.progress_m < previous->progress_m) {
     return StateOrder::Reject;
   }
   if (next.epoch == previous->epoch) {
     const bool unchanged = since == stamp_ns(previous->epoch_since) &&
       next.handler == previous->handler && next.phase_id == previous->phase_id &&
-      next.hold == previous->hold && next.progress_m >= previous->progress_m;
+      next.hold == previous->hold;
     return unchanged ? StateOrder::SameEpoch : StateOrder::Reject;
   }
   return since > last ? StateOrder::NewEpoch : StateOrder::Reject;
@@ -96,21 +99,27 @@ struct ReferenceInput
 class ReferenceSources
 {
 public:
-  ReferenceInput & declare(const std::string & name, const std::string & label)
+  ReferenceInput & declare(uamc::task::Source source, const std::string & label)
   {
-    auto & input = inputs_[name];
+    auto & input = inputs_[source];
     input.label = label;
     return input;
   }
-  ReferenceInput * find(const std::string & name)
+  ReferenceInput * find(uamc::task::Source source)
   {
-    const auto item = inputs_.find(name);
+    const auto item = inputs_.find(source);
     return item == inputs_.end() ? nullptr : &item->second;
   }
+  const ReferenceInput * find(uamc::task::Source source) const
+  {
+    const auto item = inputs_.find(source);
+    return item == inputs_.end() ? nullptr : &item->second;
+  }
+  // A request's `source` string, parsed at this ROS boundary; null when unknown or undeclared.
   const ReferenceInput * find(const std::string & name) const
   {
-    const auto item = inputs_.find(name);
-    return item == inputs_.end() ? nullptr : &item->second;
+    const auto source = uamc::task::parse_source(name);
+    return source ? find(*source) : nullptr;
   }
   bool any_current(int64_t ros_now, double limit) const
   {
@@ -130,7 +139,7 @@ public:
   }
 
 private:
-  std::map<std::string, ReferenceInput> inputs_;
+  std::map<uamc::task::Source, ReferenceInput> inputs_;
 };
 }  // namespace uamc::authority
 

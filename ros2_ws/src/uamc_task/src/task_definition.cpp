@@ -5,15 +5,27 @@
 
 namespace uamc::task
 {
-bool TaskDefinition::requires_input(Input input_kind) const
+const char * to_string(Source source)
 {
-  return std::any_of(inputs.begin(), inputs.end(),
-    [input_kind](const RequiredInput & required) {return required.input == input_kind;});
+  switch (source) {
+    case Source::LaneTracker: return "lane_tracker";
+    case Source::Camera: return "camera";
+    case Source::Scan: return "scan";
+  }
+  return "";
 }
 
-bool TaskDefinition::has_reference_source(std::string_view name) const
+std::optional<Source> parse_source(std::string_view name)
 {
-  return std::find(reference_sources.begin(), reference_sources.end(), name) !=
+  for (const auto source : {Source::LaneTracker, Source::Camera, Source::Scan}) {
+    if (name == to_string(source)) {return source;}
+  }
+  return std::nullopt;
+}
+
+bool TaskDefinition::has_reference_source(Source source) const
+{
+  return std::find(reference_sources.begin(), reference_sources.end(), source) !=
          reference_sources.end();
 }
 
@@ -35,34 +47,29 @@ const std::vector<TaskDefinition> & task_definitions()
       TaskDefinition qualification;
       qualification.id = "obstacle_stop";
       qualification.title = "Qualification";
-      qualification.inputs = {{Input::Scan, Freshness::Sensor}};
-      qualification.reference_sources = {"lane_tracker"};
+      qualification.reference_sources = {Source::LaneTracker};
       qualification.handlers = {handler_kind::ObstacleStop};
       qualification.aliases = {"qualification"};
       qualification.practice_title = "Qualification practice";
       qualification.setup_summary = "Autonomous obstacle stop";
       qualification.physical = true;
       qualification.finish = {FinishKind::ObstacleBand, "stop_near_m", "stop_far_m", 0.12, 0.32,
-        0.35, false};
+        0.35};
       tasks.push_back(std::move(qualification));
 
       TaskDefinition basic;
       basic.id = "basic_heat";
       basic.title = "Basic";
-      basic.inputs = {
-        {Input::Scan, Freshness::Sensor},
-        {Input::CourseFeatures, Freshness::Sensor},
-        {Input::TaskState, Freshness::Command}};
-      basic.reference_sources = {"lane_tracker"};
+      basic.reference_sources = {Source::LaneTracker};
       basic.handlers = {
         handler_kind::StopSign, handler_kind::Crosswalk, handler_kind::Bypass,
         handler_kind::FinishMarker};
       basic.practice_title = "Basic Heat practice";
       basic.setup_summary = "Autonomous Basic Heat";
       basic.course_marks = true;
-      basic.state_sources = {"camera", "scan"};
+      basic.state_sources = {Source::Camera, Source::Scan};
       basic.finish = {FinishKind::MarkerBand, "basic_finish_marker_distance_min_m",
-        "basic_finish_marker_distance_max_m", 0.44, 0.62, 0.35, true};
+        "basic_finish_marker_distance_max_m", 0.44, 0.62, 0.35};
       tasks.push_back(std::move(basic));
       return tasks;
     }();
@@ -104,7 +111,7 @@ std::string registry_json()
   const auto & definitions = task_definitions();
   for (std::size_t i = 0; i < definitions.size(); ++i) {
     const auto & task = definitions[i];
-    out += "    {\"id\": \"" + task.id + "\", \"title\": \"" + task.title + "\", \"aliases\": ";
+    out += "    {\"id\": \"" + task.id + "\", \"aliases\": ";
     append_strings(out, task.aliases);
     out += ", \"handlers\": ";
     append_strings(out, task.handlers);

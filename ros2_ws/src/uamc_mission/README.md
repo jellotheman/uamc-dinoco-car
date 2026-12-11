@@ -40,17 +40,42 @@ that runs in simulation is the code that runs on the car.
 - **Handlers** (`rule_handler.hpp`). `RuleHandler<Evidence>`: `propose(input, evidence)`
   returns a `Proposal` (hold request, speed cap, path ownership with steering, narrative,
   fault); `settle(...)` sees the hold engine's outcome of the same tick and may move on
-  (a release means the stop dwell is over), amend the narrative or fault; `done()` says the
-  handler can be removed. A *constraint* handler can only slow or hold; a *maneuver*
-  handler can also own the path. `HandlerStack` keeps the live handlers in activation order.
-- **Task handler lists** come from the task definition (`uamc_task`, `handlers`, by kind ID);
-  the factory that maps IDs to classes lives here (`make_basic_handler`; Qualification's one
-  handler is built by `QualificationPolicy`). Qualification: `obstacle_stop`. Basic, in
-  order: `stop_sign` (APPROACH_STOP, STOP_INTERSECTION), `crosswalk` (APPROACH_CROSSWALK,
-  YIELD_CROSSWALK), `bypass` (APPROACH_OBSTRUCTION, WAIT_BYPASS, BYPASS, VERIFY_LANE_RETURN;
-  the only maneuver), `finish_marker` (APPROACH_FINISH, STOP_AT_FINISH). Basic runs one handler
-  at a time because the course is a script; the arbiter is built for several at once
-  (signal, speed zone, roundabout come in T9-T11).
+  (a release means the stop dwell is over), revise its narrative or fault; `done()` says the
+  handler's rule is over and it can be removed. A *constraint* handler can only slow or hold;
+  a *maneuver* handler can also own the path. `HandlerStack` keeps the live handlers in
+  activation order.
+- **Task handler lists** come from the task definition (`uamc_task`, `handlers`, by kind ID).
+  Each policy builds its stack from that list through its own factory (`make_basic_handler`,
+  `make_qualification_handler`; an unknown kind is refused when the policy is made).
+  Qualification: `obstacle_stop`. Basic, in order: `stop_sign` (APPROACH_STOP,
+  STOP_INTERSECTION), `crosswalk` (APPROACH_CROSSWALK, YIELD_CROSSWALK), `bypass`
+  (APPROACH_OBSTRUCTION, WAIT_BYPASS, BYPASS, VERIFY_LANE_RETURN; the only maneuver),
+  `finish_marker` (APPROACH_FINISH, STOP_AT_FINISH). Basic runs one handler at a time because
+  the course is a script; the arbiter is built for several at once (signal, speed zone,
+  roundabout come in T9-T11).
+- **One handler style (the contract for a new handler).** A handler owns its own phase and
+  state and starts in its own first phase. It never writes another handler's state, and the
+  order handlers run in is **not** in the handlers: `BasicPolicy` (`activate_next`) starts
+  the next kind of the definition's list, at the progress the last one stopped, as soon as
+  the live one reports `done()`. What one handler must leave for the next (Basic: where the
+  conflict area it just left ends) goes through the small shared `BasicRunState`, not a
+  shared phase. Before and after, for the Basic stop sign handing to the crosswalk:
+
+  ```cpp
+  // before: handlers shared one phase enum; "done" meant "the phase is no longer mine"
+  class BasicHandler { bool done() const override {return !owns(run_.phase);} };
+  void StopSignHandler::settle(...) { ...; run_.enter(BasicPhase::ApproachCrosswalk, p); }
+
+  // after: a handler owns its phase and says when it is over; the policy sequences the list
+  class BasicHandler { BasicPhase phase_; bool done_; void hand_on() {done_ = true;} };
+  void StopSignHandler::settle(...) { ...; leave_conflict(evidence, d, len); /* done_ = true */ }
+  // BasicPolicy::run_tick: stack_.prune(); if (stack_.empty()) activate_next(progress);
+  ```
+  The tick's phase and handler are the live handler's (`BasicDecision`), so a `TaskState`
+  epoch never changes handler. Qualification's single handler never finishes.
+- **Narration** has one path: a handler's narrative lives in its proposal, `settle` revises
+  it there (`apply_settlements`), and the tick's line is the narrator's proposal (see the
+  arbiter). The status line of both tasks reads it.
 - **Arbiter** (`arbiter.hpp`, `arbitrate`). Pure and deterministic. Speed: the lowest cap
   (the default, cruise speed, when none). Hold: the strongest, in the order none < finish
   < wait < fault-when-stopped < obstacle-lost < required-evidence-lost (a finish is the
@@ -60,17 +85,22 @@ that runs in simulation is the code that runs on the car.
   Steering handed to the hold engine is the hold owner's, else the path owner's, else the
   narrator's, else the lane's. The narrator (whose activity and reason the tick shows) is
   the hold owner, else the cap owner, else the path owner.
-- **Run and route machine** (`run_machine.hpp`). `RunMachine` follows the run (Idle, Driving,
-  Holding, Finishing, Faulted, Ended) from the task's decisions; admission, registration
-  and terminal requests stay with the action server and `TerminalDriver`. `RouteCursorTracker`
-  consumes route progress (edge ID, distance along it) against the planned edge list and
-  refuses anything but a step forward; without a route it carries the integrated rear-axle
-  travel, which is all Qualification and Basic have. Mission never estimates position: T5
-  supplies the route progress.
+- **Route cursor hook** (`route_cursor.hpp`). `RouteCursor` (edge ID, distance along it) is
+  the one input a route-following handler reads (`HandlerInput::route`). Nothing fills it
+  yet: the route tracker (T5) turns `RouteProgress` into it. Mission does not estimate
+  position, and Qualification and Basic have no route.
 - **Decision record** (`/mission/decision_record`, `DecisionRecord`). One per tick while a
   run is active, for both tasks: every live handler's proposal and the arbiter's choice (see
   [interface control](../../../docs/design/interface-control.md#decision-record-t4)).
-  Recorded and replayed. `TaskState.handler` names the handler that owns the phase.
+  Recorded and replayed. `TaskState.handler` names the handler that owns the phase. The
+  ticks on which the car holds before any handler runs (Basic waiting for the tracker,
+  Qualification waiting for a lane) are recorded too, with a `run` proposal carrying the
+  reason; no `TaskState` is published for them.
+- **Publishing** (`task_state_publisher.hpp`). `TaskStatePublisher` is the one publisher of
+  `/mission/task_state` and `/mission/decision_record` for both tasks. It owns the epoch (a
+  new one begins when the phase or hold differs from the previous tick's; Qualification's
+  `phase_id` is 0, so it counts hold changes), so a state and its record always agree.
+  Source names are the task definition's (`Source`), not literals.
 - **Bypass side** (`course_context.hpp`). The bypass passes on the side of oncoming traffic:
   left for keep-right (today's courses), right for keep-left. The value is read from the
   course snapshot's traffic side (`make_practice_mission(options, CourseContext)`), never
@@ -200,7 +230,9 @@ defines scoring. This package implements a simulation profile only.
 Mission publishes a generic `TaskState` for both tasks, replacing `/mission/basic_state`.
 Basic publishes one every tick (idle states, with no run identity, included); its
 `phase_id` is the Basic phase number, `epoch` counts phase or hold changes, and
-`sources` names the camera and scan the decision used. Qualification publishes one
-during a run (phase from the mission status, `epoch` counts hold changes);
+`sources` names the camera and scan the decision used, and `finish_status` is `IN_BAND` only
+while the stop-at-finish phase holds with the marker inside the declared window (otherwise
+`NOT_REACHED`, and `PROVEN` once finished). Qualification publishes one
+during a run (phase from the arbiter's narrative, `epoch` counts hold changes);
 authority does not join it. Motion authority consumes the Basic state, the scorer reads
 it, and archived recordings keep their `BasicStateV2`.

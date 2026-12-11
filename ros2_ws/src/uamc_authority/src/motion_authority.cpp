@@ -46,8 +46,10 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
   if (!task_) {
     throw std::invalid_argument("Unknown practice task");
   }
-  needs_task_state_ = task_->requires_input(uamc::task::Input::TaskState);
-  needs_course_ = task_->requires_input(uamc::task::Input::CourseFeatures);
+  // A task that lists TaskState sources is gated on its TaskState; one with course marks on the
+  // course features. The scan and the reference sources are required of every task.
+  needs_task_state_ = !task_->state_sources.empty();
+  needs_course_ = task_->course_marks;
   const auto & finish = task_->finish;
   if (!finish.near_param.empty()) {
     // The parameter may already be declared as a profile limit (the Qualification band).
@@ -88,14 +90,15 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
 
   authorized_ = create_publisher<Authorized>("/drive/authorized", rclcpp::QoS(1));
   status_ = create_publisher<AuthorityStatus>("/authority/status", 10);
-  for (const auto & source : task_->reference_sources) {
-    if (source != "lane_tracker") {
-      throw std::invalid_argument("Unknown reference source: " + source);
+  for (const auto source : task_->reference_sources) {
+    if (source != uamc::task::Source::LaneTracker) {
+      throw std::invalid_argument(
+        std::string("Unsupported reference source: ") + uamc::task::to_string(source));
     }
     references_.declare(source, "Lane");
   }
   lane_sub_ = create_subscription<Lane>("/perception/lane", 5, [this](const Lane & message) {
-    auto & lane = *references_.find("lane_tracker");
+    auto & lane = *references_.find(uamc::task::Source::LaneTracker);
     update_finish_input(lane.sample, message.valid && message.path.header.frame_id == "base_link",
       message.path.header.stamp, sensor_timeout_);
     if (lane.sample.stamp == message.path.header.stamp && lane.sample.value.value_or(false)) {

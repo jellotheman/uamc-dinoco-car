@@ -8,6 +8,7 @@
 #include "uamc_interfaces/msg/decision_record.hpp"
 #include "uamc_interfaces/msg/run_identity.hpp"
 #include "uamc_mission/arbiter.hpp"
+#include "uamc_task/task_definition.hpp"
 
 namespace uamc
 {
@@ -17,8 +18,9 @@ namespace uamc
 // is then the handler whose proposal narrates the tick. `reason` is the status reason.
 uamc_interfaces::msg::DecisionRecord make_decision_record(
   const builtin_interfaces::msg::Time & stamp, const uamc_interfaces::msg::RunIdentity & identity,
-  const std::string & task_id, std::uint32_t epoch, const ArbiterResult & arbiter, bool hold,
-  const std::string & reference_source, const std::string & reason);
+  const std::string & task_id, const std::string & course_revision, std::uint32_t epoch,
+  const ArbiterResult & arbiter, bool hold, uamc::task::Source reference_source,
+  const std::string & reason);
 }  // namespace uamc
 
 #endif  // UAMC_MISSION__DECISION_RECORD_HPP_

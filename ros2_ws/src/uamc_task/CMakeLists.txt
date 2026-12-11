@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(uamc_task LANGUAGES CXX)
 
 find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_python REQUIRED)
 
 add_library(uamc_task SHARED src/task_definition.cpp)
 target_compile_features(uamc_task PUBLIC cxx_std_17)
@@ -25,6 +26,9 @@ if(BUILD_TESTING)
   ament_add_gtest(task_definition_test test/test_task_definition.cpp)
   target_link_libraries(task_definition_test uamc_task)
 endif()
+
+# The Python reader of tasks.json (launch layer, session validator, simulator).
+ament_python_install_package(${PROJECT_NAME})
 
 install(FILES "${TASKS_JSON}" DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY include/ DESTINATION include)

@@ -13,6 +13,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(assessment_test test/test_assessment.cpp)
   target_link_libraries(assessment_test uamc_assessment)
+  ament_add_gtest(angle_test test/test_angle.cpp)
+  target_link_libraries(angle_test uamc_assessment)
 endif()
 
 install(DIRECTORY include/ DESTINATION include)

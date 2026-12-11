@@ -9,14 +9,17 @@
 #include <utility>
 #include <vector>
 
-#include "uamc_mission/run_machine.hpp"
+#include "uamc_mission/route_cursor.hpp"
 #include "uamc_mission/task_policy.hpp"
 
 namespace uamc
 {
 // A rule handler is one small state machine for one traffic rule or maneuver (stop sign,
-// crosswalk, bypass, later signal, roundabout, parking, speed zone). Each tick it is stepped
-// with the current time and its task's evidence and answers with a Proposal. Handlers never
+// crosswalk, bypass, later signal, roundabout, parking, speed zone). It owns its own phase and
+// state, reports `done()` when its rule is over, and never writes another handler's state. Each
+// tick it is stepped with the current time and its task's evidence and answers with a Proposal.
+// The order handlers run in is the task definition's handler list, and the policy that owns the
+// stack activates the next one when a handler is done. Handlers never
 // command anything: the arbiter combines the proposals, and the hold engine and motion
 // authority still decide what the car does. A handler bug can make the car stop sooner but
 // cannot grant motion.
@@ -39,7 +42,7 @@ struct HandlerInput
   std::int64_t now_ns{0};
   // When the current hold began, if one is in force (the hold engine's, not the handler's).
   std::optional<std::int64_t> hold_started_ns;
-  // The route cursor when the run has a route.
+  // The route cursor when the run has a route (fed by the route tracker, T5).
   std::optional<RouteCursor> route;
 };
 
@@ -81,7 +84,9 @@ struct Proposal
 };
 
 // What a handler does with the hold engine's outcome for the tick it proposed in: it may move
-// on (a release means the stop dwell is over), and may replace the narrative or fault.
+// on (a release means the stop dwell is over), and may revise what it said or fault. The
+// narrative is revised in place in the handler's proposal (`apply_settlements`), so what a tick
+// narrates always comes from one place.
 struct Settlement
 {
   std::optional<Narrative> narrative;
@@ -103,7 +108,7 @@ public:
   {
     return {};
   }
-  // Finished: remove it from the stack.
+  // Finished: remove it from the stack. The policy then activates the next handler of the task.
   virtual bool done() const = 0;
 };
 
@@ -120,6 +125,7 @@ public:
   bool empty() const {return handlers_.empty();}
   std::size_t size() const {return handlers_.size();}
   Handler & at(std::size_t index) {return *handlers_.at(index);}
+  const Handler & at(std::size_t index) const {return *handlers_.at(index);}
 
   std::vector<Proposal> propose(const HandlerInput & input, const Evidence & evidence)
   {

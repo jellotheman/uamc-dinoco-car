@@ -56,6 +56,12 @@ permission or `basic_bypass_allowed:=false` to prohibit the bypass. The Basic
 obstacle variants are `in_path`, `blocked`, and `absent`. Qualification also
 supports `adjacent` through its own scene.
 
+Every node (mission, authority, perception, the session monitor) is given the `task`
+parameter for any task, so a task of the registry cannot run silently as Qualification; an
+unknown task fails at launch, before a session is created. Only course-mark tasks (Basic)
+record the effective `parameters` in `session.json`, so archived Qualification sessions
+compare as they always did.
+
 Basic recordings keep the selected task, scenario and permissions in the
 session settings. The `parameters` field records the effective common node
 parameters. The recorder also requires the course features, crossing occupancy
@@ -1231,6 +1237,11 @@ python3 src/uamc_bringup/test/replay_smoke.py "$record" "$replay_evidence/replay
 # Optional: include a separate disarmed live Gazebo graph.
 python3 src/uamc_bringup/test/replay_smoke.py "$record" "$replay_evidence/with-live" --expect 1 --live
 ```
+
+Add `--require-decision-records` for a recording made by the current launch (what
+`scripts/test-replay.sh` does for the recording it generates): the check then fails if the
+bag lacks `/mission/decision_record`. Older archives predate the topic, so the default
+accepts their absence.
 
 Run the two commands sequentially, only when domain 97 is unused. For
 `--live`, set `ROS_DOMAIN_ID` to an unused live domain (default 78). The

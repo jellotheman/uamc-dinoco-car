@@ -34,6 +34,4 @@ private:
   std::optional<OdometrySample> origin_;
 };
 
-double yaw_from_quaternion(double x, double y, double z, double w);
-
 }  // namespace uamc::bringup

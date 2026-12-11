@@ -514,7 +514,21 @@ def test_basic_launch_binds_scene_task_permissions_and_recorder(practice, crossi
     assert dict(simulation.launch_arguments)['_practice_session_settings'] == str(settings_path)
 
 
+def test_every_task_node_is_told_the_task_but_the_session_file_keeps_its_old_parameters(practice):
+    launch, context, directory = practice
+    context.launch_configurations.update(task='qualification', obstacle='absent',
+                                         camera='false', lidar='false')
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    by_name = {call.kwargs['executable']: call.kwargs['parameters'][0] for call in nodes.call_args_list}
+    for executable in ('motion_authority', 'practice_mission', 'lane_perception', 'stopping_assessment'):
+        assert by_name[executable]['task'] == 'obstacle_stop', executable
+    settings_path, = (directory / 'recordings').glob('*/session.json')
+    assert 'parameters' not in json.loads(settings_path.read_text())
+
+
 @pytest.mark.parametrize(('choices', 'reason'), [
+    ({'task': 'no_such_task'}, 'unknown task'),
     ({'task': 'obstacle_stop', 'obstacle': 'blocked'}, 'unknown practice obstacle variant'),
     ({'task': 'obstacle_stop', 'basic_bypass_allowed': 'true'}, 'unknown.*basic_bypass_allowed'),
     ({'task': 'basic_heat', 'obstacle': 'adjacent'}, 'unknown practice obstacle variant'),

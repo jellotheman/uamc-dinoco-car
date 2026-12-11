@@ -2,10 +2,12 @@
 <package format="3">
   <name>uamc_task</name>
   <version>0.1.0</version>
-  <description>ROS-free task definitions: required inputs, reference sources, finish rule and reverse flag per task.</description>
+  <description>ROS-free task definitions (reference sources, finish rule, handler list, flags) and the Python reader of the registry the build writes.</description>
   <maintainer email="uamc@example.org">UAMC team</maintainer>
   <license>UNLICENSED</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+  <exec_depend>ament_index_python</exec_depend>
   <test_depend>ament_cmake_gtest</test_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

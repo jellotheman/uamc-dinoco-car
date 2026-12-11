@@ -40,12 +40,13 @@ TEST(DecisionRecord, CarriesEveryProposalAndTheWinningChoice)
   identity.run_id = "run";
   builtin_interfaces::msg::Time stamp;
   stamp.sec = 12;
-  const auto record = make_decision_record(stamp, identity, "basic_heat", 4, arbiter, true,
-    "lane_tracker", "why");
+  const auto record = make_decision_record(stamp, identity, "basic_heat", "rev-1", 4, arbiter, true,
+    uamc::task::Source::LaneTracker, "why");
   EXPECT_EQ(record.header.stamp.sec, 12);
   EXPECT_EQ(record.identity.run_id, "run");
   EXPECT_EQ(record.task_id, "basic_heat");
   EXPECT_EQ(record.epoch, 4u);
+  EXPECT_EQ(record.course_revision, "rev-1");
   ASSERT_EQ(record.proposals.size(), 2u);
   EXPECT_EQ(record.proposals[0].handler_id, "stop_sign");
   EXPECT_EQ(record.proposals[0].kind, uamc_interfaces::msg::HandlerProposal::KIND_CONSTRAINT);
@@ -67,11 +68,13 @@ TEST(DecisionRecord, CarriesEveryProposalAndTheWinningChoice)
 TEST(DecisionRecord, TheLaneOwnsThePathByDefaultAndTheEngineCanHoldWithoutARequest)
 {
   const auto arbiter = arbitrate({named("crosswalk", HandlerKind::Constraint)}, 0.16, 0.0);
-  const auto record = make_decision_record({}, {}, "t", 0, arbiter, true, "lane_tracker", "dwell");
+  const auto record = make_decision_record(
+    {}, {}, "t", "", 0, arbiter, true, uamc::task::Source::LaneTracker, "dwell");
   EXPECT_EQ(record.path_owner, "lane");
   EXPECT_TRUE(record.hold);
   EXPECT_EQ(record.hold_owner, "crosswalk");  // the dwell of the handler whose proposal narrates
-  const auto free = make_decision_record({}, {}, "t", 0, arbiter, false, "lane_tracker", "");
+  const auto free = make_decision_record(
+    {}, {}, "t", "", 0, arbiter, false, uamc::task::Source::LaneTracker, "");
   EXPECT_FALSE(free.hold);
   EXPECT_TRUE(free.hold_owner.empty());
 }

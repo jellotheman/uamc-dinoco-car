@@ -6,21 +6,15 @@
 #include <map>
 #include <stdexcept>
 
+#include "uamc_assessment/angle.hpp"
 #include "uamc_course/route.hpp"
 
 namespace uamc_course
 {
 namespace
 {
-constexpr double PI = 3.14159265358979323846;
+using uamc_assessment::PI;
 constexpr double EPS = 1e-9;
-
-double wrap(double a)
-{
-  while (a > PI) {a -= 2.0 * PI;}
-  while (a <= -PI) {a += 2.0 * PI;}
-  return a;
-}
 
 struct Segment
 {
@@ -140,7 +134,7 @@ ReferencePoint ArcLengthPath::at(double s) const
   ReferencePoint out = p0;
   out.x = p0.x + f * (p1.x - p0.x);
   out.y = p0.y + f * (p1.y - p0.y);
-  out.yaw = wrap(p0.yaw + f * wrap(p1.yaw - p0.yaw));
+  out.yaw = uamc_assessment::wrap_angle(p0.yaw + f * uamc_assessment::wrap_angle(p1.yaw - p0.yaw));
   out.curvature = p0.curvature + f * (p1.curvature - p0.curvature);
   out.s = s;
   return out;
@@ -175,7 +169,7 @@ Projection ArcLengthPath::project(double x, double y, double s_min, double s_max
       best_dist2 = dist2;
       best.index = i;
       best.s = p0.s + f * (p1.s - p0.s);
-      best.psi = wrap(p0.yaw + f * wrap(p1.yaw - p0.yaw));
+      best.psi = uamc_assessment::wrap_angle(p0.yaw + f * uamc_assessment::wrap_angle(p1.yaw - p0.yaw));
       best.d = -std::sin(best.psi) * (x - px) + std::cos(best.psi) * (y - py);
       best.distance = std::sqrt(dist2);
     }
@@ -257,7 +251,7 @@ ReferenceOutcome build_reference(
   const std::size_t n = segs.size();
   std::vector<Corner> corners(n - 1);
   for (std::size_t k = 0; k + 1 < n; ++k) {
-    corners[k].turn = wrap(segs[k + 1].heading - segs[k].heading);
+    corners[k].turn = uamc_assessment::wrap_angle(segs[k + 1].heading - segs[k].heading);
     if (std::fabs(corners[k].turn) > 1e-6) {
       corners[k].demand = config.min_radius_m * tan_half(corners[k].turn);
       corners[k].t = corners[k].demand;

@@ -21,6 +21,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include "uamc_assessment/angle.hpp"
 #include "course_view.hpp"
 #include "display_data.hpp"
 #include "operator_state.hpp"
@@ -30,7 +31,6 @@
 #include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
-#include "uamc_task/task_definition.hpp"
 #include "uamc_interfaces/msg/authority_status.hpp"
 #include "uamc_interfaces/msg/authorized_drive.hpp"
 #include "uamc_interfaces/msg/drive_request.hpp"
@@ -43,6 +43,7 @@
 #include "uamc_interfaces/msg/mission_status_v2.hpp"
 #include "uamc_interfaces/msg/drive_request_v2.hpp"
 #include "uamc_interfaces/msg/authorized_drive_v2.hpp"
+#include "uamc_task/task_definition.hpp"
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
 #include "uamc_interfaces/srv/arm_authority.hpp"
 #include "uamc_interfaces/srv/reset_authority.hpp"
@@ -116,7 +117,7 @@ QString text(const std::string & value) {return QString::fromStdString(value);}
 
 double heading(const geometry_msgs::msg::Quaternion & q)
 {
-  return std::atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y*q.y + q.z*q.z));
+  return uamc_assessment::yaw_from_quaternion(q.x, q.y, q.z, q.w);
 }
 
 QString speed(double value) {return QString::number(value, 'f', 3) + " m/s";}

@@ -5,6 +5,7 @@
 namespace
 {
 using namespace uamc::authority;
+using uamc::task::Source;
 using uamc::task::TaskDefinition;
 
 builtin_interfaces::msg::Time at(int64_t ns)
@@ -63,10 +64,18 @@ TEST(EpochOrder, WithinAnEpochNothingChangesAndProgressMayOnlyRise)
   EXPECT_EQ(order_task_state(&previous, state(3000, 4, 1500, 3, false, 0.5)), StateOrder::Reject);
 }
 
-TEST(EpochOrder, ARevisitAtAHigherEpochMayGoBackInPhaseAndProgress)
+TEST(EpochOrder, ARevisitAtAHigherEpochMayGoBackInPhaseButNotInProgress)
 {
   const auto previous = state(2000, 4, 1000, 9, true, 5.0);
-  EXPECT_EQ(order_task_state(&previous, state(3000, 5, 2500, 2, false, 1.0)), StateOrder::NewEpoch);
+  EXPECT_EQ(order_task_state(&previous, state(3000, 5, 2500, 2, false, 5.0)), StateOrder::NewEpoch);
+  EXPECT_EQ(order_task_state(&previous, state(3000, 5, 2500, 2, false, 6.0)), StateOrder::NewEpoch);
+}
+
+TEST(EpochOrder, ANewEpochMayNotLowerProgress)
+{
+  // The pre-Increment 3 gate refused any fall in progress; a new epoch does not excuse it.
+  const auto previous = state(2000, 4, 1000, 9, true, 5.0);
+  EXPECT_EQ(order_task_state(&previous, state(3000, 5, 2500, 2, false, 1.0)), StateOrder::Reject);
 }
 
 TEST(EpochOrder, AnEpochNeverGoesDownAndMustBeginAfterThePreviousState)
@@ -103,33 +112,34 @@ TEST(Reverse, NeedsBothTheDefinitionAndTheLiveState)
 TEST(ReferenceGate, NeedsOneCurrentSourceAndNamesEveryDeclaredOneWhenNoneIs)
 {
   ReferenceSources sources;
-  sources.declare("lane_tracker", "Lane");
-  sources.declare("course_reference", "Course reference");
+  sources.declare(Source::LaneTracker, "Lane");
+  sources.declare(Source::Camera, "Course reference");  // stands in for a second source
   const int64_t now = 1'000'000'000;
   EXPECT_FALSE(sources.any_current(now, 0.35));
   EXPECT_EQ(sources.missing_reason(),
-    "Course reference or Lane observation missing, invalid or stale");
+    "Lane or Course reference observation missing, invalid or stale");
 
-  sources.find("course_reference")->sample.update(true, at(now - 100'000'000));
+  sources.find(Source::Camera)->sample.update(true, at(now - 100'000'000));
   EXPECT_TRUE(sources.any_current(now, 0.35));
-  EXPECT_FALSE(sources.find("lane_tracker")->current(now, 0.35));
+  EXPECT_FALSE(sources.find(Source::LaneTracker)->current(now, 0.35));
   EXPECT_FALSE(sources.any_current(now + 1'000'000'000, 0.35));
 
   // An invalid delivery is not a current source.
-  sources.find("course_reference")->sample.update(false, at(now - 50'000'000));
+  sources.find(Source::Camera)->sample.update(false, at(now - 50'000'000));
   EXPECT_FALSE(sources.any_current(now, 0.35));
 }
 
 TEST(ReferenceGate, ARequestIsBoundToTheStampsOfTheSourceItNames)
 {
   ReferenceSources sources;
-  sources.declare("lane_tracker", "Lane");
-  sources.declare("course_reference", "Course reference");
-  sources.find("lane_tracker")->remember(1000);
-  sources.find("course_reference")->remember(2000);
-  EXPECT_TRUE(sources.find("lane_tracker")->has(at(1000)));
-  EXPECT_FALSE(sources.find("lane_tracker")->has(at(2000)));
-  EXPECT_TRUE(sources.find("course_reference")->has(at(2000)));
-  EXPECT_EQ(sources.find("unknown"), nullptr);
+  sources.declare(Source::LaneTracker, "Lane");
+  sources.declare(Source::Camera, "Course reference");  // stands in for a second source
+  sources.find(Source::LaneTracker)->remember(1000);
+  sources.find(Source::Camera)->remember(2000);
+  EXPECT_TRUE(sources.find(Source::LaneTracker)->has(at(1000)));
+  EXPECT_FALSE(sources.find(Source::LaneTracker)->has(at(2000)));
+  EXPECT_TRUE(sources.find(Source::Camera)->has(at(2000)));
+  EXPECT_EQ(sources.find(std::string("unknown")), nullptr);
+  EXPECT_EQ(sources.find(std::string("lane_tracker")), sources.find(Source::LaneTracker));
 }
 }  // namespace

@@ -99,15 +99,6 @@ TEST(OdomRebaser, OriginIsNotReplacedByLaterSamples)
   EXPECT_NEAR(third.x, 2.0, 1e-12);
 }
 
-TEST(OdomRebaser, YawFromQuaternionIgnoresRollAndPitchTilt)
-{
-  using uamc::bringup::yaw_from_quaternion;
-  EXPECT_NEAR(yaw_from_quaternion(0, 0, 0, 1), 0.0, 1e-12);
-  EXPECT_NEAR(yaw_from_quaternion(0, 0, std::sin(0.4), std::cos(0.4)), 0.8, 1e-12);
-  // A pure 0.1 rad pitch carries no yaw.
-  EXPECT_NEAR(yaw_from_quaternion(0, std::sin(0.05), 0, std::cos(0.05)), 0.0, 1e-12);
-}
-
 namespace
 {
 

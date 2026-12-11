@@ -211,7 +211,10 @@ replay_smoke="$repo_root/ros2_ws/src/uamc_bringup/test/replay_smoke.py"
 echo "==> Evidence directory: $evidence_dir"
 echo "==> Replay domain: 97 | Live comparison domain: $domain"
 
+# A recording this script makes carries the decision record; one the caller supplies may predate it.
+replay_args=()
 if [[ -z "$record_dir" ]]; then
+  replay_args+=(--require-decision-records)
   echo '==> Generating fresh Qualification nominal recording for replay'
   mkdir -p "$evidence_dir/source"
   python3 "$practice_smoke" nominal "$evidence_dir/source"
@@ -231,7 +234,7 @@ else
 fi
 
 echo "==> Running isolated replay verification on $record_dir"
-python3 "$replay_smoke" "$record_dir" "$evidence_dir/replay" --expect 1 --live
+python3 "$replay_smoke" "$record_dir" "$evidence_dir/replay" --expect 1 --live "${replay_args[@]}"
 
 echo
 echo 'PASSED: Isolated replay verification succeeded.'

@@ -199,5 +199,35 @@ TEST(HandlerStack, ProposesInActivationOrderAndPrunesFinishedHandlers)
   EXPECT_EQ(stack.size(), 1u);
   EXPECT_EQ(stack.propose(input, 0).front().handler, "long");
 }
+// One narration path: a handler's narrative lives in its proposal; a settlement revises it there,
+// and the tick's narrative follows when that handler is the narrator.
+TEST(Arbiter, ASettlementRevisesTheHandlersNarrativeInItsProposalAndOnlyTheNarratorsTickLine)
+{
+  auto result = arbitrate({cap("zone", 0.12), hold("stop_sign", HoldDirective::Wait)}, 0.16, 0.0);
+  ASSERT_EQ(result.narrator, "stop_sign");
+  std::vector<Settlement> settlements(2);
+  settlements[0].narrative = Narrative{"revised_zone", "zone moved on"};
+  EXPECT_EQ(apply_settlements(settlements, result), nullptr);
+  EXPECT_STREQ(result.proposals[0].narrative.activity, "revised_zone");
+  EXPECT_STREQ(result.narrative.activity, "holding");  // the zone is not the narrator
+
+  settlements[0].narrative.reset();
+  settlements[1].narrative = Narrative{"released", "dwell over"};
+  EXPECT_EQ(apply_settlements(settlements, result), nullptr);
+  EXPECT_STREQ(result.proposals[1].narrative.activity, "released");
+  EXPECT_STREQ(result.narrative.reason, "dwell over");
+}
+
+TEST(Arbiter, ASettlementFaultReplacesTheTickNarrativeAndIsReturned)
+{
+  auto result = arbitrate({hold("finish", HoldDirective::FinishWhenStopped)}, 0.16, 0.0);
+  std::vector<Settlement> settlements(1);
+  settlements[0].fault = "Measured standstill is outside the declared finish range";
+  EXPECT_STREQ(apply_settlements(settlements, result),
+    "Measured standstill is outside the declared finish range");
+  EXPECT_STREQ(result.narrative.activity, "faulting");
+  EXPECT_STREQ(result.proposals[0].narrative.reason,
+    "Measured standstill is outside the declared finish range");
+}
 }  // namespace
 }  // namespace uamc

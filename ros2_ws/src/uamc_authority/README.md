@@ -55,7 +55,9 @@ flag. The definition decides which inputs a run needs, which `/mission/task_stat
 sources are joined, which reference sources may steer, how the run finishes
 and whether reverse can ever be requested. Behaviour for the two existing tasks
 is unchanged. What differs from before: a state is ordered by `epoch`, not by
-phase, so a revisit at a higher epoch is accepted; at least one declared
+phase, so a revisit at a higher epoch is accepted (progress still never falls, in
+any epoch; a task that must restart progress needs an explicit flag in `TaskState`,
+which authority would read, not just a higher epoch); at least one declared
 reference source must be current, and a request is bound to the source it names;
 a negative-speed request is refused unless the definition and the live state allow
 reverse (nothing does yet). The finish dwell was already continuous in authority

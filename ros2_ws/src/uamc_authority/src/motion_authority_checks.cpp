@@ -117,12 +117,15 @@ void MotionAuthority::receive_task_state(const TaskState & message)
   update_finish_input(*task_state, message, message.header.stamp, command_timeout_);
 }
 
-const std::deque<int64_t> * MotionAuthority::source_history(const std::string & name) const
+const std::deque<int64_t> * MotionAuthority::source_history(uamc::task::Source source) const
 {
-  if (name == "camera") {return &course_history_;}
-  if (name == "scan") {return &scan_history_;}
-  if (const auto * reference = references_.find(name)) {return &reference->history;}
-  return nullptr;
+  switch (source) {
+    case uamc::task::Source::Camera: return &course_history_;
+    case uamc::task::Source::Scan: return &scan_history_;
+    case uamc::task::Source::LaneTracker: break;
+  }
+  const auto * reference = references_.find(source);
+  return reference ? &reference->history : nullptr;
 }
 
 bool MotionAuthority::task_state_current(const Active & active, int64_t ros_now) const
@@ -133,10 +136,11 @@ bool MotionAuthority::task_state_current(const Active & active, int64_t ros_now)
     return false;
   }
   // Every source the task joins must be named by the state and be fresh.
-  for (const auto & name : task_->state_sources) {
+  for (const auto source : task_->state_sources) {
     const auto & sources = active.task_state.value->sources;
+    const std::string name = uamc::task::to_string(source);
     const auto item = std::find_if(sources.begin(), sources.end(),
-      [&](const auto & source) {return source.name == name;});
+      [&](const auto & named) {return named.name == name;});
     if (item == sources.end() || !current_stamp(item->source.stamp, ros_now, sensor_timeout_)) {
       return false;
     }
@@ -153,10 +157,11 @@ bool MotionAuthority::task_intent_joined(const Active & active, int64_t ros_now)
   if (active.task_state.stamp != active.intent.stamp || state.hold != active.intent.value->hold) {
     return false;
   }
-  for (const auto & name : task_->state_sources) {
+  for (const auto source : task_->state_sources) {
+    const std::string name = uamc::task::to_string(source);
     const auto item = std::find_if(state.sources.begin(), state.sources.end(),
-      [&](const auto & source) {return source.name == name;});
-    const auto * history = source_history(name);
+      [&](const auto & named) {return named.name == name;});
+    const auto * history = source_history(source);
     if (!history || !contains(*history, item->source.stamp)) {
       return false;
     }
@@ -190,7 +195,7 @@ void MotionAuthority::receive_request(Request::ConstSharedPtr message)
   auto * active = std::get_if<Active>(&phase_);
   const auto & command = message->command;
   if (!active || !matches_run_identity(message->identity) ||
-    !task_->has_reference_source(message->source) || !references_.find(message->source) ||
+    !request_reference(*message) ||
     command.header.frame_id != "base_link" || !std::isfinite(command.drive.speed) ||
     !std::isfinite(command.drive.steering_angle) ||
     (command.drive.speed < 0 &&
@@ -361,15 +366,19 @@ const MotionAuthority::PendingRequest * MotionAuthority::find_request(
   return item == active.requests.crend() ? nullptr : &*item;
 }
 
+// The declared reference the request names (parsed from `DriveRequestV2.source`); null for an
+// unknown or undeclared source.
 const ReferenceInput * MotionAuthority::request_reference(const Request & request) const
 {
-  return references_.find(request.source);
+  const auto source = uamc::task::parse_source(request.source);
+  return source && task_->has_reference_source(*source) ? references_.find(*source) : nullptr;
 }
 
 bool MotionAuthority::request_current(
   const PendingRequest & request, int64_t ros_now, SteadyClock::time_point wall) const
 {
-  // lane_source is the request's reference-source stamp, whichever source it names.
+  // `lane_source` is the request's reference-source stamp, whichever source it names (the field
+  // name predates the other sources; renaming it would break archived recordings).
   return wall - request.received <= std::chrono::duration<double>(command_timeout_) &&
     request_reference(*request.value) &&
     current_stamp(request.value->lane_source.stamp, ros_now, sensor_timeout_);

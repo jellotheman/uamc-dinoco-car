@@ -19,8 +19,8 @@ from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
 
 from uamc_bringup.archive import PAIRS, validate_topics
 from uamc_bringup.effective_session import recorded_lane_parameters
-from uamc_sim import tasks
 from uamc_sim.domain import REPLAY_DOMAIN
+from uamc_task import tasks
 
 
 HISTORICAL_TOPICS = (

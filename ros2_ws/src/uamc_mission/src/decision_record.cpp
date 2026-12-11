@@ -7,14 +7,16 @@ using ProposalMsg = uamc_interfaces::msg::HandlerProposal;
 
 Record make_decision_record(
   const builtin_interfaces::msg::Time & stamp, const uamc_interfaces::msg::RunIdentity & identity,
-  const std::string & task_id, std::uint32_t epoch, const ArbiterResult & arbiter, bool hold,
-  const std::string & reference_source, const std::string & reason)
+  const std::string & task_id, const std::string & course_revision, std::uint32_t epoch,
+  const ArbiterResult & arbiter, bool hold, uamc::task::Source reference_source,
+  const std::string & reason)
 {
   Record record;
   record.header.stamp = stamp;
   record.header.frame_id = "base_link";
   record.identity = identity;
   record.task_id = task_id;
+  record.course_revision = course_revision;
   record.epoch = epoch;
   record.proposals.reserve(arbiter.proposals.size());
   for (const auto & proposal : arbiter.proposals) {
@@ -38,7 +40,7 @@ Record make_decision_record(
   record.hold_owner = !hold ? "" :
     !arbiter.hold_owner.empty() ? arbiter.hold_owner : arbiter.narrator;
   record.path_owner = arbiter.path_owner.empty() ? "lane" : arbiter.path_owner;
-  record.reference_source = reference_source;
+  record.reference_source = uamc::task::to_string(reference_source);
   record.reason = reason;
   return record;
 }

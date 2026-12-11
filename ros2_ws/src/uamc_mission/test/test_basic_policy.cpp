@@ -2,6 +2,8 @@
 
 #include "uamc_mission/basic_policy.hpp"
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "uamc_task/task_definition.hpp"
 
@@ -12,8 +14,10 @@ namespace
 class BasicRun
 {
 public:
-  explicit BasicRun(BasicLimits limits = {})
-  : policy(limits, uamc::task::find_task("basic_heat")->handlers)
+  explicit BasicRun(
+    BasicLimits limits = {},
+    std::vector<std::string> handlers = uamc::task::find_task("basic_heat")->handlers)
+  : policy(limits, std::move(handlers))
   {
     evidence.features_current = true;
     evidence.scan_current = true;
@@ -191,7 +195,6 @@ TEST(BasicPolicy, FinishesAfterTheActualEventsAndAFreshlyObservedLaneReturn)
   run.evidence.bypass = CourseCondition::Clear;
   const auto depart = run.dwell();
   ASSERT_EQ(depart.phase, BasicPhase::Bypass);
-  EXPECT_EQ(depart.bypass_progress_m, 0.0);
 
   // Seeing the finish early or waiting at the departure pose proves no return.
   run.evidence.finish_marker_m = 0.54;
@@ -203,7 +206,9 @@ TEST(BasicPolicy, FinishesAfterTheActualEventsAndAFreshlyObservedLaneReturn)
   run.lane_stamp_override.reset();
   run.evidence.progress_m = 5.38;
   run.evidence.finish_marker_m = 0.62;
-  EXPECT_EQ(run.tick(0.07).phase, BasicPhase::ApproachFinish);
+  const auto returned = run.tick(0.07);
+  EXPECT_EQ(returned.phase, BasicPhase::ApproachFinish);
+  EXPECT_STREQ(returned.handler, "finish_marker");
 
   run.evidence.progress_m = 5.46;
   run.evidence.finish_marker_m = 0.54;
@@ -322,15 +327,65 @@ TEST(BasicPolicy, AHandlerKindThatDoesNotExistIsRefusedUpFront)
   EXPECT_THROW(BasicPolicy({}, {}), std::invalid_argument);
 }
 
-TEST(BasicPolicy, ACourseThatListsTheHandlersOutOfOrderFaultsAtTheFirstTick)
+// The sequence lives in the policy, driven by the task definition's list: when a handler is done
+// the next kind of the list starts, in the phase it begins with, at the progress the last one
+// stopped at.
+TEST(BasicPolicy, TheListOrderIsTheCourseSequenceAndEachHandlerStartsInItsOwnFirstPhase)
 {
-  // The crosswalk handler does not own APPROACH_STOP, where every run begins.
-  BasicRun run(BasicLimits{});
-  BasicPolicy policy({}, {"crosswalk", "stop_sign"});
-  BasicEvidence evidence = run.evidence;
-  evidence.motion = MeasuredMotion{1'000'000'000, 0.1};
-  const auto decision = policy.step(1'000'000'000, evidence);
-  EXPECT_EQ(decision.phase, BasicPhase::Fault);
-  EXPECT_STREQ(decision.reason, "Invalid Basic course phase");
+  BasicRun run;
+  run.evidence.stop_line_m = 0.84;
+  EXPECT_STREQ(run.tick(0.16).handler, "stop_sign");
+  run.park_at_crosswalk();
+  EXPECT_STREQ(run.tick().handler, "crosswalk");
+  run.evidence.crosswalk = CourseCondition::Clear;
+  const auto handed_on = run.dwell();
+  EXPECT_EQ(handed_on.phase, BasicPhase::ApproachObstruction);
+  EXPECT_STREQ(handed_on.handler, "bypass");
+}
+
+TEST(BasicPolicy, AListThatStartsWithALaterHandlerStartsInThatHandlersFirstPhase)
+{
+  BasicRun run({}, {"finish_marker"});
+  run.evidence.finish_marker_m = 0.9;
+  EXPECT_EQ(run.tick(0.16).phase, BasicPhase::ApproachFinish);
+}
+
+TEST(BasicPolicy, AListThatEndsBeforeTheFinishFaultsInsteadOfDriving)
+{
+  BasicRun run({}, {"stop_sign"});
+  run.park_at_stop_line();
+  run.evidence.intersection = CourseCondition::Clear;
+  const auto handed_on = run.dwell();
+  EXPECT_EQ(handed_on.phase, BasicPhase::Fault);
+  EXPECT_EQ(run.tick().task.state, TaskState::Fault);
+  EXPECT_STREQ(run.tick().reason, "The Basic handler list ended before the finish");
+}
+
+// What TaskState.finish_status says: in band only while the marker is inside the declared window.
+TEST(BasicPolicy, TheFinishIsInBandOnlyWhileTheMarkerIsInsideTheWindow)
+{
+  const BasicLimits limits;
+  BasicEvidence evidence;
+  BasicDecision hold{{TaskState::Hold, 0.0, 0.0, false, std::nullopt}, BasicPhase::StopAtFinish,
+    "stop_finish", "", "finish_marker", {}};
+  evidence.finish_marker_m = 0.50;
+  EXPECT_EQ(finish_status(hold, evidence, limits), FinishStatus::InBand);
+  evidence.finish_marker_m = 0.44;
+  EXPECT_EQ(finish_status(hold, evidence, limits), FinishStatus::InBand);
+  evidence.finish_marker_m = 0.30;
+  EXPECT_EQ(finish_status(hold, evidence, limits), FinishStatus::NotReached);
+  evidence.finish_marker_m = 0.70;
+  EXPECT_EQ(finish_status(hold, evidence, limits), FinishStatus::NotReached);
+  evidence.finish_marker_m.reset();
+  EXPECT_EQ(finish_status(hold, evidence, limits), FinishStatus::NotReached);
+
+  evidence.finish_marker_m = 0.50;
+  hold.task.state = TaskState::Finish;
+  EXPECT_EQ(finish_status(hold, evidence, limits), FinishStatus::Proven);
+  hold.task.state = TaskState::Travel;
+  EXPECT_EQ(finish_status(hold, evidence, limits), FinishStatus::NotReached);
+  hold.task.state = TaskState::Hold;
+  hold.phase = BasicPhase::ApproachFinish;
+  EXPECT_EQ(finish_status(hold, evidence, limits), FinishStatus::NotReached);
 }
 }  // namespace uamc

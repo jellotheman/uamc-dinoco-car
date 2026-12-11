@@ -18,6 +18,25 @@ int hold_strength(HoldDirective hold)
   return 5;
 }
 
+const char * apply_settlements(const std::vector<Settlement> & settlements, ArbiterResult & result)
+{
+  const char * fault = nullptr;
+  for (std::size_t i = 0; i < settlements.size() && i < result.proposals.size(); ++i) {
+    auto & proposal = result.proposals[i];
+    if (settlements[i].fault) {
+      fault = fault ? fault : settlements[i].fault;
+      proposal.narrative = {"faulting", settlements[i].fault};
+      result.narrative = proposal.narrative;
+    } else if (settlements[i].narrative) {
+      proposal.narrative = *settlements[i].narrative;
+      if (proposal.handler == result.narrator) {
+        result.narrative = proposal.narrative;
+      }
+    }
+  }
+  return fault;
+}
+
 ArbiterResult arbitrate(
   std::vector<Proposal> proposals, double default_speed_mps, double lane_steering_rad)
 {

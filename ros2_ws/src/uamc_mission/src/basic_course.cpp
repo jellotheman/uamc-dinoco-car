@@ -8,7 +8,6 @@
 
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "uamc_interfaces/msg/basic_state_v2.hpp"
-#include "uamc_mission/decision_record.hpp"
 
 namespace uamc
 {
@@ -123,8 +122,9 @@ CourseCondition condition(Coverage coverage)
 BasicCourse::BasicCourse(
   rclcpp::Node & node, TrackerConfig tracking, LaneTracking lane_tracking,
   BypassTracking bypass_tracking, DriveLimits drive_limits, double sensor_timeout,
-  const uamc::task::TaskDefinition & task, const CourseContext & course)
-: task_(task), course_revision_(course.revision()), tracking_(tracking), lane_tracking_(std::move(lane_tracking)),
+  const uamc::task::TaskDefinition & task, const CourseContext & course,
+  TaskStatePublisher & publisher)
+: task_(task), publisher_(publisher), tracking_(tracking), lane_tracking_(std::move(lane_tracking)),
   bypass_tracking_(std::move(bypass_tracking)), logger_(node.get_logger()),
   sensor_timeout_(sensor_timeout), transforms_(node.get_clock()), listener_(transforms_)
 {
@@ -182,8 +182,6 @@ BasicCourse::BasicCourse(
     throw std::invalid_argument("Invalid Basic mission course or vehicle profile");
   }
 
-  publisher_ = node.create_publisher<State>("/mission/task_state", 10);
-  records_ = node.create_publisher<uamc_interfaces::msg::DecisionRecord>("/mission/decision_record", 10);
   course_sub_ = node.create_subscription<Features>("/perception/course_features", 5,
     [this](Features::ConstSharedPtr message) {
       course_.update(message, message->header.stamp);
@@ -223,8 +221,6 @@ void BasicCourse::end()
   still_since_.reset();
   candidate_.reset();
   bypass_started_m_.reset();
-  reference_since_ = Time{};
-  epoch_ = 0;
 }
 
 void BasicCourse::observe_lane(const Lane::ConstSharedPtr & message)
@@ -279,15 +275,7 @@ void BasicCourse::observe_straight(const Assessment & message)
 
 void BasicCourse::publish_idle(const rclcpp::Time & time, const Status & status)
 {
-  State state;
-  state.header.stamp = time;
-  state.header.frame_id = "base_link";
-  state.identity.session_id = status.identity.session_id;
-  state.task_id = task_.id;
-  state.state = State::STATE_HOLD;
-  state.hold = true;
-  state.reason = status.reason;
-  publisher_->publish(state);
+  publisher_.publish_idle(time, status.identity.session_id, status.reason);
 }
 
 bool BasicCourse::collect_occupancy(std::int64_t now_ns, BasicEvidence & evidence) const
@@ -572,41 +560,25 @@ void BasicCourse::publish_state(
   const BasicDecision & decision, const BasicEvidence & evidence)
 {
   const bool hold = decision.task.state != TaskState::Travel;
-  if (!last_decision_ || decision.phase != last_decision_->phase ||
-    hold != (last_decision_->task.state != TaskState::Travel))
-  {
-    reference_since_ = time;
-    ++epoch_;
-  }
   State state;
-  state.header.stamp = time;
-  state.header.frame_id = "base_link";
   state.identity.session_id = status.identity.session_id;
   state.identity.arm_id = status.identity.arm_id;
   state.identity.run_id = status.identity.run_id;
-  state.task_id = task_.id;
   state.handler = decision.handler;
-  state.course_revision = course_revision_;
   state.phase = basic_phase_name(decision.phase);
   state.phase_id = static_cast<std::uint16_t>(decision.phase);
   state.state = decision.phase == BasicPhase::Fault ? State::STATE_FAULT :
     decision.task.state == TaskState::Finish ? State::STATE_FINISH :
     hold ? State::STATE_HOLD : State::STATE_TRAVEL;
   state.hold = hold;
-  state.epoch = epoch_;
-  state.epoch_since = reference_since_;
   state.progress_m = status.progress_m;
-  // The finish is awaited while the stop-at-finish phase holds; proven once the policy finishes.
-  state.finish_status = decision.phase == BasicPhase::StopAtFinish && hold ?
-    (decision.task.state == TaskState::Finish ? State::FINISH_PROVEN : State::FINISH_IN_BAND) :
-    State::FINISH_NOT_REACHED;
-  state.sources.resize(2);
-  state.sources[0].name = "camera";
-  state.sources[1].name = "scan";
-  auto & camera_stamp = state.sources[0].source.stamp;
-  auto & scan_stamp = state.sources[1].source.stamp;
-  camera_stamp = course_.stamp;
-  scan_stamp = scan_.stamp;
+  switch (finish_status(decision, evidence, limits_)) {
+    case FinishStatus::NotReached: state.finish_status = State::FINISH_NOT_REACHED; break;
+    case FinishStatus::InBand: state.finish_status = State::FINISH_IN_BAND; break;
+    case FinishStatus::Proven: state.finish_status = State::FINISH_PROVEN; break;
+  }
+  auto camera_stamp = course_.stamp;
+  auto scan_stamp = scan_.stamp;
   const bool near_intersection = (decision.phase == BasicPhase::StopIntersection ||
     (decision.phase == BasicPhase::ApproachCrosswalk && last_decision_ &&
     last_decision_->phase == BasicPhase::StopIntersection)) && evidence.intersection_stamp_ns > 0;
@@ -635,12 +607,14 @@ void BasicCourse::publish_state(
       }
     }
   }
+  // The state names the sources the task definition says authority joins.
+  for (const auto source : task_.state_sources) {
+    uamc_interfaces::msg::NamedSourceRef named;
+    named.name = uamc::task::to_string(source);
+    named.source.stamp = source == uamc::task::Source::Camera ? camera_stamp : scan_stamp;
+    state.sources.push_back(std::move(named));
+  }
   state.reason = decision.reason;
-  publisher_->publish(state);
-  auto record = make_decision_record(
-    state.header.stamp, state.identity, task_.id, epoch_, decision.arbiter, hold,
-    task_.reference_sources.front(), decision.reason);
-  record.course_revision = course_revision_;
-  records_->publish(record);
+  publisher_.publish(time, std::move(state), decision.arbiter, kLaneSource);
 }
 }  // namespace uamc

@@ -28,6 +28,13 @@ TF lookup at acquisition time, and request provenance under
 Run the deterministic geometry fixtures from the built
 [workspace](../README.md) with `colcon test --packages-select uamc_assessment`.
 
+## Angle helpers
+
+`uamc_assessment/angle.hpp` (header-only, ROS-free) holds the one planar-angle helper
+set: `wrap_angle` (an angle in (-pi, pi]) and `yaw_from_quaternion`. Mission, the course
+library (`uamc_course`), the operator view and the odometry relay use it; add a new
+angle helper here rather than a local copy.
+
 ## Candidate paths and conflict regions
 
 Use `assess_path` to check the full footprint of a local candidate, including the

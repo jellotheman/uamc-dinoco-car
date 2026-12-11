@@ -12,6 +12,8 @@
 
 namespace uamc
 {
+class BasicHandler;
+
 enum class BasicPhase
 {
   ApproachStop,
@@ -80,50 +82,44 @@ struct BasicDecision
   BasicPhase phase;
   const char * activity;
   const char * reason;
-  std::optional<double> bypass_progress_m;
-  // The handler that owns `phase` ("run" in the fault phase): stable within a phase, so a
-  // TaskState epoch never changes handler.
+  // The live handler's kind ID ("run" in the fault phase): stable within a phase, so a TaskState
+  // epoch never changes handler.
   const char * handler;
   // Every live handler's proposal and the arbiter's choice for this tick.
   ArbiterResult arbiter;
 };
 
-// The course state the Basic handlers share and hand on to each other, so a handler can be
-// stepped alone in a test. `phase` is the Basic phase the run is in; the handler that owns it
-// is the live one.
+// Whether the finish rule is met, as `TaskState.finish_status` reports it: `InBand` while the
+// stop-at-finish phase holds with the marker inside the declared window (awaiting the dwell),
+// `Proven` once the policy finishes, otherwise `NotReached`.
+enum class FinishStatus {NotReached, InBand, Proven};
+
+FinishStatus finish_status(
+  const BasicDecision & decision, const BasicEvidence & evidence, const BasicLimits & limits);
+
+// The state the Basic handlers share: the validated limits, and the conflict area (intersection
+// or crosswalk) the previous handler just left, which the next one checks before it enters its
+// own. Everything else, the phase included, belongs to one handler.
 struct BasicRunState
 {
   explicit BasicRunState(BasicLimits basic_limits)
   : limits(basic_limits) {}
 
-  void enter(BasicPhase next, double progress_m)
-  {
-    phase = next;
-    phase_start_m = progress_m;
-    observed_feature = false;
-  }
-  // True once the mark has been seen and lost, or the search distance is exhausted.
-  bool missing_feature(std::optional<double> distance, double travel, double limit);
   // Whether the conflict area just left is still not clear while its mark is in view.
   bool prior_conflict_denied(std::optional<double> mark, CourseCondition condition, double progress_m);
   double approach_speed(double distance, double target) const;
 
   BasicLimits limits;
-  BasicPhase phase{BasicPhase::ApproachStop};
-  double phase_start_m{};
   double prior_conflict_exit_m{};
   double prior_conflict_visibility_m{};
   bool prior_conflict_denied_flag{};
-  bool observed_feature{};
-  std::optional<double> bypass_progress_m;
-  double bypass_length_m{};
-  std::int64_t return_started_ns{};
 };
 
 // Construct once per admitted Basic run with the validated practice limits and the handler kind
 // IDs of the task definition, in activation order (stop sign, crosswalk, bypass, finish marker).
-// Each handler is a small state machine over the phases it owns; the arbiter combines the live
-// handlers' proposals and the hold engine applies the result.
+// Each handler is a small state machine over its own phases; the policy activates the next one
+// when the live one is done (the one place the course's sequence lives), the arbiter combines the
+// live handlers' proposals and the hold engine applies the result.
 // The adapter supplies original-time, identity-checked evidence and integrated
 // rear-axle motion progress. A live scan can leave a region uncertain. An empty
 // feature distance means that current camera evidence has no associated mark.
@@ -144,6 +140,10 @@ private:
     bool handlers_live);
   BasicDecision fault(std::int64_t now_ns, const BasicEvidence & evidence, const char * reason);
   void mark_fault(const char * reason);
+  // The sequence: the next kind of the task definition's list, started at `start_m`. False when
+  // the list is exhausted.
+  bool activate_next(double start_m);
+  const BasicHandler & live() const;
 
   BasicRunState run_;
   TaskPolicy task_;
@@ -151,8 +151,6 @@ private:
   std::size_t next_handler_{0};
   HandlerStack<BasicEvidence> stack_;
   const char * fault_reason_{};
-  // The handler kind ID that owns each phase (indexed by BasicPhase), "run" for the fault phase.
-  std::vector<const char *> phase_owner_;
 };
 }  // namespace uamc
 

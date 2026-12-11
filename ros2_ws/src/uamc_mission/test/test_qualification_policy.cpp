@@ -1,5 +1,6 @@
 #include "gtest/gtest.h"
 #include "uamc_mission/qualification_policy.hpp"
+#include "uamc_task/task_definition.hpp"
 
 namespace uamc
 {
@@ -9,7 +10,7 @@ const DriveLimits limits{0.16, 0.12, 0.22, 0.32, 0.015, 0.45};
 
 TEST(QualificationPolicy, CompletesAfterMovingApproachAndMeasuredDwell)
 {
-  QualificationPolicy policy(limits);
+  QualificationPolicy policy(limits, uamc::task::find_task("obstacle_stop")->handlers);
 
   const auto travel = policy.step(
     1'000'000'000, StopAssessment{975'000'000, 0.40, 0.10},
@@ -46,7 +47,7 @@ TEST(QualificationPolicy, CompletesAfterMovingApproachAndMeasuredDwell)
 
 TEST(QualificationPolicy, SlowsForOccupiedCorridorBeforeLatchingHold)
 {
-  QualificationPolicy policy(limits);
+  QualificationPolicy policy(limits, uamc::task::find_task("obstacle_stop")->handlers);
 
   const auto approach = policy.step(
     1'000'000'000, StopAssessment{975'000'000, 0.30, 0.10},
@@ -64,7 +65,7 @@ TEST(QualificationPolicy, SlowsForOccupiedCorridorBeforeLatchingHold)
 
 TEST(QualificationPolicy, AdjacentObjectContinuesAtCruiseAndClearsPriorApproach)
 {
-  QualificationPolicy policy(limits);
+  QualificationPolicy policy(limits, uamc::task::find_task("obstacle_stop")->handlers);
 
   policy.step(
     1'000'000'000, StopAssessment{975'000'000, 0.35, 0.10},
@@ -91,7 +92,7 @@ TEST(QualificationPolicy, AdjacentObjectContinuesAtCruiseAndClearsPriorApproach)
 
 TEST(QualificationPolicy, FaultsOnlyWhenCurrentObstacleLossUsesRequestNewerThanHold)
 {
-  QualificationPolicy policy(limits);
+  QualificationPolicy policy(limits, uamc::task::find_task("obstacle_stop")->handlers);
 
   policy.step(
     1'100'000'000, StopAssessment{1'075'000'000, 0.20, -0.20},
@@ -112,7 +113,7 @@ TEST(QualificationPolicy, FaultsOnlyWhenCurrentObstacleLossUsesRequestNewerThanH
 
 TEST(QualificationPolicy, StaleEvidenceCannotFinishOrReleaseTheHold)
 {
-  QualificationPolicy policy(limits);
+  QualificationPolicy policy(limits, uamc::task::find_task("obstacle_stop")->handlers);
 
   policy.step(
     1'100'000'000, StopAssessment{1'075'000'000, 0.20, 0.20},
@@ -134,7 +135,7 @@ TEST(QualificationPolicy, StaleEvidenceCannotFinishOrReleaseTheHold)
 
 TEST(QualificationPolicy, PendingFinishStillRequiresCurrentEvidenceAndFaultLatches)
 {
-  QualificationPolicy policy(limits);
+  QualificationPolicy policy(limits, uamc::task::find_task("obstacle_stop")->handlers);
   policy.step(
     1'100'000'000, StopAssessment{1'075'000'000, 0.20, 0.20},
     MeasuredMotion{1'100'000'000, 0.10});
@@ -173,7 +174,7 @@ class QualificationFinishClearance : public ::testing::TestWithParam<ClearanceCa
 
 TEST_P(QualificationFinishClearance, RequiresClearanceInsideInclusiveFinishRange)
 {
-  QualificationPolicy policy(limits);
+  QualificationPolicy policy(limits, uamc::task::find_task("obstacle_stop")->handlers);
 
   policy.step(
     1'100'000'000, StopAssessment{1'075'000'000, 0.20, 0.20},
@@ -200,7 +201,7 @@ INSTANTIATE_TEST_SUITE_P(
 
 TEST(QualificationPolicy, PreHoldStandstillDoesNotCountTowardDwell)
 {
-  QualificationPolicy policy(limits);
+  QualificationPolicy policy(limits, uamc::task::find_task("obstacle_stop")->handlers);
 
   policy.step(
     650'000'000, StopAssessment{625'000'000, 0.40, 0.20},
@@ -225,7 +226,7 @@ class QualificationDwell : public ::testing::TestWithParam<DwellInterruption> {}
 
 TEST_P(QualificationDwell, QualifiesOnlyContinuousMeasuredStandstillAfterHold)
 {
-  QualificationPolicy policy(limits);
+  QualificationPolicy policy(limits, uamc::task::find_task("obstacle_stop")->handlers);
 
   policy.step(
     1'100'000'000, StopAssessment{1'075'000'000, 0.20, 0.20},

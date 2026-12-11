@@ -34,26 +34,49 @@ const char * basic_phase_name(BasicPhase phase)
   return "";
 }
 
+FinishStatus finish_status(
+  const BasicDecision & decision, const BasicEvidence & evidence, const BasicLimits & limits)
+{
+  const bool holding = decision.task.state != TaskState::Travel;
+  if (decision.phase != BasicPhase::StopAtFinish || !holding) {
+    return FinishStatus::NotReached;
+  }
+  if (decision.task.state == TaskState::Finish) {
+    return FinishStatus::Proven;
+  }
+  const bool in_band = finite_value(evidence.finish_marker_m) &&
+    *evidence.finish_marker_m >= limits.finish_marker_near_m &&
+    *evidence.finish_marker_m <= limits.finish_marker_far_m;
+  return in_band ? FinishStatus::InBand : FinishStatus::NotReached;
+}
+
 BasicPolicy::BasicPolicy(BasicLimits limits, std::vector<std::string> handler_kinds)
 : run_(limits), task_(limits.standstill_speed_mps, limits.standstill_dwell_s),
   script_(std::move(handler_kinds))
 {
-  BasicRunState probe(limits);
   if (script_.empty()) {
     throw std::invalid_argument("The Basic course has no rule handlers");
   }
-  phase_owner_.assign(static_cast<std::size_t>(BasicPhase::Fault) + 1, "run");
   for (const auto & kind : script_) {
-    const auto handler = make_basic_handler(kind, probe);
-    if (!handler) {
+    if (!make_basic_handler(kind, run_, 0.0)) {
       throw std::invalid_argument("Unknown Basic rule handler kind: " + kind);
     }
-    for (std::size_t phase = 0; phase < phase_owner_.size(); ++phase) {
-      if (handler->owns(static_cast<BasicPhase>(phase))) {
-        phase_owner_[phase] = handler->id();
-      }
-    }
   }
+  activate_next(0.0);
+}
+
+bool BasicPolicy::activate_next(double start_m)
+{
+  if (next_handler_ >= script_.size()) {
+    return false;
+  }
+  stack_.add(make_basic_handler(script_[next_handler_++], run_, start_m));
+  return true;
+}
+
+const BasicHandler & BasicPolicy::live() const
+{
+  return static_cast<const BasicHandler &>(stack_.at(0));
 }
 
 void BasicPolicy::observe_motion(std::optional<MeasuredMotion> motion, bool continuous)
@@ -63,9 +86,7 @@ void BasicPolicy::observe_motion(std::optional<MeasuredMotion> motion, bool cont
 
 void BasicPolicy::mark_fault(const char * reason)
 {
-  run_.phase = BasicPhase::Fault;
-  run_.bypass_progress_m.reset();
-  fault_reason_ = reason;
+  fault_reason_ = fault_reason_ ? fault_reason_ : reason;
 }
 
 BasicDecision BasicPolicy::fault(
@@ -99,25 +120,23 @@ BasicDecision BasicPolicy::run_tick(
   const auto outcome = task_.step(
     now_ns, {arbiter.hold, arbiter.speed_mps, arbiter.steering_rad}, evidence.motion);
 
-  Narrative narrative = arbiter.narrative;
   if (handlers_live) {
     const HandlerInput input{now_ns, hold_before, std::nullopt};
     const auto settlements = stack_.settle(input, evidence, outcome, arbiter.proposals);
-    for (std::size_t i = 0; i < settlements.size(); ++i) {
-      const auto & settlement = settlements[i];
-      if (settlement.fault) {
-        mark_fault(settlement.fault);
-        narrative = {"faulting", settlement.fault};
-      } else if (settlement.narrative && arbiter.proposals[i].handler == arbiter.narrator) {
-        narrative = *settlement.narrative;
-      }
+    if (const auto * reason = apply_settlements(settlements, arbiter)) {
+      mark_fault(reason);
     }
+    // The sequence: a handler that has handed on is replaced by the next of the task's list,
+    // starting where the last one stopped.
     stack_.prune();
+    if (!fault_reason_ && stack_.empty() && !activate_next(evidence.progress_m)) {
+      mark_fault("The Basic handler list ended before the finish");
+    }
   }
-  arbiter.narrative = narrative;
+  const bool faulted = fault_reason_ != nullptr;
   return {
-    outcome, run_.phase, narrative.activity, narrative.reason, run_.bypass_progress_m,
-    phase_owner_[static_cast<std::size_t>(run_.phase)], std::move(arbiter)};
+    outcome, faulted ? BasicPhase::Fault : live().phase(), arbiter.narrative.activity,
+    arbiter.narrative.reason, faulted ? "run" : live().id(), std::move(arbiter)};
 }
 
 BasicDecision BasicPolicy::step(std::int64_t now_ns, const BasicEvidence & evidence)
@@ -127,7 +146,7 @@ BasicDecision BasicPolicy::step(std::int64_t now_ns, const BasicEvidence & evide
   }
   if (!evidence.motion || !std::isfinite(evidence.motion->speed_mps) ||
     evidence.motion->speed_mps < 0.0 || !std::isfinite(evidence.progress_m) ||
-    evidence.progress_m < run_.phase_start_m)
+    evidence.progress_m < live().phase_start_m())
   {
     return fault(now_ns, evidence, "Required motion feedback lost");
   }
@@ -136,19 +155,6 @@ BasicDecision BasicPolicy::step(std::int64_t now_ns, const BasicEvidence & evide
   }
   if (!evidence.scan_current) {
     return fault(now_ns, evidence, "Required course scan evidence lost");
-  }
-
-  // Activate the next handler of the course when the last one has handed on.
-  if (stack_.empty()) {
-    std::unique_ptr<BasicHandler> next;
-    if (next_handler_ < script_.size()) {
-      next = make_basic_handler(script_[next_handler_], run_);
-    }
-    if (!next || !next->owns(run_.phase)) {
-      return fault(now_ns, evidence, "Invalid Basic course phase");
-    }
-    ++next_handler_;
-    stack_.add(std::move(next));
   }
 
   const HandlerInput input{now_ns, task_.hold_started_ns(), std::nullopt};

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
-from uamc_sim import tasks
+from uamc_task import tasks
 
 
 def test_the_registry_lists_the_two_tasks_with_their_launch_names():

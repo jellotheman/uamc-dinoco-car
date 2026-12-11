@@ -3,6 +3,9 @@
 
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include "uamc_mission/arbiter.hpp"
 #include "uamc_mission/rule_handler.hpp"
@@ -40,13 +43,19 @@ private:
   bool saw_moving_approach_{false};
 };
 
+// The factory: a handler kind ID from the task definition to the class. Null for an unknown
+// kind. The only place that maps IDs to Qualification handlers.
+std::unique_ptr<RuleHandler<QualificationEvidence>> make_qualification_handler(
+  std::string_view kind, DriveLimits limits);
+
 // One policy instance per admitted run. The caller validates the limits and
-// checks sample freshness and source identity. It runs the handler list of the
-// task definition (one handler: the obstacle stop) through the arbiter and the hold engine.
+// checks sample freshness and source identity. It builds its handlers from the handler list of
+// the task definition (one: the obstacle stop) and runs them through the arbiter and the hold
+// engine.
 class QualificationPolicy
 {
 public:
-  explicit QualificationPolicy(DriveLimits limits);
+  QualificationPolicy(DriveLimits limits, const std::vector<std::string> & handler_kinds);
 
   void observe_motion(std::optional<MeasuredMotion> motion, bool continuous);
 

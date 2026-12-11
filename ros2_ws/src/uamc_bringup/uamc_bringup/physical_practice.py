@@ -32,9 +32,9 @@ from uamc_bringup.physical_graph import (
 from uamc_bringup.physical_profile import (
     actuator_calibration_path, camera_calibration_path, load_camera_calibration, load_path,
     static_tf_urdf)
-from uamc_sim import tasks
 from uamc_bringup.steering_limits import radius_for_steering_limit, steering_limit_for_radius
 from uamc_bringup.tracker_params import write_parameters_file
+from uamc_task import tasks
 
 
 # The one task the car runs today, from the task registry (its `physical` flag). The session

@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <stdexcept>
+
 #include "uamc_mission/qualification_policy.hpp"
+#include "uamc_task/task_definition.hpp"
 
 namespace uamc
 {
@@ -74,7 +77,7 @@ TEST(ObstacleStopHandler, NoAssessmentHoldsAtZeroSteeringWhenAHoldIsInForce)
 
 TEST(QualificationPolicy, RecordsTheArbitrationOfItsLastTick)
 {
-  QualificationPolicy policy(limits);
+  QualificationPolicy policy(limits, uamc::task::find_task("obstacle_stop")->handlers);
   policy.step(T0, StopAssessment{T0 - 25'000'000, 0.40, 0.10}, MeasuredMotion{T0, 0.16});
   EXPECT_EQ(policy.arbiter().proposals.size(), 1u);
   EXPECT_EQ(policy.arbiter().narrator, "obstacle_stop");
@@ -85,6 +88,25 @@ TEST(QualificationPolicy, RecordsTheArbitrationOfItsLastTick)
   policy.step(T0 + 100'000'000, StopAssessment{T0 + 75'000'000, 0.22, 0.20}, MeasuredMotion{T0 + 100'000'000, 0.10});
   EXPECT_EQ(policy.arbiter().hold, HoldDirective::FinishWhenStopped);
   EXPECT_EQ(policy.arbiter().hold_owner, "obstacle_stop");
+}
+TEST(QualificationPolicy, BuildsItsHandlersFromTheDefinitionsListAndRefusesAnythingElse)
+{
+  EXPECT_NE(make_qualification_handler(uamc::task::handler_kind::ObstacleStop, limits), nullptr);
+  EXPECT_EQ(make_qualification_handler("stop_sign", limits), nullptr);
+  EXPECT_THROW(QualificationPolicy(limits, {}), std::invalid_argument);
+  EXPECT_THROW(QualificationPolicy(limits, {"stop_sign"}), std::invalid_argument);
+}
+
+// Qualification narrates through the arbiter like every task: the tick's line is the narrator's.
+TEST(QualificationPolicy, TheTicksNarrativeIsTheArbitersNotTheMissions)
+{
+  QualificationPolicy policy(limits, uamc::task::find_task("obstacle_stop")->handlers);
+  policy.step(T0, StopAssessment{T0 - 25'000'000, 0.40, 0.10}, MeasuredMotion{T0, 0.16});
+  EXPECT_STREQ(policy.arbiter().narrative.activity, "driving");
+  EXPECT_STREQ(policy.arbiter().narrative.reason, "Tracking camera lane");
+  policy.step(T0 + 100'000'000, StopAssessment{T0 + 75'000'000, 0.22, 0.20},
+    MeasuredMotion{T0 + 100'000'000, 0.10});
+  EXPECT_STREQ(policy.arbiter().narrative.activity, "stopping");
 }
 }  // namespace
 }  // namespace uamc

@@ -164,7 +164,7 @@ private:
   void receive_task_state(const TaskState & message);
   bool task_state_current(const Active & active, int64_t ros_now) const;
   bool task_intent_joined(const Active & active, int64_t ros_now) const;
-  const std::deque<int64_t> * source_history(const std::string & name) const;
+  const std::deque<int64_t> * source_history(uamc::task::Source source) const;
   void await_task_join(
     Active & active, SteadyClock::time_point wall, int64_t ros_now, const std::string & reason);
   bool request_in_epoch(const Active & active, const Request & request) const;
@@ -258,7 +258,7 @@ private:
   Sample<CourseFeatures> course_;
   Sample<Assessment> starting_;
 
-  rclcpp::Subscription<Lane>::SharedPtr lane_sub_;  // the "lane_tracker" reference source
+  rclcpp::Subscription<Lane>::SharedPtr lane_sub_;  // the `Source::LaneTracker` reference
   rclcpp::Subscription<Scan>::SharedPtr scan_sub_;
   rclcpp::Subscription<Backend>::SharedPtr backend_sub_;
   rclcpp::Subscription<Motion>::SharedPtr motion_sub_;

@@ -6,6 +6,7 @@
   <maintainer email="uamc@example.org">UAMC team</maintainer>
   <license>UNLICENSED</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>uamc_assessment</depend>
   <depend>libtinyxml2-dev</depend>
   <depend>yaml-cpp</depend>
   <depend>libssl-dev</depend>

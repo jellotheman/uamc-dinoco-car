@@ -10,7 +10,6 @@
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
-#include "uamc_interfaces/msg/decision_record.hpp"
 #include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
 #include "uamc_interfaces/msg/crossing_occupancy.hpp"
@@ -21,6 +20,7 @@
 #include "uamc_mission/course_context.hpp"
 #include "uamc_mission/basic_policy.hpp"
 #include "uamc_mission/task_policy.hpp"
+#include "task_state_publisher.hpp"
 #include "uamc_mission/steering_hold.hpp"
 #include "uamc_perception/sample.hpp"
 #include "uamc_task/task_definition.hpp"
@@ -57,7 +57,8 @@ public:
   BasicCourse(
     rclcpp::Node & node, TrackerConfig tracking, LaneTracking lane_tracking,
     BypassTracking bypass_tracking, DriveLimits drive_limits, double sensor_timeout,
-    const uamc::task::TaskDefinition & task, const CourseContext & course);
+    const uamc::task::TaskDefinition & task, const CourseContext & course,
+    TaskStatePublisher & publisher);
   void start();
   void end();
   void observe_lane(const Lane::ConstSharedPtr & message);
@@ -110,7 +111,7 @@ private:
 
   // The task definition: the task ID and the handler list the policy runs.
   const uamc::task::TaskDefinition & task_;
-  std::string course_revision_;
+  TaskStatePublisher & publisher_;
   TrackerConfig tracking_;
   LaneTracking lane_tracking_;
   BypassTracking bypass_tracking_;
@@ -138,15 +139,10 @@ private:
   std::optional<std::int64_t> still_since_;
   std::optional<BypassCandidate> candidate_;
   std::optional<double> bypass_started_m_;  // Bypass departure anchor, set once when the policy departs.
-  Time reference_since_{};
-  // Counts the changes of reference_since_ in this run (TaskState.epoch).
-  std::uint32_t epoch_{};
 
   rclcpp::Subscription<Features>::SharedPtr course_sub_;
   rclcpp::Subscription<Occupancy>::SharedPtr occupancy_sub_;
   rclcpp::Subscription<Scan>::SharedPtr scan_sub_;
-  rclcpp::Publisher<State>::SharedPtr publisher_;
-  rclcpp::Publisher<uamc_interfaces::msg::DecisionRecord>::SharedPtr records_;
 };
 }  // namespace uamc
 

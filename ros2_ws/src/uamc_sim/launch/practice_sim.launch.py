@@ -18,9 +18,9 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
-from uamc_sim import tasks
 from uamc_sim.scene import write_world
 from uamc_sim.domain import live_domain
+from uamc_task import tasks
 
 
 def _shutdown_if_exited(action, name):

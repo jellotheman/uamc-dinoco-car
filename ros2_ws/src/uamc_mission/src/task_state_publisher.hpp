@@ -1,0 +1,65 @@
+#ifndef UAMC_MISSION__TASK_STATE_PUBLISHER_HPP_
+#define UAMC_MISSION__TASK_STATE_PUBLISHER_HPP_
+
+#include <cstdint>
+#include <optional>
+#include <string>
+
+#include "rclcpp/rclcpp.hpp"
+#include "uamc_interfaces/msg/decision_record.hpp"
+#include "uamc_interfaces/msg/run_identity.hpp"
+#include "uamc_interfaces/msg/task_state.hpp"
+#include "uamc_mission/arbiter.hpp"
+#include "uamc_mission/course_context.hpp"
+#include "uamc_task/task_definition.hpp"
+
+namespace uamc
+{
+// The reference source mission steers from today: the lane tracker, through the tracker seam.
+inline constexpr auto kLaneSource = uamc::task::Source::LaneTracker;
+
+// The one publisher of `/mission/task_state` and `/mission/decision_record` for every task. It
+// owns the epoch, so a record and the state of the same tick always carry the same one: a new
+// epoch begins when the phase or the hold differs from the previous tick's (a task with no phase
+// machine reports `phase_id` 0, so its epoch counts hold changes). The caller fills in what only
+// the task knows: handler, phase, state, hold, progress, finish status, sources, reason.
+class TaskStatePublisher
+{
+public:
+  using State = uamc_interfaces::msg::TaskState;
+
+  TaskStatePublisher(rclcpp::Node & node, std::string task_id, const CourseContext & course);
+
+  // A run was admitted: the epoch count starts over.
+  void start();
+  // One tick's state and its decision record. Sets the header, task, course revision and epoch.
+  void publish(
+    const rclcpp::Time & time, State state, const ArbiterResult & arbiter,
+    uamc::task::Source reference_source);
+  // An active tick that decided nothing yet (the tracker is not ready): the record only, from a
+  // `run` proposal carrying `reason`, so every active tick is recorded. `fault` marks the one
+  // that ends the run. The epoch is the current one; the state is not published, as before.
+  void publish_run_record(
+    const rclcpp::Time & time, const uamc_interfaces::msg::RunIdentity & identity,
+    const char * reason, bool fault, uamc::task::Source reference_source);
+  // No run: a hold state for the session, so observers see the task and why it waits.
+  void publish_idle(const rclcpp::Time & time, const std::string & session_id, const std::string & reason);
+
+private:
+  struct Key
+  {
+    std::uint16_t phase_id;
+    bool hold;
+  };
+
+  std::string task_id_;
+  std::string course_revision_;
+  std::uint32_t epoch_{0};
+  rclcpp::Time epoch_since_;
+  std::optional<Key> last_;
+  rclcpp::Publisher<State>::SharedPtr states_;
+  rclcpp::Publisher<uamc_interfaces::msg::DecisionRecord>::SharedPtr records_;
+};
+}  // namespace uamc
+
+#endif  // UAMC_MISSION__TASK_STATE_PUBLISHER_HPP_

@@ -114,7 +114,9 @@ public:
       "/drive/request", rclcpp::QoS(5), [this](Request::ConstSharedPtr request) {
         const auto & steering = request->command.drive.steering_angle;
         const int64_t now_ns = now().nanoseconds();
-        if (task_->has_reference_source(request->source) && request->identity.session_id == session_ &&
+        const auto source = uamc::task::parse_source(request->source);
+        if (source && task_->has_reference_source(*source) &&
+          request->identity.session_id == session_ &&
           !request->identity.run_id.empty() && std::isfinite(steering) &&
           std::abs(steering) <= max_steering_ + 1e-6 &&
           current_stamp(request->command.header.stamp, now_ns, command_timeout_) &&

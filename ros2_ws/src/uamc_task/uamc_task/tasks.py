@@ -1,8 +1,9 @@
 """The task registry as the launch layer reads it.
 
 The C++ definitions in `uamc_task` are the one place a task is described; the build writes them to
-`share/uamc_task/tasks.json` and this module reads that file. Launch files, the session validator
-and the simulator ask it what a task needs instead of comparing task names.
+`share/uamc_task/tasks.json` and this module, which `uamc_task` installs, reads that file. Launch
+files, the session validator and the simulator ask it what a task needs instead of comparing task
+names.
 """
 from functools import lru_cache
 import json
