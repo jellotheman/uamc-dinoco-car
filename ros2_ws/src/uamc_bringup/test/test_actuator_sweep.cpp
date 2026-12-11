@@ -1237,8 +1237,9 @@ protected:
     return c;
   }
 
-  // Waits for the nth pause prompt.
-  bool wait_for_prompt(size_t nth, std::chrono::milliseconds timeout = 20000ms)
+  // Waits for the nth pause prompt. The bound only has to outlast a starved machine (it was 20 s,
+  // and a fully loaded one timed out); a prompt that never comes still fails, a minute later.
+  bool wait_for_prompt(size_t nth, std::chrono::milliseconds timeout = 60000ms)
   {
     return out_.wait_for("Type n + Enter", nth, timeout);
   }
