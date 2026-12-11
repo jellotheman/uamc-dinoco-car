@@ -552,3 +552,65 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
     intervals for moving traffic). Only that section was added.
   - **Tests.** gtest `test_increment3_messages` (8 cases) pins constants,
     defaults and that the occupancy values equal the Basic coverage values.
+
+- **2026-12-11, S1 result (Nav2 Route Server spike, no code in the workspace, no commit).**
+  Ran `nav2_route` 1.3.14 for real: `apt-get download` and `dpkg -x` into a
+  scratch prefix (only `backward_ros` was also missing; everything else was
+  installed). GraphML (SHA-256 `4e946838…`, verified) converted by a throwaway
+  script to GeoJSON: Point nodes, one-segment MultiLineString edges, edge IDs
+  `1000+i`, metadata `dotted`, `lane_use`, `abs_speed_limit` (0.5 on the
+  roundabout). A keep-left file reversed every edge. Evidence (scratch only):
+  `/tmp/claude-1000/-home-sreer-projects-uamc-v2/8e9dd6f5-49fb-45ce-b6e5-00d57273073b/scratchpad/s1/work/` (`convert.py`, `*.geojson`, `client.py`, `batch_right.txt`,
+  `block_right.txt`, `coloc_right.txt`, `left.txt`, `server_right.log`).
+  - **Loads and keeps the graph intact.** 505 nodes and 556 directed edges load in
+    about 9 ms. The 36 co-located junction nodes (11 groups) stay separate
+    vertices, and requests are by node ID. 4484 consecutive route node pairs
+    checked: every one is backed by a real directed edge. 57-to-58 (same x,y, no
+    edge) returns NO_VALID_ROUTE (405): no illegal junction U-turn.
+  - **Same answers as our own Dijkstra.** 200 random ID pairs per graph against a
+    Python Dijkstra over directed edges: equal cost in all reachable cases,
+    same unreachable set (right 193 equal and 7 unreachable, left 198 and 2).
+    Roundabout routes sensible (332 to 342 through 333-334-335; 341 to 333 goes
+    round via 331-332). Keep-left (every edge reversed): the roundabout runs
+    clockwise, 335 to 342 now takes a long way round, 342 to 335 is direct.
+  - **Metadata usable by scorers.** `SemanticScorer` (string key, here
+    `lane_use`) and `PenaltyScorer` (float) read edge metadata: a 100 penalty
+    on roundabout edges made 332 to 398 route round the long way. A bool such as
+    `dotted` is not float-readable by `PenaltyScorer`; store numbers or strings.
+    `AdjustSpeedLimit` operations only fire in `compute_and_track_route`
+    (tracking needs TF); not run.
+  - **Blocking.** `DynamicEdgesScorer` service
+    `/route_server/DynamicEdgesScorer/adjust_edges` (`closed_edges`,
+    `opened_edges`, cost adjust) works: closing one edge changed the route to
+    the exact detour our Dijkstra gave, reopening restored it, closing the only
+    entry gave 405. Closed IDs persist across `set_route_graph` (graph swap) and
+    must be reopened by ID. Runtime `set_route_graph` works.
+  - **Reporting.** `ComputeRoute` result: `route.nodes[].nodeid`,
+    `route.edges[].edgeid` (uint16), `route_cost`, plus a dense `nav_msgs/Path`
+    (about 5 cm spacing; ~1300 poses for a 150 m route). Plenty for a route cursor.
+  - **Cost.** Extra runtime deps: `nav2_route` (584 kB deb, about 2.2 MB of
+    libs) plus `backward_ros`; `nav2_core`, `costmap_2d`, `util`, `msgs` are
+    already in the workspace, nanoflann/nlohmann-json are header-only. A
+    separate lifecycle node: needs `configure` and `activate`; with no
+    lifecycle manager it still activates and serves (bond just waits). By ID
+    requests it needed no TF and no costmap (only pose requests and tracking do).
+    Measured on x86: RSS 50 MB, ~1% CPU idle, planning 0.15 ms mean (0.4 ms
+    max) per request, 2 to 26 ms client-side for the action round trip. Pi 5
+    estimate: 3 to 5 times slower, still well under 5 ms, RSS ~50 MB.
+  - **Gotchas for T1.** IDs are uint16: an edge ID of 70000 wrapped silently to
+    4464. Duplicate edge IDs load with no error and no warning. Node and edge ID
+    namespaces may overlap (tested). Coordinates are used as given; `frame`
+    defaults to `map` and the file's `crs` is ignored. The graph is y-up and in
+    metres (x 0.33 to 20.36, y 0.32 to 13.45), so keep-right and keep-left are
+    one file reversed.
+    Our loader must itself validate unique IDs below 65536.
+  - **Recommendation (D2 default stands).** Build our own Dijkstra over directed
+    edge IDs in the course library behind `RouteProvider`. Route Server gives
+    the same results but adds a lifecycle node, a GeoJSON conversion step, a
+    uint16 ID limit, silent load errors, and an action interface and straight
+    segment geometry we would not use, while the overlay (stop lines, signals,
+    bays, zones, block rules, validation by ID) has to be ours anyway. The
+    search itself is about 40 lines. Keep `nav2_route` as a drop-in
+    `RouteProvider` option: the converter and client in the scratch dir show
+    it works, so nothing is lost. Reconsider only if we need Nav2 operations
+    or costmap-aware scoring.
