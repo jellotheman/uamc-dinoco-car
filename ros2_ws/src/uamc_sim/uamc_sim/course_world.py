@@ -93,6 +93,26 @@ def export_snapshot(graph_path, overlay_path, executable):
     return json.loads(done.stdout)
 
 
+def load_course_scene(name, sim_share, course_share, exporter):
+    """(manifest, snapshot, data_dir) of the named course scene: `config/course_<name>.json`
+    plus the snapshot its graph and overlay export to."""
+    manifest = json.loads((Path(sim_share) / f'config/course_{name}.json').read_text())
+    data = Path(course_share) / 'data'
+    snapshot = export_snapshot(
+        data / manifest['course']['graph'], data / manifest['course']['overlay'], exporter)
+    return manifest, snapshot, data
+
+
+def start_pose(snapshot, manifest):
+    """The car's declared start (D12) in the course frame: the overlay start the manifest names."""
+    start_id = manifest['start']
+    for s in snapshot['starts']:
+        if s['id'] == start_id:
+            return {'start': start_id, 'x': s['x'], 'y': s['y'],
+                    'z': manifest.get('spawn_z_m', 0.052), 'yaw': s['yaw_rad']}
+    raise SceneError(f"Unknown start '{start_id}'")
+
+
 # --- geometry -------------------------------------------------------------
 
 def _sub2(a, b):
@@ -306,12 +326,7 @@ class CourseWorld:
         return (min(xs) - margin, min(ys) - margin, max(xs) + margin, max(ys) + margin)
 
     def spawn(self):
-        start_id = self.manifest['start']
-        for s in self.snapshot['starts']:
-            if s['id'] == start_id:
-                z = self.manifest.get('spawn_z_m', 0.052)
-                return {'start': start_id, 'x': s['x'], 'y': s['y'], 'z': z, 'yaw': s['yaw_rad']}
-        raise SceneError(f"Unknown start '{start_id}'")
+        return start_pose(self.snapshot, self.manifest)
 
 
 def _marking_box(link, name, a, b, width, z=Z_MARK):

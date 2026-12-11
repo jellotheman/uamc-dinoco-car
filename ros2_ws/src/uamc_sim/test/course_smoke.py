@@ -4,12 +4,17 @@
 Starts `practice_sim.launch.py course:=intermediate`, then checks that the camera
 publishes, that the light scheduler publishes a state for every movement, and that a
 lamp really changes colour in the rendered image (the car is moved in front of the
-junction's signal with the set_pose service). Saves frames to the evidence directory.
+junction's signal with the set_pose service). Then the car is set along the connected
+route from the declared start (T6b) and the sim-only truth observer's observations are
+checked: every message says source = truth, the signs, signal head, bays, zone and
+landmark crossings the route passes appear in route order with their along-route
+positions, and they arrive with the stated latency. Saves frames and `check.json`.
 
     ROS_DOMAIN_ID=120 python3 course_smoke.py EVIDENCE_DIR
 
 Needs a sourced workspace. Never run it in ROS domain 97.
 """
+import heapq
 import json
 import math
 import os
@@ -26,24 +31,45 @@ from PIL import Image as PilImage
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
+from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import Image
-from uamc_interfaces.msg import SignalState
-from uamc_interfaces.msg import SignalObservation
+from uamc_interfaces.msg import (
+    BayObservation, LandmarkEvent, ObservationMeta, SignalObservation, SignalState, SignObservation,
+    ZoneObservation)
 from uamc_sim import course_world
 
 LIGHT = 'tl_junction'
 SIGN = 'sign_stop_342'
 
 
+OBSERVATIONS = {
+    '/perception/signs': SignObservation, '/perception/signals': SignalObservation,
+    '/perception/bays': BayObservation, '/perception/zones': ZoneObservation,
+    '/perception/landmarks': LandmarkEvent,
+}
+
+
 class Probe(Node):
     def __init__(self):
         super().__init__('course_smoke')
         self.frames = []
+        self.observed = {topic: [] for topic in OBSERVATIONS}
+        self.clock = 0.0
+        self.truth_log = []
+        for topic, kind in OBSERVATIONS.items():
+            self.create_subscription(
+                kind, topic, lambda m, topic=topic: self.observed[topic].append((self.clock, m)), 200)
+        self.create_subscription(
+            Clock, '/clock', lambda m: setattr(self, 'clock', m.clock.sec + m.clock.nanosec * 1e-9),
+            qos_profile_sensor_data)
         self.truth = None
         self.create_subscription(Image, '/camera/image_raw', self.frames.append,
                                  qos_profile_sensor_data)
-        self.create_subscription(SignalObservation, '/sim/signal_truth',
-                                 lambda m: setattr(self, 'truth', m), 10)
+        self.create_subscription(SignalObservation, '/sim/signal_truth', self.on_truth, 10)
+
+    def on_truth(self, message):
+        self.truth = message
+        self.truth_log.append((self.clock, {s.movement_id: s.state for s in message.signals}))
 
     def spin_until(self, predicate, seconds, what):
         end = time.monotonic() + seconds
@@ -82,6 +108,129 @@ def move_car(partition, x, y, yaw):
         env={**os.environ, 'GZ_PARTITION': partition}, check=True, capture_output=True, timeout=10)
 
 
+def plan_polyline(snapshot, start_id, via, to):
+    """Points along the manifest's route (straight along the drawn edges), for the test driver.
+    The observer plans the same route with the course library; this only moves the car."""
+    nodes = {n['id']: (n['x'], n['y']) for n in snapshot['nodes']}
+    start = next(s for s in snapshot['starts'] if s['id'] == start_id)
+    out = {}
+    for e in snapshot['edges']:
+        out.setdefault(e['from'], []).append(e)
+
+    def leg(a, b):
+        best, prev, heap = {a: 0.0}, {}, [(0.0, a)]
+        while heap:
+            cost, u = heapq.heappop(heap)
+            if cost > best[u]:
+                continue
+            for e in out.get(u, []):
+                c = cost + e['length_m']
+                if c < best.get(e['to'], 1e9):
+                    best[e['to']], prev[e['to']] = c, e
+                    heapq.heappush(heap, (c, e['to']))
+        edges, u = [], b
+        while u != a:
+            edges.append(prev[u])
+            u = prev[u]['from']
+        return edges[::-1]
+
+    waypoints = [start['node'], *via, to]
+    edges = [e for a, b in zip(waypoints, waypoints[1:]) for e in leg(a, b)]
+    points = [(nodes[edges[0]['from']][0], nodes[edges[0]['from']][1], start['yaw_rad'])]
+    for e in edges:
+        (x0, y0), (x1, y1) = nodes[e['from']], nodes[e['to']]
+        length = math.hypot(x1 - x0, y1 - y0)
+        if length < 1e-6:
+            continue
+        yaw = math.atan2(y1 - y0, x1 - x0)
+        steps = max(1, int(length / 0.04))
+        for i in range(1, steps + 1):
+            points.append((x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps, yaw))
+    return points, [e['id'] for e in edges]
+
+
+class GzPose:
+    """set_pose through gz-transport, fast enough to move the car in small steps."""
+
+    def __init__(self, world='practice'):
+        from gz.transport13 import Node as GzNode
+        self.node = GzNode()
+        self.service = f'/world/{world}/set_pose'
+
+    def __call__(self, x, y, yaw, z=0.052):
+        from gz.msgs10.boolean_pb2 import Boolean
+        from gz.msgs10.pose_pb2 import Pose
+        request = Pose()
+        request.name = 'uamc'
+        request.position.x, request.position.y, request.position.z = x, y, z
+        request.orientation.z, request.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+        ok, reply = self.node.request(self.service, request, Pose, Boolean, 1000)
+        if not (ok and reply.data):
+            raise RuntimeError('set_pose failed')
+
+
+def check_observations(probe, snapshot, route_edges, result):
+    """The truth observer's output over the drive along the route."""
+    every = [m for topic in probe.observed.values() for _, m in topic]
+    assert every, 'The truth observer published nothing'
+    for message in every:
+        meta = message.meta
+        assert meta.source == ObservationMeta.SOURCE_TRUTH, 'an observation is not marked truth'
+        assert meta.source_id == 'truth_observer' and meta.valid
+    result['messages'] = {topic: len(items) for topic, items in probe.observed.items()}
+
+    events = [m for _, m in probe.observed['/perception/landmarks']]
+    crossed = [e for e in events if e.event == LandmarkEvent.EVENT_CROSSED]
+    observed = [e for e in events if e.event == LandmarkEvent.EVENT_OBSERVED]
+    expected = ['sl_junction_south', 'sign_roundabout_318', 'sl_ring_318', 'sign_parking_bays',
+                'bay_s2', 'bay_s1']
+    order = [e.landmark_id for e in crossed if e.landmark_id in expected]
+    result['crossed'] = [(e.landmark_id, e.kind, e.edge_id, round(e.s_m, 2)) for e in crossed]
+    assert order == expected, f'crossings {order}, expected {expected}'
+    assert {e.landmark_id for e in observed} >= {'sl_junction_south', 'sl_ring_318', 'sign_parking_bays'}
+    on_route = {e.landmark_id: e for e in crossed if e.landmark_id in expected}
+    assert all(e.along_route_valid and e.edge_id for e in on_route.values())
+    s_values = [on_route[name].s_m for name in expected]
+    assert s_values == sorted(s_values), f'along-route positions out of order: {s_values}'
+    assert on_route['sl_junction_south'].edge_id == '1069'
+    assert on_route['sl_junction_south'].kind == LandmarkEvent.KIND_STOP_LINE
+    assert on_route['sign_roundabout_318'].kind == LandmarkEvent.KIND_SIGN
+    assert on_route['bay_s1'].kind == LandmarkEvent.KIND_BAY
+    assert all(e.ahead_m == 0.0 for e in crossed)
+
+    sign_ids = {s.landmark_id for _, m in probe.observed['/perception/signs'] for s in m.signs}
+    assert {'sign_roundabout_318', 'sign_parking_bays'} <= sign_ids, sign_ids
+    ranges = [s.range_m for _, m in probe.observed['/perception/signs'] for s in m.signs]
+    assert 0 < min(ranges) and max(ranges) < 1.8, (min(ranges), max(ranges))
+
+    heads = [m for _, m in probe.observed['/perception/signals'] if m.signals]
+    assert heads, 'the signal head was never in view'
+    movements = {s.movement_id for m in heads for s in m.signals}
+    assert movements == {mv['id'] for mv in snapshot['signals'][0]['movements']}
+    lit = {s.state for m in heads for s in m.signals}
+    assert lit & {SignalState.RED, SignalState.GREEN}, lit
+    # The observed state is the lamp truth near its acquisition time (tolerating a change).
+    for _, message in probe.observed['/perception/signals']:
+        stamp = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9
+        for state in message.signals:
+            nearby = {states[state.movement_id] for t, states in probe.truth_log
+                      if abs(t - stamp) <= 1.0 and state.movement_id in states}
+            assert state.state in nearby or state.state == SignalState.UNKNOWN, (state, nearby)
+
+    bay_ids = {b.bay_id for _, m in probe.observed['/perception/bays'] for b in m.bays}
+    assert {'bay_s1', 'bay_s2'} <= bay_ids
+    assert all(b.occupancy == 1 for _, m in probe.observed['/perception/bays'] for b in m.bays)  # FREE
+    zone_ids = {z.zone_id for _, m in probe.observed['/perception/zones'] for z in m.zones}
+    assert 'z_rb1_ring' in zone_ids, zone_ids
+
+    # Latency: each message arrived about latency_s (0.10) of sim time after its stamp.
+    delays = sorted(clock - (m.header.stamp.sec + m.header.stamp.nanosec * 1e-9)
+                    for clock, m in probe.observed['/perception/signs'])
+    result['latency_s_median'] = round(delays[len(delays) // 2], 3)
+    assert 0.08 <= delays[len(delays) // 2] <= 0.35, delays[len(delays) // 2]
+    result['route_edges'] = len(route_edges)
+
+
 def view_of(furniture, back_m):
     """Car pose in its lane, back_m behind a sign or signal head, looking at it."""
     yaw = furniture['yaw']
@@ -100,6 +249,7 @@ def main():
         raise SystemExit('Set ROS_DOMAIN_ID to a live simulation domain (not 97)')
     os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE'] = 'LOCALHOST'
     partition = os.environ.get('GZ_PARTITION', f'uamc_practice_{domain}')
+    os.environ['GZ_PARTITION'] = partition
 
     # The same writer the launch uses, only to know where the furniture stands.
     share = get_package_share_path('uamc_sim')
@@ -127,7 +277,7 @@ def main():
             probe.spin_until(lambda: time.monotonic() - started > 3.0, 10, 'a rate window')
             result['camera_hz'] = round((len(probe.frames) - count) / (time.monotonic() - started), 1)
             assert result['camera_hz'] > 2.0, f"camera too slow: {result['camera_hz']} Hz"
-            PilImage.fromarray(probe.fresh_frame()).save(evidence / 'frame_spawn_bays.png')
+            PilImage.fromarray(probe.fresh_frame()).save(evidence / 'frame_spawn.png')
 
             probe.spin_until(lambda: probe.truth is not None and probe.truth.meta.valid, 60,
                              'the light scheduler')
@@ -151,6 +301,30 @@ def main():
             time.sleep(1.0)
             PilImage.fromarray(probe.fresh_frame(after_frames=4)).save(
                 evidence / 'frame_stop_sign.png')
+
+            # The connected route (T6b): set the car along it from the declared start, in 4 cm
+            # steps, and let the truth observer report what it passes.
+            points, route_edges = plan_polyline(
+                snapshot, manifest['start'], manifest['route']['via'], manifest['route']['to'])
+            assert index['spawn']['start'] == manifest['start']
+            set_pose = GzPose()
+            set_pose(*points[0])
+            probe.spin_until(lambda: probe.truth_log and probe.state() is not None, 40,
+                             'the lamps at the start')
+            for observations in probe.observed.values():
+                observations.clear()
+            probe.truth_log.clear()
+            result['route_points'] = len(points)
+            for x, y, yaw in points:
+                set_pose(x, y, yaw)
+                end = time.monotonic() + 0.045
+                while time.monotonic() < end:
+                    rclpy.spin_once(probe, timeout_sec=0.005)
+            time.sleep(0.5)
+            end = time.monotonic() + 0.5
+            while time.monotonic() < end:
+                rclpy.spin_once(probe, timeout_sec=0.05)
+            check_observations(probe, snapshot, route_edges, result)
             result['passed'] = True
         finally:
             probe.destroy_node()

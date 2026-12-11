@@ -67,6 +67,22 @@ session settings. The `parameters` field records the effective common node
 parameters. The recorder also requires the course features, crossing occupancy
 and Basic mission progress topics.
 
+## Course session (sim only)
+
+`ros2 launch uamc_bringup practice.launch.py course:=intermediate obstacle:=absent`
+runs the Qualification task in the Increment 3 Intermediate course scene
+([uamc_sim README](../uamc_sim/README.md#combined-session-on-the-course)): the car
+starts at the course's declared start pose, the light scheduler and the sim-only
+truth observer run beside mission, authority and the recorder, and the recording
+adds `/sim/signal_truth`, `/perception/signs`, `/perception/signals`,
+`/perception/bays`, `/perception/zones` and `/perception/landmarks` (optional for
+the session monitor, so the other scenes and the physical launch record exactly as
+before). `session.json` gets `scene.course` (identity, start pose, route) and a
+`truth_observer` block (D11: simulation only, source truth, the noise and dropout in
+force). `obstacle:=absent` is required, Basic refuses it and `environment:=physical`
+refuses it. `truth_seed`, `truth_dropout`, `truth_latency_s` and the sigma arguments
+set the observer's stated noise (blank keeps the defaults in the uamc_sim README).
+
 ## Isolated replay
 
 Inspect a closed recording with the read-only replay launch. Relaunch to
@@ -1164,7 +1180,7 @@ behavior with scripted backpressure, a short write, and controller reset.
 `effective_session_test` checks configuration rejection, agreement between
 saved settings and simulator artifacts for conflicting include inputs, and read-only
 replay action assembly and rejection paths using synthetic metadata.
-`effective_session_test` also checks the sim-only `course:=intermediate` launch: the generated world holds the course models, the `sim_light_scheduler` node gets its snapshot and manifest files, the spawn pose is the manifest's start, and the default scene starts no scheduler. `basic_effective_session_test` checks Basic variant rendering and validation;
+`effective_session_test` also checks the sim-only `course:=intermediate` launch: the generated world holds the course models, the `sim_light_scheduler` and `truth_observer` nodes get their snapshot, manifest, world index and session files, the spawn pose is the manifest's start, the default scene starts neither, and the combined course session records the truth observer block, the declared start and the observation topics (and the physical launch refuses a course). `basic_effective_session_test` checks Basic variant rendering and validation;
 `physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `camera`, `perception`, `localization`, `footprint` and `local_costmap` groups) and launch assembly (snapshot first, TF, EKF parameters and remap, costmap parameters, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `costmap_synthetic_test` (domain 87, about 12 s) runs the installed `nav2_costmap_2d` node with the launch's parameter dict against a synthetic `/scan` and `odom` to `base_link`, and fails (it does not skip) if nav2 is not installed; `test_odom_rebaser` (ROS-free) and `test_sim_odom_relay` (domain 88) check the simulation odometry relay, including dropping non-finite samples and the off-by-default error injection (speed scale, curvature shortfall, yaw-rate scale and bias, each by its integrated pose); `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner and the gyro scale; `archive_test` checks type/hash validation and in-memory CDR decoding.
 `basic_score_test` exercises offline scorer checks, and
 `scorer_regression_test` checks the regression runner with synthetic inputs.

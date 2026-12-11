@@ -7,8 +7,11 @@
   <license>UNLICENSED</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>ament_cmake_python</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>uamc_assessment</depend>
+  <depend>yaml-cpp</depend>
   <exec_depend>ament_index_python</exec_depend>
-  <exec_depend>geometry_msgs</exec_depend>
+  <depend>geometry_msgs</depend>
   <exec_depend>gz_msgs_vendor</exec_depend>
   <exec_depend>gz_transport_vendor</exec_depend>
   <exec_depend>launch</exec_depend>
@@ -20,10 +23,11 @@
   <exec_depend>ros_gz_sim</exec_depend>
   <exec_depend>rosgraph_msgs</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
-  <exec_depend>uamc_course</exec_depend>
-  <exec_depend>uamc_interfaces</exec_depend>
+  <depend>uamc_course</depend>
+  <depend>uamc_interfaces</depend>
   <exec_depend>uamc_task</exec_depend>
   <exec_depend>xacro</exec_depend>
+  <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_cmake_pytest</test_depend>
   <test_depend>python3-pytest</test_depend>
   <test_depend>python3-pil</test_depend>

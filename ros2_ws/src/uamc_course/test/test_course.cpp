@@ -398,7 +398,7 @@ TEST(Overlay, PracticeSectionLoadsAndResolves)
   EXPECT_EQ(course->traffic_side(), TrafficSide::KeepLeft);
   EXPECT_EQ(course->overlay_sha256().size(), 64U);
   const Overlay & overlay = course->overlay();
-  EXPECT_EQ(overlay.stop_lines.size(), 2U);
+  EXPECT_EQ(overlay.stop_lines.size(), 3U);  // junction, ring entry 342, ring entry 318 (T6b route)
   EXPECT_EQ(overlay.signals.size(), 1U);
   EXPECT_EQ(overlay.signals[0].movements.size(), 3U);
   EXPECT_EQ(overlay.roundabouts.size(), 1U);
@@ -425,6 +425,16 @@ TEST(Overlay, StartPosesAreResolvedFromNodeAndOffset)
   ASSERT_NE(derived, nullptr);
   EXPECT_NEAR(std::abs(derived->yaw_rad), PI, 0.05);  // west, road is not exactly level
   EXPECT_NEAR(derived->x, 7.41, 1e-9);
+}
+
+TEST(Overlay, RouteStartFacesNorthUpTheJunctionApproach)
+{
+  // T6b: the connected Intermediate route starts 1.5 m before the junction's stop line.
+  const auto course = practice_course();
+  const StartPose * start = course->find_start("start_route");
+  ASSERT_NE(start, nullptr);
+  EXPECT_EQ(start->node, "261");
+  EXPECT_NEAR(start->yaw_rad, PI / 2.0, 0.05);
 }
 
 TEST(Overlay, RouteOverPracticeSectionUsesOverlayEdges)

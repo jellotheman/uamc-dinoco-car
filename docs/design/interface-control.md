@@ -430,6 +430,16 @@ zones) are the stable strings of the course overlay.
 `Detection2DArray` stays the detector output. These messages are the team's
 typed layer above it, so no `vision_msgs` dependency is added.
 
+Topics (T6b): the observations are published on `/perception/signs`
+(`SignObservation`), `/perception/signals` (`SignalObservation`),
+`/perception/bays` (`BayObservation`), `/perception/zones` (`ZoneObservation`)
+and `/perception/landmarks` (`LandmarkEvent`). Today the only publisher is the
+sim-only truth observer (`source = truth`, D11); the real detectors publish the
+same topics later, one source at a time, and consumers must not branch on the
+source. The lamp truth the observer reads is `/sim/signal_truth`
+(`SignalObservation`, from the light scheduler). Details and defaults:
+[uamc_sim README](../../ros2_ws/src/uamc_sim/README.md#truth-observer-sim-only).
+
 Field-by-field review (2026-12-10). Mismatches left open:
 - IF-COURSE asks for each rule's source, revision, scope and activation. The
   set carries the course revision and a feature ID per proposal, not a per-rule

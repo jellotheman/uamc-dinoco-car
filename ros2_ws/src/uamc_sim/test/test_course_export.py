@@ -9,8 +9,9 @@ from uamc_sim import course_world
 
 SIM = Path(__file__).resolve().parents[1]
 MANIFEST = json.loads((SIM / 'config/course_intermediate.json').read_text())
-REFUSED = {'186', '187', '199', '200', '206', '207', '208', '210', '242', '245', '262', '270',
-           '402', '482'}
+# Nodes 242 and 245 are passed straight (T2 refuses only their turning movements; their side
+# branches 262 and 270 are outside the section), so they are not in this list.
+REFUSED = {'186', '187', '199', '200', '206', '207', '208', '210', '262', '270', '402', '482'}
 
 
 @pytest.fixture(scope='module')
@@ -36,10 +37,10 @@ def test_intermediate_scene_is_drawn_and_avoids_refused_nodes(snapshot, tmp_path
     assert {'course_markings', 'signal_tl_junction', 'sign_sign_stop_342',
             'sign_sign_roundabout_343'} <= names
     assert set(index['parking_bays']) == {'bay_s1', 'bay_s2'}
-    assert set(index['stop_lines']) == {'sl_junction_south', 'sl_ring_342'}
+    assert set(index['stop_lines']) == {'sl_junction_south', 'sl_ring_342', 'sl_ring_318'}
     edges = {e['id']: e for e in snapshot['edges']}
     used = {n for i in index['edges'] for n in (edges[i]['from'], edges[i]['to'])}
     assert not used & REFUSED
     # Roundabout 333-341 and the junction 57-60 are inside the drawn section.
     assert {'333', '341', '57', '60'} <= used
-    assert index['spawn']['start'] == 'start_bays'
+    assert index['spawn']['start'] == 'start_route'

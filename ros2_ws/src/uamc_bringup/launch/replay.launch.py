@@ -19,6 +19,7 @@ from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
 
 from uamc_bringup.archive import PAIRS, validate_topics
 from uamc_bringup.effective_session import recorded_lane_parameters
+from uamc_sim import truth_config
 from uamc_sim.domain import REPLAY_DOMAIN
 from uamc_task import tasks
 
@@ -37,6 +38,10 @@ PHYSICAL_TOPICS = (
     '/imu/data_raw', '/wheel/twist', '/wheel/encoder', '/diagnostics', '/physical/backend',
     '/local_costmap/costmap',
 )
+
+# A course session (sim only, Increment 3) also records the lamp truth and the truth observer's
+# observations; they are replayed when the recording has them.
+COURSE_TOPICS = ('/sim/signal_truth', *truth_config.TOPICS)
 
 VERSIONED_VIEW_TOPICS = (
     '/perception/stopping', '/mission/status', '/mission/result', '/authority/status',
@@ -117,6 +122,7 @@ def assemble(context):
     reader = SequentialReader()
     reader.open(StorageOptions(uri=str(bag)), ConverterOptions('', ''))
     recorded = validate_topics(reader.get_all_topics_and_types())
+    topics += tuple(name for name in COURSE_TOPICS if name in recorded)
     legacy = [
         '/historical' + name if name.startswith('/drive/') else name
         for name in VERSIONED_VIEW_TOPICS

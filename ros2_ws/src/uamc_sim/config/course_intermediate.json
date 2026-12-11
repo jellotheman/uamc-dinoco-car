@@ -1,5 +1,5 @@
 {
-  "scene_revision": "intermediate_section_1",
+  "scene_revision": "intermediate_route_1",
   "comment": "Sim-only scene manifest. The geometry comes from the course snapshot (the real TechFest graph plus the team practice overlay); this file picks a section, the start and the light timing. Practice data, not organiser data.",
   "world": "practice",
   "course": {
@@ -7,23 +7,39 @@
     "overlay": "practice_intermediate_section_overlay.yaml"
   },
   "section": {
-    "comment": "Union of boxes [xmin, ymin, xmax, ymax] in course metres: the road into the junction, the junction and the road to the roundabout with the ring, and the bottom road with the two bays. Excludes every node T2 could not round to the minimum radius.",
+    "comment": "Union of boxes [xmin, ymin, xmax, ymax] in course metres: the road into the junction, the junction, the road to the roundabout with the ring, the road back past the junction, and the bottom road with the two bays. Nodes 242 and 245 (bottom road) are on the section but are passed straight: T2 refuses only their turning movements, and their side branches (nodes 262 and 270) lie outside the boxes, so no turn exists in the section. Every other node T2 could not round to the minimum radius is excluded, and the writer refuses a section that uses one.",
     "boxes": [
       [7.0, 3.7, 14.3, 4.3],
       [14.2, 1.4, 17.6, 12.2],
-      [7.6, 0.5, 11.7, 1.3]
+      [7.6, 0.5, 14.0, 1.3],
+      [14.15, 0.5, 15.4, 1.05],
+      [15.4, 0.5, 17.6, 1.45]
     ],
-    "exclude_nodes": ["186", "187", "199", "200", "206", "207", "208", "210", "242", "245", "262", "270", "402", "482"]
+    "exclude_nodes": ["186", "187", "199", "200", "206", "207", "208", "210", "262", "270", "402", "482"]
   },
-  "start": "start_bays",
+  "start": "start_route",
+  "route": {
+    "comment": "The connected drivable route (T6b): from the start node north through the junction, into the roundabout from node 318, round to the exit at node 333 (edge 1361), back down the other lane past the junction, then west along the bottom road, past the parking sign and the two bays. Planned with the course library's route provider; `via` nodes are visited in order. T2 builds it without refusals (uamc_sim test_course_route).",
+    "via": ["318", "333"],
+    "to": "227"
+  },
   "spawn_z_m": 0.052,
   "signals": {
     "tl_junction": {
       "comment": "One head for the junction's south approach; every movement it controls shows its state.",
       "phases": [
-        {"state": "red", "duration_s": 10.0},
-        {"state": "green", "duration_s": 10.0},
-        {"state": "yellow", "duration_s": 2.0}
+        {
+          "state": "red",
+          "duration_s": 10.0
+        },
+        {
+          "state": "green",
+          "duration_s": 10.0
+        },
+        {
+          "state": "yellow",
+          "duration_s": 2.0
+        }
       ],
       "repeat": true
     }

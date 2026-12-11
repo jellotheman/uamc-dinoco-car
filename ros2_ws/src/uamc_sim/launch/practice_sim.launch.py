@@ -18,7 +18,8 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
-from uamc_sim.course_world import export_snapshot, write_course_world
+from uamc_sim import truth_config
+from uamc_sim.course_world import load_course_scene, write_course_world
 from uamc_sim.scene import write_world
 from uamc_sim.domain import live_domain
 from uamc_task import tasks
@@ -67,26 +68,34 @@ def _start(context):
         return []
 
     course = LaunchConfiguration('course').perform(context)
-    if course and settings is not None:
-        raise ValueError('Course scenes are standalone for now; the combined session has no course selection')
+    # The combined session names its course in the snapshot it passes, like its scene, profile and
+    # obstacle: the snapshot wins over an inherited argument (the include shares the parent's).
+    if settings is not None:
+        course = settings['scene'].get('course', {}).get('name', '')
     manifest = None
     if course:
-        manifest = json.loads((share / f'config/course_{course}.json').read_text())
-        data = get_package_share_path('uamc_course') / 'data'
-        snapshot = export_snapshot(
-            data / manifest['course']['graph'], data / manifest['course']['overlay'],
+        manifest, snapshot, data = load_course_scene(
+            course, share, get_package_share_path('uamc_course'),
             Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'))
         (work / 'course_snapshot.json').write_text(json.dumps(snapshot))
         (work / 'scene_manifest.json').write_text(json.dumps(manifest))
 
     if manifest is not None:
-        profile = (share / 'config/profile.yaml').resolve()
+        if settings is not None:
+            profile = work / 'profile.yaml'
+            profile.write_text(yaml.safe_dump(settings['profile']))
+        else:
+            profile = (share / 'config/profile.yaml').resolve()
         world = work / 'practice.sdf'
         index = write_course_world(share / 'worlds/practice_base.sdf', world, snapshot, manifest,
                                    share / 'textures')
         (work / 'course_world_index.json').write_text(json.dumps(index, indent=1))
         scene = {'world': manifest['world'], 'spawn': {
             key: index['spawn'][key] for key in ('x', 'y', 'z', 'yaw')}}
+        if settings is not None:
+            declared = settings['scene']['spawn']
+            if any(abs(declared[key] - scene['spawn'][key]) > 1e-9 for key in ('x', 'y', 'yaw')):
+                raise ValueError('The session snapshot declares a different start than the course scene')
     elif settings is not None:
         # The combined launch records the validated inputs before starting the simulator.
         scene = settings['scene']
@@ -143,7 +152,36 @@ def _start(context):
                    parameters=[{'config_file': str(share / 'config/command.yaml')}],
                    additional_env=gazebo_env, output='screen')
     lights = []
+    observer = None
     if manifest is not None:
+        # Sim-only: the truth observer (D11) reads this simulation's own session file and refuses to
+        # start unless it says "Simulation". The combined session records the observer's parameters
+        # in its session.json; the standalone simulator writes a small session file of its own.
+        if settings is not None:
+            observer_parameters = settings['truth_observer']['parameters']
+            session_file = Path(settings_path)
+        else:
+            observer_parameters = truth_config.from_arguments({
+                name: LaunchConfiguration(name).perform(context) for name in truth_config.ARGUMENTS})
+            session_file = work / 'simulator_session.json'
+            session_file.write_text(json.dumps({
+                'environment': 'Simulation', 'mode': 'Standalone simulator component',
+                'scene': manifest['scene_revision'], 'gz_partition': partition,
+                'truth_observer': truth_config.session_record(observer_parameters),
+            }, indent=2) + '\n')
+        course_data = get_package_share_path('uamc_course') / 'data'
+        observer = Node(
+            package='uamc_sim', executable='truth_observer', name='truth_observer',
+            prefix=owner_prefix, output='screen',
+            parameters=[{
+                **observer_parameters, 'use_sim_time': True, 'session_file': str(session_file),
+                'graph_file': str(course_data / manifest['course']['graph']),
+                'overlay_file': str(course_data / manifest['course']['overlay']),
+                'scene_manifest': str(work / 'scene_manifest.json'),
+                'world_index': str(work / 'course_world_index.json'),
+                'profile_file': str(profile)}],
+            additional_env=gazebo_env)
+        lights.append(observer)
         # Sim-only: switches the lamps on the schedule and publishes /sim/signal_truth.
         lights.append(Node(package='uamc_sim', executable='light_scheduler',
                            name='sim_light_scheduler', prefix=owner_prefix,
@@ -159,6 +197,7 @@ def _start(context):
 
     return [
         SetEnvironmentVariable('ROS_DOMAIN_ID', domain),
+        *([_shutdown_if_exited(observer, 'Truth observer')] if observer is not None else []),
         _shutdown_if_exited(gazebo, 'Gazebo'),
         _shutdown_if_exited(command, 'Gazebo command bridge'),
         RegisterEventHandler(OnProcessExit(target_action=spawn,
@@ -175,6 +214,9 @@ def generate_launch_description():
                                           'empty keeps the Qualification scene.'),
         DeclareLaunchArgument('obstacle', default_value='in_path',
                               choices=['in_path', 'adjacent', 'blocked', 'absent']),
+        *[DeclareLaunchArgument(name, default_value='', description=(
+            f'Course scenes: truth observer {parameter} (blank keeps the default '
+            f'{truth_config.DEFAULTS[parameter]})')) for name, parameter in truth_config.ARGUMENTS.items()],
         DeclareLaunchArgument('camera', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('lidar', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('headless_rendering', default_value='true',

@@ -1,0 +1,92 @@
+"""Configuration of the sim truth observer (D11), shared by the simulator launch and the
+combined session.
+
+The observer is simulation only. Its parameters are written into the run's `session.json`
+(the combined session) or the standalone simulator's session file, so a recording says it was
+made with perfect-sight observations and with which stated noise. Nothing from a run with the
+truth observer counts as perception evidence.
+"""
+import math
+
+# The documented defaults (README "Truth observer"); the C++ ObserverConfig has the same values,
+# and a test in each language pins them.
+DEFAULTS = {
+    'seed': 1,
+    'rate_hz': 10.0,
+    'latency_s': 0.10,
+    'dropout_probability': 0.02,
+    'event_dropout_probability': 0.0,
+    'range_sigma_m': 0.02,
+    'bearing_sigma_rad': 0.01,
+    'along_sigma_m': 0.02,
+    'sign_range_m': 1.5,
+    'signal_range_m': 2.0,
+    'landmark_range_m': 1.5,
+    'area_range_m': 1.5,
+    'max_view_angle_rad': 1.309,
+}
+
+# Launch argument -> parameter. A blank argument keeps the default.
+ARGUMENTS = {
+    'truth_seed': 'seed',
+    'truth_latency_s': 'latency_s',
+    'truth_dropout': 'dropout_probability',
+    'truth_event_dropout': 'event_dropout_probability',
+    'truth_range_sigma_m': 'range_sigma_m',
+    'truth_bearing_sigma_rad': 'bearing_sigma_rad',
+    'truth_along_sigma_m': 'along_sigma_m',
+}
+
+TOPICS = ('/perception/signs', '/perception/signals', '/perception/bays', '/perception/zones',
+          '/perception/landmarks')
+INPUT_TOPICS = ('/sim/truth', '/sim/signal_truth')
+
+
+def parameters(overrides=None):
+    """Observer parameters: the defaults with `overrides` (parameter name -> value) applied."""
+    result = dict(DEFAULTS)
+    for name, value in (overrides or {}).items():
+        if name not in DEFAULTS:
+            raise ValueError(f'truth observer: unknown parameter {name!r}')
+        if name == 'seed':
+            if type(value) is not int or value < 0:
+                raise ValueError(f'truth observer seed: expected a nonnegative integer, got {value!r}')
+        elif type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            raise ValueError(f'truth observer {name}: expected a finite nonnegative number, got {value!r}')
+        else:
+            value = float(value)
+        if name.endswith('dropout_probability') and not 0.0 <= value <= 1.0:
+            raise ValueError(f'truth observer {name}: expected a probability, got {value!r}')
+        if name == 'rate_hz' and not value > 0.0:
+            raise ValueError('truth observer rate_hz: expected a positive rate')
+        result[name] = value
+    return result
+
+
+def from_arguments(values):
+    """Parameters from launch argument strings (`values`: argument name -> text, blank is unset)."""
+    overrides = {}
+    for argument, name in ARGUMENTS.items():
+        text = (values.get(argument) or '').strip()
+        if not text:
+            continue
+        try:
+            overrides[name] = int(text) if name == 'seed' else float(text)
+        except ValueError:
+            raise ValueError(f'{argument}: expected a number, got {text!r}') from None
+    return parameters(overrides)
+
+
+def session_record(params):
+    """What the session file says about the observer (D11)."""
+    return {
+        'enabled': True,
+        'sim_only': True,
+        'source': 'truth',
+        'node': 'uamc_sim/truth_observer',
+        'parameters': dict(params),
+        'topics': list(TOPICS),
+        'inputs': list(INPUT_TOPICS),
+        'note': 'Perfect-sight observations computed from the simulator truth with the stated '
+                'noise, dropout and latency. Nothing recorded from it is perception evidence.',
+    }

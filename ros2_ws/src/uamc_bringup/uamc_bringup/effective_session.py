@@ -191,6 +191,29 @@ def _validate_box(box, field):
     _pose(box['size_m'], f'{field}.size_m', positive=True)
 
 
+def _validate_course_scene(scene, obstacle):
+    """A course scene (Increment 3): the simulator draws it from the course snapshot, so there are no
+    lane segments or obstacle placements of the older scenes. The Qualification task runs on it with
+    no obstacle; the scorers and the operator's course view do not read it yet (T6c)."""
+    source = 'course scene'
+    _keys(scene, {'scene_revision', 'world', 'spawn', 'clear_lane_width_m', 'paint_width_m',
+                  'segments', 'obstacles', 'course'}, source)
+    for name in ('scene_revision', 'world'):
+        _text(scene[name], f'{source}.{name}')
+    for name in ('clear_lane_width_m', 'paint_width_m'):
+        _number(scene[name], f'{source}.{name}', positive=True)
+    _keys(scene['spawn'], {'x', 'y', 'z', 'yaw'}, f'{source}.spawn')
+    for name in ('x', 'y', 'z', 'yaw'):
+        _number(scene['spawn'][name], f'{source}.spawn.{name}')
+    if scene['segments'] != [] or scene['obstacles'] != {'absent': None}:
+        raise ValueError(f'{source}: a course scene has no lane segments and no obstacle placements')
+    if obstacle != 'absent':
+        raise ValueError(f'{source}: the obstacle must be absent, got {obstacle!r}')
+    _keys(scene['course'], {'name', 'course_id', 'revision', 'traffic_side', 'graph_sha256',
+                            'overlay_sha256', 'start', 'route'}, f'{source}.course')
+    _text(scene['course']['name'], f'{source}.course.name')
+
+
 _BASIC_MISSION_DOUBLES = {
     'stop_marker_distance_m', 'finish_marker_distance_min_m', 'finish_marker_distance_max_m',
     'bypass_hold_distance_m', 'bypass_offset_m', 'bypass_length_m', 'bypass_shift_out_end_m',
@@ -389,7 +412,7 @@ class EffectiveSession:
         }
 
 
-def load(profile, scene, limits, overrides, *, trackers, basic_scene=None):
+def load(profile, scene, limits, overrides, *, trackers, basic_scene=None, course_scene=None):
     """Validate the live inputs before the launch creates a session or starts children."""
     _keys(profile, (
         {'profile_revision'} | _PROFILE_DOUBLES | _PROFILE_DIMENSIONS |
@@ -443,7 +466,12 @@ def load(profile, scene, limits, overrides, *, trackers, basic_scene=None):
     if profile['max_steering'] >= 1.4:
         raise ValueError('profile.yaml.max_steering: must be below 1.4 rad')
     validate_limits(limits, profile['max_speed'])
-    if tasks.course_marks(task):
+    if course_scene is not None:
+        if tasks.course_marks(task):
+            raise ValueError('A course scene runs the Qualification task; the Basic task has its own scene')
+        _validate_course_scene(course_scene, overrides['obstacle'])
+        scene = deepcopy(course_scene)
+    elif tasks.course_marks(task):
         if profile['max_speed'] > 0.24:
             raise ValueError('profile.yaml.max_speed: Basic observation bounds require at most 0.24 m/s')
         scene = _select_basic_scene(basic_scene, profile, limits, overrides)

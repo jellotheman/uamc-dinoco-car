@@ -222,13 +222,16 @@ live Gazebo graph (`--live`), checking clock isolation, historical topic
 playback, lane recomputation, and absence of live authority leaks.
 
 ```bash
-./scripts/test-replay.sh [--record PATH] [--install-base DIR] [--domain ID] [--evidence-dir DIR]
+./scripts/test-replay.sh [--record PATH] [--expect N] [--install-base DIR] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Options:**
   - `--record PATH`: Closed session directory containing `session.json` and
     `bag/`. If omitted, first runs `practice_smoke.py nominal` to generate a
     fresh closed recording.
+  - `--expect N`: The terminal outcome the recording must replay (default `1`,
+    Qualification success; `2` operator stop, `0` none). A course-session
+    recording made by `practice_smoke.py operator_stop` needs `--expect 2`.
   - `--install-base DIR`: Reuse a prebuilt colcon install directory instead of
     building a clean temp workspace.
   - `--domain ID`: Unused localhost `ROS_DOMAIN_ID` for the `--live` Gazebo
@@ -237,7 +240,10 @@ playback, lane recomputation, and absence of live authority leaks.
     `${TMPDIR:-/tmp}/uamc-replay.XXXXXXXX`).
 - **What it proves:** Isolated domain-`97` playback, single replay `/clock`,
   recomputed lane output, and domain isolation from a concurrent disarmed live
-  Gazebo session.
+  Gazebo session. A recording that carries the course session's lamp truth and
+  truth observer topics (`/sim/signal_truth`, `/perception/signs`, `signals`,
+  `bays`, `zones`, `landmarks`) also has them replayed, every message still
+  marked `source = truth`.
 - **What it cannot prove:** Live closed-loop driving changes, operator Qt GUI
   interactions, or interactive seek/restart.
 - **Where to inspect failures:** Under `<evidence-dir>/replay/`:

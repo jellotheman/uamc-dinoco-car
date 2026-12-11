@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 import xml.etree.ElementTree as ET
 
-from ament_index_python.packages import get_package_prefix, get_package_share_directory
+from ament_index_python.packages import get_package_prefix, get_package_share_directory, get_package_share_path
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument, EmitEvent, ExecuteProcess, IncludeLaunchDescription, LogInfo,
@@ -30,6 +30,8 @@ from uamc_bringup import physical_practice
 from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_parameters
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
+from uamc_sim import truth_config
+from uamc_sim.course_world import load_course_scene, start_pose
 from uamc_sim.domain import live_domain
 from uamc_task import tasks
 
@@ -43,12 +45,17 @@ RECORD_TOPICS = (
     '/drive/authorized', '/authority/status', '/session/setup', '/session/recorder',
     '/odometry/filtered',
 )
+# A course session also records the observations the truth observer publishes (what the real
+# detectors will publish later) and the lamp truth; replay carries them (replay.launch.py).
+COURSE_TOPICS = ('/sim/signal_truth', *truth_config.TOPICS)
 BASIC_DIAGNOSTICS = (
     '/perception/course_features', '/perception/crossing_occupancy',
 )
 # /odometry/filtered is recorded for the tracker benchmark (odom against truth), not required.
 # /sim/signal_truth only exists in a course scene (sim light scheduler); the Qualification and Basic scenes never publish it.
-OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf', '/odometry/filtered', '/sim/signal_truth')
+# The truth observer's topics exist only in a course session (the sim-only truth observer, D11).
+OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf', '/odometry/filtered', '/sim/signal_truth',
+                          *truth_config.TOPICS)
 RECORD_SERVICES = (
     '/authority/arm', '/authority/reset', '/authority/stop', '/authority/register_run',
     '/authority/cancel_run', '/authority/complete_run', '/authority/fault_run',
@@ -148,6 +155,8 @@ def assemble_physical(context, value, selections):
     Everything that can refuse is checked by `physical_practice.prepare` before the domain lock,
     the evidence directory or any child exists.
     """
+    if value('course', ''):
+        raise ValueError('course scenes and the truth observer are simulation only')
     own_share = Path(get_package_share_directory('uamc_bringup'))
     profile_path = Path(value('physical_profile', '') or own_share / 'config/physical_vehicle.yaml')
     prepared = physical_practice.prepare(
@@ -211,6 +220,29 @@ def assemble_physical(context, value, selections):
     ]
 
 
+def course_scene(name, sim_share, qualification_scene):
+    """The scene entry of a course session: the manifest's start as the spawn (D12) and the
+    course's identity. It has no lane segments or obstacle placements; the simulator draws the
+    scene from the course snapshot."""
+    manifest, snapshot, _ = load_course_scene(
+        name, sim_share, get_package_share_path('uamc_course'),
+        Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'))
+    start = start_pose(snapshot, manifest)
+    return {
+        'scene_revision': manifest['scene_revision'], 'world': manifest['world'],
+        'spawn': {key: start[key] for key in ('x', 'y', 'z', 'yaw')},
+        'clear_lane_width_m': qualification_scene['clear_lane_width_m'],
+        'paint_width_m': qualification_scene['paint_width_m'],
+        'segments': [], 'obstacles': {'absent': None},
+        'course': {
+            'name': name, 'course_id': snapshot['course_id'], 'revision': snapshot['revision'],
+            'traffic_side': snapshot['traffic_side'], 'graph_sha256': snapshot['graph_sha256'],
+            'overlay_sha256': snapshot['overlay_sha256'], 'start': start,
+            'route': {key: manifest['route'][key] for key in ('via', 'to')},
+        },
+    }
+
+
 def assemble(context):
     def value(name, default=None):
         return LaunchConfiguration(name, default=default).perform(context)
@@ -252,13 +284,18 @@ def assemble(context):
     basic = tasks.course_marks(task)
     scene_name = 'basic_practice.json' if basic else 'practice.json'
     scene = read_config(sim_share / 'config' / scene_name, json.load)
+    course = None
+    if course_name := value('course', ''):
+        if basic:
+            raise ValueError('course scenes run the Qualification task, not Basic')
+        course = course_scene(course_name, sim_share, scene)
     effective = load(
         read_config(sim_share / 'config/profile.yaml', yaml.safe_load),
-        None if basic else scene,
+        None if basic or course else scene,
         read_config(own_share / 'config/practice_limits.yaml', yaml.safe_load),
         selections,
         trackers=read_config(own_share / 'config/trackers.yaml', parse_trackers),
-        basic_scene=scene if basic else None,
+        basic_scene=scene if basic else None, course_scene=course,
     )
     # The sim costmap runs the car's layer and window tunables (one shared set, validated by the
     # physical profile's rules); only the footprint is the simulator's. Both are recorded in the
@@ -271,6 +308,8 @@ def assemble(context):
     }
     validate_simulation_world(effective.scene['world'], sim_share, scene_name)
     record_topics = (*RECORD_TOPICS, *BASIC_DIAGNOSTICS) if basic else RECORD_TOPICS
+    if course:
+        record_topics = (*record_topics, *(t for t in COURSE_TOPICS if t not in record_topics))
 
     # One practice graph per domain, with a separate Gazebo partition per launch.
     lock = claim_domain(domain)
@@ -300,6 +339,11 @@ def assemble(context):
     }
     if basic:
         settings['parameters'] = standard_parameters
+    if course:
+        # D11: the run says it has a truth observer, with its stated noise, so nobody can mistake
+        # its observations for perception evidence.
+        settings['truth_observer'] = truth_config.session_record(truth_config.from_arguments(
+            {name: value(name, '') for name in truth_config.ARGUMENTS}))
     settings_path.write_text(json.dumps(settings, indent=2) + '\n')
     # Mission is told the trackers from the snapshot just written. The Nav2 host reads its
     # ROS parameters from a file kept with the evidence.
@@ -447,6 +491,14 @@ def generate_launch_description():
                                           'rebased measured pose) or car_like (A4-fitted drift)'),
         DeclareLaunchArgument('obstacle', default_value='in_path',
                               choices=['in_path', 'adjacent', 'blocked', 'absent']),
+        DeclareLaunchArgument('course', default_value='', choices=['', 'intermediate'],
+                              description='Sim-only course scene drawn from the course snapshot '
+                                          '(Increment 3), with the truth observer and the light '
+                                          'scheduler; needs obstacle:=absent. Empty keeps the '
+                                          'Qualification or Basic scene'),
+        *[DeclareLaunchArgument(name, default_value='', description=(
+            f'Course scenes: truth observer {parameter} (blank keeps the default '
+            f'{truth_config.DEFAULTS[parameter]})')) for name, parameter in truth_config.ARGUMENTS.items()],
         DeclareLaunchArgument('crossing', default_value='', choices=['', 'occupied', 'occluded', 'clear'],
                               description='Basic crossing occupancy variant'),
         DeclareLaunchArgument('basic_intersection_allowed', default_value='', choices=['', 'true', 'false'],

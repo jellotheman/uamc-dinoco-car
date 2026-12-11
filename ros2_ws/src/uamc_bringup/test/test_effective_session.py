@@ -355,16 +355,110 @@ def test_course_scene_is_drawn_from_the_snapshot_and_starts_the_light_scheduler(
     assert json.loads(Path(parameters['scene_manifest']).read_text())['signals']['tl_junction']
     assert {'/clock', '/camera/image_raw', '/camera/camera_info', '/scan', '/sim/truth'} <= sensors
     start, = (s for s in json.loads(Path(parameters['snapshot_json']).read_text())['starts']
-              if s['id'] == 'start_bays')
+              if s['id'] == 'start_route')
     spawn = nodes['spawn_practice_vehicle']['arguments']
     assert float(spawn[spawn.index('-x') + 1]) == pytest.approx(start['x'])
     assert float(spawn[spawn.index('-Y') + 1]) == pytest.approx(start['yaw_rad'])
 
+    # The sim-only truth observer starts with the scene, reads a simulation session file and the
+    # stated noise defaults, and is part of the same launch.
+    observer, = nodes['truth_observer']['parameters']
+    assert observer['use_sim_time'] is True
+    session = json.loads(Path(observer['session_file']).read_text())
+    assert session['environment'] == 'Simulation'
+    assert session['truth_observer']['sim_only'] is True
+    assert session['truth_observer']['parameters'] == {
+        key: observer[key] for key in session['truth_observer']['parameters']}
+    assert observer['seed'] == 1 and observer['dropout_probability'] == 0.02
+    assert json.loads(Path(observer['world_index']).read_text())['spawn']['start'] == 'start_route'
 
-def test_default_simulator_scene_has_no_light_scheduler(simulator):
+
+def test_course_session_records_the_truth_observer_and_the_declared_start(
+        practice, simulator, tmp_path, monkeypatch):
+    from ament_index_python.packages import get_package_prefix, get_package_share_path
+    bringup, context, directory = practice
+    # The course data and exporter are the built ones; the configs are the fixture's copies.
+    fixture_prefix = bringup.get_package_prefix
+    monkeypatch.setattr(bringup, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else fixture_prefix(name)))
+    context.launch_configurations.update(obstacle='absent', course='intermediate', truth_seed='5')
+    with (patch.object(bringup, 'Node', wraps=bringup.Node) as nodes,
+          patch.object(bringup, 'ExecuteProcess', wraps=ExecuteProcess) as processes):
+        actions = bringup.assemble(context)
+    settings_path, = (directory / 'recordings').glob('*/session.json')
+    settings = json.loads(settings_path.read_text())
+
+    # D11/D12: the session file says what ran, with the stated noise, and where the car starts.
+    assert settings['environment'] == 'Simulation'
+    observer = settings['truth_observer']
+    assert observer['sim_only'] is True and observer['source'] == 'truth'
+    assert observer['parameters']['seed'] == 5 and observer['parameters']['dropout_probability'] == 0.02
+    course = settings['scene']['course']
+    assert course['name'] == 'intermediate' and course['traffic_side'] == 'keep_left'
+    assert course['start']['start'] == 'start_route'
+    assert course['route']['to'] == '227'
+    assert settings['scene']['spawn'] == {key: course['start'][key] for key in ('x', 'y', 'z', 'yaw')}
+    assert settings['scene']['segments'] == [] and settings['obstacle'] == 'absent'
+
+    # The recorder carries the lamp truth and the observations; the monitor does not require them.
+    recorder, = processes.call_args_list
+    recorded = recorder.kwargs['cmd']
+    for topic in ('/sim/signal_truth', '/perception/signs', '/perception/signals',
+                  '/perception/bays', '/perception/zones', '/perception/landmarks'):
+        assert topic in recorded
+    monitor = next(c.kwargs for c in nodes.call_args_list if c.kwargs['executable'] == 'session_monitor')
+    assert not {'/perception/landmarks', '/sim/signal_truth'} & set(monitor['parameters'][0]['required_topics'])
+    assert monitor['parameters'][0]['start_x_m'] == pytest.approx(course['start']['x'])
+
+    # The simulator launched by the session starts the observer on that same session file.
+    simulation, = (a for a in actions if isinstance(a, IncludeLaunchDescription))
+    launch, sim_context = simulator
+    monkeypatch.setattr(launch, 'get_package_share_path',
+                        lambda name: SIM if name == 'uamc_sim' else get_package_share_path(name))
+    monkeypatch.setattr(launch, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else str(tmp_path)))
+    sim_context.launch_configurations.update(dict(simulation.launch_arguments))
+    # The include shares the parent's configurations, so the course argument arrives too; the
+    # session snapshot is what chooses the scene.
+    sim_context.launch_configurations.update(
+        obstacle='absent', camera='true', lidar='false', course='intermediate')
+    world, sim_nodes, _ = simulator_artifacts(launch, sim_context)
+    parameters, = sim_nodes['truth_observer']['parameters']
+    assert parameters['session_file'] == str(settings_path)
+    assert {key: parameters[key] for key in observer['parameters']} == observer['parameters']
+    assert world.find("model[@name='signal_tl_junction']") is not None
+    spawn = sim_nodes['spawn_practice_vehicle']['arguments']
+    assert float(spawn[spawn.index('-y') + 1]) == pytest.approx(settings['scene']['spawn']['y'])
+
+
+def test_course_session_needs_the_qualification_task_and_no_obstacle(practice, monkeypatch):
+    from ament_index_python.packages import get_package_prefix
+    bringup, context, directory = practice
+    fixture_prefix = bringup.get_package_prefix
+    monkeypatch.setattr(bringup, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else fixture_prefix(name)))
+    context.launch_configurations.update(course='intermediate', obstacle='in_path')
+    with pytest.raises(ValueError, match='obstacle must be absent'):
+        bringup.assemble(context)
+    context.launch_configurations.update(obstacle='absent', task='basic_heat')
+    with pytest.raises(ValueError, match='not Basic'):
+        bringup.assemble(context)
+    assert not (directory / 'recordings').exists()
+
+
+def test_physical_launch_refuses_a_course_scene(practice):
+    bringup, context, directory = practice
+    context.launch_configurations.update(environment='physical', course='intermediate')
+    with pytest.raises(ValueError, match='simulation only'):
+        bringup.assemble(context)
+    assert not (directory / 'recordings').exists()
+
+
+def test_default_simulator_scene_has_no_light_scheduler_or_truth_observer(simulator):
     launch, context = simulator
     _, nodes, _ = simulator_artifacts(launch, context)
     assert 'sim_light_scheduler' not in nodes
+    assert 'truth_observer' not in nodes
 
 
 def test_missing_limit_does_not_silently_fall_back(inputs):

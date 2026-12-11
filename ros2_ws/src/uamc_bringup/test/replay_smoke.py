@@ -19,8 +19,18 @@ from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
 from rosgraph_msgs.msg import Clock
 from uamc_bringup.archive import decoded_fields, validate_topics
 from uamc_interfaces.msg import (AuthorizedDrive, AuthorizedDriveV2, AuthorityStatusV2,
-                                 DecisionRecord, LaneObservation, MissionStatus, MissionStatusV2)
+                                 BayObservation, DecisionRecord, LandmarkEvent, LaneObservation,
+                                 MissionStatus, MissionStatusV2, SignalObservation, SignObservation,
+                                 ZoneObservation)
 from uamc_sim.domain import REPLAY_DOMAIN, live_domain
+
+
+# A course session (sim only) records the lamp truth and the truth observer's observations.
+COURSE_TOPIC_TYPES = {
+    '/sim/signal_truth': SignalObservation, '/perception/signs': SignObservation,
+    '/perception/signals': SignalObservation, '/perception/bays': BayObservation,
+    '/perception/zones': ZoneObservation, '/perception/landmarks': LandmarkEvent,
+}
 
 
 @contextmanager
@@ -70,6 +80,10 @@ def main():
     decision_records_recorded = {entry.topic_metadata.name: entry.message_count
                                  for entry in reader.get_metadata().topics_with_message_count
                                  }.get('/mission/decision_record', 0)
+    message_counts = {entry.topic_metadata.name: entry.message_count
+                      for entry in reader.get_metadata().topics_with_message_count}
+    course_recorded = {name: message_counts[name] for name in COURSE_TOPIC_TYPES if message_counts.get(name)}
+    course_replayed = {name: [] for name in course_recorded}
     command_type = {'uamc_interfaces/msg/AuthorizedDrive': AuthorizedDrive,
                     'uamc_interfaces/msg/AuthorizedDriveV2': AuthorizedDriveV2}[recorded['/drive/authorized']]
     result_type = {'uamc_interfaces/msg/MissionStatus': MissionStatus,
@@ -91,6 +105,8 @@ def main():
     replay.create_subscription(result_type, '/mission/result', results.append, durable)
     replay.create_subscription(DecisionRecord, '/mission/decision_record', decision_records.append, 10)
     replay.create_subscription(Clock, '/clock', clocks.append, qos_profile_sensor_data)
+    for name in course_recorded:
+        replay.create_subscription(COURSE_TOPIC_TYPES[name], name, course_replayed[name].append, 200)
     try:
         if args.live:
             with launch(['practice.launch.py', 'headless:=true',
@@ -117,7 +133,7 @@ def main():
                     evidence = verify(args, settings, replay, replay_executor,
                                       historical_commands, recomputed, results, clocks, service_events,
                                       decision_records, decision_records_recorded,
-                                      live, live_executor)
+                                      live, live_executor, course_recorded, course_replayed)
                     assert commands and all(cmd.command.drive.speed == 0 for cmd in commands)
                     assert status and all(status_item.identity.session_id != settings['session_id']
                                           and not status_item.armed for status_item in status)
@@ -134,7 +150,8 @@ def main():
         else:
             evidence = verify(args, settings, replay, replay_executor,
                               historical_commands, recomputed, results, clocks, service_events,
-                              decision_records, decision_records_recorded)
+                              decision_records, decision_records_recorded,
+                              course_recorded=course_recorded, course_replayed=course_replayed)
     finally:
         replay_executor.shutdown()
         replay.destroy_node()
@@ -153,7 +170,7 @@ def main():
 
 def verify(args, settings, replay, executor, commands, recomputed, results, clocks,
            service_events, decision_records, decision_records_recorded,
-           live=None, live_executor=None):
+           live=None, live_executor=None, course_recorded=None, course_replayed=None):
     log = args.evidence / 'replay.log'
     replay_clock_gids = set()
     replay_event_gids = {name: set() for name in service_events}
@@ -207,7 +224,13 @@ def verify(args, settings, replay, executor, commands, recomputed, results, cloc
         assert decision_records, 'Replay did not carry the recorded decision records'
         assert all(item.identity.session_id == settings['session_id'] for item in decision_records)
         assert all(item.proposals and item.path_owner for item in decision_records)
+    # A course recording replays the truth observer's observations, all still marked truth.
+    for name, count in (course_recorded or {}).items():
+        assert course_replayed[name], f'Replay did not carry the recorded {name} ({count} messages)'
+        assert all(item.meta.source == item.meta.SOURCE_TRUTH for item in course_replayed[name])
     return {
+        'recorded_course_topics': course_recorded or {},
+        'replayed_course_topics': {name: len(items) for name, items in (course_replayed or {}).items()},
         'recorded_decision_records': decision_records_recorded,
         'replayed_decision_records': len(decision_records),
         'recorded_session': settings['session_id'],

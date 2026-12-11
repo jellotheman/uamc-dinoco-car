@@ -133,15 +133,17 @@ session to restore the published layout.
 same car, sensors and bridges in a world **drawn from the course snapshot**
 (Increment 3, [D8](../../../docs/wiki/2026-12-10-increment-03-decisions.md)).
 The default `course:=` (empty) is the Qualification scene, unchanged, and the
-Basic scene is untouched. Course scenes are standalone for now: the combined
-session has no course selection yet.
+Basic scene is untouched. The combined session
+(`ros2 launch uamc_bringup practice.launch.py course:=intermediate obstacle:=absent`)
+runs the same scene with mission, authority, recorder and the truth observer; see
+[Combined session](#combined-session-on-the-course) below.
 
 Where each part comes from:
 
 | Part | Source |
 | --- | --- |
 | Geometry, traffic side, signals, stop lines, crosswalks, signs, bays, ring | The `uamc_course` snapshot, exported as JSON by its `course_export` tool (only T1's code reads GraphML or the overlay). Real TechFest graph plus the team's practice overlay, keep-left. |
-| Section, start, light timing | [`config/course_intermediate.json`](config/course_intermediate.json): a union of boxes in course metres (junction at nodes 57-60, roundabout 333-341, two bays on the bottom road), the start (`start_bays`), and the schedule per signal ID. It excludes every node T2 could not round to the minimum radius (186, 187, 199, 200, 206-208, 210, 242, 245, 262, 270, 402, 482); the writer refuses a section that uses one. |
+| Section, start, route, light timing | [`config/course_intermediate.json`](config/course_intermediate.json): a union of boxes in course metres (junction at nodes 57-60, roundabout 333-341, the roads between them, the bottom road with two bays), the declared start (`start_route`, D12), the connected route and the schedule per signal ID. The writer refuses a section that uses a node T2 could not round to the minimum radius (186, 187, 199, 200, 206-208, 210, 262, 270, 402, 482). Nodes 242 and 245 on the bottom road are in the section but are only passed straight (see the route below). |
 | World writer | [`uamc_sim/course_world.py`](uamc_sim/course_world.py), `write_course_world(base, out, snapshot, manifest, textures)`. The **world frame is the course frame**: a position in the snapshot is the same position in Gazebo and in `/sim/truth`. It returns an index of every overlay ID with its pose; the launch also writes it to the session's temporary directory as `course_world_index.json`. |
 | Sign art | [`textures/`](textures): original 256 x 256 PNGs drawn by [`uamc_sim/sign_art.py`](uamc_sim/sign_art.py) (`stop`, `yield`, `roundabout`, `parking`). A sign whose `type` has no PNG is an error. |
 
@@ -187,16 +189,134 @@ Run the smoke (headless, one Gazebo, ROS domain other than 97) with
 `ROS_DOMAIN_ID=120 python3 ros2_ws/src/uamc_sim/test/course_smoke.py EVIDENCE_DIR`
 after sourcing the workspace. It checks that the camera publishes, that the
 truth topic names every movement, and that the lit lamp changes colour in the
-rendered image (it moves the car in front of the signal with `set_pose`), and
-saves frames. Unit tests: `test/test_course_world.py` (writer),
+rendered image (it moves the car in front of the signal with `set_pose`), then sets
+the car along the connected route in 4 cm steps and checks the truth observer's
+output (source truth on every message, the signs, signal head, bays, ring zone and
+landmark crossings in route order with their along-route positions, and the
+latency), and saves frames and `check.json`. Unit tests: `test/test_course_world.py` (writer),
 `test/test_light_schedule.py` (timing), `test/test_course_export.py` (real graph
-through the exporter into the writer); the bag-free launch check is in
+through the exporter into the writer), `test/test_truth_observer.cpp` (visibility
+and range geometry, noise and dropout statistics under a fixed seed, landmark
+crossings, the sim-only guard, the route on the real graph) and
+`test/test_truth_config.py` (defaults); the bag-free launch check is in
 [bringup](../uamc_bringup/README.md#launch-checks-and-simulation-smoke-tests).
 
 Limits to know: signs and lamps are provisional 1:10 sizes (S2: signs are usable
 to about 1.5 m, a lit lamp to about 2 m); the section's far edges stop abruptly
 (it is not a closed circuit); the practice overlay's zones (bus lane, fog) are
 not drawn; the rendered shade of a sign depends on the sun direction.
+
+### The connected route (T6b)
+
+The manifest's `route` is one drivable route through the section, planned with
+the course library's `DijkstraRouteProvider` and turned into a reference path by
+T2's `build_reference` (the truth observer does both at start-up, and a unit test
+does it on the real graph). Keep-left, from the declared start:
+
+| Leg | Nodes and edges |
+| --- | --- |
+| Start | Overlay start **`start_route`**: node 261, facing north (yaw 1.597 rad, derived from the one edge that leaves it), 1.5 m before the junction's stop line `sl_junction_south` (edge 1069). World pose x 15.29, y 1.54 |
+| Junction, northbound | 51 to 60 to 56 (edges 1081, 1072; signal movement `tl_junction_to_56`), then north on edges 1359-1347 to node 318 |
+| Roundabout | Enter at node 318 (edge 1374, yield line `sl_ring_318`, sign `sign_roundabout_318` on edge 1347), round the ring (nodes 341 to 333, ring zone `z_rb1_ring`), exit at node 333 (edge 1361, `rb1_exit_332`) |
+| Back past the junction | Edges 1360-1334 (via 332, 331, 317) south to node 305, then 55 to 59 to 54 through the junction and down the east road (edges 1285-1274) |
+| Bottom road | West along the bottom road through nodes 245 and 242 (straight), the parking sign `sign_parking_bays` (edge 1260), then alongside `bay_s2` (edge 1257) and `bay_s1` (edge 1255), ending at node 227 (x 8.54, y 0.90) |
+
+About 31 m of drawn route (77 edges). The bays are only reachable past nodes 242 and 245:
+without them only 7 nodes lead to the bottom road. T2 refuses the **turning**
+movements there (those with the side branches at nodes 262 and 270), not the
+straight pass, and the section contains neither branch, so no refused movement
+is in the section. `test_truth_observer` (`Route.EveryMovementInsideTheSectionBuilds`)
+builds every movement of the section with T2's builder and expects none refused,
+and builds the route itself. Overlay items added for the route (practice data):
+the start `start_route`, yield line `sl_ring_318`, signs `sign_roundabout_318` and
+`sign_parking_bays`, and the ring exit `rb1_exit_332`.
+
+## Truth observer (sim only)
+
+`uamc_sim/truth_observer` (C++, `uamc_sim` package) is a sim-only node
+([D11](../../../docs/wiki/2026-12-10-increment-03-decisions.md)). It computes, from
+the car's **true** pose on `/sim/truth` and the course the simulator drew, the same
+typed observations the real detectors will publish later, so the behaviour tickets
+can be proven without waiting for them and a perception miss cannot look like a
+behaviour bug. Every message carries `meta.source = SOURCE_TRUTH` and
+`meta.source_id = "truth_observer"`; consumers must not branch on it (it is for the
+recording and the evidence).
+
+| Topic | Type | Content |
+| --- | --- | --- |
+| `/perception/signs` | `SignObservation` | Signs in the camera's field of view, in range and facing the lens. `landmark_id` is the overlay sign ID, `range_m` and `bearing_rad` are polar from the rear axle with the stated Gaussian error. Published every tick, empty when nothing is in view |
+| `/perception/signals` | `SignalObservation` | For each signal head in view and in range, one `SignalState` per controlled movement with the lamp state and `state_since` taken from `/sim/signal_truth`. `UNKNOWN` before the scheduler has applied a state. Only the forward head is reported, and only while it is in view |
+| `/perception/bays` | `BayObservation` | Each bay with any of its five sample points (corners, centre) in view and range: `FREE` (no placed objects exist yet; the `occupied_bays` parameter is the hook), `coverage` the fraction seen, pose of the bay centre in `base_link` |
+| `/perception/zones` | `ZoneObservation` | Each polygon zone of the overlay with any sample point (vertices, centroid) in view: `CLEAR` (`occupied_zones` is the hook), `coverage` the fraction seen. Edge-only zones (bus lane) are not reported |
+| `/perception/landmarks` | `LandmarkEvent` | `EVENT_OBSERVED` when a stop line, crosswalk, sign or bay first comes into view (range, aligned with the direction of travel; signs also facing the lens), `EVENT_CROSSED` when the rear axle reaches it with the footprint over it (stop lines and crosswalks: lane half width plus the footprint half width sideways; signs and bays: 0.6 m abeam). A crossing needs the car to have been before it; it re-arms once the landmark is 0.15 m ahead again. Crosswalks are crossed at their near edge. Landmarks of other movements that the car passes (the ring's other entry line and sign, the junction's crosswalk) are reported too, with `along_route_valid` false: a consumer keys by ID and route. `along_route_valid`, `edge_id` and `s_m` come from T2's `ArcLengthPath` for landmarks on the route (`s_of_edge_offset`; bays by projection onto their route edge), with `s_variance_m2` |
+
+The camera is the simulator's own: `profile.yaml` (`camera_x`, `camera_z` above the
+rear axle height, `camera_pitch` down, `camera_horizontal_fov`, and the vertical
+field of view from the image aspect), so a changed profile changes what is seen.
+
+**Defaults** (also `uamc_sim/truth_config.py` and `ObserverConfig`; pinned by a
+test in each language). Launch arguments `truth_seed`, `truth_latency_s`,
+`truth_dropout`, `truth_event_dropout`, `truth_range_sigma_m`,
+`truth_bearing_sigma_rad` and `truth_along_sigma_m` override them (blank keeps the
+default); the other values are node parameters.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `seed` | 1 | Seed of the random source; the same seed gives the same run on one platform |
+| `rate_hz` | 10 | Observation rate (the pose is the latest `/sim/truth`) |
+| `latency_s` | 0.10 | Publication delay in sim time after the acquisition stamp (the stamp stays the acquisition time) |
+| `dropout_probability` | 0.02 | Per sign, signal head, bay and zone, each tick, the item is left out |
+| `event_dropout_probability` | 0.0 | Per landmark event: a lost crossing is a harsh failure, so it is off unless asked for |
+| `range_sigma_m` | 0.02 | Gaussian error of a sign's range |
+| `bearing_sigma_rad` | 0.01 | Gaussian error of a sign's bearing |
+| `along_sigma_m` | 0.02 | Gaussian error along the track: one draw shifts a landmark's `ahead_m` and `s_m` together; `*_variance_m2` states it |
+| `sign_range_m`, `signal_range_m` | 1.5, 2.0 | Range from the lens (S2: signs are usable to about 1.5 m, a lit lamp to about 2 m) |
+| `landmark_range_m`, `area_range_m` | 1.5, 1.5 | Range for floor paint, and for bays and zones |
+| `max_view_angle_rad` | 1.309 (75 degrees) | How far off its normal a sign or head may be seen |
+| `occupied_bays`, `occupied_zones` | empty | Overlay IDs reported as occupied (the hook for placed objects) |
+
+**Hard guard.** The node reads `session_file` before it does anything else and
+refuses to start (it logs why and exits non-zero) unless that file says
+`"environment": "Simulation"`; a missing, unreadable or malformed file, a physical
+session and any other value all refuse. It also needs `use_sim_time`. It is only
+started from the simulator launch (`practice_sim.launch.py`, standalone or in the
+combined session), the physical launch has no way to start it (`practice.launch.py
+environment:=physical` refuses `course:=` altogether), and the simulator launch ends
+the session if the node exits. **Recorded in every run's session file (D11):** the
+combined session's `session.json` gets a `truth_observer` block (`enabled`,
+`sim_only`, `source`, the parameters in force, the topics, and the note that nothing
+recorded from it is perception evidence) and the course identity under
+`scene.course`; the standalone simulator writes the same block to a small
+`simulator_session.json` in its temporary directory.
+
+The observer, like the scheduler, is the only publisher on these topics in a sim
+session. When real detectors publish the same topics, run one source or the other,
+never both.
+
+## Combined session on the course
+
+```bash
+ros2 launch uamc_bringup practice.launch.py course:=intermediate obstacle:=absent headless:=true
+```
+
+`course:=intermediate` (Qualification task only, `obstacle:=absent`; the Basic task
+and the car's physical launch refuse it) puts the car at the declared start in the
+course world, starts the light scheduler and the truth observer, and records
+`/sim/signal_truth` and the five observation topics next to the usual topics. The
+other scenes are unchanged, and a Qualification or Basic session file gets no
+`truth_observer` block. The session's `scene` has no lane segments or obstacle
+placements (`segments: []`, `obstacles: {absent: null}`) and carries `course` (name,
+course ID and revision, traffic side, graph and overlay SHA-256, the start pose, the
+route's `via` and `to`). The scorers (`score_practice`, `score_basic`) read those
+older scene fields and do not score a course session; the shared scorer core (T6c)
+does. Replay replays the new topics when the recording has them
+(`replay.launch.py`; `test-replay.sh --record DIR --expect N`).
+
+For the next tickets: the route in the manifest is what T5's sim check and T9-T12
+drive; the observer plans it from `route.via` and `route.to` with the start node of
+`start`, so a change there changes both. Start with `ros2 launch ... course:=intermediate`
+and read the five topics; the lamp truth is `/sim/signal_truth` (per movement ID
+`tl_junction_to_50`, `_to_54`, `_to_56`).
 
 ## Bag-free launch coverage
 

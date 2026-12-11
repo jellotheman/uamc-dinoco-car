@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-replay.sh [--record PATH] [--install-base DIR] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-replay.sh [--record PATH] [--expect N] [--install-base DIR] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run isolated read-only replay verification (domain 97) alongside a separate
 disarmed live Gazebo graph (--live). If --record is omitted, first generates a
@@ -11,6 +11,9 @@ fresh closed Qualification nominal recording using practice_smoke.py.
 
 Options:
   --record PATH        Closed recording directory containing session.json and bag/
+  --expect N           Recorded terminal outcome the replay must show with --record
+                       (default 1, Qualification success; 2 for an operator stop; 0
+                       for no terminal result)
   --install-base DIR   Prebuilt colcon install directory (default: clean temp build)
   --domain ID          Unused localhost ROS_DOMAIN_ID for --live graph, never 97
   --evidence-dir DIR   Directory to retain replay logs and check.json
@@ -19,6 +22,7 @@ EOF
 }
 
 record_dir=''
+expect=1
 install_base=''
 domain=''
 evidence_dir=''
@@ -28,6 +32,11 @@ while (( $# > 0 )); do
     --record)
       [[ $# -ge 2 ]] || { echo '--record requires a directory.' >&2; exit 2; }
       record_dir=$2
+      shift 2
+      ;;
+    --expect)
+      [[ $# -ge 2 && "$2" =~ ^[0-3]$ ]] || { echo '--expect requires an outcome from 0 to 3.' >&2; exit 2; }
+      expect=$2
       shift 2
       ;;
     --install-base)
@@ -234,7 +243,7 @@ else
 fi
 
 echo "==> Running isolated replay verification on $record_dir"
-python3 "$replay_smoke" "$record_dir" "$evidence_dir/replay" --expect 1 --live "${replay_args[@]}"
+python3 "$replay_smoke" "$record_dir" "$evidence_dir/replay" --expect "$expect" --live "${replay_args[@]}"
 
 echo
 echo 'PASSED: Isolated replay verification succeeded.'
