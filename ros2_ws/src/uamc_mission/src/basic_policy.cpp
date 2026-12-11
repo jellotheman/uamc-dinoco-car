@@ -1,34 +1,59 @@
 #include "uamc_mission/basic_policy.hpp"
 
-#include <algorithm>
 #include <cmath>
+#include <stdexcept>
+#include <utility>
+
+#include "uamc_mission/basic_handlers.hpp"
 
 namespace uamc
 {
 namespace
 {
-constexpr double MIN_APPROACH_SPEED_MPS = 0.045;
-constexpr double BYPASS_SPEED_MPS = 0.10;
-constexpr double RETURN_SPEED_MPS = 0.06;
-constexpr double MAX_LANE_RETURN_TRAVEL_M = 0.18;
-constexpr double VISIBLE_MARK_RANGE_M = 0.48;
-constexpr double BUMPER_MARGIN_M = 0.10;
-
 bool finite_value(std::optional<double> value)
 {
   return value && std::isfinite(*value);
 }
-
-bool clear_after_hold(
-  CourseCondition condition, std::int64_t stamp, std::optional<std::int64_t> hold_started)
-{
-  return condition == CourseCondition::Clear && hold_started && stamp >= *hold_started;
-}
 }  // namespace
 
-BasicPolicy::BasicPolicy(BasicLimits limits)
-: limits_(limits), task_(limits.standstill_speed_mps, limits.standstill_dwell_s)
+const char * basic_phase_name(BasicPhase phase)
 {
+  switch (phase) {
+    case BasicPhase::ApproachStop: return "APPROACH_STOP";
+    case BasicPhase::StopIntersection: return "STOP_INTERSECTION";
+    case BasicPhase::ApproachCrosswalk: return "APPROACH_CROSSWALK";
+    case BasicPhase::YieldCrosswalk: return "YIELD_CROSSWALK";
+    case BasicPhase::ApproachObstruction: return "APPROACH_OBSTRUCTION";
+    case BasicPhase::WaitBypass: return "WAIT_BYPASS";
+    case BasicPhase::Bypass: return "BYPASS";
+    case BasicPhase::VerifyLaneReturn: return "VERIFY_LANE_RETURN";
+    case BasicPhase::ApproachFinish: return "APPROACH_FINISH";
+    case BasicPhase::StopAtFinish: return "STOP_AT_FINISH";
+    case BasicPhase::Fault: return "FAULT";
+  }
+  return "";
+}
+
+BasicPolicy::BasicPolicy(BasicLimits limits, std::vector<std::string> handler_kinds)
+: run_(limits), task_(limits.standstill_speed_mps, limits.standstill_dwell_s),
+  script_(std::move(handler_kinds))
+{
+  BasicRunState probe(limits);
+  if (script_.empty()) {
+    throw std::invalid_argument("The Basic course has no rule handlers");
+  }
+  phase_owner_.assign(static_cast<std::size_t>(BasicPhase::Fault) + 1, "run");
+  for (const auto & kind : script_) {
+    const auto handler = make_basic_handler(kind, probe);
+    if (!handler) {
+      throw std::invalid_argument("Unknown Basic rule handler kind: " + kind);
+    }
+    for (std::size_t phase = 0; phase < phase_owner_.size(); ++phase) {
+      if (handler->owns(static_cast<BasicPhase>(phase))) {
+        phase_owner_[phase] = handler->id();
+      }
+    }
+  }
 }
 
 void BasicPolicy::observe_motion(std::optional<MeasuredMotion> motion, bool continuous)
@@ -36,44 +61,63 @@ void BasicPolicy::observe_motion(std::optional<MeasuredMotion> motion, bool cont
   task_.observe_motion(motion, continuous);
 }
 
-BasicDecision BasicPolicy::decision(TaskDecision task, const char * activity, const char * reason) const
+void BasicPolicy::mark_fault(const char * reason)
 {
-  return {task, phase_, activity, reason, bypass_progress_m_};
+  run_.phase = BasicPhase::Fault;
+  run_.bypass_progress_m.reset();
+  fault_reason_ = reason;
 }
 
 BasicDecision BasicPolicy::fault(
   std::int64_t now_ns, const BasicEvidence & evidence, const char * reason)
 {
-  phase_ = BasicPhase::Fault;
-  bypass_progress_m_.reset();
-  fault_reason_ = reason;
-  return decision(
-    task_.step(now_ns, {
-      HoldDirective::RequiredEvidenceLost, 0.0,
-      finite_value(evidence.lane_steering_rad) ? *evidence.lane_steering_rad : 0.0
-    }, evidence.motion),
-    "faulting", fault_reason_);
+  return run_tick(now_ns, evidence, {Proposal::faulted("run", HandlerKind::Constraint, reason)}, false);
 }
 
-void BasicPolicy::enter(BasicPhase phase, double progress_m)
+BasicDecision BasicPolicy::run_tick(
+  std::int64_t now_ns, const BasicEvidence & evidence, std::vector<Proposal> proposals,
+  bool handlers_live)
 {
-  phase_ = phase;
-  phase_start_m_ = progress_m;
-  observed_feature_ = false;
-}
-
-bool BasicPolicy::missing_feature(std::optional<double> distance, double travel, double limit)
-{
-  if (finite_value(distance)) {
-    observed_feature_ = true;
-    return false;
+  const auto hold_before = task_.hold_started_ns();
+  // A fault is final for the run: the first one latches the phase and the reason.
+  for (const auto & proposal : proposals) {
+    if (proposal.fault) {
+      mark_fault(proposal.fault);
+      break;
+    }
   }
-  return observed_feature_ || travel >= limit;
-}
+  const double lane_steering =
+    finite_value(evidence.lane_steering_rad) ? *evidence.lane_steering_rad : 0.0;
+  auto arbiter = arbitrate(std::move(proposals), run_.limits.cruise_speed_mps, lane_steering);
+  if (!arbiter.error.empty() && !fault_reason_) {
+    mark_fault("Conflicting rule handler path ownership");
+  }
+  if (arbiter.restart_standstill) {
+    task_.observe_motion(std::nullopt, false);
+  }
 
-double BasicPolicy::approach_speed(double distance, double target) const
-{
-  return std::min(limits_.cruise_speed_mps, std::max(MIN_APPROACH_SPEED_MPS, 1.3 * (distance - target)));
+  const auto outcome = task_.step(
+    now_ns, {arbiter.hold, arbiter.speed_mps, arbiter.steering_rad}, evidence.motion);
+
+  Narrative narrative = arbiter.narrative;
+  if (handlers_live) {
+    const HandlerInput input{now_ns, hold_before, std::nullopt};
+    const auto settlements = stack_.settle(input, evidence, outcome, arbiter.proposals);
+    for (std::size_t i = 0; i < settlements.size(); ++i) {
+      const auto & settlement = settlements[i];
+      if (settlement.fault) {
+        mark_fault(settlement.fault);
+        narrative = {"faulting", settlement.fault};
+      } else if (settlement.narrative && arbiter.proposals[i].handler == arbiter.narrator) {
+        narrative = *settlement.narrative;
+      }
+    }
+    stack_.prune();
+  }
+  arbiter.narrative = narrative;
+  return {
+    outcome, run_.phase, narrative.activity, narrative.reason, run_.bypass_progress_m,
+    phase_owner_[static_cast<std::size_t>(run_.phase)], std::move(arbiter)};
 }
 
 BasicDecision BasicPolicy::step(std::int64_t now_ns, const BasicEvidence & evidence)
@@ -83,7 +127,7 @@ BasicDecision BasicPolicy::step(std::int64_t now_ns, const BasicEvidence & evide
   }
   if (!evidence.motion || !std::isfinite(evidence.motion->speed_mps) ||
     evidence.motion->speed_mps < 0.0 || !std::isfinite(evidence.progress_m) ||
-    evidence.progress_m < phase_start_m_)
+    evidence.progress_m < run_.phase_start_m)
   {
     return fault(now_ns, evidence, "Required motion feedback lost");
   }
@@ -94,227 +138,20 @@ BasicDecision BasicPolicy::step(std::int64_t now_ns, const BasicEvidence & evide
     return fault(now_ns, evidence, "Required course scan evidence lost");
   }
 
-  const double lane_steering = *evidence.lane_steering_rad;
-  const double progress = evidence.progress_m;
-  const double travel = progress - phase_start_m_;
-  const auto drive = [&](double speed, double steering) {
-      return task_.step(now_ns, {HoldDirective::ReleaseWhenStopped, speed, steering}, evidence.motion);
-    };
-  const auto wait = [&](const char * activity, const char * reason) {
-      return decision(
-        task_.step(now_ns, {HoldDirective::Wait, 0.0, lane_steering}, evidence.motion),
-        activity, reason);
-    };
-
-  const auto release_conflict = [&](double distance, double length, BasicPhase next) {
-      prior_conflict_exit_m_ = progress + distance + length + limits_.footprint_rear_m;
-      prior_conflict_visibility_m_ = progress + std::max(0.0, distance - VISIBLE_MARK_RANGE_M);
-      prior_conflict_denied_ = false;
-      enter(next, progress);
-    };
-  const auto prior_conflict_denied = [&](std::optional<double> mark, CourseCondition condition) {
-      if (finite_value(mark) || progress < prior_conflict_visibility_m_) {
-        prior_conflict_denied_ = condition != CourseCondition::Clear || !finite_value(mark);
-      }
-      return prior_conflict_denied_;
-    };
-
-  switch (phase_) {
-    case BasicPhase::ApproachStop:
-      if (missing_feature(evidence.stop_line_m, travel, limits_.stop_search_limit_m)) {
-        return fault(now_ns, evidence, "Expected stop line was not observed on its approach");
-      }
-      if (!evidence.stop_line_m || *evidence.stop_line_m > limits_.stop_marker_target_m) {
-        return decision(
-          drive(approach_speed(
-            evidence.stop_line_m.value_or(1.0), limits_.stop_marker_target_m), lane_steering),
-          "approach_stop", "Seeking the painted stop line and approaching at a bounded speed");
-      }
-      enter(BasicPhase::StopIntersection, progress);
-      [[fallthrough]];
-
-    case BasicPhase::StopIntersection: {
-        if (!evidence.regional_scan_current) {
-          return fault(now_ns, evidence, "Required intersection clearance observation lost");
-        }
-        if (!finite_value(evidence.stop_line_m) ||
-          *evidence.stop_line_m < limits_.footprint_front_m + BUMPER_MARGIN_M)
-        {
-          return fault(now_ns, evidence, "Stop line lost or outside the lawful stop position");
-        }
-        if (!limits_.intersection_allowed) {
-          return wait("stop_intersection", "Waiting for intersection right of way");
-        }
-        if (!clear_after_hold(evidence.intersection, evidence.intersection_stamp_ns,
-          task_.hold_started_ns()))
-        {
-          return wait("stop_intersection", "Waiting for fresh intersection clearance");
-        }
-        const auto task = drive(limits_.cruise_speed_mps, lane_steering);
-        if (task.state == TaskState::Travel) {
-          release_conflict(
-            *evidence.stop_line_m, limits_.intersection_length_m, BasicPhase::ApproachCrosswalk);
-          return decision(task, "enter_intersection", "Stop dwell, right of way and clearance confirmed");
-        }
-        return decision(task, "stop_intersection", "Holding for measured stop-line standstill");
-      }
-
-    case BasicPhase::ApproachCrosswalk:
-      if (prior_conflict_denied(evidence.stop_line_m, evidence.intersection)) {
-        return wait("enter_intersection", "Intersection clearance lost before entry");
-      }
-      if (missing_feature(evidence.crosswalk_m, travel, limits_.crosswalk_search_limit_m)) {
-        return fault(now_ns, evidence, "Expected crosswalk was not observed on its approach");
-      }
-      if (!evidence.crosswalk_m || *evidence.crosswalk_m > limits_.stop_marker_target_m) {
-        return decision(
-          drive(approach_speed(
-            evidence.crosswalk_m.value_or(1.0), limits_.stop_marker_target_m), lane_steering),
-          "approach_crosswalk", "Approaching the painted crosswalk");
-      }
-      enter(BasicPhase::YieldCrosswalk, progress);
-      [[fallthrough]];
-
-    case BasicPhase::YieldCrosswalk: {
-        if (!evidence.regional_scan_current) {
-          return fault(now_ns, evidence, "Required crossing occupancy observation lost");
-        }
-        if (!finite_value(evidence.crosswalk_m) ||
-          *evidence.crosswalk_m < limits_.footprint_front_m + BUMPER_MARGIN_M ||
-          progress < prior_conflict_exit_m_)
-        {
-          return fault(now_ns, evidence, "Crosswalk lost or outside the lawful yield position");
-        }
-        if (!clear_after_hold(evidence.crosswalk, evidence.crosswalk_stamp_ns, task_.hold_started_ns())) {
-          return wait("yield_crosswalk",
-            evidence.crosswalk == CourseCondition::Blocked ? "Waiting outside occupied crosswalk" :
-            "Waiting outside crosswalk for fresh clearance");
-        }
-        const auto task = drive(limits_.cruise_speed_mps, lane_steering);
-        if (task.state == TaskState::Travel) {
-          release_conflict(
-            *evidence.crosswalk_m, limits_.crosswalk_length_m, BasicPhase::ApproachObstruction);
-          return decision(task, "enter_crosswalk", "Crosswalk standstill and clearance confirmed");
-        }
-        return decision(task, "yield_crosswalk", "Holding outside crosswalk for measured standstill");
-      }
-
-    case BasicPhase::ApproachObstruction:
-      if (prior_conflict_denied(evidence.crosswalk_m, evidence.crosswalk)) {
-        return wait("enter_crosswalk", "Crosswalk clearance lost before entry");
-      }
-      if (missing_feature(evidence.obstacle_contact_m, travel, limits_.obstruction_search_limit_m)) {
-        return fault(now_ns, evidence, "Expected in-path obstruction was not observed on its approach");
-      }
-      if (!evidence.obstacle_contact_m || *evidence.obstacle_contact_m > limits_.bypass_hold_distance_m) {
-        return decision(
-          drive(approach_speed(
-            evidence.obstacle_contact_m.value_or(1.0), limits_.bypass_hold_distance_m), lane_steering),
-          "approach_obstruction", "Approaching the observed obstruction before bypass");
-      }
-      if (progress < prior_conflict_exit_m_) {
-        return fault(now_ns, evidence, "Obstruction stop reached before the lane cleared the crosswalk");
-      }
-      enter(BasicPhase::WaitBypass, progress);
-      [[fallthrough]];
-
-    case BasicPhase::WaitBypass: {
-        if (!limits_.bypass_allowed) {
-          return wait("wait_bypass", "Task prohibits bypass");
-        }
-        if (!finite_value(evidence.obstacle_contact_m) || *evidence.obstacle_contact_m <= 0.0 ||
-          *evidence.obstacle_contact_m > limits_.bypass_hold_distance_m + BUMPER_MARGIN_M)
-        {
-          return wait("wait_bypass", "Waiting for the in-path obstruction at the bypass departure");
-        }
-        if (!clear_after_hold(evidence.bypass, evidence.bypass_stamp_ns, task_.hold_started_ns()) ||
-          !finite_value(evidence.bypass_length_m) || *evidence.bypass_length_m <= 0.0 ||
-          *evidence.bypass_length_m > 3.0 || !finite_value(evidence.bypass_steering_rad))
-        {
-          return wait("wait_bypass", evidence.bypass == CourseCondition::Blocked ?
-            "Bypass departure or return is occupied" : "Waiting for observed-clear bypass and return");
-        }
-        const auto task = drive(std::min(limits_.cruise_speed_mps, BYPASS_SPEED_MPS),
-          *evidence.bypass_steering_rad);
-        if (task.state == TaskState::Travel) {
-          bypass_length_m_ = *evidence.bypass_length_m;
-          bypass_progress_m_ = 0.0;
-          enter(BasicPhase::Bypass, progress);
-          return decision(task, "bypass", "Permitted bypass departure and return observed clear");
-        }
-        return decision(task, "wait_bypass", "Holding for measured standstill before bypass");
-      }
-
-    case BasicPhase::Bypass:
-      if (travel + 1e-9 < bypass_length_m_) {
-        if (!finite_value(evidence.bypass_steering_rad)) {
-          return fault(now_ns, evidence, "Required bypass tracking evidence lost");
-        }
-        bypass_progress_m_ = travel;
-        return decision(
-          drive(std::min(limits_.cruise_speed_mps, BYPASS_SPEED_MPS), *evidence.bypass_steering_rad),
-          "bypass", "Tracking the observed-clear departure and return reference");
-      }
-      bypass_progress_m_.reset();
-      return_started_ns_ = now_ns;
-      enter(BasicPhase::VerifyLaneReturn, progress);
-      return decision(
-        drive(std::min(limits_.cruise_speed_mps, RETURN_SPEED_MPS), lane_steering),
-        "verify_lane_return", "Checking lane alignment with a fresh camera observation");
-
-    case BasicPhase::VerifyLaneReturn:
-      if (!evidence.lane_aligned || evidence.lane_stamp_ns <= return_started_ns_) {
-        if (progress - phase_start_m_ >= MAX_LANE_RETURN_TRAVEL_M) {
-          return fault(now_ns, evidence, "Lane return could not be verified");
-        }
-        return decision(
-          drive(std::min(limits_.cruise_speed_mps, RETURN_SPEED_MPS), lane_steering),
-          "verify_lane_return", "Checking lane alignment with a fresh camera observation");
-      }
-      enter(BasicPhase::ApproachFinish, progress);
-      if (finite_value(evidence.finish_marker_m) &&
-        *evidence.finish_marker_m <= limits_.stop_marker_target_m)
-      {
-        return wait("lane_returned", "Fresh camera evidence verified the return to lane");
-      }
-      return decision(
-        drive(std::min(limits_.cruise_speed_mps, RETURN_SPEED_MPS), lane_steering),
-        "lane_returned", "Fresh camera evidence verified the return to lane");
-
-    case BasicPhase::ApproachFinish:
-      if (missing_feature(evidence.finish_marker_m, travel, limits_.finish_search_limit_m)) {
-        return fault(now_ns, evidence, "Declared finish marker was not observed on its approach");
-      }
-      if (!evidence.finish_marker_m || *evidence.finish_marker_m > limits_.stop_marker_target_m) {
-        return decision(
-          drive(approach_speed(
-            evidence.finish_marker_m.value_or(1.0), limits_.stop_marker_target_m), lane_steering),
-          "approach_finish", "Approaching the declared finish marker");
-      }
-      enter(BasicPhase::StopAtFinish, progress);
-      [[fallthrough]];
-
-    case BasicPhase::StopAtFinish: {
-        if (!finite_value(evidence.finish_marker_m)) {
-          return fault(now_ns, evidence, "Declared finish marker lost during finish standstill");
-        }
-        const bool in_window = *evidence.finish_marker_m >= limits_.finish_marker_near_m &&
-          *evidence.finish_marker_m <= limits_.finish_marker_far_m;
-        const auto task = task_.step(now_ns, {
-          in_window ? HoldDirective::FinishWhenStopped : HoldDirective::FaultWhenStopped,
-          0.0, lane_steering
-        }, evidence.motion);
-        if (task.fault) {
-          return fault(now_ns, evidence, "Measured standstill is outside the declared finish range");
-        }
-        return decision(task, "stop_finish", task.state == TaskState::Finish ?
-          "Basic course finish marker confirmed at measured standstill" :
-          "Holding at the declared finish for measured standstill");
-      }
-
-    case BasicPhase::Fault:
-      break;
+  // Activate the next handler of the course when the last one has handed on.
+  if (stack_.empty()) {
+    std::unique_ptr<BasicHandler> next;
+    if (next_handler_ < script_.size()) {
+      next = make_basic_handler(script_[next_handler_], run_);
+    }
+    if (!next || !next->owns(run_.phase)) {
+      return fault(now_ns, evidence, "Invalid Basic course phase");
+    }
+    ++next_handler_;
+    stack_.add(std::move(next));
   }
-  return fault(now_ns, evidence, "Invalid Basic course phase");
+
+  const HandlerInput input{now_ns, task_.hold_started_ns(), std::nullopt};
+  return run_tick(now_ns, evidence, stack_.propose(input, evidence), true);
 }
 }  // namespace uamc

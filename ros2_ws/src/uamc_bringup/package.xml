@@ -33,6 +33,7 @@
   <exec_depend>uamc_sim</exec_depend>
   <exec_depend>uamc_authority</exec_depend>
   <exec_depend>uamc_mission</exec_depend>
+  <exec_depend>uamc_task</exec_depend>
   <exec_depend>uamc_tracking_nav2</exec_depend>
   <!-- The physical practice launch (environment:=physical) starts the camera driver and, for
        tracker:=rpp, the Nav2 controller packages the RPP host loads. rplidar_ros is not a rosdep

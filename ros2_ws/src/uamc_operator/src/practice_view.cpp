@@ -30,6 +30,7 @@
 #include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
+#include "uamc_task/task_definition.hpp"
 #include "uamc_interfaces/msg/authority_status.hpp"
 #include "uamc_interfaces/msg/authorized_drive.hpp"
 #include "uamc_interfaces/msg/drive_request.hpp"
@@ -171,9 +172,14 @@ public:
 private:
   void build_window()
   {
-    const bool basic = task_ == "basic_heat";
-    const QString task_title = basic ? "Basic Heat practice" : "Qualification practice";
-    const QString window_title = basic ? "UAMC Basic Heat practice" : "UAMC qualification practice";
+    // The titles are the task definition's; a recording of a task this build does not know
+    // (an older or newer one) shows a generic title.
+    const auto * definition = uamc::task::find_task_named(task_);
+    const QString task_title = definition ?
+      QString::fromStdString(definition->practice_title) : QString("Practice");
+    const QString window_title = "UAMC " + task_title;
+    const QString setup_summary = definition ?
+      QString::fromStdString(definition->setup_summary) : QString("Autonomous practice");
     setWindowTitle(replay_ ? "UAMC practice recording" : window_title);
     auto * window_layout = new QVBoxLayout(this);
     auto * title = new QLabel(replay_ ? task_title + " recording" : task_title);
@@ -191,7 +197,7 @@ private:
               "Start (%5, %6) m, heading %7 rad  |  Obstacle %8")
       .arg(physical_ ? (replay_ ? "Historical physical" : "Physical")
                      : (replay_ ? "Historical simulation" : "Simulation"),
-           basic ? "Autonomous Basic Heat" : "Autonomous obstacle stop", profile, scene)
+           setup_summary, profile, scene)
       .arg(spawn.value("x").toDouble(), 0, 'f', 2)
       .arg(spawn.value("y").toDouble(), 0, 'f', 2)
       .arg(spawn.value("yaw").toDouble(), 0, 'f', 2)

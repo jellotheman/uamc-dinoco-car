@@ -1,6 +1,13 @@
 #ifndef UAMC_MISSION__BASIC_POLICY_HPP_
 #define UAMC_MISSION__BASIC_POLICY_HPP_
 
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "uamc_mission/arbiter.hpp"
+#include "uamc_mission/rule_handler.hpp"
 #include "uamc_mission/task_policy.hpp"
 
 namespace uamc
@@ -19,6 +26,8 @@ enum class BasicPhase
   StopAtFinish,
   Fault
 };
+
+const char * basic_phase_name(BasicPhase phase);
 
 struct BasicLimits
 {
@@ -72,9 +81,49 @@ struct BasicDecision
   const char * activity;
   const char * reason;
   std::optional<double> bypass_progress_m;
+  // The handler that owns `phase` ("run" in the fault phase): stable within a phase, so a
+  // TaskState epoch never changes handler.
+  const char * handler;
+  // Every live handler's proposal and the arbiter's choice for this tick.
+  ArbiterResult arbiter;
 };
 
-// Construct once per admitted Basic run with the validated practice limits.
+// The course state the Basic handlers share and hand on to each other, so a handler can be
+// stepped alone in a test. `phase` is the Basic phase the run is in; the handler that owns it
+// is the live one.
+struct BasicRunState
+{
+  explicit BasicRunState(BasicLimits basic_limits)
+  : limits(basic_limits) {}
+
+  void enter(BasicPhase next, double progress_m)
+  {
+    phase = next;
+    phase_start_m = progress_m;
+    observed_feature = false;
+  }
+  // True once the mark has been seen and lost, or the search distance is exhausted.
+  bool missing_feature(std::optional<double> distance, double travel, double limit);
+  // Whether the conflict area just left is still not clear while its mark is in view.
+  bool prior_conflict_denied(std::optional<double> mark, CourseCondition condition, double progress_m);
+  double approach_speed(double distance, double target) const;
+
+  BasicLimits limits;
+  BasicPhase phase{BasicPhase::ApproachStop};
+  double phase_start_m{};
+  double prior_conflict_exit_m{};
+  double prior_conflict_visibility_m{};
+  bool prior_conflict_denied_flag{};
+  bool observed_feature{};
+  std::optional<double> bypass_progress_m;
+  double bypass_length_m{};
+  std::int64_t return_started_ns{};
+};
+
+// Construct once per admitted Basic run with the validated practice limits and the handler kind
+// IDs of the task definition, in activation order (stop sign, crosswalk, bypass, finish marker).
+// Each handler is a small state machine over the phases it owns; the arbiter combines the live
+// handlers' proposals and the hold engine applies the result.
 // The adapter supplies original-time, identity-checked evidence and integrated
 // rear-axle motion progress. A live scan can leave a region uncertain. An empty
 // feature distance means that current camera evidence has no associated mark.
@@ -82,29 +131,28 @@ struct BasicDecision
 class BasicPolicy
 {
 public:
-  explicit BasicPolicy(BasicLimits limits);
+  BasicPolicy(BasicLimits limits, std::vector<std::string> handler_kinds);
+  BasicPolicy(const BasicPolicy &) = delete;
+  BasicPolicy & operator=(const BasicPolicy &) = delete;
   void observe_motion(std::optional<MeasuredMotion> motion, bool continuous);
   BasicDecision step(std::int64_t now_ns, const BasicEvidence & evidence);
 
 private:
-  BasicDecision decision(TaskDecision task, const char * activity, const char * reason) const;
+  // One arbitrated tick: the proposals, the hold engine, then each handler's settlement.
+  BasicDecision run_tick(
+    std::int64_t now_ns, const BasicEvidence & evidence, std::vector<Proposal> proposals,
+    bool handlers_live);
   BasicDecision fault(std::int64_t now_ns, const BasicEvidence & evidence, const char * reason);
-  void enter(BasicPhase phase, double progress_m);
-  bool missing_feature(std::optional<double> distance, double travel, double limit);
-  double approach_speed(double distance, double target) const;
+  void mark_fault(const char * reason);
 
-  BasicLimits limits_;
+  BasicRunState run_;
   TaskPolicy task_;
-  BasicPhase phase_{BasicPhase::ApproachStop};
-  double phase_start_m_{};
-  double prior_conflict_exit_m_{};
-  double prior_conflict_visibility_m_{};
-  bool prior_conflict_denied_{};
-  bool observed_feature_{};
-  std::optional<double> bypass_progress_m_;
-  double bypass_length_m_{};
-  std::int64_t return_started_ns_{};
+  std::vector<std::string> script_;
+  std::size_t next_handler_{0};
+  HandlerStack<BasicEvidence> stack_;
   const char * fault_reason_{};
+  // The handler kind ID that owns each phase (indexed by BasicPhase), "run" for the fault phase.
+  std::vector<const char *> phase_owner_;
 };
 }  // namespace uamc
 

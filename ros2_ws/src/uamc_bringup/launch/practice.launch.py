@@ -30,6 +30,7 @@ from uamc_bringup import physical_practice
 from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_parameters
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
+from uamc_sim import tasks
 from uamc_sim.domain import live_domain
 
 
@@ -37,7 +38,8 @@ RECORD_TOPICS = (
     '/clock', '/tf_static', '/tf', '/camera/image_raw', '/camera/camera_info', '/scan',
     '/imu/data', '/sim/truth', '/sim/odometry', '/sim/cmd_vel', '/sim/backend',
     '/feedback/motion', '/perception/lane', '/perception/stopping',
-    '/mission/intent', '/mission/status', '/mission/result', '/mission/task_state', '/drive/request',
+    '/mission/intent', '/mission/status', '/mission/result', '/mission/task_state', '/mission/decision_record',
+    '/drive/request',
     '/drive/authorized', '/authority/status', '/session/setup', '/session/recorder',
     '/odometry/filtered',
 )
@@ -231,8 +233,7 @@ def assemble(context):
     own_child = [str(owner), str(os.getpid())]
     owner_prefix = shlex.join(own_child)
     task = value('task', 'obstacle_stop')
-    if task == 'qualification':
-        task = physical_practice.TASK  # the Qualification task's original name
+    task = tasks.canonical(task)  # "qualification" is the Qualification task's other name
     selections = {
         'task': task, 'obstacle': value('obstacle'), 'tracker': value('tracker', DEFAULT_TRACKER),
         'bypass_tracker': value('bypass_tracker', DEFAULT_BYPASS_TRACKER),
@@ -247,7 +248,7 @@ def assemble(context):
                 raise ValueError(f'{name}: expected true or false')
             selections[name] = selected == 'true'
 
-    basic = task == 'basic_heat'
+    basic = tasks.course_marks(task)
     scene_name = 'basic_practice.json' if basic else 'practice.json'
     scene = read_config(sim_share / 'config' / scene_name, json.load)
     effective = load(
@@ -429,7 +430,7 @@ def generate_launch_description():
                                           '(default config/physical_vehicle.yaml); its calibration '
                                           'files are read relative to it'),
         DeclareLaunchArgument('task', default_value='obstacle_stop',
-                              choices=['obstacle_stop', 'qualification', 'basic_heat'],
+                              choices=list(tasks.launch_names()),
                               description='qualification is the Qualification task; obstacle_stop '
                                           'is its original name (the same task)'),
         DeclareLaunchArgument('tracker', default_value=DEFAULT_TRACKER,

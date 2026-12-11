@@ -4,6 +4,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from sys import float_info
 
+from uamc_sim import tasks
+
 
 # Live ROS double parameters declared by the adapter and practice nodes.
 _PROFILE_DOUBLES = {
@@ -375,7 +377,7 @@ class EffectiveSession:
 
     def parameters(self, *, session_id):
         parameters = _parameters(self.profile, self.scene, self.limits)
-        if self.task == 'basic_heat':
+        if tasks.course_marks(self.task):
             parameters.update(_basic_parameters(self.scene['basic']))
         return {**parameters, 'session_id': session_id}
 
@@ -397,10 +399,10 @@ def load(profile, scene, limits, overrides, *, trackers, basic_scene=None):
     selections = {'obstacle', 'camera', 'lidar'}
     _keys(overrides, selections, 'practice launch selections', allow_extra=True)
     task = overrides.get('task', 'obstacle_stop')
-    if task not in ('obstacle_stop', 'basic_heat'):
+    if task not in tasks.known_ids():
         raise ValueError(f'practice launch task: unknown task {task!r}')
     allowed = selections | {'task', 'tracker', 'bypass_tracker', 'odom_error'}
-    if task == 'basic_heat':
+    if tasks.course_marks(task):
         allowed |= {'crossing'} | {f'basic_{key}' for key in _BASIC_PERMISSIONS}
     if unknown := overrides.keys() - allowed:
         raise ValueError(f'practice launch selections: unknown keys {sorted(map(repr, unknown))}')
@@ -441,7 +443,7 @@ def load(profile, scene, limits, overrides, *, trackers, basic_scene=None):
     if profile['max_steering'] >= 1.4:
         raise ValueError('profile.yaml.max_steering: must be below 1.4 rad')
     validate_limits(limits, profile['max_speed'])
-    if task == 'basic_heat':
+    if tasks.course_marks(task):
         if profile['max_speed'] > 0.24:
             raise ValueError('profile.yaml.max_speed: Basic observation bounds require at most 0.24 m/s')
         scene = _select_basic_scene(basic_scene, profile, limits, overrides)

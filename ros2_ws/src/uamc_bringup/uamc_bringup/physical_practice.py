@@ -32,14 +32,15 @@ from uamc_bringup.physical_graph import (
 from uamc_bringup.physical_profile import (
     actuator_calibration_path, camera_calibration_path, load_camera_calibration, load_path,
     static_tf_urdf)
+from uamc_sim import tasks
 from uamc_bringup.steering_limits import radius_for_steering_limit, steering_limit_for_radius
 from uamc_bringup.tracker_params import write_parameters_file
 
 
-QUALIFICATION_TASKS = ('qualification', 'obstacle_stop')
-# The session records the sim's name for the Qualification task, so the viewer, replay and every
-# consumer see one name whichever environment ran.
-TASK = 'obstacle_stop'
+# The one task the car runs today, from the task registry (its `physical` flag). The session
+# records the task ID, so the viewer, replay and every consumer see one name whichever
+# environment ran.
+TASK = next(task for task in tasks.known_ids() if tasks.physical(task))
 # The physical practice names an entry of config/trackers.yaml. `rpp` is the sim's name for Nav2's
 # Regulated Pure Pursuit; on the car it means the car's own entry.
 PHYSICAL_TRACKERS = {'lane_steering': 'lane_steering', 'rpp': 'rpp_car', 'rpp_car': 'rpp_car'}
@@ -60,7 +61,8 @@ RECORD_TOPICS = (
     '/imu/data_raw', '/wheel/twist', '/wheel/encoder', '/diagnostics', '/odometry/filtered',
     '/physical/backend', '/local_costmap/costmap', '/feedback/motion',
     '/perception/lane', '/perception/stopping', '/mission/intent', '/mission/status',
-    '/mission/result', '/mission/task_state', '/drive/request', '/drive/authorized', '/authority/status',
+    '/mission/result', '/mission/task_state', '/mission/decision_record', '/drive/request',
+    '/drive/authorized', '/authority/status',
     '/session/setup', '/session/recorder',
 )
 # Recorded when published but not needed for the recorder to count as ready.
@@ -103,13 +105,13 @@ def sha256(path):
 def refuse_selections(selections):
     """Refuse the arguments the physical practice does not support, naming why."""
     task = selections['task']
-    if task == 'basic_heat':
+    if tasks.course_marks(task) and not tasks.physical(task):
         raise ValueError(
-            "task:=basic_heat is not available with environment:=physical: Basic Heat on the car "
+            f"task:={task} is not available with environment:=physical: Basic Heat on the car "
             'moved to Increment 3 (A6-phys D8; the real track marks stop lines and crosswalks in '
             'white, which perception does not read yet). Run Basic in the simulator, or use '
             'task:=qualification on the car.')
-    if task not in QUALIFICATION_TASKS:
+    if not tasks.physical(task):
         raise ValueError(
             f'task:={task} is not available with environment:=physical; the car runs '
             'task:=qualification.')

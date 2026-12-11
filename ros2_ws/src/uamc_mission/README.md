@@ -27,6 +27,61 @@ succeeds and a faulted run aborts, even if action cancellation was accepted.
 A cancelled run reports `CANCELED` only for a canceling goal; direct Stop
 without action cancellation reports `ABORTED` with a `CANCELLED` result.
 
+## Behaviour layer: handlers, arbiter, decision record
+
+Mission's decisions come from small rule handlers combined by a fixed arbiter, then applied
+by the unchanged hold engine (`TaskPolicy`: measured-standstill dwell, hold and fault
+latching). Motion authority is still a separate gate: a handler can only make the car stop
+sooner. Decision: [Increment 3 D1](../../../docs/wiki/2026-12-10-increment-03-decisions.md).
+All of it is ROS-free C++17 with an explicit enum state per handler, an injected
+clock (`HandlerInput::now_ns`) and no behaviour-tree or state-machine library; the code
+that runs in simulation is the code that runs on the car.
+
+- **Handlers** (`rule_handler.hpp`). `RuleHandler<Evidence>`: `propose(input, evidence)`
+  returns a `Proposal` (hold request, speed cap, path ownership with steering, narrative,
+  fault); `settle(...)` sees the hold engine's outcome of the same tick and may move on
+  (a release means the stop dwell is over), amend the narrative or fault; `done()` says the
+  handler can be removed. A *constraint* handler can only slow or hold; a *maneuver*
+  handler can also own the path. `HandlerStack` keeps the live handlers in activation order.
+- **Task handler lists** come from the task definition (`uamc_task`, `handlers`, by kind ID);
+  the factory that maps IDs to classes lives here (`make_basic_handler`; Qualification's one
+  handler is built by `QualificationPolicy`). Qualification: `obstacle_stop`. Basic, in
+  order: `stop_sign` (APPROACH_STOP, STOP_INTERSECTION), `crosswalk` (APPROACH_CROSSWALK,
+  YIELD_CROSSWALK), `bypass` (APPROACH_OBSTRUCTION, WAIT_BYPASS, BYPASS, VERIFY_LANE_RETURN;
+  the only maneuver), `finish_marker` (APPROACH_FINISH, STOP_AT_FINISH). Basic runs one handler
+  at a time because the course is a script; the arbiter is built for several at once
+  (signal, speed zone, roundabout come in T9-T11).
+- **Arbiter** (`arbiter.hpp`, `arbitrate`). Pure and deterministic. Speed: the lowest cap
+  (the default, cruise speed, when none). Hold: the strongest, in the order none < finish
+  < wait < fault-when-stopped < obstacle-lost < required-evidence-lost (a finish is the
+  weakest hold on purpose: a run only finishes when no other handler asks the car to wait).
+  Path: exactly one maneuver, else the lane. Ties go to the earlier proposal. Two maneuvers
+  asking for the path, or a constraint handler asking, is an error: the tick becomes a fault.
+  Steering handed to the hold engine is the hold owner's, else the path owner's, else the
+  narrator's, else the lane's. The narrator (whose activity and reason the tick shows) is
+  the hold owner, else the cap owner, else the path owner.
+- **Run and route machine** (`run_machine.hpp`). `RunMachine` follows the run (Idle, Driving,
+  Holding, Finishing, Faulted, Ended) from the task's decisions; admission, registration
+  and terminal requests stay with the action server and `TerminalDriver`. `RouteCursorTracker`
+  consumes route progress (edge ID, distance along it) against the planned edge list and
+  refuses anything but a step forward; without a route it carries the integrated rear-axle
+  travel, which is all Qualification and Basic have. Mission never estimates position: T5
+  supplies the route progress.
+- **Decision record** (`/mission/decision_record`, `DecisionRecord`). One per tick while a
+  run is active, for both tasks: every live handler's proposal and the arbiter's choice (see
+  [interface control](../../../docs/design/interface-control.md#decision-record-t4)).
+  Recorded and replayed. `TaskState.handler` names the handler that owns the phase.
+- **Bypass side** (`course_context.hpp`). The bypass passes on the side of oncoming traffic:
+  left for keep-right (today's courses), right for keep-left. The value is read from the
+  course snapshot's traffic side (`make_practice_mission(options, CourseContext)`), never
+  from a parameter. The existing Basic and Qualification scenes have no course file yet, so
+  the default context means keep-right and the bypass is left, as before. The mirrored
+  geometry (`BypassGeometry::side`) is unit-tested; no scene exercises the right-hand pass yet.
+
+A task is chosen by its definition: mission refuses a task it does not know, and decides
+whether it loads a bypass tracker and which course policy runs from the handler list, not
+from the task name.
+
 ## Tracking through the seam
 
 Lane following and the Basic bypass share one function, `track_reference`, which

@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
 #include "uamc_mission/basic_policy.hpp"
+#include <stdexcept>
+
+#include "uamc_task/task_definition.hpp"
 
 namespace uamc
 {
@@ -9,7 +12,8 @@ namespace
 class BasicRun
 {
 public:
-  explicit BasicRun(BasicLimits limits = {}) : policy(limits)
+  explicit BasicRun(BasicLimits limits = {})
+  : policy(limits, uamc::task::find_task("basic_heat")->handlers)
   {
     evidence.features_current = true;
     evidence.scan_current = true;
@@ -275,4 +279,58 @@ TEST(BasicPolicy, StandstillBeyondTheFinishWindowCannotComplete)
   EXPECT_EQ(run.dwell().task.state, TaskState::Fault);
 }
 }  // namespace
+TEST(BasicPolicy, RecordsTheLiveHandlersProposalAndTheArbitration)
+{
+  BasicRun run;
+  run.evidence.stop_line_m = 0.84;
+  const auto approach = run.tick(0.16);
+  ASSERT_EQ(approach.arbiter.proposals.size(), 1u);
+  EXPECT_EQ(approach.arbiter.proposals[0].handler, "stop_sign");
+  EXPECT_STREQ(approach.handler, "stop_sign");
+  EXPECT_TRUE(approach.arbiter.speed_capped);
+  EXPECT_EQ(approach.arbiter.cap_owner, "stop_sign");
+  EXPECT_TRUE(approach.arbiter.path_owner.empty());
+
+  run.park_at_obstruction();
+  run.evidence.bypass = CourseCondition::Clear;
+  const auto depart = run.dwell();
+  ASSERT_EQ(depart.phase, BasicPhase::Bypass);
+  EXPECT_STREQ(depart.handler, "bypass");
+  // The departure tick is the one on which the path owner was asked for.
+  const auto next = run.tick(0.1);
+  EXPECT_EQ(next.arbiter.path_owner, "bypass");
+  EXPECT_DOUBLE_EQ(next.arbiter.steering_rad, 0.15);
+}
+
+TEST(BasicPolicy, TheHandlerOfAPhaseIsStableSoAnEpochNeverChangesHandler)
+{
+  BasicRun run;
+  run.park_at_crosswalk();
+  EXPECT_STREQ(run.tick().handler, "crosswalk");
+  EXPECT_STREQ(run.tick().handler, "crosswalk");
+  run.evidence.regional_scan_current = false;
+  const auto fault = run.tick();
+  EXPECT_EQ(fault.phase, BasicPhase::Fault);
+  EXPECT_STREQ(fault.handler, "run");
+  EXPECT_STREQ(run.tick().handler, "run");
+  EXPECT_EQ(run.tick().arbiter.proposals.front().handler, "run");
+}
+
+TEST(BasicPolicy, AHandlerKindThatDoesNotExistIsRefusedUpFront)
+{
+  EXPECT_THROW(BasicPolicy({}, {"stop_sign", "signal"}), std::invalid_argument);
+  EXPECT_THROW(BasicPolicy({}, {}), std::invalid_argument);
+}
+
+TEST(BasicPolicy, ACourseThatListsTheHandlersOutOfOrderFaultsAtTheFirstTick)
+{
+  // The crosswalk handler does not own APPROACH_STOP, where every run begins.
+  BasicRun run(BasicLimits{});
+  BasicPolicy policy({}, {"crosswalk", "stop_sign"});
+  BasicEvidence evidence = run.evidence;
+  evidence.motion = MeasuredMotion{1'000'000'000, 0.1};
+  const auto decision = policy.step(1'000'000'000, evidence);
+  EXPECT_EQ(decision.phase, BasicPhase::Fault);
+  EXPECT_STREQ(decision.reason, "Invalid Basic course phase");
+}
 }  // namespace uamc

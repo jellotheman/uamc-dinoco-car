@@ -74,7 +74,7 @@ BypassTrackingPoint to_base(double x, double y, LaneAlignment lane)
 std::optional<BypassReference> BypassReference::make(
   LaneAlignment lane, double max_curvature, BypassGeometry geometry)
 {
-  const auto [offset, length, out_end, return_start] = geometry;
+  const auto [offset, length, out_end, return_start, side] = geometry;
   if (!usable_lane(lane) || std::abs(lane.center_y_m) > MAX_DEPARTURE_LATERAL_ERROR_M ||
     std::abs(lane.yaw_rad) > MAX_DEPARTURE_HEADING_ERROR_RAD ||
     !std::isfinite(max_curvature) || max_curvature <= 0.0 ||
@@ -85,9 +85,11 @@ std::optional<BypassReference> BypassReference::make(
     return std::nullopt;
   }
 
+  // Lateral position of the passing line in the lane frame (y is left): mirrored for a right pass.
+  const double passing_y = side == BypassSide::Left ? offset : -offset;
   const double initial_y = -lane.center_y_m * std::cos(lane.yaw_rad);
-  const Transition outbound{out_end, initial_y, offset - initial_y, -std::tan(lane.yaw_rad)};
-  const Transition returning{length - return_start, offset, -offset, 0.0};
+  const Transition outbound{out_end, initial_y, passing_y - initial_y, -std::tan(lane.yaw_rad)};
+  const Transition returning{length - return_start, passing_y, -passing_y, 0.0};
   if (std::max(outbound.curvature_bound(), returning.curvature_bound()) > max_curvature) {
     return std::nullopt;
   }
@@ -98,7 +100,7 @@ std::optional<BypassReference> BypassReference::make(
       if (x >= return_start) {
         return returning.at(x - return_start);
       }
-      return Point{offset, 0.0};
+      return Point{passing_y, 0.0};
     };
   const auto speed = [&](double x) {
       return std::hypot(1.0, shape(x).slope);

@@ -77,4 +77,44 @@ TEST(FinishRule, TheBandIsDataAndBothEndsAreInclusive)
   EXPECT_FALSE(rule.contains(0.99));
   EXPECT_FALSE(rule.contains(2.01));
 }
+TEST(TaskDefinition, HandlerListsNameTheRulesEachTaskRuns)
+{
+  EXPECT_EQ(find_task("obstacle_stop")->handlers,
+    (std::vector<std::string>{handler_kind::ObstacleStop}));
+  const auto * basic = find_task("basic_heat");
+  EXPECT_EQ(basic->handlers, (std::vector<std::string>{
+    handler_kind::StopSign, handler_kind::Crosswalk, handler_kind::Bypass,
+    handler_kind::FinishMarker}));
+  EXPECT_TRUE(basic->has_handler(handler_kind::Bypass));
+  EXPECT_FALSE(find_task("obstacle_stop")->has_handler(handler_kind::Bypass));
+}
+
+TEST(TaskDefinition, AliasesResolveToTheTaskButNotThroughFindTask)
+{
+  EXPECT_EQ(find_task_named("qualification"), find_task("obstacle_stop"));
+  EXPECT_EQ(find_task_named("basic_heat"), find_task("basic_heat"));
+  EXPECT_EQ(find_task("qualification"), nullptr);
+  EXPECT_EQ(find_task_named("nope"), nullptr);
+}
+
+TEST(TaskDefinition, FlagsReplaceTheTaskNameChecks)
+{
+  EXPECT_FALSE(find_task("obstacle_stop")->course_marks);
+  EXPECT_TRUE(find_task("obstacle_stop")->physical);
+  EXPECT_TRUE(find_task("basic_heat")->course_marks);
+  EXPECT_FALSE(find_task("basic_heat")->physical);
+  EXPECT_EQ(find_task("basic_heat")->practice_title, "Basic Heat practice");
+  EXPECT_EQ(find_task("obstacle_stop")->setup_summary, "Autonomous obstacle stop");
+}
+
+TEST(TaskDefinition, EveryDefinitionAppearsInTheJsonTheLaunchReads)
+{
+  const auto json = registry_json();
+  for (const auto & task : task_definitions()) {
+    EXPECT_NE(json.find("\"id\": \"" + task.id + "\""), std::string::npos) << task.id;
+  }
+  EXPECT_NE(json.find("\"aliases\": [\"qualification\"]"), std::string::npos);
+  EXPECT_NE(json.find("\"course_marks\": true"), std::string::npos);
+}
+
 }  // namespace

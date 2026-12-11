@@ -19,7 +19,7 @@ from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
 from rosgraph_msgs.msg import Clock
 from uamc_bringup.archive import decoded_fields, validate_topics
 from uamc_interfaces.msg import (AuthorizedDrive, AuthorizedDriveV2, AuthorityStatusV2,
-                                 LaneObservation, MissionStatus, MissionStatusV2)
+                                 DecisionRecord, LaneObservation, MissionStatus, MissionStatusV2)
 from uamc_sim.domain import REPLAY_DOMAIN, live_domain
 
 
@@ -64,6 +64,9 @@ def main():
     service_events = {entry.topic_metadata.name: entry.message_count
                       for entry in reader.get_metadata().topics_with_message_count
                       if entry.topic_metadata.name.endswith('/_service_event')}
+    decision_records_recorded = {entry.topic_metadata.name: entry.message_count
+                                 for entry in reader.get_metadata().topics_with_message_count
+                                 }.get('/mission/decision_record', 0)
     command_type = {'uamc_interfaces/msg/AuthorizedDrive': AuthorizedDrive,
                     'uamc_interfaces/msg/AuthorizedDriveV2': AuthorizedDriveV2}[recorded['/drive/authorized']]
     result_type = {'uamc_interfaces/msg/MissionStatus': MissionStatus,
@@ -71,6 +74,7 @@ def main():
     historical_commands = []
     recomputed = []
     results = []
+    decision_records = []
     clocks = []
     durable = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
     replay_context = rclpy.Context()
@@ -82,6 +86,7 @@ def main():
                                historical_commands.append, 10)
     replay.create_subscription(LaneObservation, '/recomputed/perception/lane', recomputed.append, 10)
     replay.create_subscription(result_type, '/mission/result', results.append, durable)
+    replay.create_subscription(DecisionRecord, '/mission/decision_record', decision_records.append, 10)
     replay.create_subscription(Clock, '/clock', clocks.append, qos_profile_sensor_data)
     try:
         if args.live:
@@ -108,6 +113,7 @@ def main():
                     velocity.clear()
                     evidence = verify(args, settings, replay, replay_executor,
                                       historical_commands, recomputed, results, clocks, service_events,
+                                      decision_records, decision_records_recorded,
                                       live, live_executor)
                     assert commands and all(cmd.command.drive.speed == 0 for cmd in commands)
                     assert status and all(status_item.identity.session_id != settings['session_id']
@@ -124,7 +130,8 @@ def main():
                     live_context.shutdown()
         else:
             evidence = verify(args, settings, replay, replay_executor,
-                              historical_commands, recomputed, results, clocks, service_events)
+                              historical_commands, recomputed, results, clocks, service_events,
+                              decision_records, decision_records_recorded)
     finally:
         replay_executor.shutdown()
         replay.destroy_node()
@@ -142,7 +149,8 @@ def main():
 
 
 def verify(args, settings, replay, executor, commands, recomputed, results, clocks,
-           service_events, live=None, live_executor=None):
+           service_events, decision_records, decision_records_recorded,
+           live=None, live_executor=None):
     log = args.evidence / 'replay.log'
     replay_clock_gids = set()
     replay_event_gids = {name: set() for name in service_events}
@@ -188,7 +196,15 @@ def verify(args, settings, replay, executor, commands, recomputed, results, cloc
     assert all(item.path.header.stamp.sec or item.path.header.stamp.nanosec for item in valid)
     assert {item.outcome for item in results} == ({args.expect} if args.expect else set())
     assert all(decoded_fields(item).session_id == settings['session_id'] for item in results)
+    if decision_records_recorded:
+        # A recording that carries the behaviour layer's decision record replays it unchanged:
+        # one per tick, each naming at least the live handler and a path owner.
+        assert decision_records, 'Replay did not carry the recorded decision records'
+        assert all(item.identity.session_id == settings['session_id'] for item in decision_records)
+        assert all(item.proposals and item.path_owner for item in decision_records)
     return {
+        'recorded_decision_records': decision_records_recorded,
+        'replayed_decision_records': len(decision_records),
         'recorded_session': settings['session_id'],
         'replay_domain': int(REPLAY_DOMAIN),
         'replay_clock_publishers': len(replay_clock_gids),

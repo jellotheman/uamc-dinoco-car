@@ -19,13 +19,14 @@ from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
 
 from uamc_bringup.archive import PAIRS, validate_topics
 from uamc_bringup.effective_session import recorded_lane_parameters
+from uamc_sim import tasks
 from uamc_sim.domain import REPLAY_DOMAIN
 
 
 HISTORICAL_TOPICS = (
     '/tf_static', '/tf', '/camera/image_raw', '/camera/camera_info', '/scan', '/sim/truth',
     '/feedback/motion', '/perception/lane', '/perception/stopping', '/mission/status',
-    '/mission/result', '/mission/task_state', '/authority/status', '/session/setup', '/session/recorder',
+    '/mission/result', '/mission/task_state', '/mission/decision_record', '/authority/status', '/session/setup', '/session/recorder',
     '/drive/request', '/drive/authorized', '/odometry/filtered',
 )
 
@@ -107,7 +108,7 @@ def assemble(context):
         raise ValueError('start_offset must be finite and nonnegative')
     if recompute and start_offset > 0:
         raise ValueError('Lane recomputation must start at the beginning to receive recorded static TF')
-    basic = data.get('task') == 'basic_heat'
+    basic = tasks.course_marks(data.get('task', ''))
     diagnostics = BASIC_DIAGNOSTICS if basic else ()
     physical = data.get('environment') == 'Physical'
     topics = HISTORICAL_TOPICS + diagnostics

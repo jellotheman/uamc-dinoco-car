@@ -7,6 +7,7 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(uamc_interfaces REQUIRED)
+find_package(uamc_task REQUIRED)
 find_package(Qt5 REQUIRED COMPONENTS Widgets)
 
 add_library(operator_core STATIC
@@ -19,7 +20,7 @@ ament_target_dependencies(operator_core uamc_interfaces)
 
 add_executable(practice_view src/practice_view.cpp src/course_view.cpp)
 target_compile_features(practice_view PRIVATE cxx_std_17)
-target_link_libraries(practice_view operator_core Qt5::Widgets)
+target_link_libraries(practice_view operator_core Qt5::Widgets uamc_task::uamc_task)
 ament_target_dependencies(practice_view geometry_msgs rclcpp rclcpp_action sensor_msgs uamc_interfaces)
 
 if(BUILD_TESTING)

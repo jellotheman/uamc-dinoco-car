@@ -10,6 +10,7 @@
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
+#include "uamc_interfaces/msg/decision_record.hpp"
 #include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
 #include "uamc_interfaces/msg/crossing_occupancy.hpp"
@@ -17,10 +18,12 @@
 #include "uamc_interfaces/msg/mission_status_v2.hpp"
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
 #include "uamc_mission/bypass.hpp"
+#include "uamc_mission/course_context.hpp"
 #include "uamc_mission/basic_policy.hpp"
 #include "uamc_mission/task_policy.hpp"
 #include "uamc_mission/steering_hold.hpp"
 #include "uamc_perception/sample.hpp"
+#include "uamc_task/task_definition.hpp"
 #include "uamc_tracking/tracker.hpp"
 
 namespace uamc
@@ -53,7 +56,8 @@ public:
 
   BasicCourse(
     rclcpp::Node & node, TrackerConfig tracking, LaneTracking lane_tracking,
-    BypassTracking bypass_tracking, DriveLimits drive_limits, double sensor_timeout);
+    BypassTracking bypass_tracking, DriveLimits drive_limits, double sensor_timeout,
+    const uamc::task::TaskDefinition & task, const CourseContext & course);
   void start();
   void end();
   void observe_lane(const Lane::ConstSharedPtr & message);
@@ -104,6 +108,9 @@ private:
   std::optional<double> bypass_steering(
     const std::vector<BypassTrackingPoint> & points, std::int64_t now_ns, bool tracking);
 
+  // The task definition: the task ID and the handler list the policy runs.
+  const uamc::task::TaskDefinition & task_;
+  std::string course_revision_;
   TrackerConfig tracking_;
   LaneTracking lane_tracking_;
   BypassTracking bypass_tracking_;
@@ -139,6 +146,7 @@ private:
   rclcpp::Subscription<Occupancy>::SharedPtr occupancy_sub_;
   rclcpp::Subscription<Scan>::SharedPtr scan_sub_;
   rclcpp::Publisher<State>::SharedPtr publisher_;
+  rclcpp::Publisher<uamc_interfaces::msg::DecisionRecord>::SharedPtr records_;
 };
 }  // namespace uamc
 

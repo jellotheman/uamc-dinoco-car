@@ -11,23 +11,29 @@ find_package(sensor_msgs REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(uamc_assessment REQUIRED)
+find_package(uamc_course REQUIRED)
 find_package(uamc_interfaces REQUIRED)
 find_package(uamc_perception REQUIRED)
+find_package(uamc_task REQUIRED)
 find_package(uamc_tracking REQUIRED)
 
 add_library(practice_driving STATIC
+  src/arbiter.cpp
+  src/basic_handlers.cpp
   src/bypass.cpp
   src/basic_policy.cpp
   src/qualification_policy.cpp
   src/reference_adapter.cpp
+  src/run_machine.cpp
   src/task_policy.cpp
   src/terminal_driver.cpp)
 target_compile_features(practice_driving PUBLIC cxx_std_17)
 target_include_directories(practice_driving PUBLIC include)
 target_link_libraries(practice_driving PUBLIC uamc_assessment::uamc_assessment
-  uamc_tracking::tracker_loader)
+  uamc_course::uamc_course uamc_task::uamc_task uamc_tracking::tracker_loader)
 
-add_library(practice_mission_node STATIC src/basic_course.cpp src/practice_mission.cpp)
+add_library(practice_mission_node STATIC
+  src/basic_course.cpp src/decision_record.cpp src/practice_mission.cpp)
 target_compile_features(practice_mission_node PUBLIC cxx_std_17)
 target_include_directories(practice_mission_node PUBLIC include PRIVATE src)
 ament_target_dependencies(practice_mission_node
@@ -46,6 +52,16 @@ if(BUILD_TESTING)
   target_link_libraries(basic_policy_test practice_driving)
   ament_add_gtest(qualification_policy_test test/test_qualification_policy.cpp)
   target_link_libraries(qualification_policy_test practice_driving)
+  ament_add_gtest(arbiter_test test/test_arbiter.cpp)
+  target_link_libraries(arbiter_test practice_driving)
+  ament_add_gtest(run_machine_test test/test_run_machine.cpp)
+  target_link_libraries(run_machine_test practice_driving)
+  ament_add_gtest(basic_handlers_test test/test_basic_handlers.cpp)
+  target_link_libraries(basic_handlers_test practice_driving)
+  ament_add_gtest(obstacle_stop_handler_test test/test_obstacle_stop_handler.cpp)
+  target_link_libraries(obstacle_stop_handler_test practice_driving)
+  ament_add_gtest(course_context_test test/test_course_context.cpp)
+  target_link_libraries(course_context_test practice_mission_node)
   ament_add_gtest(reference_adapter_test test/test_reference_adapter.cpp)
   target_link_libraries(reference_adapter_test practice_driving)
   ament_add_gtest(diagnostic_trust_test test/test_diagnostic_trust.cpp)

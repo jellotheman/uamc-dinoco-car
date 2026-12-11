@@ -1,0 +1,53 @@
+"""The task registry as the launch layer reads it.
+
+The C++ definitions in `uamc_task` are the one place a task is described; the build writes them to
+`share/uamc_task/tasks.json` and this module reads that file. Launch files, the session validator
+and the simulator ask it what a task needs instead of comparing task names.
+"""
+from functools import lru_cache
+import json
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
+
+
+@lru_cache(maxsize=1)
+def _registry():
+    path = Path(get_package_share_directory('uamc_task')) / 'tasks.json'
+    return {entry['id']: entry for entry in json.loads(path.read_text())['tasks']}
+
+
+def known_ids():
+    """The task IDs, in definition order (the action goal's task string)."""
+    return tuple(_registry())
+
+
+def launch_names():
+    """Every name the launch `task` argument accepts: the IDs and the aliases."""
+    return tuple(name for entry in _registry().values() for name in (entry['id'], *entry['aliases']))
+
+
+def find(name):
+    """The registry entry for a task ID or alias, or None."""
+    for entry in _registry().values():
+        if name == entry['id'] or name in entry['aliases']:
+            return entry
+    return None
+
+
+def canonical(name):
+    """The task ID for a launch name ("qualification" is `obstacle_stop`); unknown names pass."""
+    entry = find(name)
+    return entry['id'] if entry else name
+
+
+def course_marks(name):
+    """Whether the task's scene and recording carry the Basic course marks."""
+    entry = find(name)
+    return bool(entry and entry['course_marks'])
+
+
+def physical(name):
+    """Whether the task can run on the car today."""
+    entry = find(name)
+    return bool(entry and entry['physical'])

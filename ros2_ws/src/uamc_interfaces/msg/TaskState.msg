@@ -1,7 +1,7 @@
 # Generic task state for the live run (D4, IF-STATE). Replaces the Basic-only
 # BasicStateV2 once T3b migrates mission, authority, scorers and the operator.
 # Qualification and Basic fit as follows (T3b ports them without behaviour change):
-#   task_id        "qualification" or "basic_heat" (the action goal's task).
+#   task_id        "obstacle_stop" (Qualification) or "basic_heat" (the action goal's task).
 #   handler        the task policy name today; the active rule handler or maneuver in T4.
 #   phase          the phase name (Basic: APPROACH_STOP ... FAULT; Qualification: free text).
 #   phase_id       task-defined number (Basic: the BasicStateV2 phase constants; 0 otherwise).

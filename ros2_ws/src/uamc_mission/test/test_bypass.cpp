@@ -196,4 +196,43 @@ TEST(BypassReference, RealignedCandidateRechecksItsOwnPathAgainstTheSameScan)
   EXPECT_NE(blocked.coverage, Coverage::Clear) << blocked.reason;
 }
 }  // namespace
+TEST(BypassReference, ARightPassIsTheLeftPassMirroredAboutTheLane)
+{
+  BypassGeometry right;
+  right.side = BypassSide::Right;
+  const auto left_ref = BypassReference::make({0.0, 0.0}, 1.0);
+  const auto right_ref = BypassReference::make({0.0, 0.0}, 1.0, right);
+  ASSERT_TRUE(left_ref);
+  ASSERT_TRUE(right_ref);
+  const auto & left_path = left_ref->path();
+  const auto & right_path = right_ref->path();
+  ASSERT_EQ(left_path.size(), right_path.size());
+  double widest = 0.0;
+  for (std::size_t i = 0; i < left_path.size(); ++i) {
+    EXPECT_NEAR(right_path[i].x_m, left_path[i].x_m, 1e-12);
+    EXPECT_NEAR(right_path[i].y_m, -left_path[i].y_m, 1e-12);
+    EXPECT_NEAR(right_path[i].yaw_rad, -left_path[i].yaw_rad, 1e-12);
+    EXPECT_NEAR(right_path[i].progress_m, left_path[i].progress_m, 1e-12);
+    widest = std::min(widest, right_path[i].y_m);
+  }
+  EXPECT_NEAR(widest, -0.10, 1e-9);  // the offset, to the right
+}
+
+TEST(BypassReference, AMirroredLaneAlignmentGivesAMirroredRightPass)
+{
+  BypassGeometry right;
+  right.side = BypassSide::Right;
+  const auto left_ref = BypassReference::make({0.005, 0.02}, 3.0);
+  const auto right_ref = BypassReference::make({-0.005, -0.02}, 3.0, right);
+  ASSERT_TRUE(left_ref);
+  ASSERT_TRUE(right_ref);
+  for (std::size_t i = 0; i < left_ref->path().size(); ++i) {
+    EXPECT_NEAR(right_ref->path()[i].y_m, -left_ref->path()[i].y_m, 1e-9);
+  }
+  const auto expected_left = left_ref->expected_alignment(1.0);
+  const auto expected_right = right_ref->expected_alignment(1.0);
+  ASSERT_TRUE(expected_left && expected_right);
+  EXPECT_NEAR(expected_right->center_y_m, -expected_left->center_y_m, 1e-9);
+  EXPECT_NEAR(expected_right->yaw_rad, -expected_left->yaw_rad, 1e-9);
+}
 }  // namespace uamc

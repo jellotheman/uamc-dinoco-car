@@ -51,6 +51,17 @@ struct FinishRule
   bool contains(double value) const {return value >= near_m && value <= far_m;}
 };
 
+// Rule-handler kind IDs a task definition lists. Mission's factory (the only place that knows the
+// classes) maps each ID to a handler; the definition only names them.
+namespace handler_kind
+{
+inline constexpr const char * ObstacleStop = "obstacle_stop";  // Qualification stop and finish
+inline constexpr const char * StopSign = "stop_sign";          // Basic stop line and intersection
+inline constexpr const char * Crosswalk = "crosswalk";         // Basic crosswalk yield
+inline constexpr const char * Bypass = "bypass";               // Basic obstruction bypass (maneuver)
+inline constexpr const char * FinishMarker = "finish_marker";  // Basic stop at the finish marker
+}  // namespace handler_kind
+
 struct TaskDefinition
 {
   // The action goal's task string, for example "obstacle_stop" or "basic_heat".
@@ -65,18 +76,39 @@ struct TaskDefinition
   // requires no TaskState.
   std::vector<std::string> state_sources;
   FinishRule finish;
+  // Rule handlers by kind ID, in the order the run activates them. Arbiter ties go to the
+  // earlier handler. Handlers with no entry here do not exist for this task.
+  std::vector<std::string> handlers;
+  // Other names the launch accepts for this task ("qualification" for `obstacle_stop`).
+  std::vector<std::string> aliases;
+  // Display strings for the operator view.
+  std::string practice_title;   // "Qualification practice"
+  std::string setup_summary;    // "Autonomous obstacle stop"
+  // The task's scene and recording carry the Basic course marks (course features and crossing
+  // occupancy), and its scene file is the Basic scene.
+  bool course_marks{false};
+  // The task can run on the car today.
+  bool physical{false};
   // Whether the task may ever command reverse. The live TaskState.reverse_allowed must also
   // be set; nothing reverses yet.
   bool reverse_allowed{false};
 
   bool requires_input(Input input) const;
   bool has_reference_source(std::string_view name) const;
+  bool has_handler(std::string_view kind) const;
+  // True for the task ID or any alias.
+  bool is_named(std::string_view name) const;
 };
 
 // The registered tasks, in definition order.
 const std::vector<TaskDefinition> & task_definitions();
 // Null when the task ID is unknown.
 const TaskDefinition * find_task(std::string_view id);
+// Looks up by task ID or alias. Null when unknown.
+const TaskDefinition * find_task_named(std::string_view name);
+// The registry as JSON for the launch layer (Python), written at build time to
+// share/uamc_task/tasks.json: the task IDs, aliases, flags and handler lists.
+std::string registry_json();
 }  // namespace uamc::task
 
 #endif  // UAMC_TASK__TASK_DEFINITION_HPP_

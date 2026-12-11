@@ -1,6 +1,11 @@
 #ifndef UAMC_MISSION__QUALIFICATION_POLICY_HPP_
 #define UAMC_MISSION__QUALIFICATION_POLICY_HPP_
 
+#include <memory>
+#include <optional>
+
+#include "uamc_mission/arbiter.hpp"
+#include "uamc_mission/rule_handler.hpp"
 #include "uamc_mission/task_policy.hpp"
 
 namespace uamc
@@ -12,8 +17,32 @@ struct StopAssessment
   double steering_rad;
 };
 
+// What the Qualification handler reads each tick.
+struct QualificationEvidence
+{
+  std::optional<StopAssessment> assessment;
+  std::optional<MeasuredMotion> fresh_motion;
+};
+
+// Qualification's one rule: slow for an occupied corridor, hold in front of the obstacle, and
+// finish at a measured standstill inside the stop band. Handler kind `obstacle_stop`.
+class ObstacleStopHandler : public RuleHandler<QualificationEvidence>
+{
+public:
+  explicit ObstacleStopHandler(DriveLimits limits) : limits_(limits) {}
+  const char * id() const override;
+  HandlerKind kind() const override {return HandlerKind::Constraint;}
+  Proposal propose(const HandlerInput & input, const QualificationEvidence & evidence) override;
+  bool done() const override {return false;}
+
+private:
+  DriveLimits limits_;
+  bool saw_moving_approach_{false};
+};
+
 // One policy instance per admitted run. The caller validates the limits and
-// checks sample freshness and source identity.
+// checks sample freshness and source identity. It runs the handler list of the
+// task definition (one handler: the obstacle stop) through the arbiter and the hold engine.
 class QualificationPolicy
 {
 public:
@@ -27,10 +56,14 @@ public:
     std::int64_t now_ns, const std::optional<StopAssessment> & assessment,
     const std::optional<MeasuredMotion> & fresh_motion);
 
+  // The proposals and the arbiter's choice for the last `step`.
+  const ArbiterResult & arbiter() const {return arbiter_;}
+
 private:
   DriveLimits limits_;
   TaskPolicy task_;
-  bool saw_moving_approach_{false};
+  HandlerStack<QualificationEvidence> stack_;
+  ArbiterResult arbiter_;
 };
 }  // namespace uamc
 

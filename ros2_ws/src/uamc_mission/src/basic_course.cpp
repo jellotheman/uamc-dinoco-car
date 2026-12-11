@@ -8,6 +8,7 @@
 
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "uamc_interfaces/msg/basic_state_v2.hpp"
+#include "uamc_mission/decision_record.hpp"
 
 namespace uamc
 {
@@ -46,24 +47,6 @@ static_assert(static_cast<int>(BasicPhase::Fault) == Archived::FAULT);
 static_assert(static_cast<int>(Coverage::Unknown) == StateMsg::COVERAGE_UNKNOWN);
 static_assert(static_cast<int>(Coverage::Clear) == StateMsg::COVERAGE_CLEAR);
 static_assert(static_cast<int>(Coverage::Occupied) == StateMsg::COVERAGE_OCCUPIED);
-
-const char * phase_name(BasicPhase phase)
-{
-  switch (phase) {
-    case BasicPhase::ApproachStop: return "APPROACH_STOP";
-    case BasicPhase::StopIntersection: return "STOP_INTERSECTION";
-    case BasicPhase::ApproachCrosswalk: return "APPROACH_CROSSWALK";
-    case BasicPhase::YieldCrosswalk: return "YIELD_CROSSWALK";
-    case BasicPhase::ApproachObstruction: return "APPROACH_OBSTRUCTION";
-    case BasicPhase::WaitBypass: return "WAIT_BYPASS";
-    case BasicPhase::Bypass: return "BYPASS";
-    case BasicPhase::VerifyLaneReturn: return "VERIFY_LANE_RETURN";
-    case BasicPhase::ApproachFinish: return "APPROACH_FINISH";
-    case BasicPhase::StopAtFinish: return "STOP_AT_FINISH";
-    case BasicPhase::Fault: return "FAULT";
-  }
-  return "";
-}
 
 bool nearby_stamps(const Time & left, const Time & right, double max_skew)
 {
@@ -139,8 +122,9 @@ CourseCondition condition(Coverage coverage)
 
 BasicCourse::BasicCourse(
   rclcpp::Node & node, TrackerConfig tracking, LaneTracking lane_tracking,
-  BypassTracking bypass_tracking, DriveLimits drive_limits, double sensor_timeout)
-: tracking_(tracking), lane_tracking_(std::move(lane_tracking)),
+  BypassTracking bypass_tracking, DriveLimits drive_limits, double sensor_timeout,
+  const uamc::task::TaskDefinition & task, const CourseContext & course)
+: task_(task), course_revision_(course.revision()), tracking_(tracking), lane_tracking_(std::move(lane_tracking)),
   bypass_tracking_(std::move(bypass_tracking)), logger_(node.get_logger()),
   sensor_timeout_(sensor_timeout), transforms_(node.get_clock()), listener_(transforms_)
 {
@@ -170,7 +154,8 @@ BasicCourse::BasicCourse(
   limits_.footprint_rear_m = footprint_.rear;
   geometry_ = {
     parameter("basic_bypass_offset_m", 0.10), parameter("basic_bypass_length_m", 2.55),
-    parameter("basic_bypass_shift_out_end_m", 0.83), parameter("basic_bypass_return_start_m", 1.52)
+    parameter("basic_bypass_shift_out_end_m", 0.83), parameter("basic_bypass_return_start_m", 1.52),
+    course.bypass_side()
   };
   const double corridor = parameter("basic_corridor_half_width_m", 0.325);
   // The selected Basic course has two 20 mm paint strips. The center spacing
@@ -198,6 +183,7 @@ BasicCourse::BasicCourse(
   }
 
   publisher_ = node.create_publisher<State>("/mission/task_state", 10);
+  records_ = node.create_publisher<uamc_interfaces::msg::DecisionRecord>("/mission/decision_record", 10);
   course_sub_ = node.create_subscription<Features>("/perception/course_features", 5,
     [this](Features::ConstSharedPtr message) {
       course_.update(message, message->header.stamp);
@@ -227,7 +213,7 @@ void BasicCourse::start()
   end();
   bypass_hold_.reset();
   bypass_cannot_track_reason_.clear();
-  policy_.emplace(limits_);
+  policy_.emplace(limits_, task_.handlers);
 }
 
 void BasicCourse::end()
@@ -297,7 +283,7 @@ void BasicCourse::publish_idle(const rclcpp::Time & time, const Status & status)
   state.header.stamp = time;
   state.header.frame_id = "base_link";
   state.identity.session_id = status.identity.session_id;
-  state.task_id = "basic_heat";
+  state.task_id = task_.id;
   state.state = State::STATE_HOLD;
   state.hold = true;
   state.reason = status.reason;
@@ -598,9 +584,10 @@ void BasicCourse::publish_state(
   state.identity.session_id = status.identity.session_id;
   state.identity.arm_id = status.identity.arm_id;
   state.identity.run_id = status.identity.run_id;
-  state.task_id = "basic_heat";
-  state.handler = "basic_policy";
-  state.phase = phase_name(decision.phase);
+  state.task_id = task_.id;
+  state.handler = decision.handler;
+  state.course_revision = course_revision_;
+  state.phase = basic_phase_name(decision.phase);
   state.phase_id = static_cast<std::uint16_t>(decision.phase);
   state.state = decision.phase == BasicPhase::Fault ? State::STATE_FAULT :
     decision.task.state == TaskState::Finish ? State::STATE_FINISH :
@@ -650,5 +637,10 @@ void BasicCourse::publish_state(
   }
   state.reason = decision.reason;
   publisher_->publish(state);
+  auto record = make_decision_record(
+    state.header.stamp, state.identity, task_.id, epoch_, decision.arbiter, hold,
+    task_.reference_sources.front(), decision.reason);
+  record.course_revision = course_revision_;
+  records_->publish(record);
 }
 }  // namespace uamc

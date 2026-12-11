@@ -352,7 +352,7 @@ def test_the_recorder_records_the_car_and_keeps_the_wall_clock(physical):
                    '/scan', '/local_costmap/costmap', '/odometry/filtered', '/tf_static',
                    '/perception/lane', '/perception/stopping', '/mission/result',
                    '/drive/authorized', '/authority/status', '/session/setup',
-                   '/session/recorder'):
+                   '/session/recorder', '/mission/task_state', '/mission/decision_record'):
         assert needed in topics
     assert not [topic for topic in topics if topic.startswith('/sim/') or topic == '/clock']
     assert words[words.index('--output') + 1] == str(record / 'bag')

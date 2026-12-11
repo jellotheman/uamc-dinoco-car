@@ -1237,7 +1237,10 @@ Run the two commands sequentially, only when domain 97 is unused. For
 destination must not exist. The probe writes `replay.log` and, on success,
 `check.json` with the replay clock publisher and sample counts, historical
 command and valid recomputation counts, recorded service-event and publisher
-counts, and observed mission history. `--live` adds `live.log`, a live recording and
+counts, observed mission history, and (for a recording that carries
+`/mission/decision_record`, from T4) `recorded_decision_records` and
+`replayed_decision_records`; the probe asserts the replayed records carry the
+recording's session and name a handler and a path owner. `--live` adds `live.log`, a live recording and
 counts of disarmed authority, neutral authorized commands, and neutral
 Gazebo-facing commands. Use `--expect 1` for a completed bag, `2` for
 cancellation, `3` for fault, or `0` for an interrupted but closed bag (also

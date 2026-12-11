@@ -476,6 +476,20 @@ flag:
   `TaskState.reverse_allowed` both allow it. Nothing does; even then no
   authority is given until a rear stopping arc exists.
 
+### Decision record (T4)
+
+`/mission/decision_record` (`DecisionRecord`) is published once per mission tick
+while a run is active, for Qualification and Basic, and is recorded and replayed.
+It lists every live rule handler's `HandlerProposal` and the arbiter's choice:
+the lowest speed cap and its owner, the strongest hold and its owner, the one
+path owner (`lane` when no maneuver owns the path), the reference source, and the
+reason. `hold` is the commanded hold (the same value as `TaskState.hold`); when
+the hold engine's measured-standstill dwell holds the car without any handler
+asking, `hold_owner` is the handler whose proposal narrates the tick. `epoch`
+equals the `TaskState` epoch of the same tick. The record is evidence, not a
+command: motion authority neither reads nor trusts it. `TaskState.handler` is the
+handler that owns the current phase, so an epoch never changes handler.
+
 ## First practice bindings
 
 The first scene exercises source-stamped local lane following, tracking,

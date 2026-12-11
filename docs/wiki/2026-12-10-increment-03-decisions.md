@@ -781,3 +781,94 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
     the pre-change scorers. Evidence: `increment-03-evidence/T3b/`. The scorer
     fix was made after the sim run, so a final clean `test-sim.sh all` belongs
     to the stage-end gate.
+
+- **2026-12-11, T4 behaviour layer and task registry.** Commit: see the `T4:`
+  commit on `increment-3`. One ticket (not split): handler interface, arbiter,
+  decision record, registry extension and the Qualification and Basic port.
+  - **Handlers (mission, ROS-free).** `RuleHandler<Evidence>` with `propose`
+    (returns a `Proposal`), `settle` (sees the hold engine's outcome of the same
+    tick) and `done`; `HandlerStack` keeps the live ones. Two kinds, constraint
+    and maneuver. The hold engine (`TaskPolicy`, dwell and fault latching) stays
+    as it was beneath the arbiter, so motion authority and the dwell logic are
+    unchanged. The Basic 11-phase `switch` became four handlers over the same
+    phases (`stop_sign`, `crosswalk`, `bypass` (the maneuver), `finish_marker`);
+    Qualification is one (`obstacle_stop`). The code was moved, not rewritten:
+    the 10 existing `BasicPolicy` and the `QualificationPolicy` tests pass
+    unchanged apart from the constructor now taking the handler list. New tests:
+    arbiter and handler stack 15, run and route machine 6, Basic handlers 20 (one
+    or more per handler, with injected time), obstacle-stop handler 7, course
+    context and decision record 3, `BasicPolicy` 4 added (recorded arbitration,
+    stable handler per phase, unknown kind, out-of-order list), bypass mirror 2,
+    registry C++ 4 and Python 4.
+  - **Arbiter.** Lowest speed cap; strongest hold in the order none < finish <
+    wait < fault-when-stopped < obstacle-lost < required-evidence-lost (a finish
+    is the weakest hold on purpose: the run finishes only when no other handler
+    asks the car to wait); exactly one path owner, else the lane; ties go to the
+    earlier handler. Two maneuvers asking for the path, or a constraint handler
+    asking, makes the tick a fault. Steering for a hold is the hold owner's, else
+    the path owner's, else the narrator's, else the lane's. 15 arbiter tests.
+  - **Run and route machine.** `RunMachine` (Idle, Driving, Holding, Finishing,
+    Faulted, Ended) follows the task decisions; admission and terminal requests
+    stay with the action server and `TerminalDriver`. `RouteCursorTracker`
+    consumes (edge, s) against the planned edge list, forward only; without a
+    route it carries rear-axle travel. T5 supplies `RouteProgress` and the edge
+    list; nothing is estimated in mission.
+  - **Decision record.** `/mission/decision_record`, one per active tick for
+    both tasks, with `epoch` equal to the `TaskState` epoch. Recorded in the
+    sim and physical launches and replayed. `replay_smoke.py` now asserts that a
+    recording carrying it replays it (count and run identity). `TaskState.handler`
+    is now the handler that owns the phase (not the narrator), so an epoch never
+    changes handler (authority rejects that); the fault phase is `run`.
+  - **Task registry.** `uamc_task` definition gained `handlers` (kind IDs, in
+    activation order), `aliases`, `practice_title`, `setup_summary`,
+    `course_marks` and `physical`; no second registry. Mission, the operator view
+    and the launch layer read them. The Python launch layer reads
+    `share/uamc_task/tasks.json`, which the build writes from the C++ definitions
+    (`dump_registry`); `uamc_sim.tasks` wraps it. Task-name comparisons removed
+    from mission, `BasicCourse`, the operator view, `practice.launch.py`,
+    `replay.launch.py`, `practice_sim.launch.py`, `effective_session.py` and
+    `physical_practice.py`. What is left in production code: parameter defaults
+    (`"obstacle_stop"`) and `score_basic`, which is the Basic scorer and moves to
+    the T6 core. Tests and smoke drivers name their task.
+  - **Bypass side (D10).** `BypassGeometry::side` (left or right, mirrored
+    geometry, unit-tested as an exact mirror) is chosen by
+    `CourseContext::bypass_side()` from the course snapshot's traffic side:
+    keep-right gives left (today), keep-left right. Mission takes a `CourseContext`
+    argument (`make_practice_mission(options, course = {})`), not a parameter. I
+    took the real `uamc_course` dependency (header-only use of the snapshot; the
+    parsers stay private to that library) because it is cheap and avoids a
+    throwaway pass-through. The existing scenes have no course file, so the
+    default is keep-right and nothing changes; no sim scene exercises a right-hand
+    bypass yet. `CourseContext::revision()` fills `course_revision` in `TaskState`
+    and the record (empty today).
+  - **G6 yaw helpers.** The two copies in `practice_mission.cpp` are one
+    `yaw_of`. A third, `yaw_from_quaternion` in `uamc_bringup`, is untouched (a
+    different package); T5 can fold it into a shared helper when it touches the
+    odometry code.
+  - **`TaskState.msg`.** The comment now says `obstacle_stop`; the type hash is
+    unchanged (compared before and after in the generated `TaskState.json`).
+  - **Visible change.** The operator window title for Qualification is now
+    "UAMC Qualification practice" (it was lower-case `qualification`); it comes
+    from the definition.
+  - **Not done on purpose.** No signal, roundabout, parking or speed-zone handler
+    (T9-T11); the interface carries `route` in `HandlerInput` and `feature_id`
+    in the record for them. Basic runs one handler at a time because the course
+    is a script, so the arbiter's combining is covered by unit tests, not by a
+    live case. A handler that is done is removed and the next kind of the
+    definition is created on the next tick; creation by route range arrives with
+    T5.
+  - **Checks.** `MAKEFLAGS=-j2 ./scripts/test-ros.sh --incremental`: 1599
+    tests, 2 failures, both the same `test_actuator_sweep`
+    `PacedRun.QEndsTheRunCleanlyAtAPause` (a pty timing test in the physical
+    actuator sweep tool, which this ticket does not touch); the `uamc_bringup`
+    package rerun alone passed (1255 tests, 0 failures, 2 skipped). One
+    `mission_nav2_host_test` timeout in an earlier package run did not recur in
+    three reruns. `./scripts/test-sim.sh all --incremental`: all 10 cases PASS on
+    the first run (qual nominal, operator_stop, adjacent, input_loss; basic
+    nominal, uncertain, withheld, prohibited, blocked, stale), no rerun needed.
+    `./scripts/test-replay.sh --install-base <same install>` for a Qualification
+    and a Basic recording: pass, 671 of 671 and 1696 of 1696 decision records
+    replayed. In the Basic recording the path owner is `bypass` for 876 ticks
+    and `lane` otherwise. After the last small edit (the `yaw_of` consolidation) the mission, task and
+    operator packages passed again (229 tests) and `test-sim.sh quick` passed
+    (qual nominal, basic nominal). Evidence: `increment-03-evidence/T4/`.

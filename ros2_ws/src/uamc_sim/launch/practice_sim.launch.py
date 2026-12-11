@@ -18,6 +18,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
+from uamc_sim import tasks
 from uamc_sim.scene import write_world
 from uamc_sim.domain import live_domain
 
@@ -41,7 +42,7 @@ def _start(context):
     settings = json.loads(Path(settings_path).read_text()) if settings_path else None
     obstacle = settings['obstacle'] if settings is not None else LaunchConfiguration('obstacle').perform(context)
     if obstacle == 'blocked' and not (
-        settings and settings.get('task') == 'basic_heat' and
+        settings and tasks.course_marks(settings.get('task', '')) and
         settings.get('obstacle') == obstacle and 'basic' in settings['scene']
     ):
         raise ValueError('blocked obstacle requires the selected Basic practice session snapshot')

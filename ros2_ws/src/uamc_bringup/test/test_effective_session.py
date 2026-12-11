@@ -504,6 +504,7 @@ def test_basic_launch_binds_scene_task_permissions_and_recorder(practice, crossi
     assert by_name['session_monitor']['settings_path'] == str(settings_path)
     basic_topics = ['/perception/course_features', '/perception/crossing_occupancy']
     assert '/mission/task_state' in launch.RECORD_TOPICS
+    assert '/mission/decision_record' in launch.RECORD_TOPICS
     assert '/mission/basic_state' not in launch.RECORD_TOPICS
     recorder = processes.call_args.kwargs['cmd']
     start, end = recorder.index('--topics') + 1, recorder.index('--services')
