@@ -9,8 +9,6 @@
 #include <string>
 #include <vector>
 
-#include <yaml-cpp/yaml.h>
-
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "nav_msgs/msg/odometry.hpp"
@@ -20,6 +18,7 @@
 #include "uamc_course/overlay.hpp"
 #include "uamc_course/reference.hpp"
 #include "uamc_mission/route_driver.hpp"
+#include "uamc_sim_guard/session_guard.hpp"
 #include "uamc_tracking/tracker.hpp"
 
 namespace
@@ -35,18 +34,8 @@ public:
     const auto text = [this](const char * name, const std::string & fallback = "") {
         return declare_parameter<std::string>(name, fallback);
       };
-    const std::string session = text("session_file");
-    try {
-      const YAML::Node root = YAML::LoadFile(session);
-      if (!root["environment"] || root["environment"].as<std::string>() != "Simulation") {
-        throw std::runtime_error("the session is not a Simulation session");
-      }
-    } catch (const std::exception & error) {
-      throw std::runtime_error(std::string("sim route driver refuses to start: ") + error.what());
-    }
-    if (!get_parameter("use_sim_time").as_bool()) {
-      throw std::runtime_error("sim route driver refuses to start: it needs use_sim_time");
-    }
+    uamc_sim_guard::require_simulation(
+      "sim route driver", text("session_file"), get_parameter("use_sim_time").as_bool());
     const auto course = uamc_course::CourseSnapshot::build(
       uamc_course::load_graphml_file(text("graph_file")), uamc_course::load_overlay_file(text("overlay_file")));
     const auto path = uamc_course::plan_route_reference(

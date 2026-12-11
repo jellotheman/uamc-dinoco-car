@@ -17,6 +17,7 @@ import threading
 import rclpy
 from rclpy.node import Node
 from uamc_interfaces.msg import ObservationMeta, SignalObservation, SignalState
+from uamc_sim_guard import require_simulation
 
 from uamc_sim.course_world import COLOURS, LAMP_OFF, lamp_visual, signal_model
 from uamc_sim.light_schedule import parse_schedule, SignalBank
@@ -98,8 +99,11 @@ class GzLamps:
 class LightScheduler(Node):
     def __init__(self):
         super().__init__('sim_light_scheduler')
+        self.declare_parameter('session_file', '')
         self.declare_parameter('snapshot_json', '')
         self.declare_parameter('scene_manifest', '')
+        require_simulation('sim light scheduler', self.get_parameter('session_file').value,
+                           self.get_parameter('use_sim_time').value)
         snapshot = json.load(open(self.get_parameter('snapshot_json').value))
         manifest = json.load(open(self.get_parameter('scene_manifest').value))
         schedules = {sid: parse_schedule(spec) for sid, spec in manifest['signals'].items()}

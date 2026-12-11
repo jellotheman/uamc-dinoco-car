@@ -1,14 +1,15 @@
-#include "uamc_sim/session_guard.hpp"
+#include "uamc_sim_guard/session_guard.hpp"
 
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 
 #include <yaml-cpp/yaml.h>
 
-namespace uamc_sim
+namespace uamc_sim_guard
 {
 
-std::string sim_session_refusal(const std::string & session_json)
+std::string refusal(const std::string & session_json)
 {
   YAML::Node session;
   try {
@@ -25,20 +26,30 @@ std::string sim_session_refusal(const std::string & session_json)
   }
   if (environment.as<std::string>() != "Simulation") {
     return "the session environment is '" + environment.as<std::string>() +
-           "', not 'Simulation'; the truth observer is simulation only";
+           "', not 'Simulation'; this node is simulation only";
   }
   return "";
 }
 
-std::string sim_session_file_refusal(const std::string & path)
+std::string file_refusal(const std::string & path)
 {
   std::ifstream file(path);
   if (path.empty() || !file) {
-    return "no readable session file ('" + path + "'); the truth observer needs a simulation session";
+    return "no readable session file ('" + path + "'); this node needs a simulation session";
   }
   std::stringstream text;
   text << file.rdbuf();
-  return sim_session_refusal(text.str());
+  return refusal(text.str());
 }
 
-}  // namespace uamc_sim
+void require_simulation(const std::string & node_name, const std::string & session_file, bool use_sim_time)
+{
+  if (const std::string why = file_refusal(session_file); !why.empty()) {
+    throw std::runtime_error(node_name + " refuses to start: " + why);
+  }
+  if (!use_sim_time) {
+    throw std::runtime_error(node_name + " refuses to start: it needs use_sim_time");
+  }
+}
+
+}  // namespace uamc_sim_guard

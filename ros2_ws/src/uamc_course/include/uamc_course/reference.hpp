@@ -72,12 +72,13 @@ public:
   /// spot twice (a loop), so a localizer gives the window around its cursor.
   Projection project(double x, double y, double s_min, double s_max) const;
 
-  /// Route-edge offset <-> path s: the offset is metres from the start of the
-  /// edge's span. The smoothed path is slightly shorter than the drawn edges,
-  /// so offsets near an edge's far end clamp to the span. s_of_edge_offset uses
-  /// the first span of the edge (a route may use an edge twice); empty if the
-  /// edge is not on the path.
-  std::optional<double> s_of_edge_offset(EdgeId edge, double offset_m) const;
+  /// Route-edge offset <-> path s: the offset is metres from the start of the edge's span. The
+  /// smoothed path is slightly shorter than the drawn edges, so offsets near an edge's far end
+  /// clamp to the span. A route may drive an edge more than once (a loop), so this is the `s` of
+  /// the point on EVERY pass, in route order; empty if the edge is not on the path. This is the
+  /// one landmark-to-`s` mapping: a landmark's `s` is `s_of_edge_offset(landmark.edge,
+  /// landmark.offset_m)`.
+  std::vector<double> s_of_edge_offset(EdgeId edge, double offset_m) const;
   std::optional<std::pair<EdgeId, double>> edge_offset_of_s(double s) const;
 
 private:
@@ -86,6 +87,11 @@ private:
   std::vector<ReferencePoint> points_;
   std::vector<EdgeSpan> spans_;
 };
+
+/// The pass (one of a landmark's route positions) nearest to `s`, the car's position on the route;
+/// `passes` must not be empty. Anyone who has to say which pass of a repeated edge a landmark is
+/// on (the localizer, the truth observer) asks here.
+double nearest_pass(const std::vector<double> & passes, double s);
 
 struct ReferenceConfig
 {

@@ -37,6 +37,11 @@ Pose2 pose_of(const YAML::Node & node)
   return {number(node, "x"), number(node, "y"), number(node, "yaw")};
 }
 
+Pose2 pose_from(const uamc_course::Landmark & landmark)
+{
+  return {landmark.x, landmark.y, landmark.yaw_rad};
+}
+
 double heading_cos(const Pose2 & car, double direction_yaw)
 {
   return std::cos(wrap_angle(car.yaw - direction_yaw));
@@ -136,14 +141,6 @@ bool NoiseModel::dropped(double probability)
   return std::uniform_real_distribution<double>(0.0, 1.0)(engine_) < probability;
 }
 
-std::shared_ptr<const uamc_course::ArcLengthPath> plan_route(
-  const uamc_course::CourseSnapshot & course, const std::string & start_id,
-  const std::vector<std::string> & via, const std::string & to,
-  std::vector<uamc_course::EdgeId> * edges)
-{
-  return uamc_course::plan_route_reference(course, start_id, via, to, edges);
-}
-
 TruthScene build_scene(
   const uamc_course::CourseSnapshot & course, const YAML::Node & index,
   const CameraModel & camera, std::shared_ptr<const uamc_course::ArcLengthPath> route,
@@ -154,16 +151,15 @@ TruthScene build_scene(
   scene.route = route;
   const auto & overlay = course.overlay();
 
-  // Along-route position of a point on a route edge (offset along the edge).
-  auto on_route = [&](Landmark & landmark, uamc_course::EdgeId edge, double offset) {
+  // Every pass of a landmark on the route: the one mapping the course library owns.
+  auto on_route = [&](Landmark & landmark) {
       if (!route) {
         return;
       }
-      if (const auto s = route->s_of_edge_offset(edge, offset)) {
-        landmark.along_route_valid = true;
-        landmark.edge_id = std::to_string(edge);
-        landmark.s_m = *s;
-        landmark.s_sigma_m = config.along_sigma_m;
+      const uamc_course::Landmark & placed = *course.find_landmark(landmark.id);
+      landmark.route_s = route->s_of_edge_offset(placed.edge, placed.offset_m);
+      if (!landmark.route_s.empty()) {
+        landmark.edge_id = std::to_string(placed.edge);
       }
     };
 
@@ -190,7 +186,7 @@ TruthScene build_scene(
     landmark.lateral_limit_m = config.abeam_limit_m;
     landmark.range_m = config.sign_range_m;
     landmark.needs_face = true;
-    on_route(landmark, sign.edge, sign.offset_m);
+    on_route(landmark);
     scene.landmarks.push_back(landmark);
   }
 
@@ -216,11 +212,11 @@ TruthScene build_scene(
     Landmark landmark;
     landmark.id = line.id;
     landmark.kind = LandmarkEvent::KIND_STOP_LINE;
-    landmark.pose = pose_of(lines[line.id]);
+    landmark.pose = pose_from(*course.find_landmark(line.id));
     landmark.sight = {landmark.pose.x, landmark.pose.y, 0.0};
     landmark.lateral_limit_m = kLaneHalfWidth + config.footprint_half_width_m;
     landmark.range_m = config.landmark_range_m;
-    on_route(landmark, line.edge, line.offset_m);
+    on_route(landmark);
     scene.landmarks.push_back(landmark);
   }
 
@@ -229,17 +225,17 @@ TruthScene build_scene(
     if (!walks[walk.id]) {
       continue;
     }
-    const Pose2 centre = pose_of(walks[walk.id]);
     Landmark landmark;
     landmark.id = walk.id;
     landmark.kind = LandmarkEvent::KIND_CROSSWALK;
-    // The reference is the near edge, where the car meets the stripes.
-    landmark.pose = {centre.x - std::cos(centre.yaw) * walk.length_m / 2.0,
-      centre.y - std::sin(centre.yaw) * walk.length_m / 2.0, centre.yaw};
-    landmark.sight = {centre.x, centre.y, 0.0};
+    // The reference is the near edge, where the car meets the stripes (the landmark pose); the
+    // camera looks at the middle of the stripes.
+    landmark.pose = pose_from(*course.find_landmark(walk.id));
+    landmark.sight = {landmark.pose.x + std::cos(landmark.pose.yaw) * walk.length_m / 2.0,
+      landmark.pose.y + std::sin(landmark.pose.yaw) * walk.length_m / 2.0, 0.0};
     landmark.lateral_limit_m = kLaneHalfWidth + config.footprint_half_width_m;
     landmark.range_m = config.landmark_range_m;
-    on_route(landmark, walk.edge, walk.offset_m);
+    on_route(landmark);
     scene.landmarks.push_back(landmark);
   }
 
@@ -248,7 +244,7 @@ TruthScene build_scene(
     if (!bays[bay.id]) {
       continue;
     }
-    const Pose2 centre = pose_of(bays[bay.id]);
+    const Pose2 centre = pose_from(*course.find_landmark(bay.id));
     const double c = std::cos(centre.yaw);
     const double s = std::sin(centre.yaw);
     BayPlacement placement;
@@ -270,17 +266,7 @@ TruthScene build_scene(
     landmark.sight = {centre.x, centre.y, 0.0};
     landmark.lateral_limit_m = config.abeam_limit_m;
     landmark.range_m = config.area_range_m;
-    if (route) {
-      for (const auto & span : route->spans()) {
-        if (span.edge == bay.edge) {
-          landmark.along_route_valid = true;
-          landmark.edge_id = std::to_string(bay.edge);
-          landmark.s_m = route->project(centre.x, centre.y, span.s_begin, span.s_end).s;
-          landmark.s_sigma_m = config.along_sigma_m;
-          break;
-        }
-      }
-    }
+    on_route(landmark);
     scene.landmarks.push_back(landmark);
   }
 
@@ -330,6 +316,14 @@ double coverage_of(
 Observations TruthObserver::observe(const Pose2 & car)
 {
   Observations out;
+  if (scene_.route) {
+    auto projection = scene_.route->project(
+      car.x, car.y, position_ ? position_->s - 0.5 : 0.0, position_ ? position_->s + 1.0 : 3.0);
+    if (projection.distance > 1.0) {
+      projection = scene_.route->project(car.x, car.y);
+    }
+    position_ = projection;
+  }
   const CameraModel & camera = scene_.camera;
 
   for (const auto & sign : scene_.signs) {
@@ -398,9 +392,12 @@ Observations TruthObserver::observe(const Pose2 & car)
         seen.ahead_m = crossed ? 0.0 : rel.ahead_m + along_error;
         seen.lateral_m = rel.left_m;
         seen.yaw_rad = wrap_angle(landmark.pose.yaw - car.yaw);
-        seen.along_route_valid = landmark.along_route_valid;
-        seen.edge_id = landmark.edge_id;
-        seen.s_m = landmark.s_m + along_error;
+        // A route can drive the landmark's edge twice: it is on the pass nearest the car.
+        seen.along_route_valid = !landmark.route_s.empty() && position_.has_value();
+        if (seen.along_route_valid) {
+          seen.edge_id = landmark.edge_id;
+          seen.s_m = uamc_course::nearest_pass(landmark.route_s, position_->s) + along_error;
+        }
         return seen;
       };
 

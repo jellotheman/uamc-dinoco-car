@@ -17,6 +17,7 @@
   <depend>uamc_course</depend>
   <depend>uamc_interfaces</depend>
   <depend>uamc_perception</depend>
+  <depend>uamc_sim_guard</depend>
   <depend>uamc_task</depend>
   <depend>yaml-cpp</depend>
   <depend>uamc_tracking</depend>

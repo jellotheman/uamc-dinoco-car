@@ -8,6 +8,7 @@ find_package(rclcpp REQUIRED)
 find_package(uamc_assessment REQUIRED)
 find_package(uamc_course REQUIRED)
 find_package(uamc_interfaces REQUIRED)
+find_package(uamc_sim_guard REQUIRED)
 find_package(yaml-cpp REQUIRED)
 
 add_executable(owned_process src/owned_process.cpp)
@@ -15,8 +16,8 @@ target_compile_features(owned_process PRIVATE cxx_std_17)
 install(TARGETS owned_process DESTINATION lib/${PROJECT_NAME})
 
 # Sim-only truth observer (D11): the core is ROS-free apart from message constants, the node
-# refuses to start outside a simulation session.
-add_library(truth_observer_lib STATIC src/truth_observer.cpp src/session_guard.cpp)
+# refuses to start outside a simulation session (uamc_sim_guard).
+add_library(truth_observer_lib STATIC src/truth_observer.cpp)
 target_include_directories(truth_observer_lib PUBLIC include)
 target_compile_features(truth_observer_lib PUBLIC cxx_std_17)
 target_compile_options(truth_observer_lib PRIVATE -Wall -Wextra)
@@ -27,7 +28,7 @@ target_link_libraries(truth_observer_lib PUBLIC uamc_course::uamc_course yaml-cp
 add_executable(truth_observer src/truth_observer_node.cpp)
 target_compile_options(truth_observer PRIVATE -Wall -Wextra)
 ament_target_dependencies(truth_observer geometry_msgs rclcpp)
-target_link_libraries(truth_observer truth_observer_lib)
+target_link_libraries(truth_observer truth_observer_lib uamc_sim_guard::uamc_sim_guard)
 install(TARGETS truth_observer DESTINATION lib/${PROJECT_NAME})
 
 ament_python_install_package(${PROJECT_NAME})

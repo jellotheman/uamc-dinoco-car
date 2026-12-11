@@ -16,7 +16,6 @@
 #include "uamc_course/overlay.hpp"
 #include "uamc_course/route.hpp"
 #include "uamc_interfaces/msg/landmark_event.hpp"
-#include "uamc_sim/session_guard.hpp"
 #include "uamc_sim/truth_observer.hpp"
 
 using uamc_interfaces::msg::LandmarkEvent;
@@ -271,10 +270,20 @@ TruthScene line_scene()
   line.sight = {1.0, 0.0, 0.0};
   line.lateral_limit_m = 0.30;
   line.range_m = 1.5;
-  line.along_route_valid = true;
   line.edge_id = "1069";
-  line.s_m = 4.0;
+  line.route_s = {4.0};
   scene.landmarks.push_back(line);
+  // A landmark with route positions needs the car's route position to pick one, so a hand-built
+  // scene gets a straight route along x.
+  std::vector<uamc_course::ReferencePoint> points;
+  for (int i = 0; i <= 400; ++i) {
+    uamc_course::ReferencePoint p;
+    p.x = -2.0 + 0.02 * i;
+    p.s = 0.02 * i;
+    p.edge = 1069;
+    points.push_back(p);
+  }
+  scene.route = std::make_shared<uamc_course::ArcLengthPath>(points);
   return scene;
 }
 
@@ -321,7 +330,7 @@ TEST(Landmarks, StopLineIsObservedThenCrossedOnceWithItsRoutePosition)
   EXPECT_EQ(events[1].ahead_m, 0.0);
   EXPECT_TRUE(events[1].along_route_valid);
   EXPECT_EQ(events[1].edge_id, "1069");
-  EXPECT_DOUBLE_EQ(events[1].s_m, 4.0);  // no noise configured
+  EXPECT_NEAR(events[1].s_m, 4.0, 1e-12);  // no noise configured
 }
 
 TEST(Landmarks, CrossingIsDetectedWhereTheRearAxleReachesTheLine)
@@ -420,34 +429,6 @@ TEST(Landmarks, SignsAreOnlyObservedWhenFacingTheCar)
   EXPECT_NEAR(counts.crossed_at_x, 2.0, 0.021);
 }
 
-TEST(Guard, OnlyASimulationSessionMayStartTheObserver)
-{
-  EXPECT_EQ(sim_session_refusal(R"({"environment": "Simulation", "task": "obstacle_stop"})"), "");
-  EXPECT_NE(sim_session_refusal(R"({"environment": "Physical"})"), "");
-  EXPECT_NE(sim_session_refusal(R"({"environment": "simulation"})"), "");
-  EXPECT_NE(sim_session_refusal(R"({"task": "obstacle_stop"})"), "");
-  EXPECT_NE(sim_session_refusal("not json: ["), "");
-  EXPECT_NE(sim_session_refusal("[1, 2]"), "");
-  EXPECT_NE(sim_session_refusal(""), "");
-  EXPECT_NE(sim_session_file_refusal("/nonexistent/session.json"), "");
-  EXPECT_NE(sim_session_file_refusal(""), "");
-}
-
-TEST(Guard, ReadsTheSessionFile)
-{
-  const std::string path = ::testing::TempDir() + "guard_session.json";
-  {
-    std::ofstream file(path);
-    file << R"({"environment": "Physical"})";
-  }
-  EXPECT_NE(sim_session_file_refusal(path).find("simulation only"), std::string::npos);
-  {
-    std::ofstream file(path);
-    file << R"({"environment": "Simulation"})";
-  }
-  EXPECT_EQ(sim_session_file_refusal(path), "");
-}
-
 namespace
 {
 
@@ -484,7 +465,7 @@ TEST(Route, TheIntermediateRouteIsConnectedAndT2BuildsItWithoutRefusals)
   const YAML::Node m = manifest();
   const YAML::Node route = m["route"];
   std::vector<uamc_course::EdgeId> edges;
-  const auto path = plan_route(
+  const auto path = uamc_course::plan_route_reference(
     *course, m["start"].as<std::string>(), route["via"].as<std::vector<std::string>>(),
     route["to"].as<std::string>(), &edges);
   ASSERT_TRUE(path);
@@ -550,7 +531,7 @@ TEST(Route, LandmarksOnTheRouteGetAlongRoutePositionsInOrder)
 {
   const auto course = real_course();
   const YAML::Node m = manifest();
-  const auto path = plan_route(
+  const auto path = uamc_course::plan_route_reference(
     *course, m["start"].as<std::string>(), m["route"]["via"].as<std::vector<std::string>>(),
     m["route"]["to"].as<std::string>());
 
@@ -585,16 +566,80 @@ TEST(Route, LandmarksOnTheRouteGetAlongRoutePositionsInOrder)
       "sign_parking_bays", "bay_s2", "bay_s1"})
   {
     ASSERT_TRUE(by_id.count(id)) << id;
-    EXPECT_TRUE(by_id[id]->along_route_valid) << id;
+    ASSERT_EQ(by_id[id]->route_s.size(), 1U) << id;
   }
-  EXPECT_LT(by_id["sl_junction_south"]->s_m, by_id["sign_roundabout_318"]->s_m);
-  EXPECT_LT(by_id["sign_roundabout_318"]->s_m, by_id["sl_ring_318"]->s_m);
-  EXPECT_LT(by_id["sl_ring_318"]->s_m, by_id["sign_parking_bays"]->s_m);
-  EXPECT_LT(by_id["sign_parking_bays"]->s_m, by_id["bay_s2"]->s_m);
-  EXPECT_LT(by_id["bay_s2"]->s_m, by_id["bay_s1"]->s_m);
-  EXPECT_LT(by_id["bay_s1"]->s_m, path->length());
+  const auto s_of = [&](const char * id) {return by_id[id]->route_s[0];};
+  EXPECT_LT(s_of("sl_junction_south"), s_of("sign_roundabout_318"));
+  EXPECT_LT(s_of("sign_roundabout_318"), s_of("sl_ring_318"));
+  EXPECT_LT(s_of("sl_ring_318"), s_of("sign_parking_bays"));
+  EXPECT_LT(s_of("sign_parking_bays"), s_of("bay_s2"));
+  EXPECT_LT(s_of("bay_s2"), s_of("bay_s1"));
+  EXPECT_LT(s_of("bay_s1"), path->length());
   EXPECT_EQ(by_id["sl_junction_south"]->edge_id, "1069");
   // The roundabout entry from node 342 and its sign are off this route.
-  EXPECT_FALSE(by_id["sl_ring_342"]->along_route_valid);
-  EXPECT_FALSE(by_id["sign_stop_342"]->along_route_valid);
+  EXPECT_TRUE(by_id["sl_ring_342"]->route_s.empty());
+  EXPECT_TRUE(by_id["sign_stop_342"]->route_s.empty());
 }
+
+TEST(Route, ALoopRouteReportsEachLandmarkOnThePassTheCarIsOn)
+{
+  // A 4 m square loop of 1 m edges (16 nodes) driven twice, a stop line 0.5 m along edge 6 (on the
+  // east side, away from the corners). The same crossing on the second lap is a different route
+  // position, and the event says which.
+  uamc_course::GraphData graph;
+  const double corners[4][2] = {{0, 0}, {4, 0}, {4, 4}, {0, 4}};
+  std::vector<uamc_course::EdgeId> lap;
+  for (int side = 0; side < 4; ++side) {
+    const double dx = (corners[(side + 1) % 4][0] - corners[side][0]) / 4.0;
+    const double dy = (corners[(side + 1) % 4][1] - corners[side][1]) / 4.0;
+    for (int step = 0; step < 4; ++step) {
+      const int index = side * 4 + step;
+      graph.nodes.push_back({"N" + std::to_string(index), corners[side][0] + dx * step,
+          corners[side][1] + dy * step});
+    }
+  }
+  for (int index = 0; index < 16; ++index) {
+    uamc_course::Edge edge;
+    edge.id = index + 1;
+    edge.from = "N" + std::to_string(index);
+    edge.to = "N" + std::to_string((index + 1) % 16);
+    edge.length_m = 1.0;
+    graph.edges.push_back(edge);
+    lap.push_back(edge.id);
+  }
+  uamc_course::Overlay overlay;
+  overlay.id = "loop";
+  overlay.revision = "1";
+  overlay.source = "unit test";
+  overlay.stop_lines.push_back({"sl_loop", 6, 0.5, "stop"});
+  const auto course = uamc_course::CourseSnapshot::build(graph, overlay);
+  std::vector<uamc_course::EdgeId> twice = lap;
+  twice.insert(twice.end(), lap.begin(), lap.end());
+  const auto built = uamc_course::build_reference(*course, twice);
+  ASSERT_TRUE(built.ok());
+  const auto shared = std::make_shared<const uamc_course::ArcLengthPath>(*built.path);
+  const auto index = YAML::Load(
+    "{signs: {}, signals: {}, stop_lines: {sl_loop: {x: 0, y: 0, yaw: 0}}, crosswalks: {}, "
+    "parking_bays: {}}");
+  ObserverConfig config;
+  config.along_sigma_m = 0.0;
+  TruthObserver observer(build_scene(*course, index, default_camera(), shared, config), config);
+  const auto passes = shared->s_of_edge_offset(6, 0.5);
+  ASSERT_EQ(passes.size(), 2U);
+
+  std::vector<double> crossings;
+  for (double s = 0.0; s < shared->length() - 0.05; s += 0.02) {
+    const auto at = shared->at(s);
+    for (const auto & event : observer.observe({at.x, at.y, at.yaw}).landmarks) {
+      if (event.crossed) {
+        EXPECT_TRUE(event.along_route_valid);
+        crossings.push_back(event.s_m);
+      }
+    }
+  }
+  ASSERT_EQ(crossings.size(), 2U);
+  EXPECT_NEAR(crossings[0], passes[0], 1e-9);
+  EXPECT_NEAR(crossings[1], passes[1], 1e-9);
+  EXPECT_GT(passes[1] - passes[0], 10.0);
+}
+

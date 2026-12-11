@@ -23,6 +23,44 @@ struct StartPose
   double yaw_rad = 0.0;
 };
 
+enum class LandmarkKind { StopLine, Crosswalk, Sign, ParkingBay };
+
+const char * to_string(LandmarkKind kind);
+
+/// Something on the course the car can pass or see, placed on the course frame once, here: a stop
+/// line, crosswalk or sign at `offset_m` along `edge` (the lane centre point and the travel
+/// direction there), or a parking bay (its own pose; `offset_m` is the bay centre projected onto
+/// its edge). Everyone who needs a landmark's position or its place on a route reads this, not
+/// the overlay's edge and offset.
+struct Landmark
+{
+  std::string id;
+  LandmarkKind kind = LandmarkKind::StopLine;
+  EdgeId edge = 0;
+  double offset_m = 0.0;
+  double x = 0.0;
+  double y = 0.0;
+  double yaw_rad = 0.0;
+};
+
+/// A road junction: three or more graph nodes at one place (to a millimetre). The centre is
+/// where the paint stops and the box begins.
+struct Junction
+{
+  double x = 0.0;
+  double y = 0.0;
+  std::vector<NodeId> nodes;
+};
+
+/// A roundabout's ring as a circle: the least-squares circle through its nodes.
+struct RoundaboutGeometry
+{
+  std::string id;
+  double x = 0.0;
+  double y = 0.0;
+  double radius_m = 0.0;
+};
+
 /// The one typed, immutable course description every consumer reads. Built
 /// once from a graph and an overlay; there are no setters.
 ///
@@ -48,10 +86,16 @@ public:
   const std::vector<Edge> & edges() const {return graph_.edges;}
   const Overlay & overlay() const {return overlay_;}
   const std::vector<StartPose> & starts() const {return starts_;}
+  /// Every overlay stop line, crosswalk, sign and parking bay, in that order.
+  const std::vector<Landmark> & landmarks() const {return landmarks_;}
+  const std::vector<Junction> & junctions() const {return junctions_;}
+  /// One circle per overlay roundabout, in overlay order.
+  const std::vector<RoundaboutGeometry> & roundabout_geometry() const {return roundabouts_;}
 
   const Node * find_node(const NodeId & id) const;
   const Edge * find_edge(EdgeId id) const;
   const StartPose * find_start(const std::string & id) const;
+  const Landmark * find_landmark(const std::string & id) const;
 
   /// Index into nodes(); empty if unknown.
   std::optional<std::size_t> node_index(const NodeId & id) const;
@@ -67,6 +111,9 @@ private:
   GraphData graph_;
   Overlay overlay_;
   std::vector<StartPose> starts_;
+  std::vector<Landmark> landmarks_;
+  std::vector<Junction> junctions_;
+  std::vector<RoundaboutGeometry> roundabouts_;
   std::unordered_map<NodeId, std::size_t> node_index_;
   std::unordered_map<EdgeId, std::size_t> edge_index_;
   std::vector<std::vector<std::size_t>> out_edges_;

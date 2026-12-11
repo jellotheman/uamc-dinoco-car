@@ -185,7 +185,8 @@ def _start(context):
         # Sim-only: switches the lamps on the schedule and publishes /sim/signal_truth.
         lights.append(Node(package='uamc_sim', executable='light_scheduler',
                            name='sim_light_scheduler', prefix=owner_prefix,
-                           parameters=[{'snapshot_json': str(work / 'course_snapshot.json'),
+                           parameters=[{'session_file': str(session_file),
+                                        'snapshot_json': str(work / 'course_snapshot.json'),
                                         'scene_manifest': str(work / 'scene_manifest.json'),
                                         'use_sim_time': True}],
                            additional_env=gazebo_env, output='screen'))

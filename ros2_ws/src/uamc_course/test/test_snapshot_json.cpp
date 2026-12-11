@@ -64,6 +64,28 @@ TEST(SnapshotJson, WritesTheFinalTravelDirectionAndOverlayIds)
   EXPECT_NE(json.find("\"params\":{\"approach\":\"entry\"}"), std::string::npos);
 }
 
+TEST(SnapshotJson, CarriesTheCourseGeometryItDerives)
+{
+  const auto course = practice_course();
+  const std::string json = snapshot_to_json(*course);
+  // Landmark poses: the lane-centre point and heading, written once so nobody recomputes them.
+  const Landmark & line = *course->find_landmark("sl_junction_south");
+  char landmark[256];
+  std::snprintf(
+    landmark, sizeof landmark,
+    "{\"id\":\"sl_junction_south\",\"kind\":\"stop_line\",\"edge\":1069,\"offset_m\":%.17g,\"x\":%.17g,",
+    line.offset_m, line.x);
+  EXPECT_NE(json.find(landmark), std::string::npos);
+  EXPECT_NE(json.find("\"id\":\"bay_s2\",\"kind\":\"parking_bay\""), std::string::npos);
+  // Junctions and the ring's circle.
+  EXPECT_NE(json.find("\"junctions\":[{\"x\":"), std::string::npos);
+  EXPECT_NE(json.find("\"nodes\":[\"57\""), std::string::npos);
+  char ring[96];
+  std::snprintf(ring, sizeof ring, "\"centre_x\":%.17g", course->roundabout_geometry()[0].x);
+  EXPECT_NE(json.find(ring), std::string::npos);
+  EXPECT_NE(json.find("\"radius_m\":"), std::string::npos);
+}
+
 TEST(SnapshotJson, EscapesStrings)
 {
   Overlay overlay;
@@ -101,9 +123,20 @@ TEST(SnapshotJson, PlannedRouteIsTheReferenceThePlannerDraws)
   char tail[64];
   std::snprintf(tail, sizeof tail, ",%.17g]]", path->length());
   EXPECT_NE(json.find(tail), std::string::npos);
+  // Every landmark on the route, with the s of each pass (the one mapping the localizer, the truth
+  // observer and the scorer share).
+  const auto bay = course->find_landmark("bay_s2");
+  const auto passes = path->s_of_edge_offset(bay->edge, bay->offset_m);
+  ASSERT_EQ(passes.size(), 1U);
+  char pass[96];
+  std::snprintf(pass, sizeof pass, "{\"id\":\"bay_s2\",\"s\":[%.17g]}", passes[0]);
+  EXPECT_NE(json.find("\"landmarks\":["), std::string::npos);
+  EXPECT_NE(json.find(pass), std::string::npos);
+  // A landmark of another movement is not on this route and is not listed.
+  EXPECT_EQ(json.find("\"id\":\"sl_ring_342\",\"s\""), std::string::npos);
   // Thinned to the spacing, not every resampled point.
   const std::size_t points = std::count(json.begin(), json.end(), '[');
-  EXPECT_LT(points, path->points().size());
+  EXPECT_LT(points, path->points().size());  // spacing thins the path
   EXPECT_THROW(
     snapshot_to_json(*course, PlannedRoute{"no_such_start", {}, "227"}), std::runtime_error);
 }

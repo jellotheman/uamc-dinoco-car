@@ -14,6 +14,7 @@ find_package(uamc_assessment REQUIRED)
 find_package(uamc_course REQUIRED)
 find_package(uamc_interfaces REQUIRED)
 find_package(uamc_perception REQUIRED)
+find_package(uamc_sim_guard REQUIRED)
 find_package(uamc_task REQUIRED)
 find_package(uamc_tracking REQUIRED)
 find_package(yaml-cpp REQUIRED)
@@ -99,11 +100,12 @@ if(BUILD_TESTING)
 endif()
 
 # SIMULATION ONLY: drives the car along the course route for the course matcher's sim check (T5).
+# It refuses to start outside a simulation session (uamc_sim_guard).
 add_executable(sim_route_driver src/sim_route_driver.cpp)
 target_compile_features(sim_route_driver PRIVATE cxx_std_17)
 target_compile_options(sim_route_driver PRIVATE -Wall -Wextra)
 ament_target_dependencies(sim_route_driver geometry_msgs nav_msgs rclcpp)
-target_link_libraries(sim_route_driver practice_driving yaml-cpp::yaml-cpp)
+target_link_libraries(sim_route_driver practice_driving uamc_sim_guard::uamc_sim_guard)
 
 install(TARGETS practice_mission sim_route_driver DESTINATION lib/${PROJECT_NAME})
 ament_package()

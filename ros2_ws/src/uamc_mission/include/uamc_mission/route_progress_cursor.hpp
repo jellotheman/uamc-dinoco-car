@@ -11,8 +11,8 @@
 namespace uamc
 {
 // Turns the course matcher's `RouteProgress` into the cursor the handlers read
-// (`HandlerInput::route`). Mission does not estimate position: it takes the matcher's edge and
-// distance along it. No cursor while the matcher has no position (uninitialised, or lost after
+// (`HandlerInput::route`). Mission does not estimate position: it takes the matcher's route
+// position (`route_s_m`), its edge and distance along it, and its status. No cursor while the matcher has no position (uninitialised, or lost after
 // a rejected snap) or when the edge ID is not a number the overlay can have. Other statuses
 // (acquiring, localised, dead reckoning) give the position the matcher believes; a handler that
 // needs a trusted one reads the status from the record, not from here.
@@ -31,7 +31,7 @@ inline std::optional<RouteCursor> route_cursor_from_progress(
   {
     return std::nullopt;
   }
-  return RouteCursor{static_cast<std::uint16_t>(edge), progress.s_m};
+  return RouteCursor{static_cast<std::uint16_t>(edge), progress.s_m, progress.route_s_m, progress.status};
 }
 }  // namespace uamc
 

@@ -427,6 +427,61 @@ TEST(Overlay, StartPosesAreResolvedFromNodeAndOffset)
   EXPECT_NEAR(derived->x, 7.41, 1e-9);
 }
 
+TEST(Overlay, LandmarksAreOnTheLaneCentreFacingTheDirectionOfTravel)
+{
+  const auto course = practice_course();
+  // Stop lines, crosswalks, signs and bays, in that order.
+  EXPECT_EQ(course->landmarks().size(), 3U + 1U + 4U + 2U);
+  const Landmark * line = course->find_landmark("sl_junction_south");
+  ASSERT_NE(line, nullptr);
+  EXPECT_EQ(line->kind, LandmarkKind::StopLine);
+  EXPECT_EQ(line->edge, 1069);
+  EXPECT_DOUBLE_EQ(line->offset_m, 0.12);
+  const Edge * edge = course->find_edge(1069);
+  const Node * from = course->find_node(edge->from);
+  const Node * to = course->find_node(edge->to);
+  const double length = std::hypot(to->x - from->x, to->y - from->y);
+  EXPECT_NEAR(line->x, from->x + (to->x - from->x) / length * 0.12, 1e-12);
+  EXPECT_NEAR(line->y, from->y + (to->y - from->y) / length * 0.12, 1e-12);
+  EXPECT_NEAR(line->yaw_rad, std::atan2(to->y - from->y, to->x - from->x), 1e-12);
+  EXPECT_EQ(course->find_landmark("cw_junction_south")->kind, LandmarkKind::Crosswalk);
+  EXPECT_EQ(course->find_landmark("sign_parking_bays")->kind, LandmarkKind::Sign);
+  EXPECT_EQ(course->find_landmark("rb1"), nullptr);  // a roundabout is not a landmark
+  // A bay keeps its own pose; its offset is the bay centre projected onto its edge.
+  const Landmark * bay = course->find_landmark("bay_s2");
+  ASSERT_NE(bay, nullptr);
+  EXPECT_EQ(bay->kind, LandmarkKind::ParkingBay);
+  EXPECT_DOUBLE_EQ(bay->x, 9.45);
+  EXPECT_DOUBLE_EQ(bay->yaw_rad, 3.1416);
+  EXPECT_GT(bay->offset_m, 0.0);
+  EXPECT_LT(bay->offset_m, course->find_edge(1257)->length_m);
+}
+
+TEST(Overlay, TheJunctionAndTheRoundaboutAreFoundInTheGraph)
+{
+  const auto course = practice_course();
+  // The junction near 57-60 (co-located nodes about 15.48, 3.83).
+  bool found = false;
+  for (const auto & junction : course->junctions()) {
+    EXPECT_GE(junction.nodes.size(), 3U);
+    if (std::hypot(junction.x - 15.48, junction.y - 3.83) < 0.1) {
+      found = true;
+      EXPECT_NE(std::find(junction.nodes.begin(), junction.nodes.end(), "57"), junction.nodes.end());
+    }
+  }
+  EXPECT_TRUE(found);
+  // The ring's nodes lie on a circle: the fit has a small residual and the nodes sit at its radius.
+  ASSERT_EQ(course->roundabout_geometry().size(), 1U);
+  const auto & ring = course->roundabout_geometry()[0];
+  EXPECT_EQ(ring.id, "rb1");
+  EXPECT_GT(ring.radius_m, 0.5);
+  EXPECT_LT(ring.radius_m, 2.0);
+  for (const EdgeId id : course->overlay().roundabouts[0].ring_edges) {
+    const Node * node = course->find_node(course->find_edge(id)->from);
+    EXPECT_NEAR(std::hypot(node->x - ring.x, node->y - ring.y), ring.radius_m, 0.05);
+  }
+}
+
 TEST(Overlay, RouteStartFacesNorthUpTheJunctionApproach)
 {
   // T6b: the connected Intermediate route starts 1.5 m before the junction's stop line.

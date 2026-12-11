@@ -31,6 +31,17 @@ def snapshot(side='keep_left'):
         'signs': [{'id': 'sg', 'type': 'stop', 'edge': 1000, 'offset_m': 1.5}],
         'parking_bays': [{'id': 'bay', 'edge': 1001, 'side': 'left', 'x': 4.5, 'y': 0.6,
                           'yaw_rad': 0.0, 'length_m': 0.8, 'width_m': 0.4, 'entry': 'either'}],
+        # uamc_course places landmarks and finds junctions; the writer only draws them.
+        'landmarks': [
+            {'id': 'sl', 'kind': 'stop_line', 'edge': 1000, 'offset_m': 2.0, 'x': 2.0, 'y': 0.0,
+             'yaw_rad': 0.0},
+            {'id': 'cw', 'kind': 'crosswalk', 'edge': 1000, 'offset_m': 1.0, 'x': 1.0, 'y': 0.0,
+             'yaw_rad': 0.0},
+            {'id': 'sg', 'kind': 'sign', 'edge': 1000, 'offset_m': 1.5, 'x': 1.5, 'y': 0.0,
+             'yaw_rad': 0.0},
+            {'id': 'bay', 'kind': 'parking_bay', 'edge': 1001, 'offset_m': 1.5, 'x': 4.5,
+             'y': 0.6, 'yaw_rad': 0.0}],
+        'junctions': [],
         'roundabouts': [], 'zones': [], 'speed_hints': [], 'closures': [],
     }
 
@@ -144,6 +155,7 @@ def test_junction_clears_lane_paint(tmp_path):
                        'reversed': False},
                       {'id': 1003, 'from': 'j1', 'to': 'e', 'dotted': False, 'length_m': 2.0,
                        'reversed': False}]
+    snap['junctions'] = [{'x': 6.0, 'y': 0.0, 'nodes': ['c', 'j0', 'j1']}]
     man = manifest()
     man['section']['boxes'] = [[-1, -1, 9, 3]]
     world, _ = write(tmp_path, snap, man)
@@ -196,7 +208,8 @@ def test_ring_leaves_a_gap_in_the_outer_line_at_a_port(tmp_path):
     snap['nodes'] += nodes
     snap['edges'] += edges
     snap['roundabouts'] = [{'id': 'rb', 'ring_zone': '', 'ring_edges': [2000, 2001, 2002],
-                            'entries': [], 'exits': []}]
+                            'entries': [], 'exits': [], 'centre_x': 10.0, 'centre_y': 0.0,
+                            'radius_m': r}]
     man = manifest()
     man['section']['boxes'] = [[-1, -1, 12, 2]]
     world, _ = write(tmp_path, snap, man)
@@ -212,3 +225,21 @@ def test_ring_leaves_a_gap_in_the_outer_line_at_a_port(tmp_path):
     spur = [min(math.dist(e, port) for e in ends(world, n))
             for n in visuals(world) if n.startswith('lane_2010_')]
     assert min(spur) >= course_world.SPUR_CLEAR_M - 0.05
+
+
+def test_a_junction_outside_the_section_does_not_clear_paint(tmp_path):
+    # The snapshot lists every junction of the graph; only those the section holds three nodes of
+    # clear paint (a road passed straight beside a junction the section does not contain).
+    snap = snapshot()
+    snap['junctions'] = [{'x': 3.0, 'y': 0.0, 'nodes': ['b', 'x1', 'x2']}]
+    world, _ = write(tmp_path, snap)
+    inbound = [e for n in visuals(world) if n.startswith('lane_1000_') for e in ends(world, n)]
+    assert max(x for x, _ in inbound) > 2.9
+    assert course_world.section_junctions(snap, ['a', 'b', 'c']) == []
+    assert len(course_world.section_junctions(snap, ['b', 'x1', 'x2'])) == 1
+
+
+def test_the_manifest_path_is_built_in_one_place():
+    path = course_world.manifest_path('intermediate', SIM)
+    assert path == SIM / 'config/course_intermediate.json'
+    assert course_world.load_manifest('intermediate', SIM)['world'] == 'practice'

@@ -254,12 +254,33 @@ TEST(ArcLengthPath, EdgeOffsetAndSAgree)
   const auto out = build_reference(*course, {1, 2, 3, 4});
   ASSERT_TRUE(out.ok());
   const auto & path = *out.path;
-  const double s = *path.s_of_edge_offset(3, 0.1);
+  const auto passes = path.s_of_edge_offset(3, 0.1);
+  ASSERT_EQ(passes.size(), 1U);
+  const double s = passes[0];
   const auto back = path.edge_offset_of_s(s);
   ASSERT_TRUE(back);
   EXPECT_EQ(back->first, 3);
   EXPECT_NEAR(back->second, 0.1, 1e-9);
-  EXPECT_FALSE(path.s_of_edge_offset(99, 0.0));
+  EXPECT_TRUE(path.s_of_edge_offset(99, 0.0).empty());
+}
+
+TEST(ArcLengthPath, EveryPassOfARepeatedEdgeHasItsOwnS)
+{
+  // A square loop driven twice: a point 0.5 m along edge 2 is on the path twice, one lap apart.
+  const auto course = tiny_course(
+    {{"A", {0, 0}}, {"B", {2, 0}}, {"C", {2, 2}}, {"D", {0, 2}}},
+    {{"A", "B", "1", false}, {"B", "C", "2", false}, {"C", "D", "3", false},
+      {"D", "A", "4", false}});
+  const auto out = build_reference(*course, {1, 2, 3, 4, 1, 2, 3, 4});
+  ASSERT_TRUE(out.ok());
+  const auto passes = out.path->s_of_edge_offset(2, 0.5);
+  ASSERT_EQ(passes.size(), 2U);
+  EXPECT_LT(passes[0], passes[1]);
+  EXPECT_NEAR(passes[1] - passes[0], 0.5 * out.path->length(), 0.3);  // a lap, give or take corner cuts
+  // The nearest pass to where the car is says which lap a landmark belongs to.
+  EXPECT_DOUBLE_EQ(nearest_pass(passes, passes[0] + 1.0), passes[0]);
+  EXPECT_DOUBLE_EQ(nearest_pass(passes, passes[1] - 1.0), passes[1]);
+  EXPECT_DOUBLE_EQ(nearest_pass({3.0}, 100.0), 3.0);
 }
 
 TEST(ArcLengthPath, ProjectionRoundTripsOnAndOffThePath)

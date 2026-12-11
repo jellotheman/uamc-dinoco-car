@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
+from ament_index_python.packages import get_package_prefix, get_package_share_path
+
 CLEAR_LANE_M = 0.35
 PAINT_M = 0.02
 # Lane boundary lines sit this far either side of a lane centreline (an edge).
@@ -98,17 +100,40 @@ def export_snapshot(graph_path, overlay_path, executable, route=None):
     return json.loads(done.stdout)
 
 
+def manifest_path(name, sim_share=None):
+    """The scene manifest of the named course: the one place its path is built. Everyone who
+    needs it (the launches, the smokes, the scorer's fallback for an old recording) asks here."""
+    share = Path(sim_share) if sim_share else get_package_share_path('uamc_sim')
+    return share / f'config/course_{name}.json'
+
+
+def load_manifest(name, sim_share=None):
+    return json.loads(manifest_path(name, sim_share).read_text())
+
+
 def load_course_scene(name, sim_share, course_share, exporter, with_route=False):
-    """(manifest, snapshot, data_dir) of the named course scene: `config/course_<name>.json`
-    plus the snapshot its graph and overlay export to (with the manifest's planned route if
-    `with_route`)."""
-    manifest = json.loads((Path(sim_share) / f'config/course_{name}.json').read_text())
+    """(manifest, snapshot, data_dir) of the named course scene: the manifest plus the snapshot
+    its graph and overlay export to (with the manifest's planned route if `with_route`)."""
+    manifest = load_manifest(name, sim_share)
     data = Path(course_share) / 'data'
     route = (manifest['start'], manifest['route']['via'], manifest['route']['to']) \
         if with_route else None
     snapshot = export_snapshot(
         data / manifest['course']['graph'], data / manifest['course']['overlay'], exporter, route)
     return manifest, snapshot, data
+
+
+def course_view_for(name, sim_share=None):
+    """(view, manifest, snapshot) of the named course as a session records it: the snapshot with
+    the manifest's planned route, and `course_view.json`'s document built from them (see
+    `course_view_document`). The one place a session's course files are assembled."""
+    share = Path(sim_share) if sim_share else get_package_share_path('uamc_sim')
+    manifest, snapshot, _ = load_course_scene(
+        name, share, get_package_share_path('uamc_course'),
+        Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'), with_route=True)
+    view = course_view_document(snapshot, manifest, share / 'worlds/practice_base.sdf',
+                                share / 'textures')
+    return view, manifest, snapshot
 
 
 def start_pose(snapshot, manifest):
@@ -176,27 +201,11 @@ def _dashes(a, b):
     return out
 
 
-def _fit_circle(points):
-    """Least-squares circle centre (Kasa) through at least three points."""
-    n = len(points)
-    mx = sum(p[0] for p in points) / n
-    my = sum(p[1] for p in points) / n
-    suu = suv = svv = suuu = svvv = suvv = svuu = 0.0
-    for x, y in points:
-        u, v = x - mx, y - my
-        suu += u * u
-        suv += u * v
-        svv += v * v
-        suuu += u ** 3
-        svvv += v ** 3
-        suvv += u * v * v
-        svuu += v * u * u
-    det = suu * svv - suv * suv
-    if abs(det) < 1e-12:
-        return (mx, my)
-    c1 = 0.5 * (suuu + suvv)
-    c2 = 0.5 * (svvv + svuu)
-    return (mx + (c1 * svv - c2 * suv) / det, my + (c2 * suu - c1 * suv) / det)
+def section_junctions(snapshot, node_ids):
+    """The snapshot's junctions that three or more of `node_ids` belong to: the ones a section
+    (a part of the graph) actually contains."""
+    nodes = set(node_ids)
+    return [j for j in snapshot['junctions'] if len(nodes & set(j['nodes'])) >= 3]
 
 
 # --- the writer -----------------------------------------------------------
@@ -212,6 +221,7 @@ class CourseWorld:
         self.keep_left = snapshot['traffic_side'] == 'keep_left'
         self.nodes = {n['id']: (n['x'], n['y']) for n in snapshot['nodes']}
         self.edges = {e['id']: e for e in snapshot['edges']}
+        self.landmarks = {landmark['id']: landmark for landmark in snapshot['landmarks']}
         self.boxes = [tuple(b) for b in manifest['section']['boxes']]
         self.section_edges = [
             e for e in snapshot['edges']
@@ -247,12 +257,12 @@ class CourseWorld:
             raise SceneError(
                 f'Light schedules {sorted(schedules)} do not match overlay signals {sorted(ids)}')
 
-    # positions on edges
-    def point_on(self, edge_id, offset):
-        e = self.edges[edge_id]
-        a, b = self.nodes[e['from']], self.nodes[e['to']]
-        d = _unit(_sub2(b, a))
-        return _add(a, d, offset), d
+    def lane_point(self, landmark_id):
+        """(point, travel direction) of an overlay landmark on its lane centre, as the snapshot
+        places it (uamc_course owns landmark poses; the writer only draws them)."""
+        landmark = self.landmarks[landmark_id]
+        return ((landmark['x'], landmark['y']),
+                (math.cos(landmark['yaw_rad']), math.sin(landmark['yaw_rad'])))
 
     def lateral_side(self):
         """+1 for the left of the travel direction, -1 for the right."""
@@ -265,14 +275,8 @@ class CourseWorld:
         ring_edges = {e for r in s['roundabouts'] for e in r['ring_edges']}
         ring_nodes = {n for e in ring_edges for n in (self.edges[e]['from'], self.edges[e]['to'])}
         used_nodes = {n for e in self.section_edges for n in (e['from'], e['to'])}
-        junction_discs = []
-        groups = {}
-        for n in used_nodes:
-            p = self.nodes[n]
-            groups.setdefault((round(p[0], 3), round(p[1], 3)), []).append(n)
-        for p, members in groups.items():
-            if len(members) >= 3:
-                junction_discs.append((p[0], p[1], JUNCTION_CLEAR_M))
+        junction_discs = [(j['x'], j['y'], JUNCTION_CLEAR_M)
+                          for j in section_junctions(s, used_nodes)]
         port_nodes = set()
         for e in self.section_edges:
             if e['id'] in ring_edges:
@@ -282,11 +286,8 @@ class CourseWorld:
                     port_nodes.add(n)
         centres = {}
         for r in s['roundabouts']:
-            pts = sorted({self.nodes[self.edges[e][k]] for e in r['ring_edges']
-                          for k in ('from', 'to')})
-            centre = _fit_circle(pts)
             for e in r['ring_edges']:
-                centres[e] = centre
+                centres[e] = (r['centre_x'], r['centre_y'])
         port_discs = [(*self.nodes[n], RING_PORT_CLEAR_M) for n in port_nodes]
         spur_discs = [(*self.nodes[n], SPUR_CLEAR_M) for n in port_nodes]
         centre_side = -self.lateral_side()
@@ -345,7 +346,7 @@ def _marking_box(link, name, a, b, width, z=Z_MARK):
 
 
 def _stop_line(link, world, line):
-    p, d = world.point_on(line['edge'], line['offset_m'])
+    p, d = world.lane_point(line['id'])
     n = _left(d)
     half = CLEAR_LANE_M / 2
     if line['kind'] == 'yield':
@@ -365,7 +366,7 @@ def _stop_line(link, world, line):
 
 
 def _crosswalk(link, world, cw):
-    p, d = world.point_on(cw['edge'], cw['offset_m'])
+    p, d = world.lane_point(cw['id'])
     n = _left(d)
     half = CLEAR_LANE_M / 2 - 0.02
     count = 9
@@ -396,7 +397,7 @@ def _sign(world_el, world, sign, textures):
     texture = Path(textures) / f"{sign['type']}.png"
     if not texture.is_file():
         raise SceneError(f"No texture for sign type '{sign['type']}' ({texture})")
-    p, d = world.point_on(sign['edge'], sign['offset_m'])
+    p, d = world.lane_point(sign['id'])
     n = _left(d)
     side = world.lateral_side() * SIDE_OFFSET_M
     x, y = p[0] + n[0] * side, p[1] + n[1] * side
@@ -428,7 +429,7 @@ def _sign(world_el, world, sign, textures):
 
 def _signal(world_el, world, signal, stop_lines):
     line = stop_lines[signal['stop_line']]
-    p, d = world.point_on(line['edge'], line['offset_m'])
+    p, d = world.lane_point(line['id'])
     n = _left(d)
     side = world.lateral_side() * SIDE_OFFSET_M
     x, y = p[0] + n[0] * side, p[1] + n[1] * side
@@ -458,9 +459,11 @@ def _signal(world_el, world, signal, stop_lines):
 
 def course_view_document(snapshot, manifest, base, textures):
     """What the operator view draws for a course session (`course_view.json`): the section's
-    part of the snapshot (nodes, edges and every overlay item), the planned route, and the
-    world index (the pose of every sign, signal head, stop line, crosswalk and bay as the
-    simulator drew them). The world is built in a scratch file and thrown away."""
+    part of the snapshot (nodes, edges and every overlay item), the planned route with where each
+    landmark is on it, the world index (the pose of every sign, signal head, stop line, crosswalk
+    and bay as the simulator drew them) and the scene manifest the run was set up with, which the
+    scorer reads so a recording scores the same later. The world is built in a scratch file and
+    thrown away."""
     with tempfile.TemporaryDirectory(prefix='uamc-course-view-') as scratch:
         index = write_course_world(base, Path(scratch) / 'view.sdf', snapshot, manifest, textures)
     keep = set(index['edges'])
@@ -469,8 +472,10 @@ def course_view_document(snapshot, manifest, base, textures):
     section = {key: value for key, value in snapshot.items() if key not in ('nodes', 'edges')}
     section['nodes'] = [n for n in snapshot['nodes'] if n['id'] in nodes]
     section['edges'] = edges
+    section['junctions'] = section_junctions(snapshot, nodes)
     return {'schema': 'uamc.course_view/1', 'course_id': snapshot['course_id'],
-            'revision': snapshot['revision'], 'snapshot': section, 'index': index}
+            'revision': snapshot['revision'], 'snapshot': section, 'index': index,
+            'scene_manifest': manifest}
 
 
 def write_course_world(base, destination, snapshot, manifest, textures):

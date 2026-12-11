@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>uamc_sim_guard</name>
+  <version>0.1.0</version>
+  <description>The one guard every simulation-only node calls: refuse to start unless the session file says Simulation and the node runs on simulation time (C++ and Python).</description>
+  <maintainer email="uamc@example.org">UAMC team</maintainer>
+  <license>UNLICENSED</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_python</buildtool_depend>
+  <depend>yaml-cpp</depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>python3-pytest</test_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

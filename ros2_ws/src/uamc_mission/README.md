@@ -85,9 +85,9 @@ that runs in simulation is the code that runs on the car.
   Steering handed to the hold engine is the hold owner's, else the path owner's, else the
   narrator's, else the lane's. The narrator (whose activity and reason the tick shows) is
   the hold owner, else the cap owner, else the path owner.
-- **Route cursor hook** (`route_cursor.hpp`). `RouteCursor` (edge ID, distance along it) is
+- **Route cursor hook** (`route_cursor.hpp`). `RouteCursor` (edge ID, distance along it, `route_s_m` along the whole route so the two passes of an edge differ, and the matcher's status) is
   the one input a route-following handler reads (`HandlerInput::route`). `route_cursor_from_progress` (`route_progress_cursor.hpp`) turns the course matcher's
-  `RouteProgress` into it (no cursor while uninitialised or lost); no handler is handed it until T9. Mission does not estimate
+  `RouteProgress` into it (no cursor while uninitialised or lost); no handler is handed it until T9. `sim_route_driver` (a test driver) refuses to start outside a Simulation session through the shared [sim guard](../uamc_sim_guard/README.md); it stays here because it uses the practice driving library, and goes at T9. Mission does not estimate
   position, and Qualification and Basic have no route.
 - **Decision record** (`/mission/decision_record`, `DecisionRecord`). One per tick while a
   run is active, for both tasks: every live handler's proposal and the arbiter's choice (see

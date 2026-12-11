@@ -177,12 +177,22 @@ Projection ArcLengthPath::project(double x, double y, double s_min, double s_max
   return best;
 }
 
-std::optional<double> ArcLengthPath::s_of_edge_offset(EdgeId edge, double offset_m) const
+std::vector<double> ArcLengthPath::s_of_edge_offset(EdgeId edge, double offset_m) const
 {
+  std::vector<double> passes;
   for (const auto & span : spans_) {
-    if (span.edge == edge) {return std::clamp(span.s_begin + offset_m, span.s_begin, span.s_end);}
+    if (span.edge == edge) {
+      passes.push_back(std::clamp(span.s_begin + offset_m, span.s_begin, span.s_end));
+    }
   }
-  return std::nullopt;
+  return passes;
+}
+
+double nearest_pass(const std::vector<double> & passes, double s)
+{
+  return *std::min_element(passes.begin(), passes.end(), [s](double a, double b) {
+        return std::fabs(a - s) < std::fabs(b - s);
+      });
 }
 
 std::optional<std::pair<EdgeId, double>> ArcLengthPath::edge_offset_of_s(double s) const

@@ -186,10 +186,10 @@ struct Landmark
   double lateral_limit_m = 0.3;  ///< sideways reach from the rear axle for a crossing
   double range_m = 1.5;
   bool needs_face = false;  ///< signs: must face the camera too
-  bool along_route_valid = false;
-  std::string edge_id;
-  double s_m = 0.0;
-  double s_sigma_m = 0.0;
+  std::string edge_id;  ///< the landmark's edge, reported while it is on the route
+  /// Route position of every pass of the landmark's edge (a loop drives it more than once);
+  /// empty when the landmark is not on the route. An event carries the pass nearest the car.
+  std::vector<double> route_s;
 };
 
 struct BayPlacement
@@ -218,20 +218,14 @@ struct TruthScene
 };
 
 /// Build the scene from the course snapshot (IDs, edges, offsets, zones), the world index the
-/// simulator launch wrote (poses of what was drawn) and the camera. When `route` is set each
-/// landmark on one of its edges gets its along-route position from its arc-length path.
+/// simulator launch wrote (which items were drawn, and where signs and signal heads stand) and
+/// the camera. Stop line, crosswalk and bay poses are the snapshot's landmark poses. When `route`
+/// is set each landmark on one of its edges gets its along-route positions (every pass) from the
+/// path.
 TruthScene build_scene(
   const uamc_course::CourseSnapshot & course, const YAML::Node & world_index,
   const CameraModel & camera, std::shared_ptr<const uamc_course::ArcLengthPath> route,
   const ObserverConfig & config);
-
-/// Plan the manifest's route with the course library's route provider and build its reference
-/// path. Throws std::runtime_error with the planner's or the builder's refusal.
-/// `via` and `to` are node IDs; the route starts at the node of the overlay start `start_id`.
-std::shared_ptr<const uamc_course::ArcLengthPath> plan_route(
-  const uamc_course::CourseSnapshot & course, const std::string & start_id,
-  const std::vector<std::string> & via, const std::string & to,
-  std::vector<uamc_course::EdgeId> * edges = nullptr);
 
 /// The observer: stateful only for landmark crossings (previous pose, armed flags) and the RNG.
 class TruthObserver
@@ -245,6 +239,11 @@ public:
   const TruthScene & scene() const {return scene_;}
   const ObserverConfig & config() const {return config_;}
 
+  /// The car's true place on the route as of the last `observe` (none without a route or before
+  /// the first call): the projection of the pose onto the route path, tracked in a window around
+  /// the previous position so a route that passes a spot twice stays on the right pass.
+  const std::optional<uamc_course::Projection> & route_position() const {return position_;}
+
 private:
   struct LandmarkState
   {
@@ -256,6 +255,7 @@ private:
   ObserverConfig config_;
   NoiseModel noise_;
   std::optional<Pose2> previous_;
+  std::optional<uamc_course::Projection> position_;
   std::vector<LandmarkState> state_;
 };
 

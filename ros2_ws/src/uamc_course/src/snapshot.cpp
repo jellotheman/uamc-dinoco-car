@@ -1,12 +1,72 @@
 #include "uamc_course/snapshot.hpp"
 
 #include <cmath>
+#include <map>
 #include <set>
+#include <utility>
 
 #include "uamc_course/error.hpp"
 
 namespace uamc_course
 {
+
+const char * to_string(LandmarkKind kind)
+{
+  switch (kind) {
+    case LandmarkKind::StopLine: return "stop_line";
+    case LandmarkKind::Crosswalk: return "crosswalk";
+    case LandmarkKind::Sign: return "sign";
+    case LandmarkKind::ParkingBay: return "parking_bay";
+  }
+  return "";
+}
+
+namespace
+{
+
+// Least-squares circle through the points (Kasa fit): the centre, then the mean distance to it.
+RoundaboutGeometry fit_circle(const std::string & id, const std::vector<std::pair<double, double>> & points)
+{
+  const double n = static_cast<double>(points.size());
+  double mx = 0.0;
+  double my = 0.0;
+  for (const auto & p : points) {
+    mx += p.first;
+    my += p.second;
+  }
+  mx /= n;
+  my /= n;
+  double suu = 0.0, suv = 0.0, svv = 0.0, suuu = 0.0, svvv = 0.0, suvv = 0.0, svuu = 0.0;
+  for (const auto & p : points) {
+    const double u = p.first - mx;
+    const double v = p.second - my;
+    suu += u * u;
+    suv += u * v;
+    svv += v * v;
+    suuu += u * u * u;
+    svvv += v * v * v;
+    suvv += u * v * v;
+    svuu += v * u * u;
+  }
+  RoundaboutGeometry out;
+  out.id = id;
+  out.x = mx;
+  out.y = my;
+  const double det = suu * svv - suv * suv;
+  if (std::fabs(det) >= 1e-12) {
+    const double c1 = 0.5 * (suuu + suvv);
+    const double c2 = 0.5 * (svvv + svuu);
+    out.x = mx + (c1 * svv - c2 * suv) / det;
+    out.y = my + (c2 * suu - c1 * suv) / det;
+  }
+  for (const auto & p : points) {
+    out.radius_m += std::hypot(p.first - out.x, p.second - out.y);
+  }
+  out.radius_m /= n;
+  return out;
+}
+
+}  // namespace
 
 std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Overlay overlay)
 {
@@ -204,6 +264,71 @@ std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Ove
 
   if (!issues.empty()) {throw CourseError(std::move(issues));}
 
+  // Geometry derived from the graph and overlay, computed here and nowhere else.
+  const auto point_of = [&](const NodeId & id) -> const Node & {
+      return graph.nodes[snapshot->node_index_.at(id)];
+    };
+  const auto on_edge = [&](const std::string & id, LandmarkKind kind, EdgeId edge_id, double offset) {
+      const Edge & edge = *edge_of(edge_id);
+      const Node & a = point_of(edge.from);
+      const Node & b = point_of(edge.to);
+      const double length = std::hypot(b.x - a.x, b.y - a.y);
+      Landmark landmark;
+      landmark.id = id;
+      landmark.kind = kind;
+      landmark.edge = edge_id;
+      landmark.offset_m = offset;
+      landmark.yaw_rad = length > 0.0 ? std::atan2(b.y - a.y, b.x - a.x) : 0.0;
+      landmark.x = a.x + (length > 0.0 ? (b.x - a.x) / length * offset : 0.0);
+      landmark.y = a.y + (length > 0.0 ? (b.y - a.y) / length * offset : 0.0);
+      return landmark;
+    };
+  for (const auto & item : overlay.stop_lines) {
+    snapshot->landmarks_.push_back(on_edge(item.id, LandmarkKind::StopLine, item.edge, item.offset_m));
+  }
+  for (const auto & item : overlay.crosswalks) {
+    snapshot->landmarks_.push_back(on_edge(item.id, LandmarkKind::Crosswalk, item.edge, item.offset_m));
+  }
+  for (const auto & item : overlay.signs) {
+    snapshot->landmarks_.push_back(on_edge(item.id, LandmarkKind::Sign, item.edge, item.offset_m));
+  }
+  for (const auto & item : overlay.parking_bays) {
+    Landmark landmark = on_edge(item.id, LandmarkKind::ParkingBay, item.edge, 0.0);
+    landmark.offset_m = (item.x - landmark.x) * std::cos(landmark.yaw_rad) +
+      (item.y - landmark.y) * std::sin(landmark.yaw_rad);
+    landmark.x = item.x;
+    landmark.y = item.y;
+    landmark.yaw_rad = item.yaw_rad;
+    snapshot->landmarks_.push_back(landmark);
+  }
+
+  // A junction is three or more nodes at one place (to a millimetre).
+  std::map<std::pair<long, long>, std::vector<NodeId>> places;
+  for (const auto & node : graph.nodes) {
+    places[{std::lround(node.x * 1000.0), std::lround(node.y * 1000.0)}].push_back(node.id);
+  }
+  for (const auto & place : places) {
+    if (place.second.size() >= 3) {
+      snapshot->junctions_.push_back(
+        {static_cast<double>(place.first.first) / 1000.0,
+          static_cast<double>(place.first.second) / 1000.0, place.second});
+    }
+  }
+
+  for (const auto & ring : overlay.roundabouts) {
+    std::set<NodeId> seen;
+    std::vector<std::pair<double, double>> points;
+    for (const EdgeId id : ring.ring_edges) {
+      const Edge & edge = *edge_of(id);
+      for (const NodeId & node : {edge.from, edge.to}) {
+        if (seen.insert(node).second) {
+          points.emplace_back(point_of(node).x, point_of(node).y);
+        }
+      }
+    }
+    snapshot->roundabouts_.push_back(fit_circle(ring.id, points));
+  }
+
   snapshot->graph_ = std::move(graph);
   snapshot->overlay_ = std::move(overlay);
   snapshot->starts_ = std::move(starts);
@@ -226,6 +351,14 @@ const StartPose * CourseSnapshot::find_start(const std::string & id) const
 {
   for (const auto & start : starts_) {
     if (start.id == id) {return &start;}
+  }
+  return nullptr;
+}
+
+const Landmark * CourseSnapshot::find_landmark(const std::string & id) const
+{
+  for (const auto & landmark : landmarks_) {
+    if (landmark.id == id) {return &landmark;}
   }
   return nullptr;
 }

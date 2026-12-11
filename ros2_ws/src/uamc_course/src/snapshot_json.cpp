@@ -135,6 +135,16 @@ std::string snapshot_to_json(const CourseSnapshot & course)
       j.field("id", s.id).field("node", s.node).field("x", s.x).field("y", s.y)
       .field("yaw_rad", s.yaw_rad);
     });
+  list(j, "junctions", course.junctions(), [&](const Junction & junction) {
+      j.field("x", junction.x).field("y", junction.y);
+      j.key("nodes").open('[');
+      for (const auto & node : junction.nodes) {j.value(node);}
+      j.close(']');
+    });
+  list(j, "landmarks", course.landmarks(), [&](const Landmark & l) {
+      j.field("id", l.id).field("kind", to_string(l.kind)).field("edge", static_cast<int>(l.edge))
+      .field("offset_m", l.offset_m).field("x", l.x).field("y", l.y).field("yaw_rad", l.yaw_rad);
+    });
   list(j, "stop_lines", o.stop_lines, [&](const StopLine & s) {
       j.field("id", s.id).field("edge", static_cast<int>(s.edge))
       .field("offset_m", s.offset_m).field("kind", s.kind);
@@ -161,6 +171,11 @@ std::string snapshot_to_json(const CourseSnapshot & course)
     });
   list(j, "roundabouts", o.roundabouts, [&](const Roundabout & r) {
       j.field("id", r.id).field("ring_zone", r.ring_zone);
+      for (const auto & circle : course.roundabout_geometry()) {
+        if (circle.id == r.id) {
+          j.field("centre_x", circle.x).field("centre_y", circle.y).field("radius_m", circle.radius_m);
+        }
+      }
       edge_ids(j, "ring_edges", r.ring_edges);
       list(j, "entries", r.entries, [&](const RoundaboutPort & p) {
           j.field("id", p.id).field("edge", static_cast<int>(p.edge));
@@ -217,6 +232,17 @@ std::string snapshot_to_json(
     if (i != 0 && i + 1 != points.size() && p.s < next) {continue;}
     next = p.s + spacing_m;
     j.open('[').value(p.x).value(p.y).value(p.yaw).value(p.s).close(']');
+  }
+  j.close(']');
+  // Where each landmark on the route is along it, every pass: one mapping for all consumers.
+  j.key("landmarks").open('[');
+  for (const auto & landmark : course.landmarks()) {
+    const auto passes = path->s_of_edge_offset(landmark.edge, landmark.offset_m);
+    if (passes.empty()) {continue;}
+    j.open('{').field("id", landmark.id);
+    j.key("s").open('[');
+    for (const double s : passes) {j.value(s);}
+    j.close(']').close('}');
   }
   j.close(']');
   j.close('}');

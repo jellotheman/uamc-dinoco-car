@@ -20,6 +20,7 @@
 #include "uamc_assessment/angle.hpp"
 #include "uamc_course/graph.hpp"
 #include "uamc_course/overlay.hpp"
+#include "uamc_course/reference.hpp"
 #include "uamc_course/snapshot.hpp"
 #include "uamc_interfaces/msg/bay_observation.hpp"
 #include "uamc_interfaces/msg/landmark_event.hpp"
@@ -28,8 +29,8 @@
 #include "uamc_interfaces/msg/signal_observation.hpp"
 #include "uamc_interfaces/msg/sign_observation.hpp"
 #include "uamc_interfaces/msg/zone_observation.hpp"
-#include "uamc_sim/session_guard.hpp"
 #include "uamc_sim/truth_observer.hpp"
+#include "uamc_sim_guard/session_guard.hpp"
 
 namespace
 {
@@ -58,12 +59,7 @@ public:
         return declare_parameter<std::string>(name, "");
       };
     const std::string session = text("session_file");
-    if (const std::string refusal = uamc_sim::sim_session_file_refusal(session); !refusal.empty()) {
-      throw std::runtime_error("truth observer refuses to start: " + refusal);
-    }
-    if (!get_parameter("use_sim_time").as_bool()) {
-      throw std::runtime_error("truth observer refuses to start: it needs use_sim_time");
-    }
+    uamc_sim_guard::require_simulation("truth observer", session, get_parameter("use_sim_time").as_bool());
     const std::string graph = text("graph_file");
     const std::string overlay = text("overlay_file");
     const std::string manifest_path = text("scene_manifest");
@@ -101,7 +97,7 @@ public:
     const YAML::Node manifest = YAML::LoadFile(manifest_path);
     std::shared_ptr<const uamc_course::ArcLengthPath> route;
     if (manifest["route"]) {
-      route = uamc_sim::plan_route(
+      route = uamc_course::plan_route_reference(
         *course, manifest["start"].as<std::string>(),
         manifest["route"]["via"].as<std::vector<std::string>>(),
         manifest["route"]["to"].as<std::string>());
@@ -164,31 +160,26 @@ private:
     }
   }
 
-  // The car's true place on the route (sim only, for scoring a localizer): T2's projection of the
-  // true pose, tracked in a window so a route that passes a spot twice stays on the right pass.
-  void publish_route_truth(const uamc_sim::Pose2 & car, const builtin_interfaces::msg::Time & stamp)
+  // The car's true place on the route (sim only, for scoring a localizer): the observer's own
+  // projection of the true pose onto the route path.
+  void publish_route_truth(const builtin_interfaces::msg::Time & stamp)
   {
-    if (!route_) {
+    const auto & projection = observer_->route_position();
+    if (!projection) {
       return;
     }
-    auto projection = route_->project(
-      car.x, car.y, truth_s_ ? *truth_s_ - 0.5 : 0.0, truth_s_ ? *truth_s_ + 1.0 : 3.0);
-    if (projection.distance > 1.0) {
-      projection = route_->project(car.x, car.y);
-    }
-    truth_s_ = projection.s;
     uamc_interfaces::msg::RouteProgress out;
     out.header.stamp = stamp;
     out.header.frame_id = "map";
     out.route_id = "route";
-    out.route_s_m = projection.s;
-    if (const auto edge = route_->edge_offset_of_s(projection.s)) {
+    out.route_s_m = projection->s;
+    if (const auto edge = route_->edge_offset_of_s(projection->s)) {
       out.edge_id = std::to_string(edge->first);
       out.s_m = edge->second;
     }
     out.d_valid = out.psi_valid = true;
-    out.d_m = projection.d;
-    out.psi_rad = uamc_assessment::wrap_angle(car.yaw - projection.psi);
+    out.d_m = projection->d;
+    out.psi_rad = uamc_assessment::wrap_angle(car_yaw_ - projection->psi);
     out.status = uamc_interfaces::msg::RouteProgress::LOCALISED;
     out.reason = "simulator truth";
     route_truth_->publish(out);
@@ -203,8 +194,9 @@ private:
     const auto & q = pose_->pose.orientation;
     const uamc_sim::Pose2 car{pose_->pose.position.x, pose_->pose.position.y,
       uamc_assessment::yaw_from_quaternion(q.x, q.y, q.z, q.w)};
-    publish_route_truth(car, pose_->header.stamp);
     const auto seen = observer_->observe(car);
+    car_yaw_ = car.yaw;
+    publish_route_truth(pose_->header.stamp);
     const auto stamp = pose_->header.stamp;
     const auto & config = observer_->config();
 
@@ -319,7 +311,7 @@ private:
   rclcpp::Publisher<LandmarkEvent>::SharedPtr landmarks_;
   rclcpp::Publisher<uamc_interfaces::msg::RouteProgress>::SharedPtr route_truth_;
   std::shared_ptr<const uamc_course::ArcLengthPath> route_;
-  std::optional<double> truth_s_;
+  double car_yaw_ = 0.0;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
   rclcpp::Subscription<SignalObservation>::SharedPtr truth_sub_;
   rclcpp::TimerBase::SharedPtr tick_timer_;
