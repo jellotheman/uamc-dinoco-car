@@ -5,4 +5,4 @@ Whole-codebase and scoped reviews under `docs/development/reviews/`, named
 
 | Review | Purpose |
 | --- | --- |
-| [2026-12-05-v2-thermo-nuclear-review.md](2026-12-05-v2-thermo-nuclear-review.md) | Whole-codebase review at `af72359`; ranked findings and the fix plan's source. |
+| [2026-12-05-v2-thermo-nuclear-review.md](2026-12-05-v2-thermo-nuclear-review.md) | Whole-codebase review at `af72359`; ranked findings and the fix plan's source. || [2026-12-11-increment-03-stage-a-review-half-1.md](2026-12-11-increment-03-stage-a-review-half-1.md) | Increment 3 Stage A review, first half (T3b, T4) at `43f5ced`; Standards and Spec findings ranked must-fix, should-fix and nit. |
