@@ -17,6 +17,7 @@
   sim only and the Intermediate task itself is not built yet.
 - [Generate the detector's training dataset, train it in Colab and score it offline](../ros2_ws/src/uamc_sim/training/README.md)
   (`scripts/dataset.sh generate|check|evaluate`; sim only, T8c; no trained model exists yet).
+  `scripts/train.sh` trains it unattended on Kaggle (T8e).
 - [Run Basic Heat](../ros2_ws/src/uamc_bringup/README.md#basic-heat-practice)
   or [replay a recording](../ros2_ws/src/uamc_bringup/README.md#isolated-replay).
 - [Run the physical practice on the car](../ros2_ws/src/uamc_bringup/README.md#physical-practice-launch)

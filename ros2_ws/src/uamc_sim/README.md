@@ -358,8 +358,8 @@ and puts the car at random poses with `set_pose`, as the T8b smoke does.
   `traffic_light`); no pedestrian or second car until T11; one scene background; renderer-only lighting.
 
 Tests: `test_dataset_labels.py`, `test_dataset_tools.py` (sessions, splits, effects, writer),
-`test_accuracy_table.py`, `test_eval_args.py`, `test_training_tools.py`. The Colab notebook and its
-steps are in [`training/`](training/README.md); the offline evaluation is in the
+`test_accuracy_table.py`, `test_eval_args.py`, `test_training_tools.py`, `test_kaggle_train.py`. The Colab
+notebook, the unattended Kaggle route (`scripts/train.sh`) and their steps are in [`training/`](training/README.md); the offline evaluation is in the
 [perception README](../uamc_perception/README.md#offline-evaluation-t8c-d5-sim-and-replay-only-until-the-car).
 
 ## Combined session on the course

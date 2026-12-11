@@ -69,6 +69,12 @@ Their pure parts are unit tests in `test-ros.sh` (`uamc_sim` `test_dataset_*`, `
 `test_eval_args`, `test_training_tools`; `uamc_perception` `evaluation_core_test`); the generator, which
 needs Gazebo, is run by hand. Steps and the Colab notebook: [training README](../../ros2_ws/src/uamc_sim/training/README.md).
 
+`./scripts/train.sh DATASET` (T8e) trains on Kaggle from the command line; its packaging, metadata, polling and
+unpacking are unit tests (`test_kaggle_train`, with the kaggle CLI faked) in `test-ros.sh`. The real upload and GPU run
+needs a Kaggle token and is run by hand (`--dry-run` shows the plan; `--smoke` is a 2-epoch trial). `./scripts/train.sh
+export-check [--incremental]` runs the recipe's export half on an untrained model on the CPU (about 3 GB for a PyTorch
+virtualenv, first run only).
+
 ## Increment 3 status in these checks
 
 Increment 3 (Intermediate Heat) is **partial**: stages S and A (course model,
