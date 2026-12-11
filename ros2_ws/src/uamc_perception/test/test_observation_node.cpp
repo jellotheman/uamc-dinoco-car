@@ -212,6 +212,68 @@ TEST_F(ObservationNodeTest, SignsLightsAndPedestriansComeOutTypedWithSourceCamer
   EXPECT_GT(objects.objects[0].pose.covariance[0], 0.0);
 }
 
+// S4 (stage B review): the detection's image is found by time, so a slow detector (the Pi with the
+// whole stack) still finds it. Twelve camera frames, 0.37 s, pass before the detection arrives.
+TEST_F(ObservationNodeTest, ALateDetectionStillFindsItsImageByTime)
+{
+  node_ = std::make_shared<ObservationNode>(options());
+  const CameraGeometry camera = sim_camera();
+  cv::Mat image(kHeight, kWidth, CV_8UC3, cv::Scalar(120, 120, 120));
+  const auto box = draw_housing(image, camera, 1.2, 0.25, 0, cv::Scalar(0, 0, 255));
+  auto header_at = [](int ms) {
+      std_msgs::msg::Header header;
+      header.stamp.sec = 100 + ms / 1000;
+      header.stamp.nanosec = static_cast<uint32_t>(ms % 1000) * 1000000U;
+      header.frame_id = "camera_optical";
+      return header;
+    };
+  sensor_msgs::msg::CameraInfo info;
+  info.header = header_at(0);
+  info.width = kWidth;
+  info.height = kHeight;
+  info.k = {kFocal, 0, 320, 0, kFocal, 240, 0, 0, 1};
+  info.p = {kFocal, 0, 320, 0, 0, kFocal, 240, 0, 0, 0, 1, 0};
+  info.distortion_model = "plumb_bob";
+  info.d = {0, 0, 0, 0, 0};
+  for (int i = 0; i < 12; ++i) {
+    info.header = header_at(i * 33);
+    info_pub_->publish(info);
+    image_pub_->publish(*cv_bridge::CvImage(header_at(i * 33), "bgr8", image).toImageMsg());
+    spin_until([] {return false;}, 15ms);
+  }
+  vision_msgs::msg::Detection2DArray array;
+  array.header = header_at(0);  // the oldest of the twelve
+  vision_msgs::msg::Detection2D d;
+  d.header = array.header;
+  vision_msgs::msg::ObjectHypothesisWithPose h;
+  h.hypothesis.class_id = "traffic_light";
+  h.hypothesis.score = 0.8;
+  d.results.push_back(h);
+  d.bbox.center.position.x = box.cx;
+  d.bbox.center.position.y = box.cy;
+  d.bbox.size_x = box.width;
+  d.bbox.size_y = box.height;
+  array.detections.push_back(d);
+  detections_pub_->publish(array);
+  ASSERT_TRUE(spin_until([&] {return !signals_.empty();}));
+  EXPECT_EQ(signals_.back().meta.reason.find("no longer buffered"), std::string::npos)
+    << signals_.back().meta.reason;
+  ASSERT_EQ(signals_.back().signals.size(), 1u);
+  EXPECT_EQ(node_->missed_images(), 0u);
+}
+
+TEST_F(ObservationNodeTest, ADetectionWhoseImageIsGoneIsCountedNotSilent)
+{
+  node_ = std::make_shared<ObservationNode>(options());
+  vision_msgs::msg::Detection2DArray array;
+  array.header.stamp.sec = 100;
+  array.header.frame_id = "camera_optical";
+  detections_pub_->publish(array);
+  ASSERT_TRUE(spin_until([&] {return !signals_.empty();}));
+  EXPECT_EQ(node_->missed_images(), 1u);
+  EXPECT_NE(signals_.back().meta.reason.find("no longer buffered"), std::string::npos);
+}
+
 TEST_F(ObservationNodeTest, PublishesNothingWhileThereAreNoDetections)
 {
   node_ = std::make_shared<ObservationNode>(options());

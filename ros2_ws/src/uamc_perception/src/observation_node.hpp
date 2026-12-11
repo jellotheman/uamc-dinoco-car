@@ -35,6 +35,8 @@ public:
 
   /// Detection messages turned into observations so far (for the tests).
   uint64_t frames_processed() const {return frames_processed_;}
+  /// Detections whose image was no longer (or not yet) buffered (for the tests).
+  uint64_t missed_images() const {return missed_images_;}
 
 private:
   void on_detections(vision_msgs::msg::Detection2DArray::ConstSharedPtr detections);
@@ -52,7 +54,8 @@ private:
   sensor_msgs::msg::CameraInfo::ConstSharedPtr camera_info_;
   CameraCalibrationResult calibration_;
   std::deque<sensor_msgs::msg::Image::ConstSharedPtr> images_;
-  size_t image_buffer_ = 8;
+  double image_buffer_s_ = 1.0;  ///< images kept this long (by stamp) to find a detection's image
+  size_t image_buffer_max_ = 150;
   sensor_msgs::msg::LaserScan::ConstSharedPtr scan_;
   double scan_max_skew_s_ = 0.2;
   double max_gap_s_ = 1.0;
@@ -77,6 +80,8 @@ private:
   uint64_t frames_processed_ = 0;
   uint64_t frames_since_report_ = 0;
   uint64_t unplaced_since_report_ = 0;
+  uint64_t missed_images_ = 0;
+  uint64_t missed_since_report_ = 0;
   rclcpp::Time last_report_;
   bool saw_detections_ = false;
 };

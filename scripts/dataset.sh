@@ -10,7 +10,7 @@ Usage:
                        [--domain ID] [INSTALL]
   ./scripts/dataset.sh check DATASET_DIR [INSTALL]
   ./scripts/dataset.sh evaluate DATASET_DIR --mode oracle|model [--split holdout|val|train|all]
-                       [--detector-params FILE] [--alias model_name=our_name,...] [--iou 0.5]
+                       [--detector-params FILE] [--observation-params FILE] [--alias model_name=our_name,...] [--iou 0.5]
                        [--limit N] [--out DIR] [--title TEXT] [--note TEXT]... [INSTALL]
 
 INSTALL is --install-base DIR or --incremental [DIR] (the same persistent workspace as
@@ -25,7 +25,9 @@ evaluate   Runs the detector over a split with evaluate_detector and writes OUT/
            --mode oracle uses the labelled boxes as the detections (range and light state alone).
            --mode model reads the model from --detector-params, the same file object_detector uses
            (it needs a build with NCNN: UAMC_NCNN_PREFIX). --alias maps a model's class names onto the
-           dataset's, e.g. "stop sign=stop" for the COCO smoke model.
+           dataset's, e.g. "stop sign=stop" for the COCO smoke model. --observation-params FILE
+           (default: the installed observation.yaml) gives the range and light-state steps the
+           observation node's own values.
 USAGE
 }
 
@@ -46,6 +48,7 @@ domain=120
 mode=''
 split=holdout
 params=''
+observation_params=''
 alias_map=''
 iou=''
 limit=''
@@ -64,6 +67,7 @@ while (( $# > 0 )); do
     --mode) mode=$2; shift 2 ;;
     --split) split=$2; shift 2 ;;
     --detector-params) params=$2; shift 2 ;;
+    --observation-params) observation_params=$2; shift 2 ;;
     --alias) alias_map=$2; shift 2 ;;
     --iou) iou=$2; shift 2 ;;
     --limit) limit=$2; shift 2 ;;
@@ -125,6 +129,11 @@ print(json.dumps(check_dataset(sys.argv[1]), indent=1))' "$target"
     mkdir -p "$out"
     tool="$(ros2 pkg prefix uamc_perception)/lib/uamc_perception/evaluate_detector"
     args=(--dataset "$target" --split "$split" --mode "$mode" --out "$out/results.tsv")
+    # The range and light-state steps run with the observation node's own values (default: the
+    # installed config/observation.yaml), so the table judges what the node runs.
+    observation_params=${observation_params:-$(ros2 pkg prefix uamc_perception)/share/uamc_perception/config/observation.yaml}
+    mapfile -t observation_args < <(python3 -m uamc_sim.eval_args --observation "$observation_params")
+    args+=("${observation_args[@]}")
     [[ -n "$iou" ]] && args+=(--iou "$iou")
     [[ -n "$limit" ]] && args+=(--limit "$limit")
     [[ -n "$alias_map" ]] && args+=(--alias "$alias_map")

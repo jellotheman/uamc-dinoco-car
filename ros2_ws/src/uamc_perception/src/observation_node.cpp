@@ -53,35 +53,26 @@ void fill_header(Message & message, const std_msgs::msg::Header & image_header)
 ObservationNode::ObservationNode(const rclcpp::NodeOptions & options)
 : rclcpp::Node("observation_node", options), transforms_(get_clock()), listener_(transforms_)
 {
-  config_.light_class = declare_parameter<std::string>("light_class", config_.light_class);
-  config_.pedestrian_class = declare_parameter<std::string>("pedestrian_class", config_.pedestrian_class);
-  config_.car_class = declare_parameter<std::string>("car_class", config_.car_class);
-  config_.sign_height_m = declare_parameter<double>("sign_height_m", config_.sign_height_m);
-  config_.light_height_m = declare_parameter<double>("light_height_m", config_.light_height_m);
-  const auto rule = [this](const char * name, VoteRule fallback) {
-      VoteRule r;
-      r.window = static_cast<int>(declare_parameter<int64_t>(std::string(name) + "_window", fallback.window));
-      r.required = static_cast<int>(
-        declare_parameter<int64_t>(std::string(name) + "_required", fallback.required));
-      return r;
-    };
-  config_.sign_rule = rule("sign", config_.sign_rule);
-  config_.signal_rule = rule("signal", config_.signal_rule);
-  config_.object_rule = rule("object", config_.object_rule);
-  config_.known_size.pixel_sigma =
-    declare_parameter<double>("pixel_sigma_px", config_.known_size.pixel_sigma);
-  config_.known_size.min_height_px =
-    declare_parameter<double>("min_box_height_px", config_.known_size.min_height_px);
-  config_.light.min_peak = static_cast<int>(declare_parameter<int64_t>("light_min_peak", config_.light.min_peak));
-  config_.light.min_contrast =
-    static_cast<int>(declare_parameter<int64_t>("light_min_contrast", config_.light.min_contrast));
-  config_.lidar.margin_rad = declare_parameter<double>("lidar_margin_rad", config_.lidar.margin_rad);
-  config_.lidar.min_points = static_cast<size_t>(
-    declare_parameter<int64_t>("lidar_min_points", static_cast<int64_t>(config_.lidar.min_points)));
-  config_.lidar.cluster_gap_m = declare_parameter<double>("lidar_cluster_gap_m", config_.lidar.cluster_gap_m);
+  // The same names and defaults the offline evaluation reads from observation.yaml.
+  struct RosParameters : ParameterSource
+  {
+    explicit RosParameters(rclcpp::Node & n) : node(n) {}
+    std::string text(const std::string & name, const std::string & fallback) override
+    {return node.declare_parameter<std::string>(name, fallback);}
+    double number(const std::string & name, double fallback) override
+    {return node.declare_parameter<double>(name, fallback);}
+    int64_t integer(const std::string & name, int64_t fallback) override
+    {return node.declare_parameter<int64_t>(name, fallback);}
+    rclcpp::Node & node;
+  } parameters(*this);
+  config_ = pipeline_config_from(parameters, config_);
   scan_max_skew_s_ = declare_parameter<double>("scan_max_skew_s", scan_max_skew_s_);
   max_gap_s_ = declare_parameter<double>("max_gap_s", max_gap_s_);
-  image_buffer_ = static_cast<size_t>(std::max<int64_t>(1, declare_parameter<int64_t>("image_buffer", 8)));
+  // Images are kept by age, not by count: a slow detector (the Pi with the whole stack) still finds
+  // the image its detections came from. The cap only bounds memory.
+  image_buffer_s_ = std::max(0.1, declare_parameter<double>("image_buffer_s", image_buffer_s_));
+  image_buffer_max_ = static_cast<size_t>(std::max<int64_t>(
+      1, declare_parameter<int64_t>("image_buffer_max", static_cast<int64_t>(image_buffer_max_))));
   bind_ahead_m_ = declare_parameter<double>("bind_ahead_m", bind_ahead_m_);
   bind_behind_m_ = declare_parameter<double>("bind_behind_m", bind_behind_m_);
   pipeline_ = std::make_unique<ObservationPipeline>(config_);
@@ -99,8 +90,13 @@ ObservationNode::ObservationNode(const rclcpp::NodeOptions & options)
   image_sub_ = create_subscription<sensor_msgs::msg::Image>(
     topic("image_topic", "/camera/image_raw"), rclcpp::SensorDataQoS(),
     [this](sensor_msgs::msg::Image::ConstSharedPtr image) {
+      const rclcpp::Time newest(image->header.stamp);
       images_.push_back(std::move(image));
-      while (images_.size() > image_buffer_) {images_.pop_front();}
+      while (images_.size() > image_buffer_max_ ||
+        (images_.size() > 1 && (newest - rclcpp::Time(images_.front()->header.stamp)).seconds() > image_buffer_s_))
+      {
+        images_.pop_front();
+      }
     });
   info_sub_ = create_subscription<sensor_msgs::msg::CameraInfo>(
     topic("camera_info_topic", "/camera/camera_info"), rclcpp::SensorDataQoS(),
@@ -231,6 +227,8 @@ void ObservationNode::on_detections(vision_msgs::msg::Detection2DArray::ConstSha
     }
   } else {
     note = "the detection's image is no longer buffered; light states unavailable. ";
+    ++missed_images_;
+    ++missed_since_report_;
   }
   frame.scan = scan_near(stamp);
   for (const auto & d : detections->detections) {
@@ -344,11 +342,13 @@ void ObservationNode::report(const rclcpp::Time & now)
   } else {
     RCLCPP_INFO(
       get_logger(), "Observation: %lu detector frames in the last %.0f s, %lu confirmed objects "
-      "left unplaced (no LiDAR range)", static_cast<unsigned long>(frames_since_report_),
-      (now - last_report_).seconds(), static_cast<unsigned long>(unplaced_since_report_));
+      "left unplaced (no LiDAR range), %lu detections whose image was no longer buffered",
+      static_cast<unsigned long>(frames_since_report_), (now - last_report_).seconds(),
+      static_cast<unsigned long>(unplaced_since_report_), static_cast<unsigned long>(missed_since_report_));
   }
   frames_since_report_ = 0;
   unplaced_since_report_ = 0;
+  missed_since_report_ = 0;
   last_report_ = now;
 }
 

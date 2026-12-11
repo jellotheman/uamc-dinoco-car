@@ -5,6 +5,8 @@
 //
 //   evaluate_detector --dataset DIR --split holdout|val|train|all --mode oracle|model --out results.tsv
 //       [--iou 0.5] [--limit N] [--alias model_name=our_name,...]
+//       [--obs name=value ...]  the node's observation.yaml values (light thresholds, sizes, classes)
+//       [--strides 8,16,32]
 //       model mode: --param m.param --bin m.bin --classes classes.txt [--input 416x320]
 //       [--in-name in0] [--out-name out0] [--threads 2] [--rgb] [--mean r,g,b] [--norm r,g,b]
 //       [--score 0.3] [--nms 0.45]
@@ -94,6 +96,7 @@ int main(int argc, char ** argv)
   std::string out_path;
   std::string classes_path;
   std::map<std::string, std::string> aliases;
+  std::map<std::string, std::string> observation_values;
   size_t limit = 0;
   evaluation::Options options;
   detection::YoloxOptions yolox;
@@ -117,6 +120,18 @@ int main(int argc, char ** argv)
       else if (arg == "--limit") {limit = static_cast<size_t>(std::stoul(value()));}
       else if (arg == "--alias") {aliases = parse_aliases(value());}
       else if (arg == "--classes") {classes_path = value();}
+      else if (arg == "--obs") {
+        const std::string v = value();
+        const auto eq = v.find('=');
+        if (eq == std::string::npos) {throw std::invalid_argument("--obs wants name=value");}
+        observation_values[v.substr(0, eq)] = v.substr(eq + 1);
+      }
+      else if (arg == "--strides") {
+        yolox.strides.clear();
+        std::stringstream ss(value());
+        std::string part;
+        while (std::getline(ss, part, ',')) {yolox.strides.push_back(std::stoi(part));}
+      }
       else if (arg == "--score") {yolox.score_threshold = std::stof(value());}
       else if (arg == "--nms") {yolox.nms_threshold = std::stof(value());}
       else if (arg == "--input") {
@@ -137,6 +152,8 @@ int main(int argc, char ** argv)
 #endif
       else {throw std::invalid_argument("unknown option " + arg + " (see the file header)");}
     }
+    observation::MapParameters parameters(observation_values);
+    options.pipeline = observation::pipeline_config_from(parameters, options.pipeline);
     if (dataset.empty() || out_path.empty() || (mode != "oracle" && mode != "model")) {
       throw std::invalid_argument("need --dataset, --out and --mode oracle|model (see the file header)");
     }

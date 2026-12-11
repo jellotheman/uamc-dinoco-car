@@ -36,6 +36,24 @@ FrameInput frame_with_sign(const CameraGeometry & camera, double ahead, const st
   return frame;
 }
 
+// S5 (stage B review): the offline evaluation and the node read the same names.
+TEST(PipelineConfigFrom, ReadsTheNamesOfObservationYamlAndKeepsDefaultsForTheRest)
+{
+  MapParameters values({{"light_min_peak", "130"}, {"sign_height_m", "0.07"}, {"sign_window", "7"},
+      {"sign_required", "4"}, {"car_class", "car"}, {"lidar_min_points", "5"}});
+  const auto config = pipeline_config_from(values);
+  EXPECT_EQ(config.light.min_peak, 130);
+  EXPECT_NEAR(config.sign_height_m, 0.07, 1e-12);
+  EXPECT_EQ(config.sign_rule.window, 7);
+  EXPECT_EQ(config.sign_rule.required, 4);
+  EXPECT_EQ(config.car_class, "car");
+  EXPECT_EQ(config.lidar.min_points, 5u);
+  const PipelineConfig defaults;
+  EXPECT_EQ(config.light.min_contrast, defaults.light.min_contrast);
+  EXPECT_EQ(config.signal_rule.window, defaults.signal_rule.window);
+  EXPECT_NEAR(config.light_height_m, defaults.light_height_m, 1e-12);
+}
+
 TEST(ObservationPipeline, ASignIsConfirmedOnTheThirdFrameOfFiveAndPlacedByKnownSize)
 {
   const auto camera = sim_camera();

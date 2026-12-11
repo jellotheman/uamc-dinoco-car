@@ -20,6 +20,51 @@ cv::Rect crop_rect(const PixelBox & box, const cv::Size & image)
 
 }  // namespace
 
+PipelineConfig pipeline_config_from(ParameterSource & source, PipelineConfig config)
+{
+  config.light_class = source.text("light_class", config.light_class);
+  config.pedestrian_class = source.text("pedestrian_class", config.pedestrian_class);
+  config.car_class = source.text("car_class", config.car_class);
+  config.sign_height_m = source.number("sign_height_m", config.sign_height_m);
+  config.light_height_m = source.number("light_height_m", config.light_height_m);
+  const auto rule = [&source](const char * name, VoteRule fallback) {
+      VoteRule r;
+      r.window = static_cast<int>(source.integer(std::string(name) + "_window", fallback.window));
+      r.required = static_cast<int>(source.integer(std::string(name) + "_required", fallback.required));
+      return r;
+    };
+  config.sign_rule = rule("sign", config.sign_rule);
+  config.signal_rule = rule("signal", config.signal_rule);
+  config.object_rule = rule("object", config.object_rule);
+  config.known_size.pixel_sigma = source.number("pixel_sigma_px", config.known_size.pixel_sigma);
+  config.known_size.min_height_px = source.number("min_box_height_px", config.known_size.min_height_px);
+  config.light.min_peak = static_cast<int>(source.integer("light_min_peak", config.light.min_peak));
+  config.light.min_contrast = static_cast<int>(source.integer("light_min_contrast", config.light.min_contrast));
+  config.lidar.margin_rad = source.number("lidar_margin_rad", config.lidar.margin_rad);
+  config.lidar.min_points = static_cast<size_t>(
+    source.integer("lidar_min_points", static_cast<int64_t>(config.lidar.min_points)));
+  config.lidar.cluster_gap_m = source.number("lidar_cluster_gap_m", config.lidar.cluster_gap_m);
+  return config;
+}
+
+std::string MapParameters::text(const std::string & name, const std::string & fallback)
+{
+  const auto found = values_.find(name);
+  return found == values_.end() ? fallback : found->second;
+}
+
+double MapParameters::number(const std::string & name, double fallback)
+{
+  const auto found = values_.find(name);
+  return found == values_.end() ? fallback : std::stod(found->second);
+}
+
+int64_t MapParameters::integer(const std::string & name, int64_t fallback)
+{
+  const auto found = values_.find(name);
+  return found == values_.end() ? fallback : static_cast<int64_t>(std::stoll(found->second));
+}
+
 ObservationPipeline::ObservationPipeline(PipelineConfig config)
 : config_(std::move(config)), signs_(config_.sign_rule), lights_(config_.signal_rule),
   objects_(config_.object_rule)

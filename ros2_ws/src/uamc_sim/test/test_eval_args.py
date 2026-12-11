@@ -58,3 +58,26 @@ def test_a_file_without_a_model_is_refused(tmp_path):
     path.write_text('object_detector:\n  ros__parameters:\n    model_param: ""\n')
     with pytest.raises(ValueError, match='model_param'):
         eval_args.detector_args(path, default_classes='/x')
+
+
+def test_the_observation_nodes_values_become_obs_arguments(tmp_path):
+    path = tmp_path / 'o.yaml'
+    path.write_text('observation_node:\n  ros__parameters:\n    light_min_peak: 120\n    sign_height_m: 0.07\n'
+                    '    light_class: traffic_light\n    some_list: [1, 2]\n')
+    args = eval_args.observation_args(path)
+    assert args == ['--obs', 'light_min_peak=120', '--obs', 'sign_height_m=0.07', '--obs', 'light_class=traffic_light']
+
+
+def test_strides_are_passed_through(tmp_path):
+    path = tmp_path / 'p.yaml'
+    path.write_text(PARAMS + '    strides: [16, 32]\n')
+    args = eval_args.detector_args(path)
+    assert args[args.index('--strides') + 1] == '16,32'
+
+
+def test_the_shipped_observation_yaml_is_all_known_to_the_pipeline():
+    # Every shipped value is either a pipeline name or one the node reads itself; nothing is lost.
+    from pathlib import Path
+    shipped = Path(__file__).resolve().parents[2] / 'uamc_perception/config/observation.yaml'
+    names = {a.split('=')[0] for a in eval_args.observation_args(shipped)[1::2]}
+    assert {'light_min_peak', 'light_min_contrast', 'sign_height_m', 'light_height_m'} <= names

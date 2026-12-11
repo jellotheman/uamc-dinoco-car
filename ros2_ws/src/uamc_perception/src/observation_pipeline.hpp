@@ -3,8 +3,11 @@
 // over the voting, range and light-state cores; the node only moves messages in and out.
 #pragma once
 
+#include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "opencv2/core.hpp"
@@ -39,6 +42,34 @@ struct PipelineConfig
   KnownSizeOptions known_size;
   LightOptions light;
   LidarOptions lidar;
+};
+
+/// Where the pipeline's tunable values come from, by the names `config/observation.yaml` uses. The
+/// node reads its ROS parameters through one, the offline evaluation reads the same file's values
+/// through another, so the table judges the light reader and the range the node runs (S5).
+class ParameterSource
+{
+public:
+  virtual ~ParameterSource() = default;
+  virtual std::string text(const std::string & name, const std::string & fallback) = 0;
+  virtual double number(const std::string & name, double fallback) = 0;
+  virtual int64_t integer(const std::string & name, int64_t fallback) = 0;
+};
+
+/// The one place that maps parameter names onto a PipelineConfig; `base` supplies the defaults.
+PipelineConfig pipeline_config_from(ParameterSource & source, PipelineConfig base = {});
+
+/// A ParameterSource over name/value text pairs (the evaluation's command line, tests).
+class MapParameters : public ParameterSource
+{
+public:
+  explicit MapParameters(std::map<std::string, std::string> values) : values_(std::move(values)) {}
+  std::string text(const std::string & name, const std::string & fallback) override;
+  double number(const std::string & name, double fallback) override;
+  int64_t integer(const std::string & name, int64_t fallback) override;
+
+private:
+  std::map<std::string, std::string> values_;
 };
 
 struct FrameInput
