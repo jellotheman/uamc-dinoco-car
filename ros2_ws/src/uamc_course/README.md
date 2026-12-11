@@ -16,6 +16,7 @@ Contract: [IF-COURSE](../../../docs/design/interface-control.md#if-course).
 | `overlay.hpp`, `parse_overlay`, `load_overlay_file` | YAML via yaml-cpp: `course` header (id, revision, source, `traffic_side`, optional `graph_sha256` pin), `starts`, `stop_lines`, `signals` (per movement), `crosswalks`, `signs`, `parking_bays`, `roundabouts`, typed `zones` with rules (type plus string parameters, for lane-use, bus-lane and fog rules), `speed_hints`, `closures`. One ID namespace across the file. |
 | `snapshot.hpp`, `CourseSnapshot::build` | Applies the traffic side, validates every reference, resolves start poses, returns `shared_ptr<const CourseSnapshot>`. |
 | `route.hpp` | `RouteProvider` interface (the seam for `nav2_route` later) and `DijkstraRouteProvider`: shortest path over directed edge IDs, cost in metres, `via` nodes, `blocked_edges` input. `route_is_legal` checks any edge list. |
+| `reference.hpp`, `build_reference` | The reference builder (T2): a planned route (edge IDs) becomes one `ArcLengthPath`. Drawn nodes are joined by straight edges and every corner becomes a circular fillet (line-arc-line, the construction behind Dubins paths): at least the minimum radius (`ReferenceConfig::min_radius_m`, default 0.411 m, provisional), as gentle as the neighbouring corners allow. Output is tangent-continuous with exact piecewise-constant curvature, resampled every 5 cm. A corner the edge lengths cannot round to the minimum radius gives a `ReferenceRefusal` (`reference.radius_below_minimum`) naming the movement (two edge IDs and the node), the metres along the route and the radius it would achieve; no path is returned. |
 | `error.hpp` | `CourseError` carries every `Issue` (stable `code` plus message), not only the first. |
 
 ## Rules to know
@@ -39,8 +40,25 @@ Contract: [IF-COURSE](../../../docs/design/interface-control.md#if-course).
 - **Start pose (D12).** `starts` store a node plus an offset and heading as
   course data. The task definition picks which start to use later. Heading is
   explicit `yaw_rad`, or the direction of the node's single outgoing edge.
-- **Not here.** Reference-path smoothing (T2), localization (T5), world writing
-  (T6).
+- **One arc-length parameterisation.** `ArcLengthPath` is the only definition of
+  route `s`. Each `ReferencePoint` carries `s`, pose, signed curvature, the
+  source edge ID, `dotted`, a speed hint (lowest of the overlay `speed_hints`
+  and zone `speed_limit` rules with a `speed_mps` parameter that cover the
+  edge) and a motion (`Forward`; `Reverse` is unused until T11). `project(x, y)`
+  gives `(s, d, psi)` with `d` positive left, and an `s` window for routes that
+  pass the same spot twice (T5's route cursor). `spans()`, `s_of_edge_offset`
+  and `edge_offset_of_s` map between an (edge, offset) cursor and `s`.
+- **Reference output.** The ROS-free builder lives here, not in a new package,
+  because it needs only the snapshot and T5 needs the same type. The tracker
+  seam is `ReferenceAdapter::adapt_course` in
+  [uamc_mission](../uamc_mission/README.md), which slices a window of the path
+  into the frame a tracker declares. Nothing in a launch file calls it yet.
+- **Smoothing limits.** A fillet cannot use more than the edge length that its
+  neighbours leave, so the check is stricter than a three-point circumradius:
+  on the real graph 14 movements (keep right) and 13 (keep left) cannot be
+  rounded to 0.411 m. See the T2 entry on the
+  [decisions page](../../../docs/wiki/2026-12-10-increment-03-decisions.md).
+- **Not here.** Localization (T5), world writing (T6).
 
 ## Test data and practice data
 

@@ -1,5 +1,6 @@
 #include "uamc_mission/reference_adapter.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -70,6 +71,69 @@ AdaptedReference ReferenceAdapter::adapt(
     path.poses[i].yaw = yaw;
   }
   path.poses.back().yaw = yaw;
+  return {std::move(path), std::nullopt};
+}
+
+AdaptedReference ReferenceAdapter::adapt_course(
+  const uamc_course::ArcLengthPath & course_path, double s_begin, double length_m,
+  const OdomFromCourse & odom_from_course, std::int64_t stamp_ns, std::int64_t now_ns)
+{
+  if (!std::isfinite(s_begin) || !std::isfinite(length_m) || length_m <= 0.0 ||
+    !std::isfinite(odom_from_course.x) || !std::isfinite(odom_from_course.y) ||
+    !std::isfinite(odom_from_course.yaw))
+  {
+    return refuse(TrackFailure::NoReference, "empty or non-finite course window");
+  }
+  if (now_ns - stamp_ns > max_age_ns_) {
+    return refuse(TrackFailure::StaleReference, "course reference too old");
+  }
+  const double s_end = std::min(s_begin + length_m, course_path.length());
+  s_begin = std::max(s_begin, 0.0);
+  if (!(s_end > s_begin)) {
+    return refuse(TrackFailure::NoReference, "course window is outside the path");
+  }
+
+  // Course -> odom, then (body frame only) odom -> body.
+  std::optional<OdomFromBody> body;
+  if (frame_ == ReferenceFrame::Body) {
+    body = lookup_ ? lookup_(stamp_ns) : std::nullopt;
+    if (!body || !std::isfinite(body->x) || !std::isfinite(body->y) || !std::isfinite(body->yaw)) {
+      return refuse(TrackFailure::PoseUnavailable, "odom to base_link transform unavailable at stamp");
+    }
+  }
+  const auto place = [&](double x, double y, double yaw) {
+      const double cc = std::cos(odom_from_course.yaw);
+      const double sc = std::sin(odom_from_course.yaw);
+      ReferencePose odom{odom_from_course.x + cc * x - sc * y,
+        odom_from_course.y + sc * x + cc * y, yaw + odom_from_course.yaw};
+      if (!body) {return odom;}
+      const double cb = std::cos(body->yaw);
+      const double sb = std::sin(body->yaw);
+      const double dx = odom.x - body->x;
+      const double dy = odom.y - body->y;
+      return ReferencePose{cb * dx + sb * dy, -sb * dx + cb * dy, odom.yaw - body->yaw};
+    };
+
+  ReferencePath path;
+  path.stamp_ns = stamp_ns;
+  path.id = next_id_++;
+  const auto first = course_path.at(s_begin);
+  path.direction =
+    first.motion == uamc_course::Motion::Reverse ? Direction::Reverse : Direction::Forward;
+  const auto add = [&](const uamc_course::ReferencePoint & p) {
+      auto pose = place(p.x, p.y, p.yaw);
+      pose.yaw = std::atan2(std::sin(pose.yaw), std::cos(pose.yaw));
+      path.poses.push_back(pose);
+    };
+  add(first);
+  for (const auto & p : course_path.points()) {
+    if (p.s <= s_begin) {continue;}
+    if (p.s > s_end || p.motion != first.motion) {break;}
+    add(p);
+  }
+  if (path.poses.size() < 2) {
+    return refuse(TrackFailure::NoReference, "course window holds fewer than two points");
+  }
   return {std::move(path), std::nullopt};
 }
 }  // namespace uamc

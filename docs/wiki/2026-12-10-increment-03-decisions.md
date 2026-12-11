@@ -872,3 +872,52 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
     and `lane` otherwise. After the last small edit (the `yaw_of` consolidation) the mission, task and
     operator packages passed again (229 tests) and `test-sim.sh quick` passed
     (qual nominal, basic nominal). Evidence: `increment-03-evidence/T4/`.
+
+- **2026-12-11, T2 reference builder (`uamc_course/reference.hpp`).** Commit: see the
+  `T2:` commit on `increment-3`. ROS-free `build_reference(course, route_edges,
+  config)` returns an `ArcLengthPath` or named refusals; `ReferenceAdapter::adapt_course`
+  in `uamc_mission` is the output through the existing adapter. No message changed
+  and no launch file touched, so no T3a-rule commit part was needed.
+  - **Placement.** Inside `uamc_course` as a `reference` module, not a sibling
+    package: it needs only the snapshot, T5 needs the same type, and a second
+    package would add a dependency edge for no isolation gain. Only T1's code
+    parses course files; this module takes the snapshot.
+  - **Method.** Corner blending by circular fillets (line-arc-line, the geometry of
+    Dubins paths), chosen over a Catmull-Rom spline because curvature is exact and
+    bounded by construction, so the check is a proof rather than a sampled test
+    (the research page offered both). Each corner gets a tangent length of at least
+    `r_min * tan(turn/2)`; where two corners share an edge the demands are scaled
+    by one factor (best possible for the smaller radius); if the radius falls under
+    the minimum the build is refused. When feasible, corners then grow toward
+    rounding at edge midpoints, so curvature stays gentle (a 0.70 m roundabout is
+    not turned into 0.411 m arcs). Curvature steps from 0 to 1/R at arc joins; a
+    clothoid transition would remove them and is not needed for RPP.
+  - **Parameterisation.** `ArcLengthPath` is the single `s` definition (T5 reuses
+    it: `project` returns `(s, d, psi)`, with an `s` window for loops;
+    `spans`, `s_of_edge_offset`, `edge_offset_of_s` map a route cursor). Points carry
+    `s`, pose, signed curvature, source edge, `dotted`, optional speed hint and
+    motion (`Forward` only until T11). Speed hint: lowest of overlay `speed_hints`
+    and zone `speed_limit` rules (`speed_mps` parameter) over the edge.
+  - **Findings (course geometry).** With every movement in context (one edge before
+    and after, 715 routes each side), 699 build and the rest refuse. Refused
+    movements, with the best radius the edge lengths allow (needed 0.411 m).
+    Keep right: 1209-1210 at node 186 (0.17), 1210-1238 at 210 (0.12), 1223-1224 at
+    199 and 1224-1225 at 200 (0.39), 1231-1232 at 206 (0.35), 1232-1233 at 207
+    (0.30), 1233-1235 at 208 (0.34), 1238-1211 at 187 (0.24), 1289-1290 at 262 and
+    1290-1273 at 245 (0.25), 1297-1298 at 270 and 1298-1270 at 242 (0.24),
+    1516-1517 at 482 and 1517-1436 at 402 (0.33). Keep left (the reverse of the
+    same drawn segments): 13 movements at the same nodes (186, 187, 199, 200, 207,
+    208, 210, 242, 245, 262, 270, 402, 482), radius 0.12 to 0.39. They cluster at
+    a few nodes, as the 13 raw triples under 0.411 m predicted. The roundabout
+    (333-341) and the junction near 57-60 build. The check is stricter than a
+    circumradius (a fillet may only use the edge length its neighbours leave), so
+    some refusals are marginal (0.39 m); T5/T6 should treat these nodes as places
+    where the path needs a hand-written arc or more nodes, not as sim failures.
+    A U-turn at one node is refused with a radius near zero.
+  - **Choices.** Radius is `ReferenceConfig::min_radius_m` (default 0.411, provisional);
+    spacing 5 cm. Route `s` is for the smoothed path (shorter than the drawn route
+    by the corner cuts). A route that uses an edge twice has two spans;
+    `s_of_edge_offset` returns the first.
+  - **Checks.** `./scripts/test-ros.sh --incremental --packages-select uamc_course
+    uamc_mission`: 260 tests pass (18 new reference tests incl. both traffic sides
+    over every movement, 4 new adapter tests). `MAKEFLAGS=-j2 ./scripts/test-ros.sh --incremental`: 1622 tests, 0 failures, 2 skipped. No launch or live code touched, so test-sim was not run.

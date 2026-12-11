@@ -95,6 +95,13 @@ from `/odometry/filtered` as the `TrackerState`; missing odometry is
 `sensor_timeout_s`. Mission creates its TF listener only for an odom-frame tracker.
 One TF buffer serves both instances.
 
+`ReferenceAdapter::adapt_course` (T2) is the same seam for a route reference:
+it slices `[s, s + length]` out of an `uamc_course::ArcLengthPath`, transforms it
+from the course frame by an `OdomFromCourse` pose (and then to the body frame
+for a body-frame tracker), cuts the window where forward becomes reverse, and
+refuses a stale, empty or untransformable window like `adapt`. Nothing calls it
+yet: the course matcher (T5) supplies `s` and the transform.
+
 Behaviour that differs only for an odom-frame tracker:
 
 - **Lead tolerance.** Images arrive at 10 Hz and odometry about every 34 ms, so an

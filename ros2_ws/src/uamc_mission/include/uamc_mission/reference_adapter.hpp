@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 
+#include "uamc_course/reference.hpp"
 #include "uamc_tracking/tracker.hpp"
 
 namespace uamc
@@ -26,6 +27,16 @@ struct OdomFromBody
 
 // Looks up odom <- base_link at a time. Returns nothing when the transform is
 // unavailable (no data, extrapolation). Injected so the adapter has no ROS.
+// Pose of the course frame's origin in the odom frame (the inverse of what a
+// course matcher publishes as map -> odom). Identity when course and odom are
+// the same frame.
+struct OdomFromCourse
+{
+  double x;
+  double y;
+  double yaw;
+};
+
 using OdomFromBodyLookup = std::function<std::optional<OdomFromBody>(std::int64_t stamp_ns)>;
 
 struct AdaptedReference
@@ -51,6 +62,17 @@ public:
 
   AdaptedReference adapt(
     const std::vector<BodyPoint> & points, std::int64_t stamp_ns, std::int64_t now_ns);
+
+  // The window [s_begin, s_begin + length_m] of a route reference (T2), in the
+  // frame the tracker declares. The window is cut where the path's direction
+  // changes, so one reference never mixes forward and reverse; its direction
+  // is that of its first point. `stamp_ns` is the time of the pose estimate
+  // that chose `s_begin` and `odom_from_course`. Refused like `adapt`: empty
+  // or non-finite window, stale stamp, or (body frame) no transform. Every
+  // call yields a new path id.
+  AdaptedReference adapt_course(
+    const uamc_course::ArcLengthPath & path, double s_begin, double length_m,
+    const OdomFromCourse & odom_from_course, std::int64_t stamp_ns, std::int64_t now_ns);
 
 private:
   ReferenceFrame frame_;

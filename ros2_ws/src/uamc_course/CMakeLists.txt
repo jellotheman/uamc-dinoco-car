@@ -11,7 +11,8 @@ add_library(uamc_course SHARED
   src/graphml.cpp
   src/overlay.cpp
   src/snapshot.cpp
-  src/route.cpp)
+  src/route.cpp
+  src/reference.cpp)
 target_compile_features(uamc_course PUBLIC cxx_std_17)
 target_include_directories(uamc_course PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
@@ -23,6 +24,10 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(course_test test/test_course.cpp)
   target_link_libraries(course_test uamc_course)
+  ament_add_gtest(reference_test test/test_reference.cpp)
+  target_link_libraries(reference_test uamc_course)
+  target_compile_definitions(reference_test PRIVATE
+    UAMC_COURSE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
   target_compile_definitions(course_test PRIVATE
     UAMC_COURSE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
 endif()
