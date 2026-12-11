@@ -14,7 +14,6 @@ from pytest import fixture, raises
 @fixture
 def course():
     package = Path(__file__).resolve().parents[1]
-    shared = run_path(str(package / 'scripts/score_practice'))
     scorer = run_path(str(package / 'scripts/score_basic'))
     scene = json.loads((package.parent / 'uamc_sim/config/basic_practice.json').read_text())
     # Use labeled sample poses. The fixture exercises scoring, not vehicle dynamics.
@@ -54,8 +53,13 @@ def course():
     }
 
     def score(samples=samples, trace=trace):
-        return scorer['score_basic'](settings, m, samples, trace, shared)
+        return scorer['score_basic'](settings, m, samples, trace)
 
+    def ledger(samples=samples, trace=trace):
+        return scorer['evaluate_basic'](settings, m, samples, trace)
+
+    score.ledger = ledger
+    score.report = lambda: scorer['basic_report'](settings, samples, trace, ledger())
     return samples, trace, score
 
 
@@ -64,6 +68,25 @@ def test_control_reaches_all_geometry_gates(course):
     report = score()
     assert report['pass'], report
     assert all(t is not None for t in report['metrics']['crosswalk_entry_bounds_s'])
+
+
+def test_events_group_the_checks_the_report_carries_and_agree_with_its_verdict(course):
+    _, _, score = course
+    report, verdict = score.report(), score.ledger().verdict()
+    assert verdict['pass'] is report['pass'] is True
+    assert set(verdict['events']) == {
+        'run', 'stop_line', 'crosswalk', 'bypass_zone', 'finish_band', 'course_containment'}
+    grouped = {name: value for event in verdict['events'].values() for name, value in event['checks'].items()}
+    assert grouped == report['checks']
+    assert 'intersection_hold_standstill' in verdict['events']['stop_line']['checks']
+    assert 'finish_axle_in_zone' in verdict['events']['finish_band']['checks']
+
+
+def test_a_failed_event_fails_only_its_own_verdict(course):
+    _, trace, score = course
+    events = score.ledger(trace={**trace, 'actor_removal_confirmed_s': 16.0}).verdict()['events']
+    assert not events['crosswalk']['pass']
+    assert events['stop_line']['pass'] and events['finish_band']['pass']
 
 
 def test_crosswalk_entry_before_gazebo_confirmation_is_rejected(course):

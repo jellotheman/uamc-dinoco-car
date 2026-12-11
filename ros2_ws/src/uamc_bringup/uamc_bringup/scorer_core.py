@@ -1,0 +1,392 @@
+"""Shared scorer core: recording reader, truth geometry, per-event verdicts and one result format.
+
+`score_practice` (Qualification), `score_basic` (Basic Heat) and `score_course` (a course
+session) are thin task configurations over this module. Each one reads a recording with
+`open_recording`, measures it with the geometry here, and writes what it finds into a `Ledger`
+under stable event IDs. An event is one thing the run is judged on: a stop line, a crosswalk, a
+bypass zone, a finish band, a signal, a bay. In a course session the event ID is the overlay ID
+of that item; in the older fixed scenes it is the scene's own name for it (`stop_line`,
+`crosswalk`, ...). The ledger gives every event a verdict and the run a verdict (`Ledger.verdict`),
+the one result format every scorer shares.
+
+To score a new kind of event, write an evaluator with `@evaluator("kind")` and list events of
+that kind for the course; see the uamc_bringup README ("Scorer core").
+"""
+from collections import Counter
+from itertools import pairwise
+import json
+import math
+from pathlib import Path
+
+from ament_index_python.packages import get_package_share_directory
+from rclpy.serialization import deserialize_message
+from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
+from rosidl_runtime_py.utilities import get_message
+from uamc_bringup.archive import decoded_fields, validate_topics
+
+
+# --- Time and planar geometry -------------------------------------------------------------
+
+def stamp(header):
+    return header.stamp.sec + header.stamp.nanosec / 1e9
+
+
+def yaw(quaternion):
+    x, y, z, w = quaternion.x, quaternion.y, quaternion.z, quaternion.w
+    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+
+def point(pose, x, y):
+    px, py, angle = pose
+    return px + x * math.cos(angle) - y * math.sin(angle), py + x * math.sin(angle) + y * math.cos(angle)
+
+
+def footprint(pose, front, rear, half_width):
+    return [point(pose, x, y) for x, y in (
+        (-rear, -half_width), (front, -half_width), (front, half_width), (-rear, half_width)
+    )]
+
+
+def edges(polygon):
+    return zip(polygon, polygon[1:] + polygon[:1])
+
+
+def projection_distance(point_xy, start, end):
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    fraction = ((point_xy[0] - start[0]) * dx + (point_xy[1] - start[1]) * dy) / (dx*dx + dy*dy)
+    fraction = max(0.0, min(fraction, 1.0))
+    return math.dist(point_xy, (start[0] + fraction * dx, start[1] + fraction * dy)), fraction
+
+
+def course_position(point_xy, segments):
+    offset = 0.0
+    best = (math.inf, 0.0)
+    for segment in segments:
+        sx, sy, heading = segment['start']
+        length = segment['length_m']
+        if segment['kind'] == 'arc':
+            radius, turn = segment['radius_m'], segment['turn_rad']
+            center_x, center_y = point(segment['start'], 0, math.copysign(radius, turn))
+            start = math.atan2(sy - center_y, sx - center_x)
+            target = math.atan2(point_xy[1] - center_y, point_xy[0] - center_x)
+            delta = math.remainder(target - start, math.tau)
+            fraction = max(0.0, min(delta / turn, 1.0))
+            angle = start + turn * fraction
+            distance = math.dist(point_xy, (center_x + radius*math.cos(angle), center_y + radius*math.sin(angle)))
+        else:
+            distance, fraction = projection_distance(point_xy, segment['start'][:2], segment['end'][:2])
+        best = min(best, (distance, offset + fraction * length))
+        offset += length
+    return best
+
+
+def min_separation(first, second):
+    # Separating axes from both convex polygons detect overlap and touching.
+    separate = False
+    for a, b in list(edges(first)) + list(edges(second)):
+        nx, ny = b[1] - a[1], a[0] - b[0]
+        left = [nx*x + ny*y for x, y in first]
+        right = [nx*x + ny*y for x, y in second]
+        if max(left) < min(right) or max(right) < min(left):
+            separate = True
+            break
+    if not separate:
+        return 0.0
+    return min(
+        projection_distance(vertex, a, b)[0]
+        for vertices, polygon in [(first, second), (second, first)]
+        for vertex in vertices
+        for a, b in edges(polygon)
+    )
+
+
+def samples_on_rectangle(polygon, spacing):
+    for a, b in edges(polygon):
+        steps = max(1, math.ceil(math.dist(a, b) / spacing))
+        for index in range(steps):
+            fraction = index / steps
+            yield a[0] + fraction*(b[0] - a[0]), a[1] + fraction*(b[1] - a[1])
+
+
+def corner_envelope(profile):
+    radius = math.hypot(
+        max(profile['footprint_front'], profile['footprint_rear']), profile['footprint_half_width']
+    )
+    speed = profile['max_speed'] * (1 + radius * math.tan(profile['max_steering']) / profile['wheelbase'])
+    return radius, speed
+
+
+def lane_margin_at(pose, profile, scene, spacing):
+    """Clear-lane half width minus the footprint's worst distance from the centreline."""
+    polygon = footprint(pose, profile['footprint_front'], profile['footprint_rear'], profile['footprint_half_width'])
+    worst = max(course_position(vertex, scene['segments'])[0]
+                for vertex in samples_on_rectangle(polygon, spacing))
+    return scene['clear_lane_width_m'] / 2 - worst
+
+
+def timing_margin(profile, max_gap):
+    """Between-pose bound on corner motion: the worst corner speed over half the largest time gap."""
+    _, max_corner_speed = corner_envelope(profile)
+    return max_corner_speed * max_gap / 2
+
+
+# --- Sampled-truth intervals --------------------------------------------------------------
+
+def bracket(samples, begin, end):
+    """Keep both endpoints of intervals intersecting the requested time span."""
+    if not (samples[0][0] <= begin < end <= samples[-1][0]):
+        raise ValueError(f"Truth does not cover [{begin}, {end}]")
+    return [(a, b) for a, b in pairwise(samples) if a[0] < end and b[0] > begin]
+
+
+def lower_margin(intervals, margin, corner_speed, position_uncertainty):
+    # Distance to a boundary or static obstacle is 1-Lipschitz in corner motion.
+    return min(
+        min(margin(a), margin(b)) - corner_speed * (b[0] - a[0]) / 2
+        for a, b in intervals
+    ) - position_uncertainty
+
+
+def one(values, description):
+    if len(values) != 1:
+        raise ValueError(f'Expected one {description}, found {len(values)}')
+    return values[0]
+
+
+def first(values, description):
+    value = next(iter(values), None)
+    if value is None:
+        raise ValueError(f'Missing {description}')
+    return value
+
+
+# --- Recording reader ---------------------------------------------------------------------
+
+class NotScorable(ValueError):
+    """The recording cannot be scored by these scorers (they need the simulator's ground truth)."""
+
+
+# Topics read when the session is a course session (`scene.course`): the signal truth, the
+# truth observer's observations, and the mission's task state and per-tick decision record.
+COURSE_TOPICS = (
+    '/sim/signal_truth', '/perception/landmarks', '/perception/signs', '/perception/signals',
+    '/perception/bays', '/perception/zones', '/mission/task_state', '/mission/decision_record',
+)
+RUN_TOPICS = ('/sim/truth', '/mission/result', '/mission/status', '/drive/authorized', '/feedback/motion')
+
+
+class Recording:
+    """One closed recording: the session settings, topic counts and decoded messages by topic."""
+
+    def __init__(self, directory, settings, counts, decoded):
+        self.directory, self.settings, self.counts, self.decoded = directory, settings, counts, decoded
+
+    @property
+    def course(self):
+        """The course block of a course session (`scene.course`), or None for an older scene."""
+        return self.settings.get('scene', {}).get('course')
+
+    def messages(self, topic):
+        return self.decoded.get(topic, [])
+
+
+def open_recording(directory, *, extra_topics=(), receipt_times=None, topic_types=None):
+    directory = Path(directory)
+    settings = json.loads((directory / 'session.json').read_text())
+    environment = settings.get('environment', 'Simulation')
+    if environment != 'Simulation':
+        raise NotScorable(
+            f'{directory}: a {environment} session is not scored. The scorers measure against '
+            "the simulator's /sim/truth ground truth, which a physical recording does not have; "
+            'judge a physical run from the recorded topics and the tape measurements, and replay '
+            'it with replay.launch.py to inspect it.')
+    reader = SequentialReader()
+    reader.open(StorageOptions(uri=str(directory / 'bag')), ConverterOptions('', ''))
+    types = validate_topics(reader.get_all_topics_and_types())
+    if topic_types is not None:
+        topic_types.update(types)
+    wanted = set(RUN_TOPICS)
+    wanted.update(extra_topics)
+    if settings.get('scene', {}).get('course'):
+        wanted.update(COURSE_TOPICS)
+    classes = {name: get_message(types[name]) for name in wanted & types.keys()}
+    counts, decoded = Counter(), {name: [] for name in wanted}
+    while reader.has_next():
+        name, data, received = reader.read_next()
+        counts[name] += 1
+        if name in classes:
+            decoded[name].append(decoded_fields(deserialize_message(data, classes[name])))
+            if receipt_times is not None:
+                receipt_times.setdefault(name, []).append(received)
+    return Recording(directory, settings, counts, decoded)
+
+
+def open_record(directory, **options):
+    """`open_recording` as the (settings, counts, decoded) triple the older scorers read."""
+    recording = open_recording(directory, **options)
+    return recording.settings, recording.counts, recording.decoded
+
+
+# --- Per-event verdicts and the one result format -----------------------------------------
+
+class Ledger:
+    """Checks and metrics grouped by event ID: the one result a scorer produces.
+
+    `check(event, name, value)` records a boolean outcome and `metric(event, name, value)` a
+    measurement under the event. `verdict()` is the result format: the run passes when every
+    check of every event passes, and each event reports its own pass, checks and metrics.
+
+    With `flat=True` (the older scorers) check and metric names are also unique across the run
+    and read back as `checks` and `metrics`, the flat dictionaries their reports have always
+    carried. A course ledger (`flat=False`) reuses names across events.
+    """
+
+    def __init__(self, flat=False):
+        self._flat = flat
+        self._events = {}
+        self._kinds = {}
+        self._checks = {}
+        self._metrics = {}
+
+    def declare(self, event, kind):
+        """Name the evaluator kind of an event, so a result says what the event was."""
+        self._events.setdefault(event, {'checks': {}, 'metrics': {}})
+        self._kinds[event] = kind
+
+    def _slot(self, event, section, name, value, flat):
+        slot = self._events.setdefault(event, {'checks': {}, 'metrics': {}})[section]
+        if name in slot:
+            raise ValueError(f'{section[:-1].capitalize()} {name!r} recorded twice for event {event!r}')
+        if self._flat:
+            if name in flat:
+                raise ValueError(f'{section[:-1].capitalize()} {name!r} is used by two events')
+            flat[name] = value
+        slot[name] = value
+        return value
+
+    def check(self, event, name, value):
+        return self._slot(event, 'checks', name, value, self._checks)
+
+    def metric(self, event, name, value):
+        return self._slot(event, 'metrics', name, value, self._metrics)
+
+    @property
+    def checks(self):
+        if not self._flat:
+            raise ValueError('Flat checks need Ledger(flat=True)')
+        return self._checks
+
+    @property
+    def metrics(self):
+        if not self._flat:
+            raise ValueError('Flat metrics need Ledger(flat=True)')
+        return self._metrics
+
+    @property
+    def passed(self):
+        return all(all(slot['checks'].values()) for slot in self._events.values())
+
+    def verdict(self):
+        events = {}
+        for event, slot in self._events.items():
+            entry = {'pass': all(slot['checks'].values()),
+                     'checks': dict(slot['checks']), 'metrics': dict(slot['metrics'])}
+            if event in self._kinds:
+                entry = {'kind': self._kinds[event], **entry}
+            events[event] = entry
+        return {'pass': self.passed, 'events': events}
+
+
+def run_verdict(ledger, **header):
+    """A scorer's result in the shared format: identifying fields, the run verdict, the events."""
+    return {**header, **ledger.verdict()}
+
+
+# --- Event evaluators ---------------------------------------------------------------------
+
+EVALUATORS = {}
+
+
+def evaluator(kind):
+    """Register `function(event, recording, ledger)` as the evaluator of events of this kind.
+
+    The function records its checks and metrics with `ledger.check(event['id'], ...)`.
+    """
+    def register(function):
+        if kind in EVALUATORS:
+            raise ValueError(f'Event kind {kind!r} already has an evaluator')
+        EVALUATORS[kind] = function
+        return function
+    return register
+
+
+def evaluate_events(events, recording, ledger=None):
+    """Evaluate each event (`{'id', 'kind', ...}`) of a recording into a ledger by its ID."""
+    ledger = Ledger() if ledger is None else ledger
+    for event in events:
+        kind = event['kind']
+        if kind not in EVALUATORS:
+            raise ValueError(f"No evaluator for event kind {kind!r} (event {event['id']!r})")
+        ledger.declare(event['id'], kind)
+        EVALUATORS[kind](event, recording, ledger)
+    return ledger
+
+
+KIND_LANDMARK_PASSED = 'landmark_passed'
+
+
+def landmark_crossings(recording):
+    """The first `EVENT_CROSSED` of each overlay landmark: `{landmark_id: message}`, by stamp."""
+    crossed = {}
+    rows = sorted(recording.messages('/perception/landmarks'), key=lambda m: stamp(m.header))
+    for message in rows:
+        if message.event == message.EVENT_CROSSED and message.landmark_id:
+            crossed.setdefault(message.landmark_id, message)
+    return crossed
+
+
+@evaluator(KIND_LANDMARK_PASSED)
+def landmark_passed(event, recording, ledger):
+    """The car crossed the overlay landmark `event['id']`, after `event['after']` if one is named.
+
+    `/perception/landmarks` carries `EVENT_CROSSED` from the sim truth observer, keyed by overlay
+    ID. The checks are that it was crossed, that the crossing is placed on the route, and that
+    it came later than the previous landmark of the route.
+    """
+    event_id, after = event['id'], event.get('after')
+    crossings = landmark_crossings(recording)
+    crossing = crossings.get(event_id)
+    ledger.check(event_id, 'crossed', crossing is not None)
+    ledger.check(event_id, 'on_route', crossing is not None and crossing.along_route_valid
+                 and bool(crossing.edge_id))
+    if after is not None:
+        earlier = crossings.get(after)
+        ledger.check(event_id, 'after_' + after, crossing is not None and earlier is not None
+                     and stamp(crossing.header) > stamp(earlier.header))
+    ledger.metric(event_id, 'crossed_s', stamp(crossing.header) if crossing else None)
+    ledger.metric(event_id, 'edge_id', crossing.edge_id if crossing else None)
+    ledger.metric(event_id, 's_m', crossing.s_m if crossing else None)
+
+
+def landmark_events(landmark_ids):
+    """Events for landmarks passed in this order (a course's route order): each follows the last."""
+    return [
+        {'id': landmark, 'kind': KIND_LANDMARK_PASSED, **({'after': before} if before else {})}
+        for before, landmark in zip([None, *landmark_ids], landmark_ids)
+    ]
+
+
+def course_events(recording):
+    """The events a course session is scored on: `scored_landmarks` of the course's scene manifest.
+
+    The manifest (`uamc_sim/config/course_<name>.json`) lists overlay IDs by evaluator kind; the
+    kinds are the keys of `EVALUATORS`. Landmarks are listed in route order.
+    """
+    if recording.course is None:
+        raise NotScorable(f'{recording.directory}: not a course session (no scene.course)')
+    path = Path(get_package_share_directory('uamc_sim')) / f"config/course_{recording.course['name']}.json"
+    listed = json.loads(path.read_text()).get('scored_landmarks', {})
+    unknown = sorted(set(listed) - {'comment', *EVALUATORS})
+    if unknown:
+        raise ValueError(f'{path.name}: no evaluator for event kinds {unknown}')
+    return landmark_events(listed.get(KIND_LANDMARK_PASSED, []))

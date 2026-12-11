@@ -33,7 +33,8 @@ T5 adds the start pose to this type; it does not add a second registry.
 the Python module `uamc_task.tasks`, installed by this package, reads it (`known_ids`,
 `launch_names`, `canonical`, `course_marks`, `physical`). The car's launch layer imports it
 from here, never from `uamc_sim`. The C++ definitions stay the only place a task is described; no task
-name is compared anywhere else in production code. The scorers (`score_basic`) and the
-smoke drivers are named for the task they serve and are not part of the registry.
+name is compared anywhere else in production code. `score_basic` reads the registry
+(`canonical`, `course_marks`) instead of comparing names. The smoke drivers are named for the task
+they serve and are not part of the registry.
 
 Run the tests with `colcon test --packages-select uamc_task`.

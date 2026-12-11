@@ -308,8 +308,10 @@ other scenes are unchanged, and a Qualification or Basic session file gets no
 placements (`segments: []`, `obstacles: {absent: null}`) and carries `course` (name,
 course ID and revision, traffic side, graph and overlay SHA-256, the start pose, the
 route's `via` and `to`). The scorers (`score_practice`, `score_basic`) read those
-older scene fields and do not score a course session; the shared scorer core (T6c)
-does. Replay replays the new topics when the recording has them
+older scene fields and do not score a course session; `score_course`, a configuration of the
+[scorer core](../uamc_bringup/README.md#scorer-core) (T6c), does, per overlay event. The manifest's
+`scored_landmarks` lists the overlay landmarks it expects the car to cross, in route order
+(the course smoke records its route drive and checks that every one passes). Replay replays the new topics when the recording has them
 (`replay.launch.py`; `test-replay.sh --record DIR --expect N`).
 
 For the next tickets: the route in the manifest is what T5's sim check and T9-T12

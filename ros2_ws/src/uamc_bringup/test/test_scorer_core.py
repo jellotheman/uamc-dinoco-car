@@ -1,0 +1,256 @@
+"""The shared scorer core: event keying, the result format, course-session reading, score_course."""
+
+import json
+from pathlib import Path
+from runpy import run_path
+from types import SimpleNamespace
+
+from ament_index_python.packages import get_package_share_directory
+import pytest
+from rclpy.serialization import serialize_message
+import rosbag2_py
+from uamc_bringup import scorer_core as core
+
+SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
+ORDER = ['sl_junction_south', 'sign_roundabout_318', 'sl_ring_318', 'sign_parking_bays',
+         'bay_s2', 'bay_s1']
+
+
+def crossing(landmark, t, event=1, edge='1069', s=1.0, valid=True):
+    sec = int(t)
+    return SimpleNamespace(
+        header=SimpleNamespace(stamp=SimpleNamespace(sec=sec, nanosec=int((t - sec) * 1e9))),
+        landmark_id=landmark, event=event, EVENT_CROSSED=1, EVENT_OBSERVED=0,
+        along_route_valid=valid, edge_id=edge, s_m=s)
+
+
+def recording(*messages):
+    return SimpleNamespace(
+        directory=Path('fixture'), course={'name': 'intermediate'},
+        messages=lambda topic: list(messages) if topic == '/perception/landmarks' else [])
+
+
+# --- The result format ---------------------------------------------------------------------
+
+def test_verdict_groups_checks_and_metrics_by_event_and_fails_the_run_with_any_event():
+    ledger = core.Ledger()
+    ledger.declare('stop_a', 'stop_line')
+    ledger.check('stop_a', 'standstill', True)
+    ledger.metric('stop_a', 'dwell_s', 0.6)
+    ledger.check('bay_s1', 'pose', False)
+    verdict = ledger.verdict()
+    assert verdict == {'pass': False, 'events': {
+        'stop_a': {'kind': 'stop_line', 'pass': True, 'checks': {'standstill': True},
+                   'metrics': {'dwell_s': 0.6}},
+        'bay_s1': {'pass': False, 'checks': {'pose': False}, 'metrics': {}},
+    }}
+    assert core.run_verdict(ledger, session_id='s')['session_id'] == 's'
+
+
+def test_a_run_with_every_event_passing_passes():
+    ledger = core.Ledger()
+    ledger.check('a', 'x', True)
+    ledger.check('b', 'x', True)  # the same name under another event is allowed in a course ledger
+    assert ledger.verdict()['pass'] is True
+
+
+def test_flat_ledger_keeps_the_legacy_dictionaries_and_refuses_a_name_used_twice():
+    ledger = core.Ledger(flat=True)
+    ledger.check('stop_line', 'hold', True)
+    ledger.metric('crosswalk', 'gap_m', 0.1)
+    assert ledger.checks == {'hold': True} and ledger.metrics == {'gap_m': 0.1}
+    with pytest.raises(ValueError, match='two events'):
+        ledger.check('crosswalk', 'hold', True)
+    with pytest.raises(ValueError, match='twice'):
+        ledger.check('stop_line', 'hold', True)
+    with pytest.raises(ValueError, match='flat=True'):
+        core.Ledger().checks
+
+
+# --- Event evaluators keyed by overlay ID --------------------------------------------------
+
+def test_landmark_events_chain_in_route_order():
+    events = core.landmark_events(['a', 'b', 'c'])
+    assert events == [{'id': 'a', 'kind': 'landmark_passed'},
+                      {'id': 'b', 'kind': 'landmark_passed', 'after': 'a'},
+                      {'id': 'c', 'kind': 'landmark_passed', 'after': 'b'}]
+
+
+def test_landmarks_passed_in_order_pass_each_event_by_overlay_id():
+    rec = recording(*(crossing(name, 10 + i, s=i) for i, name in enumerate(ORDER)))
+    verdict = core.evaluate_events(core.landmark_events(ORDER), rec).verdict()
+    assert verdict['pass'] is True
+    assert list(verdict['events']) == ORDER
+    assert verdict['events']['bay_s1']['metrics']['crossed_s'] == 15.0
+    assert verdict['events']['bay_s1']['kind'] == 'landmark_passed'
+
+
+def test_an_out_of_order_crossing_fails_only_that_event():
+    rec = recording(crossing('a', 10), crossing('c', 11), crossing('b', 12))
+    verdict = core.evaluate_events(core.landmark_events(['a', 'b', 'c']), rec).verdict()
+    events = verdict['events']
+    assert not verdict['pass']
+    assert events['a']['pass'] and events['b']['pass']
+    assert events['c']['checks'] == {'crossed': True, 'on_route': True, 'after_b': False}
+
+
+def test_a_landmark_only_observed_or_missing_is_not_passed():
+    rec = recording(crossing('a', 10), crossing('b', 11, event=0))
+    events = core.evaluate_events(core.landmark_events(['a', 'b', 'c']), rec).verdict()['events']
+    assert events['a']['pass']
+    assert events['b']['checks']['crossed'] is False
+    assert events['c']['checks']['crossed'] is False and events['c']['metrics']['crossed_s'] is None
+
+
+def test_a_crossing_off_the_route_does_not_count_as_on_route():
+    rec = recording(crossing('a', 10, valid=False))
+    event, = core.evaluate_events(core.landmark_events(['a']), rec).verdict()['events'].values()
+    assert event['checks'] == {'crossed': True, 'on_route': False}
+
+
+def test_an_unknown_event_kind_is_refused_and_a_kind_registers_once():
+    with pytest.raises(ValueError, match='No evaluator'):
+        core.evaluate_events([{'id': 'sig', 'kind': 'signal_obeyed'}], recording())
+    with pytest.raises(ValueError, match='already'):
+        core.evaluator('landmark_passed')(lambda *_: None)
+
+
+def test_a_new_kind_is_one_registered_function(monkeypatch):
+    monkeypatch.setitem(core.EVALUATORS, 'always', lambda event, rec, ledger: ledger.check(
+        event['id'], 'ok', True))
+    verdict = core.evaluate_events([{'id': 'tl_junction', 'kind': 'always'}], recording()).verdict()
+    assert verdict['events']['tl_junction']['kind'] == 'always' and verdict['pass']
+
+
+def test_course_events_come_from_the_scene_manifest_in_route_order():
+    events = core.course_events(recording())
+    assert [e['id'] for e in events] == ORDER
+    manifest = json.loads((Path(get_package_share_directory('uamc_sim'))
+                           / 'config/course_intermediate.json').read_text())
+    assert manifest['scored_landmarks']['landmark_passed'] == ORDER
+
+
+def test_an_older_scene_is_not_a_course_session():
+    with pytest.raises(core.NotScorable, match='not a course session'):
+        core.course_events(SimpleNamespace(directory=Path('x'), course=None))
+
+
+# --- Reading a course session --------------------------------------------------------------
+
+def hashed_topic(name, kind):
+    package, category, typename = kind.split('/')
+    share = Path(get_package_share_directory('uamc_interfaces'))
+    description = json.loads((share / category / f'{typename}.json').read_text())
+    digest = next(item['hash_string'] for item in description['type_hashes']
+                  if item['type_name'] == kind)
+    return rosbag2_py.TopicMetadata(
+        id=0, name=name, type=kind, serialization_format='cdr', offered_qos_profiles=[],
+        type_description_hash=digest)
+
+
+def write_bag(directory, topics_and_messages):
+    writer = rosbag2_py.SequentialWriter()
+    writer.open(rosbag2_py.StorageOptions(uri=str(directory / 'bag'), storage_id='mcap'),
+                rosbag2_py.ConverterOptions('', ''))
+    for name, kind in {n: k for n, k, _ in topics_and_messages}.items():
+        if kind.startswith('uamc_interfaces/'):
+            writer.create_topic(hashed_topic(name, kind))
+        else:
+            writer.create_topic(rosbag2_py.TopicMetadata(
+                id=0, name=name, type=kind, serialization_format='cdr', offered_qos_profiles=''))
+    for name, kind, message in topics_and_messages:
+        writer.write(name, serialize_message(message), int(1e9))
+    del writer
+
+
+def course_messages(order=ORDER):
+    from uamc_interfaces.msg import DecisionRecord, LandmarkEvent, SignalObservation, TaskState
+    rows = []
+    for i, name in enumerate(order):
+        message = LandmarkEvent()
+        message.header.stamp.sec = 10 + i
+        message.landmark_id, message.event = name, LandmarkEvent.EVENT_CROSSED
+        message.along_route_valid, message.edge_id, message.s_m = True, '1069', float(i)
+        rows.append(('/perception/landmarks', 'uamc_interfaces/msg/LandmarkEvent', message))
+    rows.append(('/sim/signal_truth', 'uamc_interfaces/msg/SignalObservation', SignalObservation()))
+    rows.append(('/mission/task_state', 'uamc_interfaces/msg/TaskState', TaskState()))
+    rows.append(('/mission/decision_record', 'uamc_interfaces/msg/DecisionRecord', DecisionRecord()))
+    return rows
+
+
+def course_session(directory, rows, course=True, environment='Simulation'):
+    directory.mkdir(parents=True)
+    scene = {'scene_revision': 'intermediate_route_1', 'segments': [], 'obstacles': {'absent': None}}
+    if course:
+        scene['course'] = {'name': 'intermediate', 'course_id': 'practice-intermediate-section'}
+    (directory / 'session.json').write_text(json.dumps({
+        'environment': environment, 'task': 'obstacle_stop', 'session_id': 'fixture',
+        'revision': 'fixture', 'scene': scene, 'obstacle': 'absent'}))
+    write_bag(directory, rows)
+    return directory
+
+
+def test_a_course_session_reads_the_course_topics(tmp_path):
+    session = course_session(tmp_path / 'run', course_messages())
+    rec = core.open_recording(session)
+    assert rec.course['name'] == 'intermediate'
+    assert len(rec.messages('/perception/landmarks')) == len(ORDER)
+    for topic in ('/sim/signal_truth', '/mission/task_state', '/mission/decision_record'):
+        assert len(rec.messages(topic)) == 1, topic
+
+
+def test_an_older_scene_does_not_decode_course_topics(tmp_path):
+    session = course_session(tmp_path / 'run', course_messages(), course=False)
+    rec = core.open_recording(session)
+    assert rec.course is None and rec.messages('/perception/landmarks') == []
+    assert rec.counts['/perception/landmarks'] == len(ORDER)
+
+
+def test_a_physical_session_is_not_scored(tmp_path):
+    session = course_session(tmp_path / 'run', course_messages(), environment='Physical')
+    with pytest.raises(core.NotScorable, match='not scored'):
+        core.open_recording(session)
+
+
+def test_score_course_gives_one_verdict_per_overlay_event(tmp_path, capsys):
+    scorer = run_path(str(SCRIPTS / 'score_course'))
+    session = course_session(tmp_path / 'good', course_messages())
+    assert scorer['main']([str(session)]) == 0
+    verdict = json.loads(capsys.readouterr().out)
+    assert verdict['pass'] is True and list(verdict['events']) == ORDER
+    assert verdict['session_id'] == 'fixture' and verdict['course'] == 'intermediate'
+
+    swapped = ORDER[:]
+    swapped[3], swapped[4] = swapped[4], swapped[3]
+    session = course_session(tmp_path / 'bad', course_messages(swapped))
+    assert scorer['main']([str(session)]) == 1
+    verdict = json.loads(capsys.readouterr().out)
+    assert verdict['pass'] is False
+    failed = [name for name, event in verdict['events'].items() if not event['pass']]
+    assert failed == ['bay_s2']  # crossed before the parking sign that precedes it
+
+
+def test_a_course_session_without_a_course_is_refused(tmp_path, capsys):
+    scorer = run_path(str(SCRIPTS / 'score_course'))
+    session = course_session(tmp_path / 'old', course_messages(), course=False)
+    assert scorer['main']([str(session)]) == 2
+    assert 'not a course session' in capsys.readouterr().err
+
+
+# --- The Basic and Qualification scorers are configurations of the core ---------------------
+
+@pytest.mark.parametrize('name', ['score_basic', 'score_practice', 'score_course'])
+def test_scorers_hold_no_task_name_and_no_second_geometry(name):
+    text = (SCRIPTS / name).read_text()
+    assert 'basic_heat' not in text and 'obstacle_stop' not in text
+    assert 'def footprint' not in text and 'def min_separation' not in text
+    assert 'run_path' not in text  # the scorers import the core instead of loading each other
+
+
+def test_score_basic_reads_the_task_from_the_registry():
+    scorer = run_path(str(SCRIPTS / 'score_basic'))
+    assert scorer['scored_task']({'task': 'basic_heat'}) == 'basic_heat'
+    with pytest.raises(ValueError, match='Basic'):
+        scorer['scored_task']({'task': 'obstacle_stop'})
+    with pytest.raises(ValueError, match='Basic'):
+        scorer['scored_task']({'task': 'unknown_task'})

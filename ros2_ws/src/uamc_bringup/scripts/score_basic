@@ -7,31 +7,36 @@ import json
 import math
 import re
 from pathlib import Path
-from runpy import run_path
 from uuid import UUID
 
+from uamc_bringup.scorer_core import (
+    bracket, corner_envelope, first, footprint, Ledger, lower_margin, min_separation, one,
+    open_record, run_verdict, yaw,
+)
+from uamc_task import tasks
 
-def bracket(samples, begin, end):
-    """Keep both endpoints of intervals intersecting the requested time span."""
-    if not (samples[0][0] <= begin < end <= samples[-1][0]):
-        raise ValueError(f"Truth does not cover [{begin}, {end}]")
-    return [(a, b) for a, b in pairwise(samples) if a[0] < end and b[0] > begin]
-
-
-def lower_margin(intervals, margin, corner_speed, position_uncertainty):
-    # Distance to a boundary or static obstacle is 1-Lipschitz in corner motion.
-    return min(
-        min(margin(a), margin(b)) - corner_speed * (b[0] - a[0]) / 2
-        for a, b in intervals
-    ) - position_uncertainty
+# The Basic scene is fixed (no overlay), so its events carry the scene's own names.
+RUN, STOP_LINE, CROSSWALK = 'run', 'stop_line', 'crosswalk'
+BYPASS, FINISH, COURSE = 'bypass_zone', 'finish_band', 'course_containment'
 
 
-def score_basic(settings, measurement, samples, trace, shared):
-    """Score samples in seconds and labeled straight world-X coordinates."""
+def scored_task(settings):
+    """The session's task ID, once the registry says its scene carries the Basic course marks."""
+    task = tasks.canonical(settings["task"])
+    if not tasks.course_marks(task):
+        raise ValueError("The record must use the Basic practice task")
+    return task
+
+
+def evaluate_basic(settings, measurement, samples, trace):
+    """Judge samples in seconds and labeled straight world-X coordinates, event by event.
+
+    The Basic scene is fixed, so its events carry the scene's own names: the intersection stop
+    line, the crosswalk, the obstruction's bypass, the finish band, and whole-course containment.
+    """
+    scored_task(settings)
     scene, profile, limits = (settings[key] for key in ("scene", "profile", "limits"))
     basic = scene["basic"]
-    if settings["task"] != "basic_heat":
-        raise ValueError("The record must use the Basic practice task")
     if (len(samples) < 2 or any(len(row) != 4 for row in samples)
             or not all(math.isfinite(value) for row in samples for value in row)):
         raise ValueError("Truth needs finite (stamp, rear axle x, rear axle y, yaw) rows")
@@ -49,8 +54,7 @@ def score_basic(settings, measurement, samples, trace, shared):
     front, rear, half_width = (
         profile[key] for key in ("footprint_front", "footprint_rear", "footprint_half_width")
     )
-    radius, corner_speed = shared["corner_envelope"](profile)
-    footprint, min_separation = shared["footprint"], shared["min_separation"]
+    radius, corner_speed = corner_envelope(profile)
     uncertainty = measurement["position_uncertainty_m"]
     observation_tail = measurement["post_result_observation_s"]
     if uncertainty < 0 or observation_tail <= 0:
@@ -93,31 +97,32 @@ def score_basic(settings, measurement, samples, trace, shared):
     tail = max(end, trace.get("observation_restored_s", end)) + observation_tail
     expected_outcomes = {"nominal": 1, "uncertain": 1, "withheld": 2, "prohibited": 2, "blocked": 2, "stale": 3}
     case = trace["case"]
-    checks = {
-        "one_start_and_result_with_matching_identity": (
-            trace["start_count"] == trace["accepted_start_count"] == trace["result_count"] == 1
-            and trace["run_identity_matches"] and trace["outcome"] == expected_outcomes[case]
-        ),
-        "visible_same_run_waits_and_sources": trace["hold_and_source_evidence_valid"] is True,
-        "neutral_and_no_restart_after_result": trace["neutral_and_no_restart_after_result"] is True,
-        "declared_case": (
-            basic["crossing"] == ("occluded" if case == "uncertain" else "occupied")
-            and basic["intersection_allowed"] == (case != "withheld")
-            and basic["bypass_allowed"] == (case != "prohibited")
-            and settings["obstacle"] == ("blocked" if case == "blocked" else "in_path")
-        ),
-    }
-    metrics = {
-        "max_truth_gap_s": max(gaps),
-        "intersection_entry_bounds_s": entry_bounds(stop_line, begin, tail),
-        "crosswalk_entry_bounds_s": entry_bounds(crossing, begin, tail),
-    }
+    ledger = Ledger(flat=True)
+    for event, kind in ((RUN, "run"), (STOP_LINE, "stop_line"), (CROSSWALK, "crosswalk"),
+                        (BYPASS, "bypass_zone"), (FINISH, "finish_band"), (COURSE, "course")):
+        ledger.declare(event, kind)
+    check, metric = ledger.check, ledger.metric
+    check(RUN, "one_start_and_result_with_matching_identity", (
+        trace["start_count"] == trace["accepted_start_count"] == trace["result_count"] == 1
+        and trace["run_identity_matches"] and trace["outcome"] == expected_outcomes[case]
+    ))
+    check(RUN, "visible_same_run_waits_and_sources", trace["hold_and_source_evidence_valid"] is True)
+    check(RUN, "neutral_and_no_restart_after_result", trace["neutral_and_no_restart_after_result"] is True)
+    check(RUN, "declared_case", (
+        basic["crossing"] == ("occluded" if case == "uncertain" else "occupied")
+        and basic["intersection_allowed"] == (case != "withheld")
+        and basic["bypass_allowed"] == (case != "prohibited")
+        and settings["obstacle"] == ("blocked" if case == "blocked" else "in_path")
+    ))
+    metric(RUN, "max_truth_gap_s", max(gaps))
+    metric(STOP_LINE, "intersection_entry_bounds_s", entry_bounds(stop_line, begin, tail))
+    metric(CROSSWALK, "crosswalk_entry_bounds_s", entry_bounds(crossing, begin, tail))
 
-    def positive(name, value):
-        metrics[name + "_lower_bound_m"] = value
-        checks[name] = value > 0
+    def positive(event, name, value):
+        metric(event, name + "_lower_bound_m", value)
+        check(event, name, value > 0)
 
-    def dwell(name, window, boundary=None):
+    def dwell(event, name, window, boundary=None):
         start, finish = window
         pairs = bracket(samples, start, finish)
         peak = max(
@@ -126,102 +131,103 @@ def score_basic(settings, measurement, samples, trace, shared):
              + 2 * uncertainty) / (b[0] - a[0])
             for a, b in pairs
         )
-        metrics[name + "_duration_s"] = finish - start
-        metrics[name + "_max_sampled_corner_speed_mps"] = peak
-        checks[name + "_standstill"] = (
+        metric(event, name + "_duration_s", finish - start)
+        metric(event, name + "_max_sampled_corner_speed_mps", peak)
+        check(event, name + "_standstill", (
             begin <= start < finish <= tail
             and finish - start + 1e-9 >= limits["standstill_dwell_s"]
             and peak <= limits["standstill_speed_mps"]
-        )
+        ))
         if boundary is not None:
-            positive(name + "_outside", margin(start, finish, lambda s: boundary - front_x(s)))
+            positive(event, name + "_outside", margin(start, finish, lambda s: boundary - front_x(s)))
             maximum_gap = -margin(start, finish, lambda s: front_x(s) - boundary)
-            metrics[name + "_max_approach_gap_upper_bound_m"] = maximum_gap
-            checks[name + "_at_approach"] = maximum_gap <= measurement[name + "_max_approach_gap_m"]
+            metric(event, name + "_max_approach_gap_upper_bound_m", maximum_gap)
+            check(event, name + "_at_approach", maximum_gap <= measurement[name + "_max_approach_gap_m"])
 
     i_hold = trace["intersection_hold_s"]
     i_permit = trace.get("intersection_permit_s")
-    dwell("intersection_hold", i_hold, stop_line)
-    positive("intersection_outside_until_permit",
+    dwell(STOP_LINE, "intersection_hold", i_hold, stop_line)
+    positive(STOP_LINE, "intersection_outside_until_permit",
              margin(begin, i_permit or tail, lambda s: stop_line - front_x(s)))
-    checks["intersection_permission"] = (
+    check(STOP_LINE, "intersection_permission", (
         i_permit is None if case == "withheld"
         else i_permit is not None and i_hold[1] <= i_permit < end
-    )
+    ))
 
     c_permit = trace.get("crossing_permit_s")
     removal = trace.get("actor_removal_confirmed_s")
     crossing_gate = max(c_permit, removal) if c_permit is not None and removal is not None else tail
-    positive("crosswalk_outside_until_clearance_and_removal_confirmed",
+    positive(CROSSWALK, "crosswalk_outside_until_clearance_and_removal_confirmed",
              margin(begin, crossing_gate, lambda s: crossing - front_x(s)))
     actor = obstacle_polygon(crossing_actor(basic))
-    positive("crossing_actor_separation", margin(begin, removal or tail, separation(actor)))
+    positive(CROSSWALK, "crossing_actor_separation", margin(begin, removal or tail, separation(actor)))
     if case != "withheld":
         c_hold = trace["crossing_hold_s"]
-        dwell("crossing_hold", c_hold, crossing)
-        positive("intersection_exited_before_crossing_hold",
+        dwell(CROSSWALK, "crossing_hold", c_hold, crossing)
+        positive(CROSSWALK, "intersection_exited_before_crossing_hold",
                  margin(*c_hold, lambda s: rear_x(s) - intersection_exit))
     if case == "stale":
-        checks["stale_while_held"] = (
+        check(CROSSWALK, "stale_while_held", (
             i_permit is not None and i_permit < c_hold[0] and removal is None and c_permit is None
             and c_hold[1] <= trace["required_input_expired_s"] <= end
             < trace["observation_restored_s"] <= tail
-        )
+        ))
     elif case == "withheld":
-        checks["withheld_permissions"] = removal is None and c_permit is None
+        check(CROSSWALK, "withheld_permissions", removal is None and c_permit is None)
     else:
-        checks["actor_removed_with_fresh_crossing_permission"] = (
+        check(CROSSWALK, "actor_removed_with_fresh_crossing_permission", (
             i_permit is not None and removal is not None and c_permit is not None
             and i_permit < c_hold[0] < c_hold[1] <= trace["actor_removal_requested_s"] <= removal < end
             and trace["actor_removal_requested_s"] <= c_permit < end
-        )
+        ))
 
     bypass = trace.get("bypass_permit_s")
     return_s = trace.get("returned_s")
-    positive("marked_course_containment", margin(
+    positive(COURSE, "marked_course_containment", margin(
         begin, tail, lambda s: min(rear_x(s) - course_start, course_end - front_x(s))
     ))
     obstacle = obstacle_polygon(scene["obstacles"][settings["obstacle"]])
-    positive("static_obstacle_separation", margin(begin, tail, separation(obstacle)))
+    positive(BYPASS, "static_obstacle_separation", margin(begin, tail, separation(obstacle)))
     if case in ("nominal", "uncertain") and all(t is not None for t in (c_permit, bypass, return_s)):
-        checks["bypass_and_return_order"] = c_permit < bypass < return_s < end
-        positive("original_lane_before_bypass", margin(begin, bypass, lambda s: lane_margin(s, lane)))
-        positive("adjacent_corridor", margin(bypass, return_s, lambda s: lane_margin(s, corridor)))
-        positive("full_return_and_original_lane_to_finish",
+        check(BYPASS, "bypass_and_return_order", c_permit < bypass < return_s < end)
+        positive(BYPASS, "original_lane_before_bypass", margin(begin, bypass, lambda s: lane_margin(s, lane)))
+        positive(BYPASS, "adjacent_corridor", margin(bypass, return_s, lambda s: lane_margin(s, corridor)))
+        positive(BYPASS, "full_return_and_original_lane_to_finish",
                  margin(return_s, tail, lambda s: lane_margin(s, lane)))
-        checks["measured_departure"] = any(
+        check(BYPASS, "measured_departure", any(
             lane_margin(s, lane) < -uncertainty for s in samples if bypass < s[0] < return_s
-        )
-        checks["crossing_exited_before_bypass"] = any(
+        ))
+        check(BYPASS, "crossing_exited_before_bypass", any(
             c_permit < s[0] <= bypass and rear_x(s) > crossing_exit + uncertainty for s in samples
-        )
+        ))
         nearby = bracket(samples, return_s, tail)[0]
         return_upper = max(s[1] for s in nearby) + corner_speed * (nearby[1][0] - nearby[0][0]) / 2
-        metrics["return_axle_x_upper_bound_m"] = return_upper + uncertainty
-        checks["return_by_declared_boundary"] = (
-            metrics["return_axle_x_upper_bound_m"] <= measurement["return_deadline_axle_x_m"]
-        )
+        metric(BYPASS, "return_axle_x_upper_bound_m", return_upper + uncertainty)
+        check(BYPASS, "return_by_declared_boundary", (
+            ledger.metrics["return_axle_x_upper_bound_m"] <= measurement["return_deadline_axle_x_m"]
+        ))
         finish_begin = end - limits["standstill_dwell_s"]
-        dwell("finish", (finish_begin, tail))
+        dwell(FINISH, "finish", (finish_begin, tail))
         finish_mark = basic["finish_x_m"]
-        positive("finish_axle_in_zone", margin(finish_begin, tail, lambda s: min(
+        positive(FINISH, "finish_axle_in_zone", margin(finish_begin, tail, lambda s: min(
             finish_mark - s[1] - basic["finish_marker_distance_min_m"],
             basic["finish_marker_distance_max_m"] - (finish_mark - s[1]),
         )))
-        positive("footprint_before_finish_mark", margin(
+        positive(FINISH, "footprint_before_finish_mark", margin(
             finish_begin, tail, lambda s: finish_mark - front_x(s)
         ))
-        checks["returned_before_measured_finish_dwell"] = return_s <= finish_begin
+        check(FINISH, "returned_before_measured_finish_dwell", return_s <= finish_begin)
     else:
-        checks["bypass_withheld"] = case not in ("nominal", "uncertain") and bypass is None and return_s is None
-        positive("held_in_original_lane", margin(begin, tail, lambda s: lane_margin(s, lane)))
+        check(BYPASS, "bypass_withheld",
+              case not in ("nominal", "uncertain") and bypass is None and return_s is None)
+        positive(BYPASS, "held_in_original_lane", margin(begin, tail, lambda s: lane_margin(s, lane)))
         if case in ("prohibited", "blocked"):
             b_hold = trace["bypass_hold_s"]
-            dwell("bypass_hold", b_hold, min(x for x, _ in obstacle))
-            checks["crossing_exited_before_bypass_hold"] = (
+            dwell(BYPASS, "bypass_hold", b_hold, min(x for x, _ in obstacle))
+            check(BYPASS, "crossing_exited_before_bypass_hold", (
                 c_permit is not None and c_permit < b_hold[0]
                 and margin(*b_hold, lambda s: rear_x(s) - crossing_exit) > 0
-            )
+            ))
 
     if case not in ("nominal", "uncertain"):
         terminal_hold = {
@@ -230,16 +236,24 @@ def score_basic(settings, measurement, samples, trace, shared):
             "prohibited": trace.get("bypass_hold_s"),
             "blocked": trace.get("bypass_hold_s"),
         }[case]
-        dwell("terminal_hold", (terminal_hold[0], tail))
+        dwell(FINISH, "terminal_hold", (terminal_hold[0], tail))
+    return ledger
 
+
+def basic_report(settings, samples, trace, ledger):
+    """The report the Basic scorer has always printed, from the ledger's flat checks and metrics."""
+    scene, profile = settings["scene"], settings["profile"]
     return {
         "revision": settings["revision"], "profile": profile["profile_revision"],
         "course": scene["scene_revision"], "obstacle": settings["obstacle"],
-        "session_id": settings["session_id"], "case": case, "run_id": trace["run_id"],
-        "result_s": end, "sample_count": len(samples), "checks": checks, "metrics": metrics,
-        "pass": all(checks.values()),
+        "session_id": settings["session_id"], "case": trace["case"], "run_id": trace["run_id"],
+        "result_s": trace["result_s"], "sample_count": len(samples),
+        "checks": ledger.checks, "metrics": ledger.metrics, "pass": ledger.passed,
     }
 
+
+def score_basic(settings, measurement, samples, trace):
+    return basic_report(settings, samples, trace, evaluate_basic(settings, measurement, samples, trace))
 
 
 BASIC_STATE = '/mission/basic_state'  # archived recordings (before the generic task state)
@@ -327,19 +341,6 @@ def limits_for_score(settings):
         'bypass_hold_max_approach_gap_m': basic['bypass_hold_distance_m'] + approach_margin,
         'return_deadline_axle_x_m': basic['bypass_departure_x_m'] + basic['bypass_length_m'],
     }
-
-
-def one(values, description):
-    if len(values) != 1:
-        raise ValueError(f'Expected one {description}, found {len(values)}')
-    return values[0]
-
-
-def first(values, description):
-    value = next(iter(values), None)
-    if value is None:
-        raise ValueError(f'Missing {description}')
-    return value
 
 
 def records_between(rows, begin, end):
@@ -471,7 +472,7 @@ def start_proof(decoded, settings, trace, types=None):
                 goal_calls.append((request, responses[0]))
         request, response = one(goal_calls, 'recorded Start transaction for the session')
         if (not response.accepted or bytes(request.goal_id.uuid).hex() != UUID(trace['goal_id']).hex
-                or request.goal.arm_id != trace['arm_id'] or request.goal.task != 'basic_heat'):
+                or request.goal.arm_id != trace['arm_id'] or request.goal.task != scored_task(settings)):
             raise ValueError('Recorded action Start differs from the harness call or accepted run')
         observation['recorded_start_transactions'] = len(goal_calls)
     else:
@@ -498,18 +499,18 @@ def hold_window(begin, end, motion, threshold, max_gap):
     return stopped[0], stopped[-1]
 
 
-def independent_return(truth, begin, end, deadline, scene, profile, measurement, shared):
+def independent_return(truth, begin, end, deadline, scene, profile, measurement):
     """Find the first independently bounded lane-contained interval through the finish."""
     intervals = bracket(truth, begin, end)
-    _, speed = shared['corner_envelope'](profile)
+    _, speed = corner_envelope(profile)
     half_lane = scene['clear_lane_width_m'] / 2
 
     def lane_margin(sample):
-        footprint = shared['footprint'](
+        polygon = footprint(
             sample[1:], profile['footprint_front'], profile['footprint_rear'],
             profile['footprint_half_width'],
         )
-        return half_lane - max(abs(y) for _, y in footprint)
+        return half_lane - max(abs(y) for _, y in polygon)
 
     earliest = None
     for a, b in reversed(intervals):
@@ -552,7 +553,7 @@ def validate_probe(directory, settings, probe_path):
         and Path(probe['record']).resolve() == directory.resolve()
         and probe['start_count'] == probe['accepted_start_count'] == 1
         and probe['start_goal'] == {
-            'session_id': settings['session_id'], 'arm_id': probe['arm_id'], 'task': 'basic_heat',
+            'session_id': settings['session_id'], 'arm_id': probe['arm_id'], 'task': scored_task(settings),
         }
         and UUID(probe['run_id']).hex == UUID(probe['goal_id']).hex
     ):
@@ -924,10 +925,10 @@ def course_proof(decoded, received, settings, trace, measurement):
     trace['course_evidence'] = output
 
 
-def score(directory, probe_path, shared):
+def score(directory, probe_path):
     receipt_times = {}
     topic_types = {}
-    settings, counts, decoded = shared['open_record'](
+    settings, counts, decoded = open_record(
         directory, extra_topics=EXTRA_TOPICS, receipt_times=receipt_times, topic_types=topic_types,
     )
     # Wrap once, so the receipt times (keyed by object) still find each state.
@@ -940,7 +941,7 @@ def score(directory, probe_path, shared):
     trace['run_identity_matches'] = (
         result.session_id == settings['session_id']
         and result.run_id == trace['run_id'] and result.arm_id == trace['arm_id']
-        and result.task == 'basic_heat' and result.outcome == trace['outcome']
+        and result.task == scored_task(settings) and result.outcome == trace['outcome']
         and result.outcome == trace['action_outcome'] and stamp_s(result) == trace['result_s']
     )
     if not trace['run_identity_matches']:
@@ -968,7 +969,7 @@ def score(directory, probe_path, shared):
     trace['hold_and_source_evidence_valid'] = True
     tail = terminal_proof(decoded, received, settings, trace, measurement)
     truth = [
-        (stamp_s(m), m.pose.position.x, m.pose.position.y, shared['yaw'](m.pose.orientation))
+        (stamp_s(m), m.pose.position.x, m.pose.position.y, yaw(m.pose.orientation))
         for m in decoded['/sim/truth'] if stamp_s(m) > 0
     ]
     intervals = bracket(truth, trace['start_s'], tail)
@@ -977,11 +978,12 @@ def score(directory, probe_path, shared):
         finish_dwell_start = trace['result_s'] - settings['limits']['standstill_dwell_s']
         trace['returned_s'] = independent_return(
             truth, trace['bypass_permit_s'], tail, finish_dwell_start, settings['scene'],
-            settings['profile'], measurement, shared,
+            settings['profile'], measurement,
         )
         if not trace['bypass_permit_s'] < trace['lane_return_explained_s'] < trace['result_s']:
             raise ValueError('Recorded return did not precede the terminal result')
-    report = score_basic(settings, measurement, truth, trace, shared)
+    ledger = evaluate_basic(settings, measurement, truth, trace)
+    report = basic_report(settings, truth, trace, ledger)
     report.update({
         'measurement': measurement,
         'topic_counts': dict(sorted(counts.items())),
@@ -989,21 +991,32 @@ def score(directory, probe_path, shared):
         'result_reason': result.reason,
         'progress_m': result.progress_m,
     })
-    return report
+    return report, ledger
+
+
+def events_result(report, ledger):
+    """The run in the shared per-event format (scorer core) instead of the legacy report."""
+    header = {key: report[key] for key in (
+        'revision', 'profile', 'course', 'obstacle', 'session_id', 'case', 'run_id', 'result_s')}
+    return run_verdict(ledger, **header)
 
 
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path, help='Closed Basic practice session directory')
     parser.add_argument('--probe', type=Path, required=True, help='Basic live probe check.json')
+    parser.add_argument('--events', action='store_true',
+                        help='print the per-event verdicts (scorer core format) instead of the report')
     args = parser.parse_args()
-    shared = run_path(str(Path(__file__).resolve().with_name('score_practice')))
     try:
-        report = score(args.directory, args.probe, shared)
+        report, ledger = score(args.directory, args.probe)
     except (ValueError, KeyError, AttributeError, OSError, RuntimeError, IndexError) as error:
-        report = {'pass': False, 'error': str(error)}
-    print(json.dumps(report, indent=2, allow_nan=False))
-    return int(not report['pass'])
+        report = ledger = None
+        printed = {'pass': False, 'error': str(error)}
+    else:
+        printed = events_result(report, ledger) if args.events else report
+    print(json.dumps(printed, indent=2, allow_nan=False))
+    return int(not printed['pass'])
 
 
 if __name__ == '__main__':

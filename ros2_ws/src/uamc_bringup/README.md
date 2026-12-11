@@ -83,6 +83,48 @@ force). `obstacle:=absent` is required, Basic refuses it and `environment:=physi
 refuses it. `truth_seed`, `truth_dropout`, `truth_latency_s` and the sigma arguments
 set the observer's stated noise (blank keeps the defaults in the uamc_sim README).
 
+## Scorer core
+
+`score_practice` (Qualification), `score_basic` (Basic Heat) and `score_course` (a course
+session) are thin task configurations over one module, `uamc_bringup.scorer_core`. The core
+holds the recording reader (`open_recording`: `session.json` plus the bag, refused for a
+physical session; a course session, one with `scene.course`, also decodes `/sim/signal_truth`,
+the five `/perception/` observation topics, `/mission/task_state` and `/mission/decision_record`),
+the truth geometry (footprint, separation, corner envelope, lane margin, sampled-interval bounds)
+and one result format. Geometry exists only there; the scorers import it.
+
+**Result format.** A scorer writes checks and metrics into a `Ledger` under an event ID. An
+event is one thing the run is judged on: a stop line, crosswalk, bypass zone, finish band,
+signal or bay. In a course session the ID is the overlay ID; the fixed Qualification and Basic
+scenes have no overlay, so their events carry the scene's own names (`stop_line`, `crosswalk`,
+`bypass_zone`, `finish_band`, `course_containment`; `lane_containment`, `obstacle_clearance`,
+`finish_stop`; both also have `run`). `Ledger.verdict()` is `{"pass", "events": {id: {"kind",
+"pass", "checks", "metrics"}}}`: an event passes when all its checks pass and the run passes when
+every event does. `score_basic` and `score_practice` still print their original reports
+(`pass`, `geometry_pass`, `checks`, `metrics`; the archived scorer comparison pins them), which
+they build from the same ledger, so the two cannot disagree; `--events` prints the shared format
+instead. `score_course DIR` always prints it (exit 0 pass, 1 fail, 2 not scorable).
+
+**Task names.** The scorers read the task from the registry (`uamc_task.tasks`): `score_basic`
+accepts a session whose task the registry says carries the Basic course marks, and compares the
+result and the recorded Start against the session's own task ID. No task name appears in the
+scorers.
+
+**Adding an event evaluator (a later ticket).** To score a new kind of event (a signal
+obeyed, a roundabout exit, a parked bay), write one function in `scorer_core.py` with
+`@evaluator("signal_obeyed")` taking `(event, recording, ledger)`; it reads what it needs from
+`recording.messages(topic)` (add the topic to `COURSE_TOPICS` if it is not there yet) and records
+`ledger.check(event['id'], name, bool)` and `ledger.metric(event['id'], name, value)`. Then list
+the overlay IDs of that kind in the course scene manifest, `uamc_sim/config/course_<name>.json`,
+under `scored_landmarks` (renamed `scored_events` when the second kind arrives), and have
+`course_events` return them as `{'id', 'kind', ...}` items. `evaluate_events` runs each by its
+kind, so the verdict, `score_course`, and the smoke test pick the new event up with no new
+scorer. The one evaluator that exists, `landmark_passed`, checks that the truth observer's
+`EVENT_CROSSED` for the overlay landmark was seen, is placed on the route, and came after the
+previous landmark of the route; the demonstrator is the course smoke
+(`test-sim.sh course`), which records its drive and scores it. Nothing scores signals, the
+roundabout or parking yet (T9-T11).
+
 ## Isolated replay
 
 Inspect a closed recording with the read-only replay launch. Relaunch to
@@ -1182,7 +1224,9 @@ saved settings and simulator artifacts for conflicting include inputs, and read-
 replay action assembly and rejection paths using synthetic metadata.
 `effective_session_test` also checks the sim-only `course:=intermediate` launch: the generated world holds the course models, the `sim_light_scheduler` and `truth_observer` nodes get their snapshot, manifest, world index and session files, the spawn pose is the manifest's start, the default scene starts neither, and the combined course session records the truth observer block, the declared start and the observation topics (and the physical launch refuses a course). `basic_effective_session_test` checks Basic variant rendering and validation;
 `physical_profile_test` and `physical_sensors_launch_test` check strict profile loading (including the `camera`, `perception`, `localization`, `footprint` and `local_costmap` groups) and launch assembly (snapshot first, TF, EKF parameters and remap, costmap parameters, domain, missing driver); `ekf_synthetic_test` (domain 86) runs the installed `robot_localization` `ekf_node` with the parameters and remapping the launch's `plan()` hands to it and the static TF from the URDF `plan()` hands to `static_tf` (both through the snapshot path), feeds it best-effort synthetic `/imu/data_raw` (sensor axes through the yaw -pi/2 mount) and `/wheel/twist` (forward speed plus `vy = 0`), and checks standstill, a 20 s standstill whose pose and twist covariances must stay bounded, a 1 m/s straight line and left and right circles against the analytic path at the odometry stamp, plus frames, the `odom` to `base_link` `/tf` edge, covariances, no `map` frame and best-effort delivery (about 40 s). It forces its own domain 86 and localhost discovery for itself and its children, whatever the environment says, and it fails (it does not skip) if `robot_localization` is not installed; `costmap_synthetic_test` (domain 87, about 12 s) runs the installed `nav2_costmap_2d` node with the launch's parameter dict against a synthetic `/scan` and `odom` to `base_link`, and fails (it does not skip) if nav2 is not installed; `test_odom_rebaser` (ROS-free) and `test_sim_odom_relay` (domain 88) check the simulation odometry relay, including dropping non-finite samples and the off-by-default error injection (speed scale, curvature shortfall, yaw-rate scale and bias, each by its integrated pose); `test_scan_watchdog` checks stale-scan diagnostics; `test_sensor_bridge_node` runs the bridge against a PTY (shared `test/pty_pair.hpp`), including the corrected gyro output and bias diagnostics; `test_sensor_bridge_core` covers the bias learner and the gyro scale; `archive_test` checks type/hash validation and in-memory CDR decoding.
-`basic_score_test` exercises offline scorer checks, and
+`basic_score_test` exercises offline scorer checks (including the Basic events), `scorer_core_test`
+checks the scorer core (event keying, the result format, reading a synthetic course-session bag,
+`score_course`, no task name in the scorers), and
 `scorer_regression_test` checks the regression runner with synthetic inputs.
 `replay_launch_test` runs independent launch subprocesses with a test-local lock,
 a synthetic empty bag, and a stub player and viewer (no DDS or Gazebo). It checks

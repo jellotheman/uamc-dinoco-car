@@ -61,7 +61,8 @@ def tool():
 
 @fixture(scope='module')
 def shared():
-    return run_path(str(PACKAGE / 'scripts/score_practice'))
+    from uamc_bringup import scorer_core
+    return scorer_core
 
 
 def settings_for(scene=STRAIGHT_SCENE, tracker='rpp', odom_error='car_like'):
@@ -193,16 +194,22 @@ def test_a_run_without_a_bypass_reports_no_bypass_phase_metrics(tool, shared):
 def test_min_lane_margin_agrees_with_the_practice_scorer(tool, shared, monkeypatch):
     scene = json.loads((PACKAGE.parent / 'uamc_sim/config/practice.json').read_text())
     settings = {**settings_for(scene), 'obstacle': 'in_path', 'revision': 'r',
-                'limits': {'standstill_dwell_s': 0.45, 'stop_near_m': 0.1, 'stop_far_m': 0.3}}
+                'limits': {'standstill_dwell_s': 0.45, 'standstill_speed_mps': 0.015,
+                           'stop_near_m': 0.1, 'stop_far_m': 0.3}}
     truth = [truth_msg(0.02 * (i + 1), 0.02 * (i + 1) * 3.0, 0.04 * math.sin(i / 7)) for i in range(60)]
     decoded = decoded_for(truth=truth, statuses=[status(0.02)], results=[result(1.2)])
     benchmark = tool['compute_metrics'](settings, decoded, shared)
 
     scorer_decoded = {**decoded, '/drive/authorized': [], '/feedback/motion': []}
-    monkeypatch.setitem(shared['score'].__globals__, 'open_record',
+    practice = run_path(str(PACKAGE / 'scripts/score_practice'))
+    monkeypatch.setitem(practice['score'].__globals__, 'open_record',
                         lambda directory: (settings, {}, scorer_decoded))
-    reference = shared['score'](Path('unused'))
+    reference, ledger = practice['score'](Path('unused'))
     assert benchmark['min_lane_margin_lower_bound_m'] == approx(reference['min_lane_margin_lower_bound_m'])
+    # The Qualification run is judged as four events and the report's verdict is their conjunction.
+    verdict = practice['events_result'](reference, ledger)
+    assert list(verdict['events']) == ['run', 'lane_containment', 'obstacle_clearance', 'finish_stop']
+    assert verdict['pass'] is reference['geometry_pass'] is ledger.passed
 
 
 def test_steering_rate_and_jerk_rms_from_drive_requests(tool, shared):

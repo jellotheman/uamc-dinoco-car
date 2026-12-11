@@ -152,7 +152,7 @@ target_compile_options(sim_odom_relay PRIVATE -Wall -Wextra)
 target_link_libraries(sim_odom_relay sim_odom_relay_lib)
 
 install(TARGETS sim_odom_relay sim_adapter session_monitor physical_adapter sensor_bridge vehicle_link scan_watchdog actuator_sweep calibration_check DESTINATION lib/${PROJECT_NAME})
-install(PROGRAMS scripts/score_practice scripts/score_basic scripts/tracker_benchmark
+install(PROGRAMS scripts/score_practice scripts/score_basic scripts/score_course scripts/tracker_benchmark
   scripts/camera_capture scripts/camera_intrinsics scripts/camera_mount scripts/actuator_fit
   scripts/car_probe DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
@@ -305,6 +305,7 @@ if(BUILD_TESTING)
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim)
   ament_add_pytest_test(task_registry_test test/test_task_registry.py)
   ament_add_pytest_test(basic_score_test test/test_score_basic.py)
+  ament_add_pytest_test(scorer_core_test test/test_scorer_core.py)
   ament_add_pytest_test(scorer_regression_test test/test_scorer_regression.py)
   ament_add_pytest_test(tracker_benchmark_test test/test_tracker_benchmark.py)
   ament_add_pytest_test(effective_session_test test/test_effective_session.py

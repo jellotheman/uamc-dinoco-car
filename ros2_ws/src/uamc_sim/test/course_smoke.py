@@ -8,7 +8,9 @@ junction's signal with the set_pose service). Then the car is set along the conn
 route from the declared start (T6b) and the sim-only truth observer's observations are
 checked: every message says source = truth, the signs, signal head, bays, zone and
 landmark crossings the route passes appear in route order with their along-route
-positions, and they arrive with the stated latency. Saves frames and `check.json`.
+positions, and they arrive with the stated latency. The drive is also recorded (T6c) and the
+recording is scored per overlay event by `score_course`, which must pass every event. Saves
+frames, the recording (`recording/`) and `check.json`.
 
     ROS_DOMAIN_ID=120 python3 course_smoke.py EVIDENCE_DIR
 
@@ -40,6 +42,8 @@ from uamc_sim import course_world
 
 LIGHT = 'tl_junction'
 SIGN = 'sign_stop_342'
+RECORDED = ('/clock', '/sim/truth', '/sim/signal_truth', '/perception/signs', '/perception/signals',
+            '/perception/bays', '/perception/zones', '/perception/landmarks')
 
 
 OBSERVATIONS = {
@@ -169,7 +173,7 @@ class GzPose:
             raise RuntimeError('set_pose failed')
 
 
-def check_observations(probe, snapshot, route_edges, result):
+def check_observations(probe, snapshot, manifest, route_edges, result):
     """The truth observer's output over the drive along the route."""
     every = [m for topic in probe.observed.values() for _, m in topic]
     assert every, 'The truth observer published nothing'
@@ -182,8 +186,7 @@ def check_observations(probe, snapshot, route_edges, result):
     events = [m for _, m in probe.observed['/perception/landmarks']]
     crossed = [e for e in events if e.event == LandmarkEvent.EVENT_CROSSED]
     observed = [e for e in events if e.event == LandmarkEvent.EVENT_OBSERVED]
-    expected = ['sl_junction_south', 'sign_roundabout_318', 'sl_ring_318', 'sign_parking_bays',
-                'bay_s2', 'bay_s1']
+    expected = manifest['scored_landmarks']['landmark_passed']
     order = [e.landmark_id for e in crossed if e.landmark_id in expected]
     result['crossed'] = [(e.landmark_id, e.kind, e.edge_id, round(e.s_m, 2)) for e in crossed]
     assert order == expected, f'crossings {order}, expected {expected}'
@@ -231,6 +234,53 @@ def check_observations(probe, snapshot, route_edges, result):
     result['route_edges'] = len(route_edges)
 
 
+def start_recording(directory, manifest, snapshot):
+    """Record the drive as a course session (what `practice.launch.py` records for one): the
+    session file the scorers read, and a bag of the truth and observation topics."""
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / 'session.json').write_text(json.dumps({
+        'environment': 'Simulation', 'mode': 'Course smoke', 'session_id': 'course-smoke',
+        'revision': 'course smoke recording', 'obstacle': 'absent',
+        'scene': {'scene_revision': manifest['scene_revision'], 'segments': [],
+                  'course': {'name': 'intermediate', 'course_id': snapshot['course_id'], 'revision': snapshot['revision'],
+                             'start': manifest['start'], 'route': manifest['route']}},
+    }, indent=2) + '\n')
+    log = (directory / 'recorder.log').open('w')
+    process = subprocess.Popen(
+        ['ros2', 'bag', 'record', '--disable-keyboard-controls', '--storage', 'mcap',
+         '-o', str(directory / 'bag'), '--topics', *RECORDED],
+        stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    return process
+
+
+def stop_recording(process):
+    if process.poll() is None:
+        os.killpg(process.pid, signal.SIGINT)
+        try:
+            process.wait(30)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise RuntimeError('The recorder did not shut down after SIGINT')
+
+
+def score_recording(directory, result):
+    """Score the recording per overlay event; every landmark of the route must be passed."""
+    scorer = Path(get_package_prefix('uamc_bringup'), 'lib/uamc_bringup/score_course')
+    done = subprocess.run([str(scorer), str(directory)], capture_output=True, text=True, timeout=120)
+    (directory / 'score.json').write_text(done.stdout)
+    assert done.returncode == 0, f'score_course exited {done.returncode}: {done.stdout[-600:]}{done.stderr}'
+    verdict = json.loads(done.stdout)
+    result['scored_events'] = {name: event['pass'] for name, event in verdict['events'].items()}
+    assert verdict['pass'] and list(verdict['events']) == manifest_landmarks(directory), verdict
+
+
+def manifest_landmarks(directory):
+    share = get_package_share_path('uamc_sim')
+    return json.loads((share / 'config/course_intermediate.json').read_text())[
+        'scored_landmarks']['landmark_passed']
+
+
 def view_of(furniture, back_m):
     """Car pose in its lane, back_m behind a sign or signal head, looking at it."""
     yaw = furniture['yaw']
@@ -264,6 +314,7 @@ def main():
             share / 'textures')
 
     result = {}
+    recorder = None
     rclpy.init()
     probe = Probe()
     with (evidence / 'launch.log').open('w') as log:
@@ -315,6 +366,10 @@ def main():
                 observations.clear()
             probe.truth_log.clear()
             result['route_points'] = len(points)
+            recorder = start_recording(evidence / 'recording', manifest, snapshot)
+            end = time.monotonic() + 3.0  # the recorder subscribes before the car moves
+            while time.monotonic() < end:
+                rclpy.spin_once(probe, timeout_sec=0.05)
             for x, y, yaw in points:
                 set_pose(x, y, yaw)
                 end = time.monotonic() + 0.045
@@ -324,9 +379,13 @@ def main():
             end = time.monotonic() + 0.5
             while time.monotonic() < end:
                 rclpy.spin_once(probe, timeout_sec=0.05)
-            check_observations(probe, snapshot, route_edges, result)
+            check_observations(probe, snapshot, manifest, route_edges, result)
+            stop_recording(recorder)
+            score_recording(evidence / 'recording', result)
             result['passed'] = True
         finally:
+            if recorder is not None:
+                stop_recording(recorder)
             probe.destroy_node()
             rclpy.shutdown()
             if process.poll() is None:

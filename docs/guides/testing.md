@@ -51,7 +51,9 @@ delegates directly to `test-ros.sh` for CI compatibility.
 
 Runs live headless Gazebo simulation smoke probes sequentially and immediately
 scores each fresh recording against ground truth (`score_practice` for
-Qualification, `score_basic` for Basic Heat). Prints a per-case `PASS`/`FAIL`
+Qualification, `score_basic` for Basic Heat; both are configurations of the
+[scorer core](../../ros2_ws/src/uamc_bringup/README.md#scorer-core), as is `score_course`,
+which the `course` mode runs on its own recording of the route drive). Prints a per-case `PASS`/`FAIL`
 summary table and exits non-zero if any case fails.
 
 ```bash

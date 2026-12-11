@@ -23,6 +23,10 @@
     "via": ["318", "333"],
     "to": "227"
   },
+  "scored_landmarks": {
+    "comment": "The overlay landmarks the T6c scorer expects the car to cross, in route order (a stop line, signs and the two bays). Each is one event keyed by its overlay ID; a later ticket adds events of other kinds here.",
+    "landmark_passed": ["sl_junction_south", "sign_roundabout_318", "sl_ring_318", "sign_parking_bays", "bay_s2", "bay_s1"]
+  },
   "spawn_z_m": 0.052,
   "signals": {
     "tl_junction": {

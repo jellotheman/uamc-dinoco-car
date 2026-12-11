@@ -11,8 +11,9 @@ from bisect import bisect_right
 import json
 import math
 from pathlib import Path
-from runpy import run_path
 from statistics import mean, stdev
+
+from uamc_bringup import scorer_core
 
 OUTCOMES = {1: 'completed', 2: 'cancelled', 3: 'faulted'}
 EXTRA_TOPICS = {'/drive/request', '/odometry/filtered', '/sim/odometry'}
@@ -55,7 +56,7 @@ def odom_error(decoded, truth, stamps, end_s, shared):
     The relay rebases the first /sim/odometry pose to the identity, so that pose (world frame,
     recorded beside truth) is the origin. Without it, truth at the first odometry stamp stands in.
     """
-    odometry = [m for m in decoded.get('/odometry/filtered', ()) if shared['stamp'](m.header) <= end_s]
+    odometry = [m for m in decoded.get('/odometry/filtered', ()) if shared.stamp(m.header) <= end_s]
     empty = {'odom_final_position_error_m': None, 'odom_final_heading_error_rad': None,
              'odom_max_position_error_m': None}
     if not odometry:
@@ -63,22 +64,22 @@ def odom_error(decoded, truth, stamps, end_s, shared):
     raw = decoded.get('/sim/odometry') or []
     if raw:
         pose = raw[0].pose.pose
-        origin = (pose.position.x, pose.position.y, shared['yaw'](pose.orientation))
+        origin = (pose.position.x, pose.position.y, shared.yaw(pose.orientation))
     else:
-        origin = interpolate(truth, stamps, shared['stamp'](odometry[0].header))
+        origin = interpolate(truth, stamps, shared.stamp(odometry[0].header))
         if origin is None:
             return empty
     cos, sin = math.cos(origin[2]), math.sin(origin[2])
     errors = []
     for message in odometry:
-        t = shared['stamp'](message.header)
+        t = shared.stamp(message.header)
         actual = interpolate(truth, stamps, t)
         if actual is None:
             continue
         pose = message.pose.pose
         x = origin[0] + cos * pose.position.x - sin * pose.position.y
         y = origin[1] + sin * pose.position.x + cos * pose.position.y
-        heading = origin[2] + shared['yaw'](pose.orientation)
+        heading = origin[2] + shared.yaw(pose.orientation)
         errors.append((math.hypot(x - actual[0], y - actual[1]),
                        abs(math.remainder(heading - actual[2], math.tau))))
     if not errors:
@@ -89,9 +90,9 @@ def odom_error(decoded, truth, stamps, end_s, shared):
 
 def compute_metrics(settings, decoded, shared):
     """Metrics of one run from the session settings and the decoded topics (see open_record)."""
-    stamp = lambda message: shared['stamp'](message.header)  # noqa: E731
+    stamp = lambda message: shared.stamp(message.header)  # noqa: E731
     truth = sorted(
-        (stamp(m), m.pose.position.x, m.pose.position.y, shared['yaw'](m.pose.orientation))
+        (stamp(m), m.pose.position.x, m.pose.position.y, shared.yaw(m.pose.orientation))
         for m in decoded['/sim/truth'] if stamp(m) > 0)
     if len(truth) < 2:
         raise ValueError('Insufficient truth samples to score a run')
@@ -117,11 +118,11 @@ def compute_metrics(settings, decoded, shared):
     if not scored:
         raise ValueError('No truth samples inside the scored window')
     track = [row for row in scored if start_s is None or row[0] >= start_s]
-    cross = [shared['course_position'](row[1:3], scene['segments'])[0] for row in track]
+    cross = [shared.course_position(row[1:3], scene['segments'])[0] for row in track]
     all_in_window = [row[0] for row in truth if row[0] <= end_s]
     gaps = [b - a for a, b in zip(all_in_window, all_in_window[1:])]
-    margins = [shared['lane_margin_at'](row[1:], profile, scene, SPACING) for row in scored]
-    lane_margin = min(margins) - shared['timing_margin'](profile, max(gaps, default=0.0)) - SPACING / 2
+    margins = [shared.lane_margin_at(row[1:], profile, scene, SPACING) for row in scored]
+    lane_margin = min(margins) - shared.timing_margin(profile, max(gaps, default=0.0)) - SPACING / 2
 
     requests = decoded.get('/drive/request', ())
     times = [stamp(m.command) for m in requests]
@@ -169,7 +170,7 @@ def compute_metrics(settings, decoded, shared):
 
 def read_run(directory, shared):
     """Metrics for a closed recording directory, labelled from the test-sim evidence layout."""
-    settings, _, decoded = shared['open_record'](directory, extra_topics=EXTRA_TOPICS)
+    settings, _, decoded = shared.open_record(directory, extra_topics=EXTRA_TOPICS)
     metrics = compute_metrics(settings, decoded, shared)
     case_dir = directory.resolve().parent
     metrics.update({'suite': case_dir.parent.name, 'scenario': case_dir.name,
@@ -241,8 +242,7 @@ def main():
     compare.add_argument('-o', '--output', type=Path)
     arguments = parser.parse_args()
     if arguments.command == 'run':
-        shared = run_path(str(Path(__file__).resolve().with_name('score_practice')))
-        text = json.dumps(read_run(arguments.directory, shared), indent=2, allow_nan=False) + '\n'
+        text = json.dumps(read_run(arguments.directory, scorer_core), indent=2, allow_nan=False) + '\n'
     else:
         text = compare_table([json.loads(path.read_text()) for path in arguments.files])
     if arguments.output:
