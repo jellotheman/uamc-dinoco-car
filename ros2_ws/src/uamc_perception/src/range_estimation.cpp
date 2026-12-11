@@ -52,6 +52,13 @@ void fill_polar(Placement & placement)
 
 }  // namespace
 
+bool cut_by_vertical_edge(const PixelBox & box, int image_height_px, double margin_px)
+{
+  if (image_height_px <= 0) {return false;}
+  return box.cy - box.height / 2.0 <= margin_px ||
+         box.cy + box.height / 2.0 >= static_cast<double>(image_height_px) - margin_px;
+}
+
 Placement place_by_known_size(
   const CameraGeometry & camera, const PixelBox & box, double real_height_m,
   const KnownSizeOptions & options)
@@ -61,6 +68,9 @@ Placement place_by_known_size(
   }
   if (!std::isfinite(box.height) || !std::isfinite(box.cx) || !std::isfinite(box.cy)) {
     return refuse("box is not finite");
+  }
+  if (cut_by_vertical_edge(box, options.image_height_px, options.edge_margin_px)) {
+    return refuse("box cut by the image edge (height is truncated)");
   }
   if (box.height < options.min_height_px) {
     return refuse("box too small for a range");

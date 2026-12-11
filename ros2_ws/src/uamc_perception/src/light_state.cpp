@@ -94,7 +94,7 @@ LightReading read_light_state(const cv::Mat & crop, const LightOptions & options
     const LightColour by_position = static_cast<LightColour>(lit + 1);
 
     // The hue of the lit band's coloured pixels (halo or core). A lamp that washes to white
-    // leaves only the halo, or nothing; the position then decides alone.
+    // leaves only the halo, or nothing; the position then decides alone, for red or yellow only.
     std::array<int, 4> counts{};
     int coloured = 0;
     for (int y = bands[lit].y; y < bands[lit].y + bands[lit].height; ++y) {
@@ -119,6 +119,12 @@ LightReading read_light_state(const cv::Mat & crop, const LightOptions & options
     if (by_hue != LightColour::Unknown && by_hue != by_position) {
       reading.reason = std::string("hue (") + to_string(by_hue) + ") and lamp position (" +
         to_string(by_position) + ") disagree";
+      return reading;
+    }
+    // Position alone may say stop, never go (stage B review M1): a white floor patch or glint in
+    // the bottom band is not evidence of a green lamp, and Unknown means hold.
+    if (by_hue == LightColour::Unknown && by_position == LightColour::Green) {
+      reading.reason = "green by lamp position only, no green hue seen (not trusted)";
       return reading;
     }
     const double contrast = std::min(1.0, (reading.peak[lit] - runner_up) / 255.0);

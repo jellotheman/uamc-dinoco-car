@@ -72,18 +72,42 @@ TEST(LightState, ALampWashedToWhiteWithAColouredHaloStillReadsByPosition)
   }
 }
 
-TEST(LightState, ALampWashedCompletelyToWhiteReadsByPositionWithLessConfidence)
+TEST(LightState, ALampWashedCompletelyToWhiteReadsRedOrYellowByPositionWithLessConfidence)
+{
+  for (const int band : {0, 1}) {
+    cv::Mat crop = housing();
+    light(crop, band, cv::Scalar(255, 255, 255), cv::Scalar(255, 255, 255), 8);
+    const auto washed = read_light_state(crop);
+    EXPECT_EQ(static_cast<int>(washed.state), band + 1) << washed.reason;
+    EXPECT_FALSE(washed.hue_seen);
+
+    cv::Mat coloured = housing();
+    light(coloured, band, band == 0 ? kRed : kYellow, band == 0 ? kRed : kYellow);
+    EXPECT_LT(washed.confidence, read_light_state(coloured).confidence);
+    EXPECT_GT(washed.confidence, 0.0);
+  }
+}
+
+// M1 (stage B review): position alone must never say "go". A bright white patch in the bottom
+// band (sunlit floor, glint) over a dim red lamp has no colour evidence for green.
+TEST(LightState, AWhiteBottomBandWithADimRedLampIsNeverGreen)
 {
   cv::Mat crop = housing();
-  light(crop, 0, cv::Scalar(255, 255, 255), cv::Scalar(255, 255, 255), 8);
-  const auto washed = read_light_state(crop);
-  EXPECT_EQ(washed.state, LightColour::Red);
-  EXPECT_FALSE(washed.hue_seen);
+  light(crop, 0, cv::Scalar(30, 30, 150), cv::Scalar(30, 30, 150));  // dim red, V 150
+  light(crop, 2, cv::Scalar(255, 255, 255), cv::Scalar(255, 255, 255), 8);
+  const auto reading = read_light_state(crop);
+  EXPECT_NE(reading.state, LightColour::Green) << reading.reason;
+  EXPECT_FALSE(reading.hue_seen);
+}
 
-  cv::Mat coloured = housing();
-  light(coloured, 0, kRed, kRed);
-  EXPECT_LT(washed.confidence, read_light_state(coloured).confidence);
-  EXPECT_GT(washed.confidence, 0.0);
+TEST(LightState, AGreenLampWashedCompletelyToWhiteIsUnknownNotGreen)
+{
+  cv::Mat crop = housing();
+  light(crop, 2, cv::Scalar(255, 255, 255), cv::Scalar(255, 255, 255), 8);
+  const auto reading = read_light_state(crop);
+  EXPECT_EQ(reading.state, LightColour::Unknown);
+  EXPECT_EQ(reading.confidence, 0.0);
+  EXPECT_NE(reading.reason.find("green"), std::string::npos) << reading.reason;
 }
 
 TEST(LightState, HueThatContradictsThePositionIsUnknown)

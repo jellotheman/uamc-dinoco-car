@@ -110,6 +110,24 @@ TEST(ObservationPipeline, ALightIsReadFromTheCropAndConfirmedByVote)
   EXPECT_NEAR(result.signals[0].placement.left_m, 0.25, 0.04);
 }
 
+TEST(ObservationPipeline, ALightBoxCutByTheImageEdgeIsNeitherPlacedNorRead)
+{
+  const auto camera = sim_camera();
+  ObservationPipeline pipeline;
+  FrameResult result;
+  for (int i = 0; i < 4; ++i) {
+    auto frame = frame_with_light(camera, 1.2, 0, kRed);
+    // Pushed down so the housing runs off the bottom of the frame, as the detector clips it.
+    auto & box = frame.detections[0].box;
+    box.cy = kHeight - box.height / 2.0;
+    result = pipeline.process(frame);
+  }
+  ASSERT_EQ(result.signals.size(), 1u);
+  EXPECT_EQ(result.signals[0].state, LightColour::Unknown);
+  EXPECT_FALSE(result.signals[0].placement.valid);
+  EXPECT_NE(result.signals[0].reason.find("edge"), std::string::npos) << result.signals[0].reason;
+}
+
 TEST(ObservationPipeline, ALightThatChangesNeedsThreeFramesOfTheNewState)
 {
   const auto camera = sim_camera();

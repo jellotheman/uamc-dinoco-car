@@ -41,6 +41,8 @@ FrameResult ObservationPipeline::process(const FrameInput & frame)
   std::vector<Hit> light_hits;
   std::optional<size_t> housing;  // the strongest housing in this frame
   LightReading reading;
+  KnownSizeOptions known_size = config_.known_size;
+  known_size.image_height_px = frame.image.empty() ? 0 : frame.image.rows;
 
   for (size_t i = 0; i < frame.detections.size(); ++i) {
     const auto & d = frame.detections[i];
@@ -59,6 +61,9 @@ FrameResult ObservationPipeline::process(const FrameInput & frame)
     const auto & d = frame.detections[*housing];
     if (frame.image.empty()) {
       reading.reason = "no image for the housing crop";
+    } else if (cut_by_vertical_edge(d.box, frame.image.rows, known_size.edge_margin_px)) {
+      // The thirds of a truncated housing no longer line up with the lamps.
+      reading.reason = "housing cut by the image edge, lamps not read";
     } else {
       const cv::Rect rect = crop_rect(d.box, frame.image.size());
       reading = read_light_state(frame.image(rect), config_.light);
@@ -79,7 +84,7 @@ FrameResult ObservationPipeline::process(const FrameInput & frame)
     seen.window = vote.window;
     if (frame.camera) {
       seen.placement = place_by_known_size(
-        *frame.camera, frame.detections[vote.index].box, config_.sign_height_m, config_.known_size);
+        *frame.camera, frame.detections[vote.index].box, config_.sign_height_m, known_size);
     } else {
       seen.placement.reason = "no camera calibration or transform for this frame";
     }
@@ -112,7 +117,7 @@ FrameResult ObservationPipeline::process(const FrameInput & frame)
     }
     if (frame.camera) {
       seen.placement = place_by_known_size(
-        *frame.camera, frame.detections[*housing].box, config_.light_height_m, config_.known_size);
+        *frame.camera, frame.detections[*housing].box, config_.light_height_m, known_size);
     } else {
       seen.placement.reason = "no camera calibration or transform for this frame";
     }

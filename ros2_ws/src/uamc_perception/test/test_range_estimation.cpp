@@ -58,6 +58,27 @@ TEST(KnownSizeRange, ATwentyFourCentimetreHousingIsPlacedFartherAtTheSameSize)
   EXPECT_NEAR(placed.ahead_m, 2.0, 0.08);
 }
 
+// S1 (stage B review): a box touching the top or bottom edge is truncated, so its height says
+// nothing about the range.
+TEST(KnownSizeRange, ABoxCutByTheTopOrBottomImageEdgeIsRefused)
+{
+  const auto camera = sim_camera();
+  KnownSizeOptions options;
+  options.image_height_px = 480;
+  const PixelBox whole{320.0, 240.0, 20.0, 40.0};
+  EXPECT_TRUE(place_by_known_size(camera, whole, 0.24, options).valid);
+  const PixelBox top{320.0, 20.0, 20.0, 40.0};      // y from 0 to 40
+  const PixelBox bottom{320.0, 460.0, 20.0, 40.0};  // y from 440 to 480
+  for (const PixelBox & box : {top, bottom}) {
+    const auto placed = place_by_known_size(camera, box, 0.24, options);
+    EXPECT_FALSE(placed.valid);
+    EXPECT_NE(placed.reason.find("edge"), std::string::npos) << placed.reason;
+  }
+  // 3 px clear of the edge is whole; without an image height the rule cannot apply.
+  EXPECT_TRUE(place_by_known_size(camera, PixelBox{320.0, 26.0, 20.0, 40.0}, 0.24, options).valid);
+  EXPECT_TRUE(place_by_known_size(camera, top, 0.24).valid);
+}
+
 TEST(KnownSizeRange, ABoxTooSmallIsRefusedWithAReason)
 {
   const auto camera = sim_camera();

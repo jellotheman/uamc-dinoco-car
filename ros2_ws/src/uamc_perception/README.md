@@ -234,8 +234,10 @@ window moves on). A gap over `max_gap_s` or a clock that goes back resets the vo
   brightest 10 % is at least `light_min_peak` (110) and beats the others by `light_min_contrast`
   (50); the state is that lamp's position, and the hue of its coloured pixels, when readable,
   must agree or the answer is Unknown (which means hold). A lamp washed to white by an LED keeps
-  its state by position alone, at lower confidence (`hue_seen` false). Dark, uniformly bright
-  (sun) or two lit lamps give Unknown. The voting then needs 3 of 5 frames of the same state; a
+  its state by position alone, at lower confidence (`hue_seen` false), for red and yellow only:
+  green with no green hue is Unknown, because no colour evidence must never mean "go". A housing
+  box cut by the top or bottom image edge is not read and not ranged (its height is truncated).
+  Dark, uniformly bright (sun) or two lit lamps give Unknown. The voting then needs 3 of 5 frames of the same state; a
   housing in view with no confirmed state is published as `UNKNOWN`, explicitly.
 - `observation_pipeline` (`ObservationPipeline`): one frame in, voted and placed signs, light
   states and objects out; the node only moves messages in and out.

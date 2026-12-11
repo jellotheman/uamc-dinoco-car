@@ -27,7 +27,8 @@ struct LightOptions
   int min_peak = 110;
   int min_contrast = 50;
   /// Pixels that count as coloured: saturation and value at least these. A lamp that washes to
-  /// white keeps a coloured halo at best; with too few coloured pixels the position decides.
+  /// white keeps a coloured halo at best; with too few coloured pixels the position decides for red or yellow, but never for green
+  /// (no hue, no go).
   int min_saturation = 90;
   int min_hue_value = 100;
   int min_hue_pixels = 3;

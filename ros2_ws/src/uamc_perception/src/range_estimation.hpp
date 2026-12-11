@@ -48,7 +48,16 @@ struct KnownSizeOptions
 {
   double pixel_sigma = 1.5;    ///< error of the box height, pixels
   double min_height_px = 6.0;  ///< a smaller box is too coarse for a range
+  /// The image's height. When set, a box within `edge_margin_px` of the top or bottom edge is
+  /// truncated (the detector clips boxes to the image), so its height says nothing about the
+  /// range and the placement is refused. 0 leaves the rule off (no image known).
+  int image_height_px = 0;
+  double edge_margin_px = 2.0;
 };
+
+/// True when the box touches the top or bottom edge of an image `image_height_px` tall. The one
+/// rule for a truncated housing or sign, used by the range and by the light reader's crop.
+bool cut_by_vertical_edge(const PixelBox & box, int image_height_px, double margin_px);
 
 /// Range by the apparent height of an object of known real height (a 6 cm sign face, the 24 cm
 /// housing): depth along the optical axis is fy * height / pixels, the box centre's ray is
