@@ -18,6 +18,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
 from rosgraph_msgs.msg import Clock
 from uamc_bringup.archive import decoded_fields, validate_topics
+from uamc_bringup.observation_session import refuse_oracle_session
 from uamc_interfaces.msg import (AuthorizedDrive, AuthorizedDriveV2, AuthorityStatusV2,
                                  BayObservation, DecisionRecord, LandmarkEvent, LaneObservation,
                                  MissionStatus, MissionStatusV2, ObjectObservation,
@@ -42,8 +43,9 @@ COURSE_TOPIC_TYPES = {
 }
 
 
-# The observation topics the truth observer publishes; each message carries `meta.source`.
-TRUTH_OBSERVATIONS = {'/sim/signal_truth', '/perception/signs', '/perception/signals',
+# The observation topics the truth observer or a camera node publishes; each message carries
+# `meta.source`, and a message's source must be one a producer of its topic can state.
+OBSERVATION_TOPICS = {'/sim/signal_truth', '/perception/signs', '/perception/signals',
                       '/perception/bays', '/perception/zones', '/perception/landmarks',
                       '/sim/truth_signs', '/sim/truth_signals', '/perception/objects'}
 
@@ -73,6 +75,10 @@ def main():
     parser.add_argument('evidence', type=Path)
     parser.add_argument('--expect', type=int, choices=[0, 1, 2, 3], default=1,
                         help='Expected recorded outcome. 0 means an interrupted run with no terminal result.')
+    parser.add_argument('--require-replayed', action='append', default=[], metavar='TOPIC',
+                        help='Fail unless the recording carried TOPIC with messages and replay '
+                             'delivered them (repeatable). Without it a topic with no messages is '
+                             'simply not checked')
     parser.add_argument('--live', action='store_true', help='Also observe a disarmed live Gazebo session')
     parser.add_argument('--require-decision-records', action='store_true',
                         help='Fail if the recording lacks /mission/decision_record (for recordings '
@@ -80,6 +86,7 @@ def main():
     args = parser.parse_args()
 
     settings = json.loads((args.record / 'session.json').read_text())
+    refuse_oracle_session(settings)
     if args.live:
         os.environ['ROS_DOMAIN_ID'] = live_domain(os.environ, '78')
     args.evidence.mkdir(parents=True, exist_ok=False)
@@ -244,6 +251,12 @@ def verify(args, settings, replay, executor, commands, recomputed, results, cloc
         assert decision_records, 'Replay did not carry the recorded decision records'
         assert all(item.identity.session_id == settings['session_id'] for item in decision_records)
         assert all(item.proposals and item.path_owner for item in decision_records)
+    for name in args.require_replayed:
+        assert name in (course_recorded or {}), f'Required topic {name} has no messages in the recording'
+        assert course_replayed.get(name), f'Replay did not carry the required topic {name}'
+        if name == '/perception/landmarks':
+            assert any(item.meta.source == ObservationMeta.SOURCE_CAMERA for item in course_replayed[name]), (
+                'No camera landmark event was replayed')
     # A course recording replays the truth observer's observations, all still marked truth.
     for name, count in (course_recorded or {}).items():
         assert course_replayed[name], f'Replay did not carry the recorded {name} ({count} messages)'
@@ -254,7 +267,7 @@ def verify(args, settings, replay, executor, commands, recomputed, results, cloc
     # that records a truth observer.
     truth_session = 'truth_observer' in settings
     camera_session = 'observation' in settings  # the camera observation node ran (T8b)
-    for name in TRUTH_OBSERVATIONS & set(course_replayed):
+    for name in OBSERVATION_TOPICS & set(course_replayed):
         producers = {ObservationMeta.SOURCE_TRUTH: 'truth_observer'}
         if name == '/perception/landmarks':
             producers[ObservationMeta.SOURCE_CAMERA] = 'lane_perception'

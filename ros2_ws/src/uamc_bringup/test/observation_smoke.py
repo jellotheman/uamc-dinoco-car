@@ -15,8 +15,9 @@ Everything the observation node publishes is compared with the simulator's truth
   of the T8a README, no model trained on our classes exists) runs for real. That measures what
   the model finds in the rendered frames, per distance, and what the observation node makes of it.
 
-Writes `check.json` (the numbers, never a pass/fail on detection) and keeps the recording
-(`recording/`) for the replay check.
+Writes `check.json` (the numbers, never a pass/fail on detection). The model run keeps its
+recording (`recording/`); the oracle run does not: its observations are not camera evidence (D11),
+so only a `session.json` marked `oracle: true` stays and replay refuses it.
 
     ROS_DOMAIN_ID=33 python3 observation_smoke.py EVIDENCE_DIR --detector oracle|model
 
@@ -42,7 +43,9 @@ from geometry_msgs.msg import PoseStamped
 import tf2_ros
 from uamc_interfaces.msg import (ObjectObservation, ObservationMeta, SignalObservation,
                                  SignalState, SignObservation)
+from uamc_bringup.observation_session import discard_oracle_recording
 from uamc_sim import course_world
+from uamc_sim.dataset_labels import CameraView, label_frame
 from uamc_sim.gz_pose import GzPose
 from vision_msgs.msg import (Detection2D, Detection2DArray, ObjectHypothesisWithPose)
 
@@ -126,46 +129,21 @@ class Probe(Node):
             rclpy.spin_once(self, timeout_sec=0.05)
 
     # ---- the oracle detector: boxes projected from the true poses ----
-    def project(self, points_world):
-        """Image pixels of world points through the true car pose and the camera's TF."""
+    def oracle_labels(self):
+        """What the camera sees from the true pose: the dataset generator's own projection and
+        visibility rule (`uamc_sim.dataset_labels`), the one Python copy of the truth observer's."""
         pose = self.pose.pose
-        yaw = yaw_of(pose.orientation)
-        c, s = math.cos(yaw), math.sin(yaw)
-        transform = self.buffer.lookup_transform('camera_optical_frame', 'base_link', rclpy.time.Time())
-        t = transform.transform
+        t = self.buffer.lookup_transform('camera_optical_frame', 'base_link', rclpy.time.Time()).transform
         q = t.rotation
-        r = np.array([
+        rotation = np.array([
             [1 - 2 * (q.y ** 2 + q.z ** 2), 2 * (q.x * q.y - q.z * q.w), 2 * (q.x * q.z + q.y * q.w)],
             [2 * (q.x * q.y + q.z * q.w), 1 - 2 * (q.x ** 2 + q.z ** 2), 2 * (q.y * q.z - q.x * q.w)],
             [2 * (q.x * q.z - q.y * q.w), 2 * (q.y * q.z + q.x * q.w), 1 - 2 * (q.x ** 2 + q.y ** 2)]])
-        origin = np.array([t.translation.x, t.translation.y, t.translation.z])
-        k = np.array(self.info.k).reshape(3, 3)
-        pixels = []
-        for x, y, z in points_world:
-            dx, dy = x - pose.position.x, y - pose.position.y
-            body = np.array([dx * c + dy * s, -dx * s + dy * c, z - pose.position.z])
-            cam = r @ body + origin
-            if cam[2] <= 0.05:
-                return None
-            pixels.append((k[0, 0] * cam[0] / cam[2] + k[0, 2], k[1, 1] * cam[1] / cam[2] + k[1, 2]))
-        return pixels
-
-    def box_of(self, x, y, yaw, half_w, half_d, z0, z1):
-        corners = []
-        for u in (-half_d, half_d):
-            for v in (-half_w, half_w):
-                for z in (z0, z1):
-                    corners.append((x + u * math.cos(yaw) - v * math.sin(yaw),
-                                    y + u * math.sin(yaw) + v * math.cos(yaw), z))
-        pixels = self.project(corners)
-        if pixels is None:
-            return None
-        us, vs = [p[0] for p in pixels], [p[1] for p in pixels]
-        left, right, top, bottom = max(0.0, min(us)), min(self.info.width - 1.0, max(us)), \
-            max(0.0, min(vs)), min(self.info.height - 1.0, max(vs))
-        if right - left < 2 or bottom - top < 2:
-            return None
-        return ((left + right) / 2, (top + bottom) / 2, right - left, bottom - top)
+        camera = CameraView.from_transform(
+            self.info.k, self.info.width, self.info.height, rotation,
+            [t.translation.x, t.translation.y, t.translation.z])
+        return label_frame(self.scene, camera, (pose.position.x, pose.position.y, yaw_of(pose.orientation)),
+                           axle_height_m=pose.position.z)
 
     def on_image(self, image):
         self.frames += 1
@@ -175,18 +153,13 @@ class Probe(Node):
         if stamp - self.last_oracle_stamp < 0.14:
             return  # about 7 frames a second, like the detector
         self.last_oracle_stamp = stamp
-        boxes = []
         try:
-            for name, sign in self.scene['signs'].items():
-                box = self.box_of(sign['x'], sign['y'], sign['yaw'], 0.03, 0.002, 0.17, 0.23)
-                if box and self.faces_camera(sign):
-                    boxes.append((sign['type'], box))
-            for head in self.scene['signals'].values():
-                box = self.box_of(head['x'], head['y'], head['yaw'], 0.03, 0.02, 0.0, 0.24)
-                if box and self.faces_camera(head):
-                    boxes.append(('traffic_light', box))
+            labels = self.oracle_labels()
         except tf2_ros.TransformException:
             return
+        boxes = [(label.class_name, ((label.box[0] + label.box[2]) / 2, (label.box[1] + label.box[3]) / 2,
+                                     label.box[2] - label.box[0], label.box[3] - label.box[1]))
+                 for label in labels]
         array = Detection2DArray()
         array.header = image.header
         for class_id, (cx, cy, w, h) in boxes:
@@ -200,12 +173,6 @@ class Probe(Node):
             d.bbox.size_x, d.bbox.size_y = w, h
             array.detections.append(d)
         self.pending.append((time.monotonic() + 0.04, array))
-
-    def faces_camera(self, thing):
-        pose = self.pose.pose
-        wx, wy = pose.position.x - thing['x'], pose.position.y - thing['y']
-        length = math.hypot(wx, wy)
-        return length > 1e-6 and (-math.cos(thing['yaw']) * wx - math.sin(thing['yaw']) * wy) / length > 0.26
 
     def flush_oracle(self):
         while self.pending and self.pending[0][0] <= time.monotonic():
@@ -261,6 +228,7 @@ def main():
             'observation_node:\n  ros__parameters:\n    pedestrian_class: person\n    car_class: car\n')
     launch = ['ros2', 'launch', 'uamc_bringup', 'practice.launch.py', 'course:=intermediate',
               'obstacle:=absent', 'headless:=true', 'detector:=true', 'observation:=true',
+              *(['oracle_detections:=true'] if oracle else []),
               f'detector_params:={detector_params}', f'record_root:={evidence / "recording"}']
     if observation_params:
         launch.append(f'observation_params:={observation_params}')
@@ -268,6 +236,7 @@ def main():
     result = {'detector': args.detector, 'sign_distances_m': list(sign_distances),
               'light_distances_m': list(light_distances)}
     session = None
+    session_file = None
     rclpy.init()
     probe = Probe(oracle, scene)
     sim = None
@@ -308,6 +277,9 @@ def main():
         result.update(analyse(probe, windows, oracle))
     finally:
         stop(sim, 'practice launch')
+        if oracle and session is not None:
+            discard_oracle_recording(session_file.parent)
+            result['recording'] = 'discarded (oracle run: not camera evidence)'
         probe.destroy_node()
         rclpy.shutdown()
     (evidence / 'check.json').write_text(json.dumps(result, indent=2) + '\n')

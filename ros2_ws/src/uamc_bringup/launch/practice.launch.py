@@ -27,6 +27,7 @@ from uamc_bringup.effective_session import (
     DEFAULT_BYPASS_TRACKER, DEFAULT_ODOM_ERROR, DEFAULT_TRACKER, NAV2_HOST_CLASS, ODOM_ERROR_PRESETS, load,
 )
 from uamc_bringup import physical_practice
+from uamc_bringup.observation_session import require_detector_model
 from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_parameters
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
@@ -400,8 +401,13 @@ def assemble(context):
             get_package_share_path('uamc_perception') / 'config/observation.yaml')
         if not Path(observation_params).is_file():
             raise ValueError(f'observation_params: {observation_params} is not a file')
+        oracle = value('oracle_detections', 'false') == 'true'
+        if course:
+            require_detector_model(detector_params, oracle)
+        if oracle:
+            settings['oracle'] = True  # replay refuses it as camera evidence (D11)
         settings['observation'] = {
-            'enabled': True, 'params_file': observation_params, 'source': 'camera',
+            'enabled': True, 'params_file': observation_params, 'source': 'oracle' if oracle else 'camera',
             'topics': list(OBSERVATION_TOPICS),
             'truth_reference_topics': list(truth_config.TRUTH_REFERENCE_TOPICS) if course else [],
             'note': 'The camera observation node publishes /perception/signs, /perception/signals '
@@ -635,6 +641,11 @@ def generate_launch_description():
                                           '/perception/objects with source camera. In a course session '
                                           "the truth observer's signs and signals move to "
                                           '/sim/truth_signs and /sim/truth_signals'),
+        DeclareLaunchArgument('oracle_detections', default_value='false', choices=['true', 'false'],
+                              description='Sim check only (test-sim.sh observe): a script publishes '
+                                          'the detections from the true poses, so a course session '
+                                          'may run observation:=true with an idle detector. The '
+                                          'session is marked oracle and is never camera evidence'),
         DeclareLaunchArgument('observation_params', default_value='',
                               description='observation:=true: a ROS parameter YAML for '
                                           'observation_node (default uamc_perception '

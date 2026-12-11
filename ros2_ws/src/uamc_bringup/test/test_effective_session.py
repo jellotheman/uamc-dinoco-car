@@ -445,6 +445,24 @@ def test_course_session_records_the_truth_observer_and_the_declared_start(
     assert float(spawn[spawn.index('-y') + 1]) == pytest.approx(settings['scene']['spawn']['y'])
 
 
+def test_a_course_observation_session_needs_a_model_or_the_oracle_flag(practice, tmp_path, monkeypatch):
+    # Stage B review S11: the idle default detector would starve /perception/signs and signals.
+    from ament_index_python.packages import get_package_prefix
+    bringup, context, directory = practice
+    fixture_prefix = bringup.get_package_prefix
+    monkeypatch.setattr(bringup, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else fixture_prefix(name)))
+    context.launch_configurations.update(
+        obstacle='absent', course='intermediate', detector='true', observation='true')
+    with pytest.raises(ValueError, match='names no model'):
+        bringup.assemble(context)
+    context.launch_configurations['oracle_detections'] = 'true'
+    bringup.assemble(context)
+    settings_path, = (directory / 'recordings').glob('*/session.json')
+    settings = json.loads(settings_path.read_text())
+    assert settings['oracle'] is True and settings['observation']['source'] == 'oracle'
+
+
 def test_observation_session_runs_the_camera_node_and_moves_the_truth_signs_aside(
         practice, simulator, tmp_path, monkeypatch):
     from ament_index_python.packages import get_package_prefix, get_package_share_path
@@ -452,8 +470,11 @@ def test_observation_session_runs_the_camera_node_and_moves_the_truth_signs_asid
     fixture_prefix = bringup.get_package_prefix
     monkeypatch.setattr(bringup, 'get_package_prefix', lambda name: (
         get_package_prefix(name) if name == 'uamc_course' else fixture_prefix(name)))
+    model_yaml = tmp_path / 'model_detector.yaml'
+    model_yaml.write_text('object_detector:\n  ros__parameters:\n    model_param: /models/m.param\n')
     context.launch_configurations.update(
-        obstacle='absent', course='intermediate', detector='true', observation='true')
+        obstacle='absent', course='intermediate', detector='true', observation='true',
+        detector_params=str(model_yaml))
     with (patch.object(bringup, 'Node', wraps=bringup.Node) as nodes,
           patch.object(bringup, 'ExecuteProcess', wraps=ExecuteProcess) as processes):
         actions = bringup.assemble(context)
