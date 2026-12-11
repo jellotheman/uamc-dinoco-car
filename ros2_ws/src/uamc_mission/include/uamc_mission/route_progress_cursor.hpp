@@ -1,10 +1,10 @@
 #ifndef UAMC_MISSION__ROUTE_PROGRESS_CURSOR_HPP_
 #define UAMC_MISSION__ROUTE_PROGRESS_CURSOR_HPP_
 
-#include <charconv>
 #include <optional>
 #include <string>
 
+#include "uamc_course/graph.hpp"
 #include "uamc_interfaces/msg/route_progress.hpp"
 #include "uamc_mission/route_cursor.hpp"
 
@@ -23,15 +23,11 @@ inline std::optional<RouteCursor> route_cursor_from_progress(
   if (progress.status == Progress::UNINITIALISED || progress.status == Progress::LOST) {
     return std::nullopt;
   }
-  unsigned int edge = 0;
-  const auto & text = progress.edge_id;
-  const auto parsed = std::from_chars(text.data(), text.data() + text.size(), edge);
-  if (text.empty() || parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() ||
-    edge > 65535U)
-  {
+  const auto edge = uamc_course::parse_edge_id(progress.edge_id);
+  if (!edge) {
     return std::nullopt;
   }
-  return RouteCursor{static_cast<std::uint16_t>(edge), progress.s_m, progress.route_s_m, progress.status};
+  return RouteCursor{static_cast<std::uint16_t>(*edge), progress.s_m, progress.route_s_m, progress.status};
 }
 }  // namespace uamc
 

@@ -44,6 +44,7 @@ from sensor_msgs.msg import Imu
 from nav_msgs.msg import Odometry
 from tf2_msgs.msg import TFMessage
 import yaml
+from uamc_bringup.scorer_core import yaw as yaw_of
 
 from uamc_bringup.physical_profile import load_path
 
@@ -105,12 +106,6 @@ def rotation_from_rpy(roll, pitch, yaw):
 def into_sensor_axes(rotation, vector):
     """Express a base_link vector in the sensor frame: v_sensor = R^T v_base."""
     return [sum(rotation[row][col] * vector[row] for row in range(3)) for col in range(3)]
-
-
-def yaw_of(quaternion):
-    return math.atan2(
-        2.0 * (quaternion.w * quaternion.z + quaternion.x * quaternion.y),
-        1.0 - 2.0 * (quaternion.y * quaternion.y + quaternion.z * quaternion.z))
 
 
 def stamp_s(stamp):
