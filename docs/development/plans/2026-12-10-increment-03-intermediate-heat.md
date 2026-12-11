@@ -162,7 +162,7 @@ on the decisions page with a commit.
 Each stage ends with one clean `test-ros.sh`, the `test-sim.sh` modes and
 `test-replay.sh` on that install, and an Opus `code-review` with its fixes.
 Stage A is reviewed in two halves: after T3b and T4 (the regression-critical
-half), and after T1, T2, T5 and T6.
+half), and after T1, T2, T5, T6 and O1.
 
 ### Stage S: spikes (small experiments, to settle open choices)
 
@@ -183,6 +183,7 @@ half), and after T1, T2, T5 and T6.
 | **T4** | **Behaviour layer.** Run and route machine, rule-handler interface, arbiter, per-tick decision record, and one task registry replacing the task-name checks spread over six places (survey §9.2, item 11). Port Qualification and Basic (stop sign, crosswalk, bypass) to handlers with no behaviour change. The bypass side comes from the course's traffic side (D10). | D1 | T1, T3b | Handler unit tests with injected time; `test-sim.sh all` unchanged; the decision record appears in a recording. |
 | **T5** | **Course matcher.** Route-relative localization publishing `map → odom` and route progress, with landmark snaps from T3a landmark events (any source: truth observer, T7, T8), a jump gate and correction age in the record. Starts from the task's declared start pose (D12). | D3, D12 | T1, T2, T3a; T6 for the sim check | Synthetic tests (odometry with drift plus landmark events). In sim with `odom_error:=car_like` over the T6 scene: along-route error at most 0.15 m just after each snap and at most 0.30 m between snaps; a deliberately wrong start is rejected at the first snap. The bounds are provisional until C4. |
 | **T6** | **Course-driven sim and per-event scorer.** World writer from the course snapshot (keep-left, a section of the real graph: junction, roundabout, bays, stop lines, crosswalks, signs, scheduled lights); a shared scorer core keyed by overlay IDs; a **sim truth observer** that publishes T3a observations and landmark events from the course and `/sim/truth`, with stated noise and dropouts (D11). The old scenes stay. | D8, D11; REQ-COMB-03 groundwork | T1, T3a, S2 | The Intermediate scene launches headless. The scorer core reproduces `score_basic` and `score_practice` verdicts on the existing cases. |
+| **O1** | **Operator view for course sessions** (added 2026-12-11 at the user's request; pulls the generic part of T12's operator work forward). Draw the course from the exported snapshot (lanes, junction, roundabout, bays, lights, the planned route), the car from sim truth and from `map` once T5 lands, the active handler, phase, reason and epoch from `/mission/task_state`, the latest decision record, signal states and landmark passes. Live and replay. Old scenes unchanged. | T12 groundwork | T4, T5, T6 | Launch test on `course:=intermediate`; offscreen screenshot; replay of a course recording; `test-sim.sh quick` unchanged. |
 
 ### Stage B: perception (sim-provable; the car decides real accuracy)
 
@@ -306,6 +307,7 @@ more, and likely to be split when it starts.
 | T4 | L | ☐ |
 | T5 | M | ☐ |
 | T6 | L | ☐ |
+| O1 | M | ☐ |
 | T7 | M | ☐ |
 | T8 | L | ☐ |
 | T9 | M | ☐ |
