@@ -1,0 +1,172 @@
+#pragma once
+
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "uamc_course/graph.hpp"
+
+namespace uamc_course
+{
+
+enum class TrafficSide { KeepRight, KeepLeft };
+
+const char * to_string(TrafficSide side);
+
+struct Point2
+{
+  double x = 0.0;
+  double y = 0.0;
+};
+
+// Positions along an edge (`offset_m`) are metres from the edge's start in the
+// snapshot's travel direction, i.e. after any traffic-side reversal.
+
+/// kind: "stop", "yield" or "signal".
+struct StopLine
+{
+  std::string id;
+  EdgeId edge = 0;
+  double offset_m = 0.0;
+  std::string kind;
+};
+
+struct SignalMovement
+{
+  std::string id;
+  EdgeId from_edge = 0;
+  EdgeId to_edge = 0;  ///< must start where from_edge ends
+};
+
+/// A signal controls its movements through one stop line.
+struct Signal
+{
+  std::string id;
+  std::string stop_line;
+  std::vector<SignalMovement> movements;
+};
+
+struct Crosswalk
+{
+  std::string id;
+  EdgeId edge = 0;
+  double offset_m = 0.0;
+  double length_m = 0.0;  ///< extent along the edge
+};
+
+struct Sign
+{
+  std::string id;
+  std::string type;  ///< free-form class name, for example "stop", "one_way"
+  EdgeId edge = 0;
+  double offset_m = 0.0;
+};
+
+/// side: "left" or "right" of the travel direction. entry: "forward",
+/// "reverse" or "either" (D7). Pose is the bay centre in the course frame.
+struct ParkingBay
+{
+  std::string id;
+  EdgeId edge = 0;
+  std::string side;
+  double x = 0.0;
+  double y = 0.0;
+  double yaw_rad = 0.0;
+  double length_m = 0.0;
+  double width_m = 0.0;
+  std::string entry;
+};
+
+struct RoundaboutPort
+{
+  std::string id;
+  EdgeId edge = 0;
+};
+
+struct Roundabout
+{
+  std::string id;
+  std::vector<EdgeId> ring_edges;
+  std::string ring_zone;  ///< optional zone id used for the yield check
+  std::vector<RoundaboutPort> entries;
+  std::vector<RoundaboutPort> exits;
+};
+
+/// Generic rule attached to a zone: a type name plus string parameters, so new
+/// rules (red bus lane, fog, passing permission) need data, not a new struct.
+struct ZoneRule
+{
+  std::string type;  ///< for example "lane_use", "speed_limit", "no_passing"
+  std::map<std::string, std::string> params;
+};
+
+/// A typed zone: polygon (course frame, metres), edge set, or both.
+struct Zone
+{
+  std::string id;
+  std::string kind;  ///< for example "roundabout_ring", "bus_lane", "fog"
+  std::vector<Point2> polygon;
+  std::vector<EdgeId> edges;
+  std::vector<ZoneRule> rules;
+};
+
+struct SpeedHint
+{
+  std::string id;
+  std::vector<EdgeId> edges;
+  double speed_mps = 0.0;
+};
+
+/// Edges the planner must not use while active (Grand Finale surprise rule).
+struct Closure
+{
+  std::string id;
+  std::vector<EdgeId> edges;
+  bool active = true;
+  std::string reason;
+};
+
+/// D12: a start is a graph node plus an offset from it (course frame, metres).
+/// Heading is explicit, or taken from the node's single outgoing edge.
+struct StartSpec
+{
+  std::string id;
+  NodeId node;
+  double dx_m = 0.0;
+  double dy_m = 0.0;
+  std::optional<double> yaw_rad;
+};
+
+/// Everything the graph lacks, as written in the YAML. IDs are unique across
+/// the whole overlay. References are resolved when the snapshot is built.
+struct Overlay
+{
+  std::string id;  ///< course id
+  std::string revision;
+  std::string source;  ///< who wrote it, for example "team practice data"
+  TrafficSide traffic_side = TrafficSide::KeepRight;
+  std::string graph_sha256;  ///< optional pin; must match the graph if given
+  std::string sha256;  ///< of the overlay text (empty for a hand-built overlay)
+
+  std::vector<StartSpec> starts;
+  std::vector<StopLine> stop_lines;
+  std::vector<Signal> signals;
+  std::vector<Crosswalk> crosswalks;
+  std::vector<Sign> signs;
+  std::vector<ParkingBay> parking_bays;
+  std::vector<Roundabout> roundabouts;
+  std::vector<Zone> zones;
+  std::vector<SpeedHint> speed_hints;
+  std::vector<Closure> closures;
+};
+
+/// Parse overlay YAML (yaml-cpp). Structural and duplicate-ID problems are
+/// collected and thrown together as a CourseError. Reference checks against
+/// the graph happen in CourseSnapshot::build.
+Overlay parse_overlay(const std::string & yaml, const std::string & label);
+
+/// Read a file and parse it ("overlay.unreadable" if it cannot be read).
+Overlay load_overlay_file(const std::string & path);
+
+}  // namespace uamc_course

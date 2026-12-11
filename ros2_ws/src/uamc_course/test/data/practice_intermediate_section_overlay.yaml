@@ -1,0 +1,84 @@
+# PRACTICE DATA, written by the team. Not organiser data, not measured on a
+# real arena: the organiser has not confirmed the course layout, and the
+# positions below are guesses on the published TechFest graph (D2, D10).
+#
+# Keep-left: every graph edge is reversed when the snapshot is built. Edge IDs
+# are the file's own (1000 + position of the <edge> element), so an ID names
+# the same drawn segment as in the keep-right graph; from/to are swapped.
+# Offsets are metres from the start of the edge in the keep-left direction.
+course:
+  id: practice-intermediate-section
+  revision: "r1"
+  source: team practice data (not organiser data)
+  traffic_side: keep_left
+  graph_sha256: 4e946838644cece6fc993d156f610e38781b2a67100573b6e21ff7cc62dc4117
+
+starts:
+  # Three edges leave node 51 (junction approach), so the heading is explicit.
+  - {id: start_junction, node: 51, dx_m: 0.0, dy_m: 0.0, yaw_rad: 1.5708}
+  # One edge leaves node 224 on the bottom road, so the heading is derived.
+  - {id: start_bottom, node: 224, dx_m: 0.0, dy_m: 0.0}
+
+# Junction near nodes 49-60 (co-located nodes 57-60 at about 15.48, 3.83).
+stop_lines:
+  - {id: sl_junction_south, edge: 1073, offset_m: 0.70, kind: signal}
+  - {id: sl_ring_342, edge: 1366, offset_m: 0.30, kind: yield}
+
+signals:
+  - id: tl_junction
+    stop_line: sl_junction_south
+    movements:
+      - {id: tl_junction_to_50, from_edge: 1073, to_edge: 1068}
+      - {id: tl_junction_to_54, from_edge: 1079, to_edge: 1070}
+      - {id: tl_junction_to_56, from_edge: 1081, to_edge: 1072}
+
+crosswalks:
+  - {id: cw_junction_south, edge: 1081, offset_m: 0.55, length_m: 0.12}
+
+signs:
+  - {id: sign_stop_342, type: stop, edge: 1366, offset_m: 0.35}
+
+# Roundabout, nodes 333-341. Clockwise after reversal.
+roundabouts:
+  - id: rb1
+    ring_edges: [1362, 1364, 1365, 1367, 1368, 1369, 1371, 1372]
+    ring_zone: z_rb1_ring
+    entries:
+      - {id: rb1_entry_342, edge: 1366}
+      - {id: rb1_entry_398, edge: 1370}
+      - {id: rb1_entry_318, edge: 1374}
+    exits:
+      - {id: rb1_exit_367, edge: 1400}
+      - {id: rb1_exit_397, edge: 1430}
+      - {id: rb1_exit_405, edge: 1439}
+
+# Two bays beside the bottom road (south side, on the left in keep-left).
+parking_bays:
+  - {id: bay_s1, edge: 1255, side: left, x: 8.60, y: 0.40, yaw_rad: 3.1416,
+     length_m: 0.765, width_m: 0.35, entry: either}
+  - {id: bay_s2, edge: 1255, side: left, x: 9.45, y: 0.40, yaw_rad: 3.1416,
+     length_m: 0.765, width_m: 0.35, entry: reverse}
+
+zones:
+  - id: z_rb1_ring
+    kind: roundabout_ring
+    polygon: [[15.0, 9.5], [17.2, 9.5], [17.2, 11.7], [15.0, 11.7]]
+    rules:
+      - {type: yield_to_circulating, params: {approach: entry}}
+  # Generic examples for the coming red bus lane and fog rules.
+  - id: z_bus_lane_example
+    kind: bus_lane
+    edges: [1256, 1257]
+    rules:
+      - {type: lane_use, params: {allowed: bus_only, penalty: closed}}
+  - id: z_fog_example
+    kind: fog
+    polygon: [[6.5, 0.2], [9.0, 0.2], [9.0, 1.5], [6.5, 1.5]]
+    rules:
+      - {type: visibility, params: {max_range_m: 0.8}}
+
+speed_hints:
+  - {id: sh_ring, edges: [1362, 1364, 1365, 1367, 1368, 1369, 1371, 1372], speed_mps: 0.5}
+
+closures:
+  - {id: closure_example, edges: [1257], active: false, reason: "surprise-rule example, off"}

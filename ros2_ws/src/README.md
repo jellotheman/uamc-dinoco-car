@@ -70,6 +70,7 @@ The practice graph combines [perception](uamc_perception/README.md),
 and independent [motion authority](uamc_authority/README.md) through the
 typed [ROS interfaces](uamc_interfaces/README.md).
 The [assessment library](uamc_assessment/README.md) computes swept stopping coverage.
+The [course library](uamc_course/README.md) loads the route graph and overlay and plans routes (ROS-free, not yet used by a node).
 The [operator view](uamc_operator/README.md) shows the course and run. Find
 the operating scenarios and acceptance criteria in the [design overview](../../docs/design/README.md).
 

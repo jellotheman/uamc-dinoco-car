@@ -1,0 +1,36 @@
+cmake_minimum_required(VERSION 3.16)
+project(uamc_course LANGUAGES CXX)
+
+find_package(ament_cmake REQUIRED)
+find_package(tinyxml2 REQUIRED)
+find_package(yaml-cpp REQUIRED)
+find_package(OpenSSL REQUIRED)
+
+add_library(uamc_course SHARED
+  src/sha256.cpp
+  src/graphml.cpp
+  src/overlay.cpp
+  src/snapshot.cpp
+  src/route.cpp)
+target_compile_features(uamc_course PUBLIC cxx_std_17)
+target_include_directories(uamc_course PUBLIC
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+  "$<INSTALL_INTERFACE:include>")
+# The parsers and the hash stay private: no public header exposes their types.
+target_link_libraries(uamc_course PRIVATE tinyxml2::tinyxml2 yaml-cpp OpenSSL::Crypto)
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(course_test test/test_course.cpp)
+  target_link_libraries(course_test uamc_course)
+  target_compile_definitions(course_test PRIVATE
+    UAMC_COURSE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
+endif()
+
+install(DIRECTORY include/ DESTINATION include)
+install(TARGETS uamc_course EXPORT export_uamc_course
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin)
+ament_export_targets(export_uamc_course HAS_LIBRARY_TARGET)
+ament_package()

@@ -1,0 +1,542 @@
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "gtest/gtest.h"
+#include "uamc_course/error.hpp"
+#include "uamc_course/graph.hpp"
+#include "uamc_course/overlay.hpp"
+#include "uamc_course/route.hpp"
+#include "uamc_course/sha256.hpp"
+#include "uamc_course/snapshot.hpp"
+
+namespace uamc_course
+{
+namespace
+{
+
+const char * const TECHFEST_SHA256 =
+  "4e946838644cece6fc993d156f610e38781b2a67100573b6e21ff7cc62dc4117";
+constexpr double PI = 3.14159265358979323846;
+
+std::string data_path(const std::string & name)
+{
+  return std::string(UAMC_COURSE_TEST_DATA_DIR) + "/" + name;
+}
+
+std::string read_text(const std::string & path)
+{
+  std::ifstream in(path, std::ios::binary);
+  std::ostringstream text;
+  text << in.rdbuf();
+  return text.str();
+}
+
+GraphData real_graph() {return load_graphml_file(data_path("Competition_track_graph.graphml"));}
+
+Overlay minimal_overlay(TrafficSide side)
+{
+  Overlay overlay;
+  overlay.id = "test";
+  overlay.revision = "1";
+  overlay.source = "unit test";
+  overlay.traffic_side = side;
+  return overlay;
+}
+
+std::shared_ptr<const CourseSnapshot> real_course(TrafficSide side)
+{
+  return CourseSnapshot::build(real_graph(), minimal_overlay(side));
+}
+
+std::shared_ptr<const CourseSnapshot> practice_course()
+{
+  return CourseSnapshot::build(
+    real_graph(), load_overlay_file(data_path("practice_intermediate_section_overlay.yaml")));
+}
+
+// Small GraphML with one string key per attribute used. Edge tuple: source,
+// target, id ("" for none).
+struct TinyEdge
+{
+  std::string from;
+  std::string to;
+  std::string id;
+};
+
+std::string tiny_graphml(
+  const std::vector<std::pair<std::string, std::pair<double, double>>> & nodes,
+  const std::vector<TinyEdge> & edges)
+{
+  std::ostringstream xml;
+  xml << "<?xml version='1.0'?>\n<graphml xmlns=\"http://graphml.graphdrawing.org/xmlns\">\n"
+      << "<key id=\"d0\" for=\"node\" attr.name=\"x\" attr.type=\"double\"/>\n"
+      << "<key id=\"d1\" for=\"node\" attr.name=\"y\" attr.type=\"double\"/>\n"
+      << "<key id=\"d2\" for=\"edge\" attr.name=\"dotted\" attr.type=\"boolean\"/>\n"
+      << "<graph edgedefault=\"directed\">\n";
+  for (const auto & node : nodes) {
+    xml << "<node id=\"" << node.first << "\"><data key=\"d0\">" << node.second.first
+        << "</data><data key=\"d1\">" << node.second.second << "</data></node>\n";
+  }
+  for (const auto & edge : edges) {
+    xml << "<edge source=\"" << edge.from << "\" target=\"" << edge.to << "\"";
+    if (!edge.id.empty()) {xml << " id=\"" << edge.id << "\"";}
+    xml << "><data key=\"d2\">false</data></edge>\n";
+  }
+  xml << "</graph></graphml>\n";
+  return xml.str();
+}
+
+// A -> B -> D (length 2) and A -> C -> D (length 4); ids are explicit.
+std::shared_ptr<const CourseSnapshot> diamond()
+{
+  const auto xml = tiny_graphml(
+    {{"A", {0, 0}}, {"B", {1, 0}}, {"C", {0, 2}}, {"D", {2, 0}}},
+    {{"A", "B", "1"}, {"B", "D", "2"}, {"A", "C", "3"}, {"C", "D", "4"}});
+  return CourseSnapshot::build(parse_graphml(xml, "diamond"), minimal_overlay(TrafficSide::KeepRight));
+}
+
+std::vector<Issue> issues_of_build(GraphData graph, const Overlay & overlay)
+{
+  try {
+    CourseSnapshot::build(std::move(graph), overlay);
+  } catch (const CourseError & error) {
+    return error.issues();
+  }
+  return {};
+}
+
+bool has_code(const std::vector<Issue> & issues, const std::string & code)
+{
+  return std::any_of(
+    issues.begin(), issues.end(), [&](const Issue & issue) {return issue.code == code;});
+}
+
+Overlay overlay_from(const std::string & body)
+{
+  return parse_overlay("course: {id: t, revision: '1', source: test, traffic_side: keep_right}\n" +
+           body, "inline");
+}
+
+// ---------------------------------------------------------------- load
+
+TEST(Sha256, MatchesKnownVector)
+{
+  EXPECT_EQ(
+    sha256_hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  EXPECT_EQ(
+    sha256_hex(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+}
+
+TEST(Graph, LoadsTechFestGraphAndRecordsChecksum)
+{
+  const auto graph = real_graph();
+  EXPECT_EQ(graph.nodes.size(), 505U);
+  EXPECT_EQ(graph.edges.size(), 556U);
+  EXPECT_EQ(graph.sha256, TECHFEST_SHA256);
+  const auto dotted = std::count_if(
+    graph.edges.begin(), graph.edges.end(), [](const Edge & edge) {return edge.dotted;});
+  EXPECT_EQ(dotted, 167);
+}
+
+TEST(Graph, EdgeIdsAreStableFileOrderIds)
+{
+  const auto graph = real_graph();
+  EXPECT_EQ(graph.edges.front().id, kAutoEdgeIdBase);
+  EXPECT_EQ(graph.edges.back().id, kAutoEdgeIdBase + 555);
+  const auto course = real_course(TrafficSide::KeepRight);
+  const Edge * edge = course->find_edge(1068);
+  ASSERT_NE(edge, nullptr);
+  EXPECT_EQ(edge->from, "50");
+  EXPECT_EQ(edge->to, "57");
+}
+
+TEST(Graph, CoLocatedNodesStayDistinct)
+{
+  const auto course = real_course(TrafficSide::KeepRight);
+  const Node * a = course->find_node("57");
+  const Node * b = course->find_node("58");
+  ASSERT_NE(a, nullptr);
+  ASSERT_NE(b, nullptr);
+  EXPECT_DOUBLE_EQ(a->x, b->x);
+  EXPECT_DOUBLE_EQ(a->y, b->y);
+  EXPECT_NE(course->node_index("57"), course->node_index("58"));
+  std::set<std::pair<double, double>> positions;
+  for (const auto & node : course->nodes()) {positions.insert({node.x, node.y});}
+  EXPECT_EQ(course->nodes().size(), 505U);
+  EXPECT_EQ(positions.size(), 480U);
+}
+
+// ---------------------------------------------------- graph validation
+
+TEST(GraphValidation, RejectsDuplicateEdgeIds)
+{
+  const auto xml = tiny_graphml(
+    {{"A", {0, 0}}, {"B", {1, 0}}, {"C", {2, 0}}}, {{"A", "B", "7"}, {"B", "C", "7"}});
+  try {
+    parse_graphml(xml, "dup");
+    FAIL() << "duplicate edge id was accepted";
+  } catch (const CourseError & error) {
+    EXPECT_TRUE(error.has_code("graph.edge_duplicate_id"));
+  }
+}
+
+TEST(GraphValidation, RejectsEdgeIdsOutsideUint16Range)
+{
+  const auto xml = tiny_graphml(
+    {{"A", {0, 0}}, {"B", {1, 0}}}, {{"A", "B", "70000"}, {"B", "A", "-3"}, {"B", "A", "x"}});
+  try {
+    parse_graphml(xml, "range");
+    FAIL() << "out-of-range ids were accepted";
+  } catch (const CourseError & error) {
+    EXPECT_TRUE(error.has_code("graph.edge_id"));
+    EXPECT_EQ(error.issues().size(), 3U);  // all listed, not only the first
+  }
+}
+
+TEST(GraphValidation, AutoIdsMustStayInRange)
+{
+  std::vector<std::pair<std::string, std::pair<double, double>>> nodes{{"A", {0, 0}}, {"B", {1, 0}}};
+  std::vector<TinyEdge> edges(kMaxEdgeId - kAutoEdgeIdBase + 2, TinyEdge{"A", "B", ""});
+  try {
+    parse_graphml(tiny_graphml(nodes, edges), "many");
+    FAIL() << "auto ids past the limit were accepted";
+  } catch (const CourseError & error) {
+    EXPECT_TRUE(error.has_code("graph.edge_id"));
+  }
+}
+
+TEST(GraphValidation, ListsEveryStructuralProblem)
+{
+  const std::string xml =
+    "<graphml xmlns=\"http://graphml.graphdrawing.org/xmlns\">"
+    "<key id=\"d0\" for=\"node\" attr.name=\"x\" attr.type=\"double\"/>"
+    "<key id=\"d1\" for=\"node\" attr.name=\"y\" attr.type=\"double\"/>"
+    "<graph><node id=\"A\"><data key=\"d0\">0</data><data key=\"d1\">0</data></node>"
+    "<node id=\"A\"><data key=\"d0\">1</data><data key=\"d1\">0</data></node>"
+    "<node id=\"B\"><data key=\"d0\">abc</data><data key=\"d1\">0</data></node>"
+    "<node id=\"C\"><data key=\"d0\">1</data></node>"
+    "<edge source=\"A\" target=\"Z\"/></graph></graphml>";
+  try {
+    parse_graphml(xml, "bad");
+    FAIL() << "bad graph was accepted";
+  } catch (const CourseError & error) {
+    EXPECT_TRUE(error.has_code("graph.node_duplicate"));
+    EXPECT_TRUE(error.has_code("graph.node_coordinate"));
+    EXPECT_TRUE(error.has_code("graph.edge_endpoint"));
+    EXPECT_GE(error.issues().size(), 4U);
+  }
+}
+
+TEST(GraphValidation, RejectsMalformedXmlAndMissingFile)
+{
+  try {
+    parse_graphml("<graphml><graph>", "broken");
+    FAIL();
+  } catch (const CourseError & error) {
+    EXPECT_TRUE(error.has_code("graph.xml"));
+  }
+  try {
+    load_graphml_file(data_path("does_not_exist.graphml"));
+    FAIL();
+  } catch (const CourseError & error) {
+    EXPECT_TRUE(error.has_code("graph.unreadable"));
+  }
+}
+
+// ------------------------------------------------------------- routes
+
+TEST(Route, LegalRouteFollowsDirectedEdges)
+{
+  const auto course = real_course(TrafficSide::KeepRight);
+  const auto outcome = DijkstraRouteProvider().plan(*course, {"50", "51", {}, {}});
+  ASSERT_TRUE(outcome.ok()) << outcome.detail;
+  EXPECT_EQ(outcome.route.edges, (std::vector<EdgeId>{1068, 1073}));
+  EXPECT_TRUE(route_is_legal(*course, outcome.route.edges));
+  double length = 0.0;
+  for (const EdgeId id : outcome.route.edges) {length += course->find_edge(id)->length_m;}
+  EXPECT_NEAR(outcome.route.cost_m, length, 1e-9);
+}
+
+TEST(Route, JunctionUTurnBetweenCoLocatedNodesIsImpossible)
+{
+  const auto course = real_course(TrafficSide::KeepRight);
+  const auto outcome = DijkstraRouteProvider().plan(*course, {"57", "58", {}, {}});
+  EXPECT_EQ(outcome.status, RouteStatus::NoRoute);
+  EXPECT_TRUE(outcome.route.edges.empty());
+  // Joining edges that merely share a position is not a legal route.
+  EXPECT_FALSE(route_is_legal(*course, {1068, 1075}));  // 50->57 then 58->55
+  EXPECT_FALSE(route_is_legal(*course, {1068, 99999}));
+}
+
+TEST(Route, EveryPlannedRouteIsConnectedOnTheRealGraph)
+{
+  const auto course = real_course(TrafficSide::KeepRight);
+  const DijkstraRouteProvider provider;
+  int planned = 0;
+  for (std::size_t i = 0; i < course->nodes().size(); i += 37) {
+    for (std::size_t j = 5; j < course->nodes().size(); j += 41) {
+      const auto outcome = provider.plan(*course, {course->nodes()[i].id, course->nodes()[j].id, {}, {}});
+      if (outcome.ok()) {
+        ++planned;
+        EXPECT_TRUE(route_is_legal(*course, outcome.route.edges));
+      }
+    }
+  }
+  EXPECT_GT(planned, 50);
+}
+
+TEST(Route, RoundaboutRouteKeepRight)
+{
+  const auto course = real_course(TrafficSide::KeepRight);
+  const DijkstraRouteProvider provider;
+  auto outcome = provider.plan(*course, {"332", "342", {}, {}});
+  ASSERT_TRUE(outcome.ok()) << outcome.detail;
+  EXPECT_EQ(outcome.route.edges, (std::vector<EdgeId>{1361, 1362, 1364, 1366}));  // 332-333-334-335-342
+  // The open ring has no shortcut: 341 -> 333 goes round via 331 and 332.
+  outcome = provider.plan(*course, {"341", "333", {}, {}});
+  ASSERT_TRUE(outcome.ok()) << outcome.detail;
+  EXPECT_EQ(outcome.route.edges, (std::vector<EdgeId>{1373, 1360, 1361}));
+}
+
+TEST(Route, ViaNodesAreVisitedInOrder)
+{
+  const auto course = diamond();
+  const auto outcome = DijkstraRouteProvider().plan(*course, {"A", "D", {"C"}, {}});
+  ASSERT_TRUE(outcome.ok()) << outcome.detail;
+  EXPECT_EQ(outcome.route.edges, (std::vector<EdgeId>{3, 4}));
+}
+
+TEST(Route, BlockedEdgeForcesDetourAndRestores)
+{
+  const auto course = diamond();
+  const DijkstraRouteProvider provider;
+  auto outcome = provider.plan(*course, {"A", "D", {}, {}});
+  ASSERT_TRUE(outcome.ok());
+  EXPECT_EQ(outcome.route.edges, (std::vector<EdgeId>{1, 2}));
+  const double short_cost = outcome.route.cost_m;
+
+  outcome = provider.plan(*course, {"A", "D", {}, {1}});
+  ASSERT_TRUE(outcome.ok());
+  EXPECT_EQ(outcome.route.edges, (std::vector<EdgeId>{3, 4}));
+  EXPECT_GT(outcome.route.cost_m, short_cost);
+
+  outcome = provider.plan(*course, {"A", "D", {}, {1, 3}});
+  EXPECT_EQ(outcome.status, RouteStatus::NoRoute);
+
+  outcome = provider.plan(*course, {"A", "D", {}, {42}});
+  EXPECT_EQ(outcome.status, RouteStatus::UnknownBlockedEdge);
+
+  EXPECT_FALSE(route_is_legal(*course, {1, 2}, {2}));
+}
+
+TEST(Route, UnknownNodesAreRefused)
+{
+  const auto course = diamond();
+  EXPECT_EQ(
+    DijkstraRouteProvider().plan(*course, {"A", "nowhere", {}, {}}).status,
+    RouteStatus::UnknownNode);
+  EXPECT_EQ(
+    DijkstraRouteProvider().plan(*course, {"A", "D", {"nowhere"}, {}}).status,
+    RouteStatus::UnknownNode);
+}
+
+// -------------------------------------------------------- traffic side
+
+TEST(TrafficSide, KeepLeftReversesEveryEdgeAndKeepsIds)
+{
+  const auto right = real_course(TrafficSide::KeepRight);
+  const auto left = real_course(TrafficSide::KeepLeft);
+  ASSERT_EQ(left->edges().size(), right->edges().size());
+  for (std::size_t i = 0; i < right->edges().size(); ++i) {
+    const Edge & r = right->edges()[i];
+    const Edge & l = left->edges()[i];
+    EXPECT_EQ(l.id, r.id);
+    EXPECT_EQ(l.from, r.to);
+    EXPECT_EQ(l.to, r.from);
+    EXPECT_TRUE(l.reversed);
+    EXPECT_FALSE(r.reversed);
+    EXPECT_DOUBLE_EQ(l.length_m, r.length_m);
+    EXPECT_EQ(l.dotted, r.dotted);
+  }
+  EXPECT_EQ(left->traffic_side(), TrafficSide::KeepLeft);
+  EXPECT_EQ(left->graph_sha256(), TECHFEST_SHA256);
+}
+
+TEST(TrafficSide, KeepLeftRoutesAreTheReversedKeepRightRoutes)
+{
+  const auto left = real_course(TrafficSide::KeepLeft);
+  const DijkstraRouteProvider provider;
+  auto outcome = provider.plan(*left, {"51", "50", {}, {}});
+  ASSERT_TRUE(outcome.ok()) << outcome.detail;
+  EXPECT_EQ(outcome.route.edges, (std::vector<EdgeId>{1073, 1068}));
+  // The roundabout turns clockwise: 342 -> 335 -> 334 -> 367.
+  outcome = provider.plan(*left, {"342", "367", {}, {}});
+  ASSERT_TRUE(outcome.ok()) << outcome.detail;
+  EXPECT_EQ(outcome.route.edges, (std::vector<EdgeId>{1366, 1364, 1400}));
+  // The junction U-turn is impossible in this side too.
+  EXPECT_EQ(provider.plan(*left, {"58", "57", {}, {}}).status, RouteStatus::NoRoute);
+  const Edge * ring = left->find_edge(1364);
+  ASSERT_NE(ring, nullptr);
+  EXPECT_EQ(ring->from, "335");
+  EXPECT_EQ(ring->to, "334");
+}
+
+// ------------------------------------------------------------- overlay
+
+TEST(Overlay, PracticeSectionLoadsAndResolves)
+{
+  const auto course = practice_course();
+  EXPECT_EQ(course->course_id(), "practice-intermediate-section");
+  EXPECT_EQ(course->revision(), "r1");
+  EXPECT_EQ(course->traffic_side(), TrafficSide::KeepLeft);
+  EXPECT_EQ(course->overlay_sha256().size(), 64U);
+  const Overlay & overlay = course->overlay();
+  EXPECT_EQ(overlay.stop_lines.size(), 2U);
+  EXPECT_EQ(overlay.signals.size(), 1U);
+  EXPECT_EQ(overlay.signals[0].movements.size(), 3U);
+  EXPECT_EQ(overlay.roundabouts.size(), 1U);
+  EXPECT_EQ(overlay.roundabouts[0].entries.size(), 3U);
+  EXPECT_EQ(overlay.parking_bays.size(), 2U);
+  EXPECT_EQ(overlay.parking_bays[1].entry, "reverse");
+  ASSERT_EQ(overlay.zones.size(), 3U);
+  EXPECT_EQ(overlay.zones[1].kind, "bus_lane");
+  EXPECT_EQ(overlay.zones[1].rules.at(0).params.at("allowed"), "bus_only");
+  EXPECT_EQ(overlay.zones[2].polygon.size(), 4U);
+  EXPECT_TRUE(course->active_closed_edges().empty());
+}
+
+TEST(Overlay, StartPosesAreResolvedFromNodeAndOffset)
+{
+  const auto course = practice_course();
+  const StartPose * explicit_yaw = course->find_start("start_junction");
+  ASSERT_NE(explicit_yaw, nullptr);
+  EXPECT_EQ(explicit_yaw->node, "51");
+  EXPECT_NEAR(explicit_yaw->x, 15.29, 1e-9);
+  EXPECT_NEAR(explicit_yaw->yaw_rad, 1.5708, 1e-9);
+  // Node 224 has one outgoing edge after reversal (224 -> 223, heading west).
+  const StartPose * derived = course->find_start("start_bottom");
+  ASSERT_NE(derived, nullptr);
+  EXPECT_NEAR(std::abs(derived->yaw_rad), PI, 0.05);  // west, road is not exactly level
+  EXPECT_NEAR(derived->x, 7.41, 1e-9);
+}
+
+TEST(Overlay, RouteOverPracticeSectionUsesOverlayEdges)
+{
+  const auto course = practice_course();
+  const auto outcome = DijkstraRouteProvider().plan(*course, {"51", "50", {}, {}});
+  ASSERT_TRUE(outcome.ok()) << outcome.detail;
+  const auto & movement = course->overlay().signals[0].movements[0];
+  EXPECT_EQ(outcome.route.edges, (std::vector<EdgeId>{movement.from_edge, movement.to_edge}));
+}
+
+TEST(OverlayValidation, ClosuresFeedThePlanner)
+{
+  const auto overlay = overlay_from(
+    "closures:\n  - {id: c1, edges: [3], active: true, reason: test}\n"
+    "  - {id: c2, edges: [4], active: false}\n");
+  const auto xml = tiny_graphml(
+    {{"A", {0, 0}}, {"B", {1, 0}}, {"C", {0, 2}}, {"D", {2, 0}}},
+    {{"A", "B", "1"}, {"B", "D", "2"}, {"A", "C", "3"}, {"C", "D", "4"}});
+  const auto course = CourseSnapshot::build(parse_graphml(xml, "d"), overlay);
+  EXPECT_EQ(course->active_closed_edges(), (std::vector<EdgeId>{3}));
+}
+
+TEST(OverlayValidation, AcceptsEmptyAndRejectsMalformedYaml)
+{
+  EXPECT_NO_THROW(overlay_from(""));
+  try {
+    parse_overlay("course: [unterminated", "inline");
+    FAIL();
+  } catch (const CourseError & error) {
+    EXPECT_TRUE(error.has_code("overlay.yaml"));
+  }
+  try {
+    load_overlay_file(data_path("nope.yaml"));
+    FAIL();
+  } catch (const CourseError & error) {
+    EXPECT_TRUE(error.has_code("overlay.unreadable"));
+  }
+}
+
+TEST(OverlayValidation, StructuralProblemsAreAllListed)
+{
+  try {
+    parse_overlay(
+      "course: {revision: '1', traffic_side: sideways}\n"
+      "stop_lines:\n  - {id: s1, edge: abc, offset_m: 0.1, kind: stop}\n"
+      "  - {id: s2, offset_m: 0.1, kind: wobble, extra: 1}\n"
+      "mystery: 1\n",
+      "inline");
+    FAIL() << "bad overlay was accepted";
+  } catch (const CourseError & error) {
+    EXPECT_TRUE(error.has_code("overlay.traffic_side"));
+    EXPECT_TRUE(error.has_code("overlay.structure"));
+    EXPECT_TRUE(error.has_code("overlay.value"));
+    EXPECT_GE(error.issues().size(), 6U);
+  }
+}
+
+TEST(OverlayValidation, DuplicateIdsAcrossTheWholeOverlayAreRejected)
+{
+  try {
+    overlay_from(
+      "stop_lines:\n  - {id: x, edge: 1, offset_m: 0.1, kind: stop}\n"
+      "crosswalks:\n  - {id: x, edge: 1, offset_m: 0.1, length_m: 0.1}\n");
+    FAIL();
+  } catch (const CourseError & error) {
+    EXPECT_TRUE(error.has_code("overlay.duplicate_id"));
+  }
+}
+
+TEST(OverlayValidation, UnresolvedReferencesAreAllListed)
+{
+  const auto overlay = overlay_from(
+    "starts:\n  - {id: st, node: 99999, yaw_rad: 0}\n"
+    "stop_lines:\n  - {id: sl, edge: 424242, offset_m: 0.1, kind: stop}\n"
+    "  - {id: sl2, edge: 1073, offset_m: 5.0, kind: stop}\n"
+    "signals:\n  - id: sg\n    stop_line: missing_line\n    movements:\n"
+    "      - {id: mv, from_edge: 1073, to_edge: 1075}\n"
+    "zones:\n  - {id: z, kind: k, edges: [777777], rules: [{type: t}]}\n"
+    "roundabouts:\n  - {id: rb, ring_edges: [1362], ring_zone: nozone,\n"
+    "     entries: [{id: en, edge: 888888}]}\n");
+  const auto issues = issues_of_build(real_graph(), overlay);
+  EXPECT_TRUE(has_code(issues, "overlay.unknown_node"));
+  EXPECT_TRUE(has_code(issues, "overlay.unknown_edge"));
+  EXPECT_TRUE(has_code(issues, "overlay.offset_range"));
+  EXPECT_TRUE(has_code(issues, "overlay.unknown_ref"));
+  EXPECT_TRUE(has_code(issues, "overlay.discontinuous_movement"));
+  EXPECT_GE(issues.size(), 8U);
+}
+
+TEST(OverlayValidation, GraphPinMismatchIsReported)
+{
+  auto overlay = minimal_overlay(TrafficSide::KeepRight);
+  overlay.graph_sha256 = std::string(64, '0');
+  EXPECT_TRUE(has_code(issues_of_build(real_graph(), overlay), "overlay.graph_mismatch"));
+  overlay.graph_sha256 = TECHFEST_SHA256;
+  EXPECT_TRUE(issues_of_build(real_graph(), overlay).empty());
+}
+
+TEST(OverlayValidation, AmbiguousStartHeadingIsRefused)
+{
+  // Three edges leave node 51 in keep-left, so a heading must be given.
+  auto overlay = minimal_overlay(TrafficSide::KeepLeft);
+  overlay.starts.push_back({"s", "51", 0.0, 0.0, std::nullopt});
+  EXPECT_TRUE(has_code(issues_of_build(real_graph(), overlay), "overlay.start_heading"));
+}
+
+TEST(OverlayValidation, ZoneNeedsGeometryAndRules)
+{
+  const auto overlay = overlay_from("zones:\n  - {id: z, kind: fog}\n");
+  EXPECT_TRUE(has_code(issues_of_build(real_graph(), overlay), "overlay.value"));
+}
+
+}  // namespace
+}  // namespace uamc_course

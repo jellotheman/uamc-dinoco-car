@@ -614,3 +614,111 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
     `RouteProvider` option: the converter and client in the scratch dir show
     it works, so nothing is lost. Reconsider only if we need Nav2 operations
     or costmap-aware scoring.
+
+- **2026-12-11, T1 course model library (`uamc_course`).** New ROS-free C++17
+  package, one shared library, 29 gtests. tinyxml2 (GraphML), yaml-cpp (overlay)
+  and OpenSSL libcrypto (SHA-256; installed, so no hand-written hash) are linked
+  privately, so no public header exposes them. `CourseSnapshot::build(graph,
+  overlay)` is the single entry point and returns an immutable snapshot;
+  `RouteProvider` plus `DijkstraRouteProvider` plan over directed edge IDs.
+  - **Choices.** Edge IDs: the TechFest file has none, so `1000 + file position`
+    (S1's scheme), integer `id` attributes honoured, all IDs checked unique and
+    0..65535. Keep-left swaps `from`/`to` of every edge and sets `reversed`; IDs
+    stay, so an ID names the same drawn segment, and overlay offsets run along the
+    final direction. One ID namespace across the whole overlay so the T6 scorer can
+    key by ID alone. Zones carry a `kind` and generic rules (type plus string
+    params) for the coming bus-lane and fog rules; closures are overlay data and
+    planner input. Starts (D12) are stored as node plus offset, with heading
+    explicit or taken from a single outgoing edge. Errors are collected as coded
+    `Issue`s in one `CourseError`.
+  - **Findings.** The TechFest file writes `dotted` as Python `True`/`False`
+    (capital); a strict `true`/`false` parse rejected all 167, so booleans are
+    case-insensitive. Node 58 has no incoming edge in the keep-right graph, so
+    57 to 58 is simply unreachable. 505 nodes, 556 edges, 480 distinct positions,
+    SHA-256 `4e946838…` all verified by tests.
+  - **Fixture.** Real graph plus a hand-written keep-left practice overlay
+    (junction near 57-60, roundabout 333-341, two bays, bus-lane and fog zone
+    examples); labelled practice data in `test/data/README.md` and the overlay
+    header. MIT licence text and attribution sit beside the graph.
+  - **Checks.** `./scripts/test-ros.sh --incremental --packages-select
+    uamc_course`: 29 tests pass. `MAKEFLAGS=-j2 ./scripts/test-ros.sh --incremental`: 1505 tests, 0 failures, 2 skipped.
+
+
+- **2026-12-11, S2 result (headless sign/light render spike, no code in the workspace, no commit).**
+  Throwaway world `world_s2.sdf` (the repo's `practice_base.sdf` plus a stop-sign
+  model and a three-lamp light model) with the real car from `vehicle.urdf.xacro`
+  and `profile.yaml` (camera 0.23 m forward, 0.17 m up, pitch 0.30 rad, 1.5 rad
+  horizontal FOV, 640 x 480, 20 Hz), run with `gz sim -r -s --headless-rendering`
+  on ROS domain 61. Files are in the scratch dir
+  `/tmp/claude-1000/-home-sreer-projects-uamc-v2/8e9dd6f5-49fb-45ce-b6e5-00d57273073b/scratchpad/s2/`
+  (`world_s2.sdf`, `car.urdf`, `mktex.py`, `gzs.sh`, `grab.py`, `frames/`). Sample
+  frames: [montage, red and green at 0.5/1.0/1.5/2.0 m](assets/s2-montage-red-green-0.5-2.0m.png),
+  [0.5 m red](assets/s2-d0.5m-red.png), [1.0 m green](assets/s2-d1.0m-green.png),
+  [1.5 m yellow](assets/s2-d1.5m-yellow.png), [2.0 m red](assets/s2-d2.0m-red.png).
+  - **Assumptions.** Sign face 6 cm square, centre 20 cm up (racetrack page);
+    light housing 24 cm tall, 4.5 cm lamps at 4, 12 and 20 cm, standing on the
+    floor (mounting height is not given); sign 0.25 m right and light 0.25 m left
+    of the car's line. Range is measured from the camera lens along the car's
+    heading. Sim camera is about 0.22 m above the floor.
+  - **Textured sign: works headless.** An original 256 x 256 PIL-drawn stop-sign PNG on a
+    2 mm box through `<pbr><metal><albedo_map>` renders, reads the right way round
+    (not mirrored) and keeps its detail. Its shade depends on the sun: a face
+    pointing away from the sun's horizontal direction is lit by ambient only, so
+    the plate is grey (about 106-115) and the red about (90, 4, 6). T8 must randomise
+    sun direction and ambient, or the detector learns one shade.
+  - **Light colour change: works headless, by `visual_config`.** The service
+    `/world/practice/visual_config` (`gz.msgs.Visual`, handled by UserCommands,
+    already in the base world) changes a lamp's ambient/diffuse/emissive. A call
+    returns in about 0.27 s of wall time and shows in the next camera frame (0.8 s
+    waits were enough). Lit lamps render as pure saturated colour,
+    about (249,1,1), (249,249,1) and (1,249,1); unlit lamps at diffuse 0.03 are dark.
+    **Gotcha:** addressing the visual by `name` and `parent_name` returns `data: true`
+    but changed the wrong visual (the sign face turned red). Address it by entity
+    `id`, read from the `/world/<w>/scene/info` service after the world is up.
+    Not tried: remove/create model swapping (it needs no id lookup but allocates
+    entities), and a custom system plugin (more code, no gain).
+  - **Pixel sizes** at 640 x 480 (focal length 343 px), measured on the frames:
+
+    | Range | Sign plate (6 cm) | Red octagon | Lit lamp (4.5 cm) |
+    | --- | --- | --- | --- |
+    | 0.5 m | 48 x 45 px | 35 px | 36 x 38 px |
+    | 1.0 m | 23 x 22 px | 17 px | 17 x 18 px |
+    | 1.5 m | 15 x 15 px | 11 px | 12 x 13 px |
+    | 2.0 m | 12 x 12 px | 8 px | 9 x 9 px |
+
+    (Plate numbers include the edge and antialiasing; the pinhole figure is
+    41, 21, 14 and 10 px.) A 24 cm housing is about 90, 45, 30 and 22 px tall.
+    The detector downscale to 416 x 320 shrinks all of this by 0.65, so a sign is
+    about 8 px at 2 m and a lamp about 6 px: signs are usable to roughly 1.5 m
+    and the lamp colour test to about 2 m on the crop. Treat these as limits for
+    T8's dataset and for D5's "known size" range.
+  - **Framing.** Horizontal FOV is 86 degrees and vertical about 70. With the
+    0.30 rad pitch the horizon sits near row 145, the top of the image is 18
+    degrees above the horizon, and both objects stayed in view from 0.5 to 2.0 m.
+    The sign at 0.2 m high is just above the horizon, in the upper third. A sign
+    0.25 m to the side leaves the field of view inside about 0.27 m. The
+    cutoff at the bottom of every frame is a blue bar from the car model (not
+    investigated; a visual of the car, not of the world).
+  - **Cost.** One `gz sim` server with this world, the car's camera and 960-sample
+    LiDAR: about 150 % CPU (1.5 of 24 logical cores), 450 MB RSS, real-time factor
+    0.99. Frames reached ROS at about 7-10 Hz, not the configured 20 Hz (no baseline
+    without the props was measured, so it is unknown whether the props cost
+    anything). Memory available stayed above 3.3 GB.
+  - **Recommendation for T6.** Switch lights with a small ROS node that, at start,
+    reads `scene/info` for lamp visual ids and calls `visual_config` on the
+    scenario schedule (lit lamp: diffuse and emissive set, others about 0.03). It
+    needs no plugin, works headless, and makes the schedule explicit data in the
+    scenario. The world writer should name every lamp visual predictably
+    (`<light>_<movement>_<colour>`). T11's truth observer reads the same schedule,
+    not the render.
+  - **Camera pitch and FOV.** No change recommended on this evidence. Leave
+    0.30 rad and 1.5 rad as provisional until A6-phys measures the real camera.
+    If the real FOV is narrower than 86 degrees, side-placed signs will be lost
+    closer in, and if the real pitch is nearer 30 degrees the sky margin shrinks.
+    Rerun this spike's frames then.
+  - **T6/T8 must.** T6: use entity ids, write signs with a face yaw per
+    approach, and give lamps unique names. T8: randomise sun, ambient, light
+    brightness and lamp bloom (real LEDs wash out to white, these do not), sign
+    distance beyond 2 m and lateral offset, and keep real photos in the mix
+    because the sim lamps are cleaner than real ones. The domain gap stays
+    the main risk. Everything here is sim-only.
