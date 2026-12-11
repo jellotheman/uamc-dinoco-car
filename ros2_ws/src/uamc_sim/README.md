@@ -199,6 +199,8 @@ of a second, so it runs off the ROS executor.
 | --- | --- | --- |
 | `/sim/signal_truth` | `uamc_interfaces/SignalObservation` | One `SignalState` per overlay movement ID: `movement_id`, `signal_id`, `state` (`RED`/`YELLOW`/`GREEN`, `UNKNOWN` until the first change is applied), `state_since` in sim time. `meta.source` is `SOURCE_TRUTH`, `source_id` `sim_light_scheduler`. Published at 10 Hz. It is the state that was **applied** to the lamps (what the camera shows from its next frame), not the schedule's intent. No driving node reads it. |
 
+`light_scheduler:=false` (default `true`) leaves the lamps to the dataset generator (T8c).
+
 `/sim/signal_truth` is in the combined launch's `RECORD_TOPICS` as an optional
 topic (the Qualification and Basic scenes never publish it).
 
@@ -315,6 +317,50 @@ session, unless the camera observation node runs (T8b, `observation:=true`, or
 (recorded as the reference). One source per topic, never both.
 
 **Route truth (T5).** The observer also publishes `/sim/route_truth` (`RouteProgress`, `status` LOCALISED, reason "simulator truth"): T2's projection of the true pose onto the route path (`route_s_m`, edge and offset, `d`, heading error), tracked in a window so a spot the route passes twice stays on the right pass. It is how a localizer is scored; no driving node reads it. The scene manifest's `scored_localization` holds the provisional bounds the `localization_error` evaluator applies. See [bringup](../uamc_bringup/README.md#course-matcher-sim-check-sim-only).
+
+## Detector dataset generator (T8c, sim only)
+
+`ros2 run uamc_sim generate_dataset OUT_DIR` (or `./scripts/dataset.sh generate OUT_DIR --incremental`)
+renders labelled frames of the Intermediate scene for training and measuring the 2-D detector
+([D5](../../../docs/wiki/2026-12-10-increment-03-decisions.md)). It starts one Gazebo
+(`practice_sim.launch.py course:=intermediate light_scheduler:=false`; it needs a free ROS domain, never 97)
+and puts the car at random poses with `set_pose`, as the T8b smoke does.
+
+- **One source of labels.** Every box comes from `course_world.course_view_for(...)['index']`, the pose of each
+  sign and signal head as the world writer drew it (the list the truth observer reads), the car's true pose
+  from `/sim/truth` and the camera's own TF and intrinsics (`dataset_labels.py`, pure and unit-tested against
+  hand-worked pinhole numbers). There is no second sign list. The one addition: types the scene does not place
+  (today `priority`) are spawned as extra signs beside real ones (`course_world.sign_model_sdf`, the same
+  geometry function as the world writer) and labelled from the poses the generator spawned them at.
+- **Sign FACE only.** A sign's box is its 6 cm face, not the pole (the COCO model's boxes include the pole and
+  that cost 0.54 m of range error in T8b); a signal head's box is the whole 24 cm housing. A thing is labelled
+  when its face looks at the camera (the truth observer's 75 degree limit), it is ahead of the camera, at
+  least 70 % of its box is in the image and the box is at least 8 px each way. Occlusion by other models is
+  not modelled (the scene is sparse). Class indices are lines of
+  [`uamc_classes.txt`](../uamc_perception/config/uamc_classes.txt).
+- **Randomised.** Per session (one lighting draw): sun direction, strength and tint and a fill light that
+  stands in for ambient light (`light_config`), exposure, bloom and sensor noise (`camera_effects.py`, applied
+  to the saved frame, because Gazebo's camera has none). The scene's own ambient colour is fixed in the world
+  file and Gazebo Harmonic has no run-time service for it. Per frame: a distance of 0.5 to 2 m (one frame in ten
+  from 2 to 3.5 m, mostly too small to label, which makes them negatives), a bearing within 20 degrees
+  and an approach angle within 29 degrees of a random sign type or, one frame in four, the head. Per batch of 12 frames: one lamp state,
+  red, yellow and green equally often (the generator sets the lamps itself through the scheduler's `GzLamps`,
+  so the scheduler is off and the label is the state it applied).
+- **Split by session.** Whole sessions go to train, val or hold-out (`dataset_session.assign_splits`: about
+  15 % and 20 %, the last sessions are the hold-out), so the hold-out never shares a lighting draw with the
+  training data.
+- **Output** (`dataset_writer.py`; not committed, the repository ignores `/datasets/`, the default place for
+  samples is `~/.local/share/uamc/datasets/`): `images/<split>/*.jpg`, YOLO `labels/<split>/*.txt`, COCO
+  `annotations/instances_<split>.json` (category id = class index; what YOLOX trains from), `objects.tsv`
+  (one row per labelled object with true range, bearing and lamp state: what the evaluation reads),
+  `camera.json`, `classes.txt` and `sessions.json` (each session's lighting draw and seed).
+- **What it cannot give.** Only the classes the scene draws (`stop`, `priority`, `roundabout`, `parking`,
+  `traffic_light`); no pedestrian or second car until T11; one scene background; renderer-only lighting.
+
+Tests: `test_dataset_labels.py`, `test_dataset_tools.py` (sessions, splits, effects, writer),
+`test_accuracy_table.py`, `test_eval_args.py`, `test_training_tools.py`. The Colab notebook and its
+steps are in [`training/`](training/README.md); the offline evaluation is in the
+[perception README](../uamc_perception/README.md#offline-evaluation-t8c-d5-sim-and-replay-only-until-the-car).
 
 ## Combined session on the course
 

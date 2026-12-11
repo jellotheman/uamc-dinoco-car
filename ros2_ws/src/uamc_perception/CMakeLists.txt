@@ -61,6 +61,14 @@ set_target_properties(observation_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 ament_target_dependencies(observation_core PUBLIC tf2)
 target_link_libraries(observation_core PUBLIC camera_model uamc_assessment::uamc_assessment ${OpenCV_LIBS})
 
+# Offline evaluation (T8c, D5): per object and distance band, found or not, range and light state
+# through the same cores. Pure C++; `evaluate_detector` (below) is the command line around it.
+add_library(evaluation_core STATIC src/evaluation_core.cpp)
+target_include_directories(evaluation_core PUBLIC src)
+target_compile_features(evaluation_core PUBLIC cxx_std_17)
+set_target_properties(evaluation_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(evaluation_core PUBLIC observation_core)
+
 # NCNN is optional: without it the detector node still builds and runs idle (it says so), and the
 # NCNN backend and its test are skipped. `-Dncnn_DIR=<prefix>/lib/cmake/ncnn` (or the prefix in
 # CMAKE_PREFIX_PATH) selects a user-prefix install; the package README says how to get one.
@@ -81,6 +89,14 @@ if(ncnn_FOUND)
 else()
   message(STATUS "uamc_perception: NCNN not found; building the detector without its NCNN backend "
     "(the node runs idle) and skipping the NCNN tests. Set -Dncnn_DIR=<prefix>/lib/cmake/ncnn, see README")
+endif()
+
+# The evaluation command line (T8c): oracle mode always, model mode when NCNN is there.
+add_executable(evaluate_detector src/evaluate_detector_main.cpp)
+target_link_libraries(evaluate_detector evaluation_core detection_core ${OpenCV_LIBS})
+if(ncnn_FOUND)
+  target_compile_definitions(evaluate_detector PRIVATE UAMC_HAVE_NCNN)
+  target_link_libraries(evaluate_detector ncnn_backend)
 endif()
 
 # The detector node: one composable component, also run standalone as `object_detector`.
@@ -131,6 +147,8 @@ if(BUILD_TESTING)
     ament_add_gtest(${name}_test test/test_${name}.cpp)
     target_link_libraries(${name}_test observation_core)
   endforeach()
+  ament_add_gtest(evaluation_core_test test/test_evaluation_core.cpp)
+  target_link_libraries(evaluation_core_test evaluation_core)
   ament_add_gtest(observation_node_test test/test_observation_node.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=80 TIMEOUT 120)
   target_link_libraries(observation_node_test observation_component)
@@ -155,6 +173,7 @@ install(TARGETS sample EXPORT export_uamc_perception)
 install(TARGETS lane_perception stopping_assessment DESTINATION lib/${PROJECT_NAME})
 install(TARGETS observation_component ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 install(TARGETS detector_node ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
+install(TARGETS evaluate_detector DESTINATION lib/${PROJECT_NAME})
 if(ncnn_FOUND)
   install(TARGETS detect_image DESTINATION lib/${PROJECT_NAME})
 endif()

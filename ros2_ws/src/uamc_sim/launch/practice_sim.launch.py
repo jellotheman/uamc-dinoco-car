@@ -187,14 +187,18 @@ def _start(context):
                 'profile_file': str(profile)}],
             additional_env=gazebo_env)
         lights.append(observer)
-        # Sim-only: switches the lamps on the schedule and publishes /sim/signal_truth.
-        lights.append(Node(package='uamc_sim', executable='light_scheduler',
-                           name='sim_light_scheduler', prefix=owner_prefix,
-                           parameters=[{'session_file': str(session_file),
-                                        'snapshot_json': str(work / 'course_snapshot.json'),
-                                        'scene_manifest': str(work / 'scene_manifest.json'),
-                                        'use_sim_time': True}],
-                           additional_env=gazebo_env, output='screen'))
+        # Sim-only: switches the lamps on the schedule and publishes /sim/signal_truth. The dataset
+        # generator (T8c) sets the lamps itself (`light_scheduler:=false`) so each state is shown
+        # equally often and its label is the state it applied.
+        if LaunchConfiguration('light_scheduler').perform(context) == 'true':
+            lights.append(Node(
+                package='uamc_sim', executable='light_scheduler',
+                name='sim_light_scheduler', prefix=owner_prefix,
+                parameters=[{'session_file': str(session_file),
+                             'snapshot_json': str(work / 'course_snapshot.json'),
+                             'scene_manifest': str(work / 'scene_manifest.json'),
+                             'use_sim_time': True}],
+                additional_env=gazebo_env, output='screen'))
     # Capture the lock for lifetime of launch. Closing the descriptor releases
     # it after all launched processes have finished.
     def on_shutdown(_event, _context):
@@ -228,6 +232,10 @@ def generate_launch_description():
                                           '/perception/signs and /perception/signals (T8b), so the '
                                           'truth observer publishes its copies on /sim/truth_signs and '
                                           '/sim/truth_signals instead. Off by default'),
+        DeclareLaunchArgument('light_scheduler', default_value='true', choices=['true', 'false'],
+                              description='Course scenes: run the light scheduler (the default). '
+                                          'The dataset generator (T8c) turns it off and sets the '
+                                          'lamps itself.'),
         DeclareLaunchArgument('camera', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('lidar', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('headless_rendering', default_value='true',

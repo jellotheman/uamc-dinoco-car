@@ -113,6 +113,10 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
   and the S2 and O1 screenshots in [assets](assets/): the sign and light renders
   ([montage](assets/s2-montage-red-green-0.5-2.0m.png)) and the
   [operator course view](assets/o1-operator-course-view.png).
+- [2026-12-11 T8c offline accuracy on a generated sample hold-out](2026-12-11-t8c-offline-accuracy-sample.md)
+  records the per-class, per-distance table for the oracle boxes and the COCO smoke model on a
+  generated hold-out, with the plain statement that the plan's sign targets are not met and no model
+  trained on our classes exists yet (simulation only).
 - [2026-12-10 Increment 3 codebase survey](2026-12-10-increment-03-codebase-survey.md)
   maps the runtime graph, mission, authority, perception, tracking, interfaces
   and sim at `96c4f69`, and where Increments 3–5 attach or will meet resistance.

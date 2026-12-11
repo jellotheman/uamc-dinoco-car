@@ -9,6 +9,7 @@ repository root.
 | --- | --- |
 | ROS C++/Python code, nodes, `.msg`/`.srv`/`.action`, or launch assembly | `./scripts/test-ros.sh` |
 | Driving, mission, authority, perception, tracking, sim, or live launch | `./scripts/test-ros.sh` then `./scripts/test-sim.sh quick` (`basic`, `qual`, or `all` for broader changes; `course` for the Intermediate scene, truth observer or light scheduler; `localize` for the course matcher or `uamc_course`) |
+| Detector dataset, training notebook helpers or offline evaluation (`uamc_sim` `dataset_*`, `accuracy_table`, `uamc_perception` `evaluation_core`) | `./scripts/test-ros.sh`; to see it work, `./scripts/dataset.sh generate OUT --incremental` (one Gazebo, no test mode) then `./scripts/dataset.sh evaluate OUT --mode oracle --incremental` |
 | Replay, recording, archive decoding, or operator playback | `./scripts/test-ros.sh` then `./scripts/test-replay.sh` |
 | Firmware (`ros2_ws/src/uamc_firmware/`) | `./scripts/test-firmware.sh` |
 | Offline scorers (`score_basic`, `score_practice`) or archived `.msg` schemas | `./scripts/test-ros.sh` then `./scripts/test-scorer-compat.sh` |
@@ -58,13 +59,24 @@ work on a machine with no NCNN. To include NCNN, build it into a user prefix onc
 (the first passes it through its clean environment). The CMake status line says which case
 built. CI has no NCNN, so it runs the skipped-NCNN case.
 
+## Detector dataset and offline evaluation (T8c)
+
+`./scripts/dataset.sh` has three subcommands, all sim only and none part of `test-sim.sh quick`/`all`:
+`generate OUT` (one Gazebo, the Intermediate scene, randomised labelled frames; about 5 minutes per 600
+frames), `check DATASET` (the notebook's no-GPU dataset check) and `evaluate DATASET --mode oracle|model`
+(per class and distance band recall, precision, range error and light-state accuracy as a markdown table).
+Their pure parts are unit tests in `test-ros.sh` (`uamc_sim` `test_dataset_*`, `test_accuracy_table`,
+`test_eval_args`, `test_training_tools`; `uamc_perception` `evaluation_core_test`); the generator, which
+needs Gazebo, is run by hand. Steps and the Colab notebook: [training README](../../ros2_ws/src/uamc_sim/training/README.md).
+
 ## Increment 3 status in these checks
 
 Increment 3 (Intermediate Heat) is **partial**: stages S and A (course model,
 behaviour layer, course matcher, course-driven sim, operator course view) are
 done in simulation and replay; stage B has T7 (white marks), T8a (the 2-D detector
 node, opt-in with `detector:=true`) and T8b (the camera observation node, opt-in with
-`observation:=true`; T8c, the dataset and trained model, is not built); stages C (junction, roundabout,
+`observation:=true`) and T8c (the dataset generator, Colab notebook and offline evaluation, `scripts/dataset.sh`;
+no model trained on our classes exists yet); stages C (junction, roundabout,
 parking, end-to-end) and D (car checks) are not started. So the checks below
 cover the foundations only. There is no `test-sim.sh intermediate` mode yet (T12
 adds it), the `course` and `localize` modes run the Qualification task or a

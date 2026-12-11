@@ -74,7 +74,7 @@ and the obstacle car in the camera image and publishes `vision_msgs/Detection2DA
 `/perception/detections` ([contract](../../../docs/design/interface-control.md#if-observations)).
 It is the first of three D5 parts: T8b (the observation node: voting, range, light state
 by brightness and hue in the housing crop; [below](#camera-observation-node-t8b-d5-sim-and-replay-only-until-the-car)) reads this topic, and T8c (dataset generator,
-Colab notebook, offline evaluation) trains and measures the model. Light state is not a class.
+Colab notebook, [offline evaluation](#offline-evaluation-t8c-d5-sim-and-replay-only-until-the-car)) trains and measures the model. Light state is not a class.
 
 **Off by default.** Nothing starts it unless asked: `practice.launch.py ... detector:=true
 [detector_params:=FILE]` (simulation only, needs the camera) runs it beside the session and
@@ -270,6 +270,43 @@ yet (T11), so the LiDAR object path is unit- and node-tested, not driven in the 
 `observation_pipeline_test` (synthetic frames, rendered housings, a LiDAR wall), `observation_node_test`
 (domain 80: typed output with source camera and the image's stamp, no detections no output, empty
 frame, no TF) and the binder cases in `landmark_events_test`.
+
+## Offline evaluation (T8c, D5, sim and replay only until the car)
+
+`evaluate_detector` (installed beside `detect_image`; `evaluation_core` is the library) scores a detector on a
+dataset the [generator](../uamc_sim/README.md#detector-dataset-generator-t8c-sim-only) wrote, with no ROS
+and no new decode:
+
+- **Detections** come from the node's own `YoloxDetector` (`--mode model`, needs NCNN) or are the labelled
+  boxes (`--mode oracle`: perfect detection, which measures the range and light-state steps alone).
+- **Range and light state** come from `ObservationPipeline`, the T8b path: the found box is run through a fresh
+  pipeline of one frame (no voting) for its known-size range (signs 6 cm, housing 24 cm, the camera model and
+  the dataset's `camera.json` transform) and, for a signal head, `read_light_state` on the housing crop.
+- **Matching.** A labelled object is found when a detection of the same class overlaps it with IoU of at
+  least 0.5 (`--iou`); each detection serves one object; detections that serve none are false positives,
+  binned by the distance the frame was set up for. A detection of another class on the object is recorded as
+  a confusion. `--alias model_name=our_name` maps a model's class names onto the dataset's (the COCO smoke
+  model: `"stop sign=stop,traffic light=traffic_light"`).
+- **Output.** One row per object and per false positive (`results.tsv`); `uamc_sim.accuracy_table` turns it into
+  the markdown table: recall and precision per class and distance band (0.5, 1.0, 1.5, 2.0 m of true range from
+  the rear axle, within 0.25 m), range error of found objects, light-state accuracy (over found housings
+  and over all housings), and the plan's provisional hold-out targets stated as met or NOT MET.
+
+`./scripts/dataset.sh evaluate DATASET --mode oracle|model [--detector-params FILE]` runs both; the model's
+options are read from the same parameter file `object_detector` uses (`uamc_sim.eval_args`), so the model
+evaluated is the model the node would load. The steps from a trained model to a table are in the
+[training README](../uamc_sim/training/README.md#steps). Tests: `evaluation_core_test` (the objects file,
+bands, IoU, found sign range, the three lamp states through the light-state core, a missed sign, a box that is
+too loose, a confusion, one detection per object, the results columns).
+
+**Results so far** (a 120-frame generated hold-out, full tables in the
+[wiki page](../../../docs/wiki/2026-12-11-t8c-offline-accuracy-sample.md)): with oracle boxes light state 30 of 30 and
+known-size range error 2 cm short at 0.5 m to 8 cm short at 2.0 m; with the COCO smoke model parking,
+priority and roundabout signs 0 % (no such class), stop 37 % at 0.5-1.5 m, housing found 100 % at 1.0-2.0 m with
+light state 30 of 30. The plan's hold-out targets (every sign class 90 % at 0.5-1.5 m, light state 95 %) are
+**not met** for signs and cannot be before a model is trained on our classes (the Colab notebook, run by the
+user); the light-state figure is met only on idealised rendered lamps. No housing is fully in view at 0.5 m, so
+that band has no light-state samples.
 
 ## Camera model
 

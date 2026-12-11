@@ -32,3 +32,9 @@ __pycache__/
 
 # Pi-only vendored drivers imported from ros2_ws/pi-drivers.repos
 /ros2_ws/src/external/
+
+# Generated detector datasets and trained model files (T8c): large, made locally, never committed
+/datasets/
+/uamc_dataset*/
+/uamc_dataset*.zip
+/uamc_detector_ncnn*/

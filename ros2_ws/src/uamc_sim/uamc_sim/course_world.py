@@ -30,6 +30,7 @@ DASH_M = 0.08
 DASH_GAP_M = 0.08
 SIGN_FACE_M = 0.06
 SIGN_FACE_Z_M = 0.20
+HOUSING_SIZE_M = (0.04, 0.06, 0.24)  # depth, width, height of a signal head's housing, on the floor
 SIDE_OFFSET_M = 0.30      # signs and signal heads stand this far from the lane centre
 STOP_BAR_DEPTH_M = 0.04
 COLOURS = ('red', 'yellow', 'green')
@@ -393,16 +394,10 @@ def _bay(link, bay):
             'length_m': bay['length_m'], 'width_m': bay['width_m']}
 
 
-def _sign(world_el, world, sign, textures):
-    texture = Path(textures) / f"{sign['type']}.png"
-    if not texture.is_file():
-        raise SceneError(f"No texture for sign type '{sign['type']}' ({texture})")
-    p, d = world.lane_point(sign['id'])
-    n = _left(d)
-    side = world.lateral_side() * SIDE_OFFSET_M
-    x, y = p[0] + n[0] * side, p[1] + n[1] * side
-    yaw = math.atan2(d[1], d[0])
-    model = _sub(world_el, 'model', name=sign_model(sign['id']))
+def _sign_model(parent, name, texture, x, y, yaw):
+    """One sign (pole plus textured 6 cm face) as a static model under `parent`: the one place a
+    sign's geometry is written (the course world and the dataset generator's extra signs)."""
+    model = _sub(parent, 'model', name=name)
     _sub(model, 'static', 'true')
     _sub(model, 'pose', _fmt((x, y, 0.0, 0.0, 0.0, yaw)))
     link = _sub(model, 'link', name='link')
@@ -423,6 +418,30 @@ def _sign(world_el, world, sign, textures):
     _sub(metal, 'albedo_map', str(texture))
     _sub(metal, 'metalness', '0')
     _sub(metal, 'roughness', '1')
+    return model
+
+
+def sign_model_sdf(name, sign_type, x, y, yaw, textures):
+    """An SDF document with one sign model, for spawning into a running world (the dataset
+    generator's extra signs of types the scene does not place)."""
+    texture = Path(textures) / f'{sign_type}.png'
+    if not texture.is_file():
+        raise SceneError(f"No texture for sign type '{sign_type}' ({texture})")
+    root = ET.Element('sdf', version='1.9')
+    _sign_model(root, name, texture, x, y, yaw)
+    return ET.tostring(root, encoding='unicode')
+
+
+def _sign(world_el, world, sign, textures):
+    texture = Path(textures) / f"{sign['type']}.png"
+    if not texture.is_file():
+        raise SceneError(f"No texture for sign type '{sign['type']}' ({texture})")
+    p, d = world.lane_point(sign['id'])
+    n = _left(d)
+    side = world.lateral_side() * SIDE_OFFSET_M
+    x, y = p[0] + n[0] * side, p[1] + n[1] * side
+    yaw = math.atan2(d[1], d[0])
+    _sign_model(world_el, sign_model(sign['id']), texture, x, y, yaw)
     return {'model': sign_model(sign['id']), 'type': sign['type'], 'edge': sign['edge'],
             'x': x, 'y': y, 'yaw': yaw}
 
@@ -440,7 +459,7 @@ def _signal(world_el, world, signal, stop_lines):
     link = _sub(model, 'link', name='link')
     housing = _sub(link, 'visual', name='housing')
     _sub(housing, 'pose', _fmt((0, 0, 0.12, 0, 0, 0)))
-    _sub(_sub(housing, 'geometry'), 'box').append(_text('size', _fmt((0.04, 0.06, 0.24))))
+    _sub(_sub(housing, 'geometry'), 'box').append(_text('size', _fmt(HOUSING_SIZE_M)))
     _material(housing, '0.03 0.03 0.03 1')
     for colour in COLOURS:
         lamp = _sub(link, 'visual', name=lamp_visual(colour))
