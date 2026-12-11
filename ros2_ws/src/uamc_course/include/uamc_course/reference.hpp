@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -129,6 +130,16 @@ struct ReferenceOutcome
 ReferenceOutcome build_reference(
   const CourseSnapshot & course, const std::vector<EdgeId> & route,
   const ReferenceConfig & config = {});
+
+/// The route the course declares for a run, planned and drawn: Dijkstra over the directed
+/// edges from the node of the overlay start `start_id`, through the `via` nodes in order, to the
+/// node `to` (every active closure is blocked), then `build_reference`. Throws
+/// std::runtime_error naming the planner's or the builder's refusal. `edges`, if given, receives
+/// the planned edge IDs. The truth observer and the course matcher both call this, so they share
+/// one route and one arc-length parameterisation.
+std::shared_ptr<const ArcLengthPath> plan_route_reference(
+  const CourseSnapshot & course, const std::string & start_id, const std::vector<NodeId> & via,
+  const NodeId & to, std::vector<EdgeId> * edges = nullptr, const ReferenceConfig & config = {});
 
 /// Every movement of the graph: each pair of directed edges where the second
 /// leaves the node the first enters (U-turns included).

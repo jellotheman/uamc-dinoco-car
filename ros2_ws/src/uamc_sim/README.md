@@ -293,6 +293,8 @@ The observer, like the scheduler, is the only publisher on these topics in a sim
 session. When real detectors publish the same topics, run one source or the other,
 never both.
 
+**Route truth (T5).** The observer also publishes `/sim/route_truth` (`RouteProgress`, `status` LOCALISED, reason "simulator truth"): T2's projection of the true pose onto the route path (`route_s_m`, edge and offset, `d`, heading error), tracked in a window so a spot the route passes twice stays on the right pass. It is how a localizer is scored; no driving node reads it. The scene manifest's `scored_localization` holds the provisional bounds the `localization_error` evaluator applies. See [bringup](../uamc_bringup/README.md#course-matcher-sim-check-sim-only).
+
 ## Combined session on the course
 
 ```bash

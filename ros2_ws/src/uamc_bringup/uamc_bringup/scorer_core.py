@@ -12,6 +12,7 @@ the one result format every scorer shares.
 To score a new kind of event, write an evaluator with `@evaluator("kind")` and list events of
 that kind for the course; see the uamc_bringup README ("Scorer core").
 """
+import bisect
 from collections import Counter
 from itertools import pairwise
 import json
@@ -170,7 +171,8 @@ class NotScorable(ValueError):
 # truth observer's observations, and the mission's task state and per-tick decision record.
 COURSE_TOPICS = (
     '/sim/signal_truth', '/perception/landmarks', '/perception/signs', '/perception/signals',
-    '/perception/bays', '/perception/zones', '/mission/task_state', '/mission/decision_record',
+    '/perception/bays', '/perception/zones', '/sim/route_truth', '/localization/route_progress',
+    '/mission/task_state', '/mission/decision_record',
 )
 RUN_TOPICS = ('/sim/truth', '/mission/result', '/mission/status', '/drive/authorized', '/feedback/motion')
 
@@ -376,6 +378,105 @@ def landmark_events(landmark_ids):
     ]
 
 
+KIND_LOCALIZATION_ERROR = 'localization_error'
+ROUTE_TRUTH_TOPIC = '/sim/route_truth'
+ROUTE_PROGRESS_TOPIC = '/localization/route_progress'
+STATUS_LOST = 4
+
+
+def _route_truth_at(times, values, t):
+    """Linear interpolation of the simulator's route position at time `t` (None outside)."""
+    if not times or t < times[0] or t > times[-1]:
+        return None
+    index = bisect.bisect_left(times, t)
+    if index == 0:
+        return values[0]
+    t0, t1 = times[index - 1], times[index]
+    f = 0.0 if t1 == t0 else (t - t0) / (t1 - t0)
+    return values[index - 1] + f * (values[index] - values[index - 1])
+
+
+@evaluator(KIND_LOCALIZATION_ERROR)
+def localization_error(event, recording, ledger):
+    """The course matcher's along-route position against the simulator's truth (T5).
+
+    `/localization/route_progress` (the matcher) against `/sim/route_truth` (the truth observer's
+    projection of `/sim/truth` onto the same route path), both `route_s_m`, compared at the
+    matcher's stamps. Bounds (provisional until C4) come from the event: `after_snap_m` for the
+    `window_s` after each applied snap, `between_m` for the rest of the run.
+
+    A run whose declared start is not the start the car was placed at (`scene.course.localization`)
+    must instead be rejected at its first snap: a snap rejected before any was applied, status LOST
+    with a reason, and no correction ever applied.
+    """
+    event_id = event['id']
+    progress = sorted(recording.messages(ROUTE_PROGRESS_TOPIC), key=lambda m: stamp(m.header))
+    truth = sorted(recording.messages(ROUTE_TRUTH_TOPIC), key=lambda m: stamp(m.header))
+    ledger.check(event_id, 'progress_recorded', bool(progress))
+    ledger.check(event_id, 'truth_recorded', bool(truth))
+    if not progress or not truth:
+        return
+    block = (recording.course or {}).get('localization', {})
+    declared, placed = block.get('declared_start'), block.get('placed_start')
+    wrong_start = bool(declared and placed and declared != placed)
+    ledger.metric(event_id, 'declared_start', declared)
+    ledger.metric(event_id, 'placed_start', placed)
+    ledger.metric(event_id, 'final_status', int(progress[-1].status))
+    ledger.metric(event_id, 'snaps_accepted', int(progress[-1].snaps_accepted))
+    ledger.metric(event_id, 'snaps_rejected', int(progress[-1].snaps_rejected))
+
+    if wrong_start:
+        first = next((m for m in progress if m.snaps_rejected > 0), None)
+        ledger.check(event_id, 'first_snap_rejected', first is not None and first.snaps_accepted == 0)
+        ledger.check(event_id, 'status_lost_reported',
+                     first is not None and first.status == STATUS_LOST and 'rejected' in first.reason)
+        ledger.check(event_id, 'no_correction_applied',
+                     all(m.snaps_accepted == 0 and m.correction_landmark_id == '' for m in progress))
+        ledger.metric(event_id, 'first_rejection_s', stamp(first.header) if first else None)
+        ledger.metric(event_id, 'reason', first.reason if first else None)
+        return
+
+    truth_t = [stamp(m.header) for m in truth]
+    truth_s = [m.route_s_m for m in truth]
+    window_s = event.get('window_s', 0.5)
+    apply_times, seen = [], 0
+    for message in progress:
+        if message.snaps_accepted > seen:
+            apply_times.append(stamp(message.header))
+            seen = message.snaps_accepted
+    after, between = [], []
+    for message in progress:
+        t = stamp(message.header)
+        if message.status == 0:
+            continue
+        reference = _route_truth_at(truth_t, truth_s, t)
+        if reference is None:
+            continue
+        error = abs(message.route_s_m - reference)
+        windowed = any(0.0 <= t - applied <= window_s for applied in apply_times)
+        (after if windowed else between).append(error)
+
+    def p95(values):
+        ordered = sorted(values)
+        return ordered[int(0.95 * (len(ordered) - 1))] if ordered else None
+
+    ledger.check(event_id, 'snaps_applied', bool(apply_times))
+    ledger.check(event_id, 'no_snap_rejected', progress[-1].snaps_rejected == 0)
+    ledger.check(event_id, 'not_lost', all(m.status != STATUS_LOST for m in progress))
+    ledger.check(event_id, 'error_after_snap_within_bound',
+                 bool(after) and max(after) <= event['after_snap_m'])
+    ledger.check(event_id, 'error_between_snaps_within_bound',
+                 bool(between) and max(between) <= event['between_m'])
+    ledger.metric(event_id, 'after_snap_bound_m', event['after_snap_m'])
+    ledger.metric(event_id, 'between_bound_m', event['between_m'])
+    ledger.metric(event_id, 'after_snap_max_m', max(after) if after else None)
+    ledger.metric(event_id, 'after_snap_p95_m', p95(after))
+    ledger.metric(event_id, 'between_max_m', max(between) if between else None)
+    ledger.metric(event_id, 'between_p95_m', p95(between))
+    ledger.metric(event_id, 'samples', len(after) + len(between))
+    ledger.metric(event_id, 'apply_times_s', apply_times)
+
+
 def course_events(recording):
     """The events a course session is scored on: `scored_landmarks` of the course's scene manifest.
 
@@ -389,4 +490,12 @@ def course_events(recording):
     unknown = sorted(set(listed) - {'comment', *EVALUATORS})
     if unknown:
         raise ValueError(f'{path.name}: no evaluator for event kinds {unknown}')
-    return landmark_events(listed.get(KIND_LANDMARK_PASSED, []))
+    events = landmark_events(listed.get(KIND_LANDMARK_PASSED, []))
+    # A recording with the course matcher's progress is also scored on its localization (T5).
+    if getattr(recording, 'counts', {}).get(ROUTE_PROGRESS_TOPIC):
+        bounds = json.loads(path.read_text()).get('scored_localization')
+        if bounds is None:
+            raise ValueError(f'{path.name}: the recording has route progress but no scored_localization bounds')
+        events.append({'id': 'localization', 'kind': KIND_LOCALIZATION_ERROR,
+                       **{k: v for k, v in bounds.items() if k != 'comment'}})
+    return events

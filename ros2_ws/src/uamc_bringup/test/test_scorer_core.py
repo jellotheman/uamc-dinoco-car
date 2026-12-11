@@ -135,6 +135,99 @@ def test_an_older_scene_is_not_a_course_session():
         core.course_events(SimpleNamespace(directory=Path('x'), course=None))
 
 
+# --- The localization evaluator (T5) -------------------------------------------------------
+
+def header(t):
+    sec = int(t)
+    return SimpleNamespace(stamp=SimpleNamespace(sec=sec, nanosec=int(round((t - sec) * 1e9))))
+
+
+def progress_msg(t, s, accepted=0, rejected=0, status=2, reason='', landmark=''):
+    return SimpleNamespace(header=header(t), route_s_m=s, snaps_accepted=accepted,
+                           snaps_rejected=rejected, status=status, reason=reason,
+                           correction_landmark_id=landmark)
+
+
+def localization_recording(progress, truth, localization=None):
+    topics = {'/localization/route_progress': progress, '/sim/route_truth': truth}
+    course = {'name': 'intermediate', **({'localization': localization} if localization else {})}
+    return SimpleNamespace(directory=Path('fixture'), course=course,
+                           messages=lambda topic: list(topics.get(topic, [])))
+
+
+EVENT = {'id': 'localization', 'kind': 'localization_error', 'after_snap_m': 0.15,
+         'between_m': 0.30, 'window_s': 0.5}
+
+
+def truth_line(seconds=20.0, rate=0.2):
+    return [SimpleNamespace(header=header(i * 0.1), route_s_m=rate * i * 0.1)
+            for i in range(int(seconds * 10) + 1)]
+
+
+def run_event(recording):
+    return core.evaluate_events([EVENT], recording).verdict()['events']['localization']
+
+
+def test_localization_error_separates_the_window_after_a_snap_from_the_gaps_between():
+    truth = truth_line()
+    progress = []
+    accepted = 0
+    for i in range(200):
+        t = i * 0.1
+        s = 0.2 * t + (0.0 if t < 10 else 0.0)
+        error = 0.02 * t if t < 10 else 0.02 * (t - 10)  # drifts 2 cm/s, snapped away at 10 s
+        if abs(t - 10.0) < 1e-9:
+            accepted = 1
+        progress.append(progress_msg(t, s + error, accepted=accepted, landmark='sl' if accepted else ''))
+    result = run_event(localization_recording(progress, truth))
+    assert result['pass'], result
+    assert result['metrics']['between_max_m'] == pytest.approx(0.2, abs=0.01)
+    assert result['metrics']['snaps_accepted'] == 1
+
+
+def test_localization_error_fails_a_gap_beyond_the_between_snap_bound():
+    truth = truth_line()
+    progress = [progress_msg(i * 0.1, 0.2 * i * 0.1 + 0.04 * i * 0.1, accepted=1) for i in range(200)]
+    result = run_event(localization_recording(progress, truth))
+    assert result['checks']['error_between_snaps_within_bound'] is False
+
+
+def test_localization_error_fails_a_rejected_snap_and_a_lost_status():
+    truth = truth_line()
+    progress = [progress_msg(i * 0.1, 0.2 * i * 0.1, accepted=1, rejected=1 if i > 100 else 0,
+                             status=4 if i > 100 else 2) for i in range(200)]
+    result = run_event(localization_recording(progress, truth))
+    assert result['checks']['no_snap_rejected'] is False and result['checks']['not_lost'] is False
+
+
+def test_a_wrong_declared_start_must_be_rejected_at_the_first_snap_not_silently_applied():
+    truth = truth_line()
+    wrong = {'declared_start': 'start_junction', 'placed_start': 'start_route'}
+    good = [progress_msg(i * 0.1, 1.8 + 0.2 * i * 0.1, accepted=0, rejected=1 if i > 80 else 0,
+                         status=4 if i > 80 else 1, reason='snap to x rejected: far' if i > 80 else '')
+            for i in range(200)]
+    assert run_event(localization_recording(good, truth, wrong))['pass']
+    jumped = [progress_msg(i * 0.1, 0.2 * i * 0.1, accepted=1 if i > 80 else 0, landmark='sl' if i > 80 else '')
+              for i in range(200)]
+    result = run_event(localization_recording(jumped, truth, wrong))
+    assert result['checks']['first_snap_rejected'] is False
+    assert result['checks']['no_correction_applied'] is False
+
+
+def test_the_localization_event_needs_both_topics():
+    result = run_event(localization_recording([], truth_line()))
+    assert result['pass'] is False and result['checks']['progress_recorded'] is False
+
+
+def test_course_events_add_localization_only_for_a_recording_with_route_progress():
+    plain = recording()
+    assert 'localization' not in [e['id'] for e in core.course_events(plain)]
+    plain.counts = {'/localization/route_progress': 10}
+    events = core.course_events(plain)
+    assert events[-1]['kind'] == 'localization_error'
+    assert events[-1]['after_snap_m'] == 0.15 and events[-1]['between_m'] == 0.30
+
+
 # --- Reading a course session --------------------------------------------------------------
 
 def hashed_topic(name, kind):

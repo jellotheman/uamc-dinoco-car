@@ -24,6 +24,7 @@
 #include "uamc_interfaces/msg/bay_observation.hpp"
 #include "uamc_interfaces/msg/landmark_event.hpp"
 #include "uamc_interfaces/msg/observation_meta.hpp"
+#include "uamc_interfaces/msg/route_progress.hpp"
 #include "uamc_interfaces/msg/signal_observation.hpp"
 #include "uamc_interfaces/msg/sign_observation.hpp"
 #include "uamc_interfaces/msg/zone_observation.hpp"
@@ -105,6 +106,7 @@ public:
         manifest["route"]["via"].as<std::vector<std::string>>(),
         manifest["route"]["to"].as<std::string>());
     }
+    route_ = route;
     observer_ = std::make_unique<uamc_sim::TruthObserver>(
       uamc_sim::build_scene(*course, YAML::LoadFile(index_path), camera, route, config), config);
     signs_ = create_publisher<SignObservation>("/perception/signs", 10);
@@ -112,6 +114,7 @@ public:
     bays_ = create_publisher<BayObservation>("/perception/bays", 10);
     zones_ = create_publisher<ZoneObservation>("/perception/zones", 10);
     landmarks_ = create_publisher<LandmarkEvent>("/perception/landmarks", 20);
+    route_truth_ = create_publisher<uamc_interfaces::msg::RouteProgress>("/sim/route_truth", 20);
     pose_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
       "/sim/truth", 10, [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr m) {pose_ = *m;});
     truth_sub_ = create_subscription<SignalObservation>(
@@ -161,6 +164,36 @@ private:
     }
   }
 
+  // The car's true place on the route (sim only, for scoring a localizer): T2's projection of the
+  // true pose, tracked in a window so a route that passes a spot twice stays on the right pass.
+  void publish_route_truth(const uamc_sim::Pose2 & car, const builtin_interfaces::msg::Time & stamp)
+  {
+    if (!route_) {
+      return;
+    }
+    auto projection = route_->project(
+      car.x, car.y, truth_s_ ? *truth_s_ - 0.5 : 0.0, truth_s_ ? *truth_s_ + 1.0 : 3.0);
+    if (projection.distance > 1.0) {
+      projection = route_->project(car.x, car.y);
+    }
+    truth_s_ = projection.s;
+    uamc_interfaces::msg::RouteProgress out;
+    out.header.stamp = stamp;
+    out.header.frame_id = "map";
+    out.route_id = "route";
+    out.route_s_m = projection.s;
+    if (const auto edge = route_->edge_offset_of_s(projection.s)) {
+      out.edge_id = std::to_string(edge->first);
+      out.s_m = edge->second;
+    }
+    out.d_valid = out.psi_valid = true;
+    out.d_m = projection.d;
+    out.psi_rad = uamc_assessment::wrap_angle(car.yaw - projection.psi);
+    out.status = uamc_interfaces::msg::RouteProgress::LOCALISED;
+    out.reason = "simulator truth";
+    route_truth_->publish(out);
+  }
+
   void tick()
   {
     if (!pose_ || (last_stamp_ && rclcpp::Time(pose_->header.stamp) <= *last_stamp_)) {
@@ -170,6 +203,7 @@ private:
     const auto & q = pose_->pose.orientation;
     const uamc_sim::Pose2 car{pose_->pose.position.x, pose_->pose.position.y,
       uamc_assessment::yaw_from_quaternion(q.x, q.y, q.z, q.w)};
+    publish_route_truth(car, pose_->header.stamp);
     const auto seen = observer_->observe(car);
     const auto stamp = pose_->header.stamp;
     const auto & config = observer_->config();
@@ -283,6 +317,9 @@ private:
   rclcpp::Publisher<BayObservation>::SharedPtr bays_;
   rclcpp::Publisher<ZoneObservation>::SharedPtr zones_;
   rclcpp::Publisher<LandmarkEvent>::SharedPtr landmarks_;
+  rclcpp::Publisher<uamc_interfaces::msg::RouteProgress>::SharedPtr route_truth_;
+  std::shared_ptr<const uamc_course::ArcLengthPath> route_;
+  std::optional<double> truth_s_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
   rclcpp::Subscription<SignalObservation>::SharedPtr truth_sub_;
   rclcpp::TimerBase::SharedPtr tick_timer_;

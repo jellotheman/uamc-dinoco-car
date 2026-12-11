@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course|localize] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run live Gazebo simulation smoke scenarios sequentially and immediately score
 each fresh recording against ground truth.
@@ -16,6 +16,14 @@ Modes (default: quick):
   course   Intermediate course scene smoke (course:=intermediate): camera, light
            scheduler truth and a lamp that visibly changes colour. Not scored;
            the old scenes are not run.
+
+  localize Course matcher check (T5, sim only): the car drives the connected
+           Intermediate route (a sim-only route driver, no mission or authority)
+           with the sim odometry error (default car_like; --odom-error
+           overrides) and the matcher is scored against /sim/truth: along-route
+           error at most 0.15 m after each landmark snap and 0.30 m between
+           snaps; then a second run with a wrong declared start, whose first
+           snap must be rejected. Not part of quick/all.
 
 Options:
   --tracker NAME       Lane tracker for every case, passed to practice.launch.py as
@@ -57,7 +65,7 @@ declare -a launch_options=()
 
 while (( $# > 0 )); do
   case "$1" in
-    quick|basic|qual|all|course)
+    quick|basic|qual|all|course|localize)
       if [[ -n "$mode" ]]; then
         echo "Multiple modes specified: '$mode' and '$1'." >&2
         exit 2
@@ -73,7 +81,7 @@ while (( $# > 0 )); do
     --incremental)
       incremental=1
       shift
-      if (( $# > 0 )) && [[ "$1" != -* ]] && [[ ! "$1" =~ ^(quick|basic|qual|all|course)$ ]]; then
+      if (( $# > 0 )) && [[ "$1" != -* ]] && [[ ! "$1" =~ ^(quick|basic|qual|all|course|localize)$ ]]; then
         incremental_dir=$1
         shift
       fi
@@ -278,6 +286,23 @@ if [[ "$mode" == 'course' ]]; then
   echo "==> [course] intermediate scene smoke"
   python3 "$repo_root/ros2_ws/src/uamc_sim/test/course_smoke.py" "$evidence_dir/course/intermediate"
   echo "==> course smoke passed (frames and check.json in $evidence_dir/course/intermediate)"
+  exit 0
+fi
+
+if [[ "$mode" == 'localize' ]]; then
+  odom_error=car_like
+  tracker=rpp
+  for option in ${launch_options[@]+"${launch_options[@]}"}; do
+    [[ "$option" == odom_error=* ]] && odom_error=${option#odom_error=}
+    [[ "$option" == tracker=* ]] && tracker=${option#tracker=}
+  done
+  smoke="$repo_root/ros2_ws/src/uamc_bringup/test/localize_smoke.py"
+  echo "==> [localize] route drive, odom_error=$odom_error"
+  python3 "$smoke" "$evidence_dir/localize/nominal" --odom-error "$odom_error" --tracker "$tracker"
+  echo "==> [localize] wrong declared start (start_junction), odom_error=$odom_error"
+  python3 "$smoke" "$evidence_dir/localize/wrong_start" --odom-error "$odom_error" --tracker "$tracker" \
+    --declared-start start_junction
+  echo "==> localize checks passed (recordings, scores and check.json in $evidence_dir/localize)"
   exit 0
 fi
 

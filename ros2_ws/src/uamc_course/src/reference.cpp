@@ -363,4 +363,37 @@ ReferenceOutcome build_reference(
   return outcome;
 }
 
+std::shared_ptr<const ArcLengthPath> plan_route_reference(
+  const CourseSnapshot & course, const std::string & start_id, const std::vector<NodeId> & via,
+  const NodeId & to, std::vector<EdgeId> * edges, const ReferenceConfig & config)
+{
+  const StartPose * start = course.find_start(start_id);
+  if (start == nullptr) {
+    throw std::runtime_error("route: unknown start '" + start_id + "'");
+  }
+  RouteRequest request;
+  request.from = start->node;
+  request.via = via;
+  request.to = to;
+  for (const auto id : course.active_closed_edges()) {
+    request.blocked_edges.insert(id);
+  }
+  const auto planned = DijkstraRouteProvider().plan(course, request);
+  if (!planned.ok()) {
+    throw std::runtime_error("route: not planned: " + planned.detail);
+  }
+  const auto built = build_reference(course, planned.route.edges, config);
+  if (!built.ok()) {
+    std::string text = "route: reference refused:";
+    for (const auto & refusal : built.refusals) {
+      text += " [" + refusal.code + " " + refusal.message + "]";
+    }
+    throw std::runtime_error(text);
+  }
+  if (edges != nullptr) {
+    *edges = planned.route.edges;
+  }
+  return std::make_shared<const ArcLengthPath>(*built.path);
+}
+
 }  // namespace uamc_course

@@ -16,6 +16,7 @@ find_package(uamc_interfaces REQUIRED)
 find_package(uamc_perception REQUIRED)
 find_package(uamc_task REQUIRED)
 find_package(uamc_tracking REQUIRED)
+find_package(yaml-cpp REQUIRED)
 
 add_library(practice_driving STATIC
   src/arbiter.cpp
@@ -24,6 +25,7 @@ add_library(practice_driving STATIC
   src/basic_policy.cpp
   src/qualification_policy.cpp
   src/reference_adapter.cpp
+  src/route_driver.cpp
   src/task_policy.cpp
   src/terminal_driver.cpp)
 target_compile_features(practice_driving PUBLIC cxx_std_17)
@@ -60,6 +62,9 @@ if(BUILD_TESTING)
   target_link_libraries(obstacle_stop_handler_test practice_driving)
   ament_add_gtest(course_context_test test/test_course_context.cpp)
   target_link_libraries(course_context_test practice_mission_node)
+  ament_add_gtest(route_driver_test test/test_route_driver.cpp)
+  target_link_libraries(route_driver_test practice_driving)
+  target_compile_definitions(route_driver_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
   ament_add_gtest(reference_adapter_test test/test_reference_adapter.cpp)
   target_link_libraries(reference_adapter_test practice_driving)
   ament_add_gtest(diagnostic_trust_test test/test_diagnostic_trust.cpp)
@@ -70,6 +75,8 @@ if(BUILD_TESTING)
   target_link_libraries(task_policy_test practice_driving)
   ament_add_gtest(terminal_driver_test test/test_terminal_driver.cpp)
   target_link_libraries(terminal_driver_test practice_driving)
+  ament_add_gtest(route_progress_cursor_test test/test_route_progress_cursor.cpp)
+  target_link_libraries(route_progress_cursor_test practice_mission_node)
   ament_add_gtest(practice_mission_node_test test/test_practice_mission_run.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   target_link_libraries(practice_mission_node_test practice_mission_node)
@@ -91,5 +98,12 @@ if(BUILD_TESTING)
   ament_target_dependencies(mission_nav2_host_test diagnostic_msgs nav_msgs rclcpp rclcpp_action tf2_ros uamc_interfaces)
 endif()
 
-install(TARGETS practice_mission DESTINATION lib/${PROJECT_NAME})
+# SIMULATION ONLY: drives the car along the course route for the course matcher's sim check (T5).
+add_executable(sim_route_driver src/sim_route_driver.cpp)
+target_compile_features(sim_route_driver PRIVATE cxx_std_17)
+target_compile_options(sim_route_driver PRIVATE -Wall -Wextra)
+ament_target_dependencies(sim_route_driver geometry_msgs nav_msgs rclcpp)
+target_link_libraries(sim_route_driver practice_driving yaml-cpp::yaml-cpp)
+
+install(TARGETS practice_mission sim_route_driver DESTINATION lib/${PROJECT_NAME})
 ament_package()

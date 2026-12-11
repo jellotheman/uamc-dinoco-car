@@ -141,34 +141,7 @@ std::shared_ptr<const uamc_course::ArcLengthPath> plan_route(
   const std::vector<std::string> & via, const std::string & to,
   std::vector<uamc_course::EdgeId> * edges)
 {
-  const uamc_course::StartPose * start = course.find_start(start_id);
-  if (start == nullptr) {
-    throw std::runtime_error("route: unknown start '" + start_id + "'");
-  }
-  uamc_course::RouteRequest request;
-  request.from = start->node;
-  request.via = via;
-  request.to = to;
-  request.blocked_edges = {};
-  for (const auto id : course.active_closed_edges()) {
-    request.blocked_edges.insert(id);
-  }
-  const auto planned = uamc_course::DijkstraRouteProvider().plan(course, request);
-  if (!planned.ok()) {
-    throw std::runtime_error("route: not planned: " + planned.detail);
-  }
-  const auto built = uamc_course::build_reference(course, planned.route.edges);
-  if (!built.ok()) {
-    std::string text = "route: reference refused:";
-    for (const auto & refusal : built.refusals) {
-      text += " [" + refusal.code + " " + refusal.message + "]";
-    }
-    throw std::runtime_error(text);
-  }
-  if (edges != nullptr) {
-    *edges = planned.route.edges;
-  }
-  return std::make_shared<const uamc_course::ArcLengthPath>(*built.path);
+  return uamc_course::plan_route_reference(course, start_id, via, to, edges);
 }
 
 TruthScene build_scene(

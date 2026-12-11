@@ -1,0 +1,392 @@
+#include "uamc_localization/route_localizer.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <limits>
+#include <utility>
+
+#include "uamc_assessment/angle.hpp"
+
+namespace uamc_localization
+{
+namespace
+{
+using uamc_assessment::wrap_angle;
+
+std::string format(const char * pattern, ...) __attribute__((format(printf, 1, 2)));
+
+std::string format(const char * pattern, ...)
+{
+  char buffer[256];
+  va_list args;
+  va_start(args, pattern);
+  std::vsnprintf(buffer, sizeof(buffer), pattern, args);
+  va_end(args);
+  return buffer;
+}
+
+bool line_like(LandmarkKind kind)
+{
+  return kind == LandmarkKind::StopLine || kind == LandmarkKind::Crosswalk ||
+         kind == LandmarkKind::Finish;
+}
+}  // namespace
+
+const char * to_string(Status status)
+{
+  switch (status) {
+    case Status::Uninitialised: return "uninitialised";
+    case Status::Acquiring: return "acquiring";
+    case Status::Localised: return "localised";
+    case Status::DeadReckoning: return "dead reckoning";
+    case Status::Lost: return "lost";
+  }
+  return "";
+}
+
+const char * to_string(SnapOutcome outcome)
+{
+  switch (outcome) {
+    case SnapOutcome::Accepted: return "accepted";
+    case SnapOutcome::Rejected: return "rejected";
+    case SnapOutcome::Ignored: return "ignored";
+  }
+  return "";
+}
+
+LandmarkIndex::LandmarkIndex(
+  const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path)
+{
+  const auto & overlay = course.overlay();
+  // Positions come from the overlay, never from a report: a source that states none (the lane
+  // image, a detector) snaps the same way as the truth observer, which does.
+  auto on_edge = [&](const std::string & id, LandmarkKind kind, uamc_course::EdgeId edge, double offset) {
+      Entry entry;
+      entry.kind = kind;
+      for (const auto & span : path.spans()) {
+        if (span.edge == edge) {
+          entry.s_m.push_back(std::clamp(span.s_begin + offset, span.s_begin, span.s_end));
+        }
+      }
+      entries_[id] = std::move(entry);
+    };
+  for (const auto & line : overlay.stop_lines) {
+    on_edge(line.id, LandmarkKind::StopLine, line.edge, line.offset_m);
+  }
+  for (const auto & walk : overlay.crosswalks) {
+    on_edge(walk.id, LandmarkKind::Crosswalk, walk.edge, walk.offset_m);
+  }
+  for (const auto & sign : overlay.signs) {
+    on_edge(sign.id, LandmarkKind::Sign, sign.edge, sign.offset_m);
+  }
+  for (const auto & bay : overlay.parking_bays) {
+    Entry entry;
+    entry.kind = LandmarkKind::Bay;
+    for (const auto & span : path.spans()) {
+      if (span.edge == bay.edge) {
+        entry.s_m.push_back(path.project(bay.x, bay.y, span.s_begin, span.s_end).s);
+      }
+    }
+    entries_[bay.id] = std::move(entry);
+  }
+}
+
+const LandmarkIndex::Entry * LandmarkIndex::find(const std::string & id) const
+{
+  const auto found = entries_.find(id);
+  return found == entries_.end() ? nullptr : &found->second;
+}
+
+RouteLocalizer::RouteLocalizer(
+  std::shared_ptr<const uamc_course::CourseSnapshot> course,
+  std::shared_ptr<const uamc_course::ArcLengthPath> path, LocalizerConfig config)
+: course_(std::move(course)), path_(std::move(path)), config_(config), index_(*course_, *path_)
+{
+}
+
+std::string RouteLocalizer::start(const uamc_course::StartPose & start)
+{
+  started_ = false;
+  lost_ = false;
+  last_.reset();
+  history_.clear();
+  records_.clear();
+  correction_.reset();
+  accepted_ = rejected_ = consecutive_rejections_ = 0;
+  last_reason_.clear();
+  travel_ = 0.0;
+  travel_at_correction_ = 0.0;
+
+  // The first pass of the route through the start: a route may use the same spot twice, and the
+  // run begins at its first pass.
+  const auto & points = path_->points();
+  std::optional<std::size_t> first;
+  double nearest = std::numeric_limits<double>::infinity();
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    const double distance = std::hypot(points[i].x - start.x, points[i].y - start.y);
+    nearest = std::min(nearest, distance);
+    if (distance <= config_.max_start_offset_m) {
+      first = i;
+      break;
+    }
+  }
+  if (!first) {
+    return format(
+      "declared start '%s' is %.2f m from the route (limit %.2f m)", start.id.c_str(), nearest,
+      config_.max_start_offset_m);
+  }
+  const auto projection = path_->project(
+    start.x, start.y, points[*first].s - 0.5, points[*first].s + 0.5);
+  const double yaw_error = wrap_angle(start.yaw_rad - projection.psi);
+  if (std::fabs(yaw_error) > config_.start_yaw_tolerance_rad) {
+    return format(
+      "declared start '%s' heads %.2f rad off the route (limit %.2f rad)", start.id.c_str(),
+      yaw_error, config_.start_yaw_tolerance_rad);
+  }
+  s_ = projection.s;
+  d_ = projection.d;
+  psi_ = yaw_error;
+  lateral_valid_ = true;
+  lateral_travel_ = 0.0;
+  sigma_corrected_ = config_.start_sigma_m;
+  started_ = true;
+  return {};
+}
+
+void RouteLocalizer::update_odometry(const OdomSample & sample)
+{
+  if (!started_) {return;}
+  if (!last_) {
+    last_ = sample;
+    history_.push_back({sample.stamp_ns, s_, d_, psi_, travel_});
+    return;
+  }
+  if (sample.stamp_ns <= last_->stamp_ns) {return;}
+  const double dyaw = wrap_angle(sample.yaw - last_->yaw);
+  const double heading = last_->yaw + dyaw / 2.0;
+  // Signed distance the rear axle moved along its heading (negative when reversing).
+  const double ell = (sample.x - last_->x) * std::cos(heading) + (sample.y - last_->y) * std::sin(heading);
+  double ds = ell;
+  if (lateral_valid_) {
+    const double kappa = path_->at(s_).curvature;
+    const double psi_mid = psi_ + dyaw / 2.0;
+    ds = ell * std::cos(psi_mid) / std::max(0.25, 1.0 - kappa * d_);
+    d_ += ell * std::sin(psi_mid);
+    psi_ = wrap_angle(psi_ + dyaw - kappa * ds);
+    lateral_travel_ += std::fabs(ell);
+    if (lateral_travel_ > config_.lateral_valid_travel_m) {
+      lateral_valid_ = false;
+      d_ = 0.0;
+      psi_ = 0.0;
+    }
+  }
+  s_ = std::clamp(s_ + ds, 0.0, path_->length());
+  travel_ += std::fabs(ell);
+  last_ = sample;
+  history_.push_back({sample.stamp_ns, s_, d_, psi_, travel_});
+  const auto horizon = static_cast<std::int64_t>(config_.history_s * 1e9);
+  while (history_.size() > 2 && history_.front().stamp_ns < sample.stamp_ns - horizon) {
+    history_.pop_front();
+  }
+}
+
+RouteLocalizer::HistoryEntry RouteLocalizer::history_at(std::int64_t stamp_ns) const
+{
+  if (history_.empty()) {return {stamp_ns, s_, d_, psi_, travel_};}
+  if (stamp_ns <= history_.front().stamp_ns) {return history_.front();}
+  if (stamp_ns >= history_.back().stamp_ns) {return history_.back();}
+  const auto after = std::lower_bound(
+    history_.begin(), history_.end(), stamp_ns,
+    [](const HistoryEntry & entry, std::int64_t stamp) {return entry.stamp_ns < stamp;});
+  const auto & b = *after;
+  const auto & a = *(after - 1);
+  const double f = static_cast<double>(stamp_ns - a.stamp_ns) / static_cast<double>(b.stamp_ns - a.stamp_ns);
+  return {stamp_ns, a.s + f * (b.s - a.s), a.d + f * (b.d - a.d), a.psi + f * (b.psi - a.psi),
+    a.travel + f * (b.travel - a.travel)};
+}
+
+double RouteLocalizer::sigma_at_travel(double travel) const
+{
+  const double since = std::max(0.0, travel - travel_at_correction_);
+  const double grown = config_.odom_scale_sigma * since;
+  return std::sqrt(sigma_corrected_ * sigma_corrected_ + grown * grown);
+}
+
+SnapRecord RouteLocalizer::snap(const LandmarkObservation & observation)
+{
+  SnapRecord record;
+  record.stamp_ns = observation.stamp_ns;
+  record.landmark_id = observation.landmark_id;
+  auto ignore = [&](const std::string & why) {
+      record.outcome = SnapOutcome::Ignored;
+      record.detail = why;
+      records_.push_back(record);
+      return record;
+    };
+  if (!started_) {return ignore("no declared start");}
+  if (!last_) {return ignore("no odometry yet");}
+  if (frozen_) {return ignore("corrections are frozen");}
+  if (!observation.valid) {return ignore("the source marked the observation invalid");}
+  if (observation.landmark_id.empty()) {return ignore("the source named no landmark");}
+  if (!observation.crossed && !observation.ahead_valid) {return ignore("no distance to the landmark");}
+  const auto * landmark = index_.find(observation.landmark_id);
+  if (landmark == nullptr) {return ignore("not an overlay landmark");}
+  if (landmark->s_m.empty()) {return ignore("the landmark is not on this route");}
+
+  const HistoryEntry at = history_at(observation.stamp_ns);
+  const double ahead = observation.ahead_valid ? observation.ahead_m : 0.0;
+  // A line across the lane also fixes the heading and the sideways offset: the car relative to
+  // the landmark point, in the path's frame (the point is on the lane centre).
+  const bool lateral = line_like(landmark->kind) && std::isfinite(observation.yaw_rad) &&
+    std::isfinite(observation.lateral_m) && std::fabs(observation.yaw_rad) < 0.8;
+  const double psi_measured = lateral ? wrap_angle(-observation.yaw_rad) : 0.0;
+  const double along_back = ahead * std::cos(psi_measured) -
+    (lateral ? observation.lateral_m * std::sin(psi_measured) : 0.0);
+
+  // A route can drive a landmark's edge twice: take the pass nearest the estimate.
+  double innovation = std::numeric_limits<double>::infinity();
+  double landmark_s = 0.0;
+  for (const double candidate : landmark->s_m) {
+    const double nu = candidate - along_back - at.s;
+    if (std::fabs(nu) < std::fabs(innovation)) {
+      innovation = nu;
+      landmark_s = candidate;
+    }
+  }
+  (void)landmark_s;
+  double variance = observation.ahead_variance_m2 > 0.0 ?
+    observation.ahead_variance_m2 : config_.default_ahead_sigma_m * config_.default_ahead_sigma_m;
+  // A sign or bay stands beside the lane: its distance ahead along the car's heading is not the
+  // distance along the route (the heading differs from the path's in a curve, and the sideways
+  // offset is not known), so such a snap is a coarser measurement than a line across the lane.
+  if (!line_like(landmark->kind)) {
+    variance += config_.beside_lane_sigma_m * config_.beside_lane_sigma_m;
+  }
+  const double sigma = sigma_at_travel(at.travel);
+  const double p = sigma * sigma;
+  const double gate = std::clamp(
+    config_.gate_sigmas * std::sqrt(p + variance), config_.min_gate_m, config_.max_gate_m);
+  record.innovation_m = innovation;
+  record.gate_m = gate;
+
+  if (std::fabs(innovation) > gate) {
+    record.outcome = SnapOutcome::Rejected;
+    record.detail = format(
+      "snap to '%s' rejected: it puts the car %.2f m from the estimate, beyond the %.2f m gate",
+      observation.landmark_id.c_str(), innovation, gate);
+    ++rejected_;
+    ++consecutive_rejections_;
+    last_reason_ = record.detail;
+    if (accepted_ == 0 || consecutive_rejections_ >= config_.lost_after_rejections) {
+      lost_ = true;
+    }
+    records_.push_back(record);
+    return record;
+  }
+
+  const double gain = p / (p + variance);
+  const double delta = gain * innovation;
+  const double before = s_;
+  s_ = std::clamp(s_ + delta, 0.0, path_->length());
+  const double applied = s_ - before;
+  for (auto & entry : history_) {
+    if (entry.stamp_ns >= observation.stamp_ns) {
+      entry.s = std::clamp(entry.s + applied, 0.0, path_->length());
+    }
+  }
+  sigma_corrected_ = std::max(config_.min_sigma_m, std::sqrt((1.0 - gain) * p));
+  travel_at_correction_ = at.travel;
+  if (lateral) {
+    const double d_at = -(ahead * std::sin(psi_measured) + observation.lateral_m * std::cos(psi_measured));
+    d_ = d_at + (lateral_valid_ ? d_ - at.d : 0.0);
+    psi_ = wrap_angle(psi_measured + (lateral_valid_ ? psi_ - at.psi : 0.0));
+    lateral_valid_ = true;
+    lateral_travel_ = std::max(0.0, travel_ - at.travel);
+  }
+  correction_ = Correction{last_->stamp_ns, std::fabs(applied), observation.landmark_id};
+  ++accepted_;
+  consecutive_rejections_ = 0;
+  lost_ = false;
+  last_reason_.clear();
+  record.outcome = SnapOutcome::Accepted;
+  record.applied_m = applied;
+  record.detail = format("snap to '%s' applied (%.3f m)", observation.landmark_id.c_str(), applied);
+  records_.push_back(record);
+  return record;
+}
+
+Status RouteLocalizer::status() const
+{
+  if (!started_) {return Status::Uninitialised;}
+  if (lost_) {return Status::Lost;}
+  if (accepted_ == 0) {return Status::Acquiring;}
+  if (travel_ - travel_at_correction_ > config_.dead_reckoning_after_m) {return Status::DeadReckoning;}
+  return Status::Localised;
+}
+
+Progress RouteLocalizer::progress() const
+{
+  Progress out;
+  out.status = status();
+  out.frozen = frozen_;
+  out.snaps_accepted = accepted_;
+  out.snaps_rejected = rejected_;
+  if (!started_) {
+    out.reason = "no valid declared start";
+    return out;
+  }
+  out.stamp_ns = last_ ? last_->stamp_ns : 0;
+  out.route_s_m = s_;
+  if (const auto edge = path_->edge_offset_of_s(s_)) {
+    out.edge = edge->first;
+    out.edge_s_m = edge->second;
+  }
+  const double sigma = sigma_at_travel(travel_);
+  out.s_variance_m2 = sigma * sigma;
+  out.d_valid = lateral_valid_;
+  out.psi_valid = lateral_valid_;
+  if (lateral_valid_) {
+    out.d_m = d_;
+    out.psi_rad = psi_;
+  }
+  if (correction_) {
+    out.correction_stamp_ns = correction_->stamp_ns;
+    out.correction_age_s = static_cast<double>(out.stamp_ns - correction_->stamp_ns) * 1e-9;
+    out.correction_size_m = correction_->size_m;
+    out.correction_landmark_id = correction_->landmark_id;
+  }
+  switch (out.status) {
+    case Status::Acquiring:
+      out.reason = last_reason_.empty() ? "waiting for the first landmark" : last_reason_;
+      break;
+    case Status::DeadReckoning:
+      out.reason = format("no accepted snap for %.1f m", travel_ - travel_at_correction_);
+      break;
+    default:
+      out.reason = last_reason_;
+  }
+  return out;
+}
+
+std::optional<MapFromOdom> RouteLocalizer::map_from_odom() const
+{
+  if (!started_ || !last_) {return std::nullopt;}
+  const auto point = path_->at(s_);
+  double x = point.x;
+  double y = point.y;
+  double yaw = point.yaw;
+  if (lateral_valid_) {
+    x += -std::sin(point.yaw) * d_;
+    y += std::cos(point.yaw) * d_;
+    yaw = wrap_angle(point.yaw + psi_);
+  }
+  MapFromOdom out;
+  out.yaw = wrap_angle(yaw - last_->yaw);
+  out.x = x - (std::cos(out.yaw) * last_->x - std::sin(out.yaw) * last_->y);
+  out.y = y - (std::sin(out.yaw) * last_->x + std::cos(out.yaw) * last_->y);
+  return out;
+}
+
+}  // namespace uamc_localization

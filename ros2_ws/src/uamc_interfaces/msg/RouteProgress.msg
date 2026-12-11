@@ -15,6 +15,9 @@ string edge_id
 # Distance along the edge from its start, metres.
 float64 s_m
 float64 s_variance_m2
+# Distance along the whole route (the course reference's arc length, T2's one parameterisation).
+# The same position as edge_id and s_m, for consumers that work on the route as a whole.
+float64 route_s_m
 # Left of the edge direction positive. Valid only while the lane tracker supplies it.
 bool d_valid
 float64 d_m
@@ -27,6 +30,9 @@ builtin_interfaces/Time correction_stamp
 float64 correction_age_s
 float64 correction_size_m
 string correction_landmark_id
+# Landmark snaps applied and rejected by the jump gate since the run started.
+uint32 snaps_accepted
+uint32 snaps_rejected
 # True while corrections are frozen during a maneuver (parking runs bay-relative).
 bool frozen
 # Why the status is not LOCALISED, or why the last candidate snap was rejected.

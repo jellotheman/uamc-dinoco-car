@@ -17,6 +17,7 @@ depend on it without a cycle. Decision: [Increment 3 D4](../../../docs/wiki/2026
 | `practice_title`, `setup_summary` | Operator view strings. |
 | `course_marks` | The scene and recording carry the Basic course marks (Basic scene file, course-feature recording topics), and authority requires current course features. |
 | `physical` | The task can run on the car today. |
+| `start_id` | D12: the overlay start (`uamc_course` `starts`, by ID) the car is placed at; the [course matcher](../uamc_localization/README.md) initialises its route position from it. Empty for Qualification and Basic (fixed scenes, no course); the first course task (T12) sets it. |
 | `reverse_allowed` | Whether the task may ever reverse. Both this and the live `TaskState.reverse_allowed` must be true. |
 
 `Source` is the typed name of an input that task state and drive requests refer to
@@ -26,7 +27,7 @@ freshness table and `needs_finish_state` had no reader and are gone; add a field
 the code that reads it.
 
 The definitions are compiled-in constants; band values stay session parameters.
-T5 adds the start pose to this type; it does not add a second registry.
+T5 added the start (`start_id`) to this type; there is no second registry.
 
 **For the launch layer (Python)** the build writes the registry to
 `share/uamc_task/tasks.json` (`dump_registry`, from `registry_json()`), and

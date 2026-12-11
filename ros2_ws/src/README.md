@@ -70,7 +70,8 @@ The practice graph combines [perception](uamc_perception/README.md),
 and independent [motion authority](uamc_authority/README.md) through the
 typed [ROS interfaces](uamc_interfaces/README.md).
 The [assessment library](uamc_assessment/README.md) computes swept stopping coverage.
-The [course library](uamc_course/README.md) loads the route graph and overlay and plans routes (ROS-free, not yet used by a node).
+The [course library](uamc_course/README.md) loads the route graph and overlay and plans routes (ROS-free; read by the sim truth observer, the course matcher and the sim world writer).
+The [course matcher](uamc_localization/README.md) (`uamc_localization`) localizes the car on the declared route from odometry and landmark events and publishes `RouteProgress` and `map` to `odom`.
 The [task definitions](uamc_task/README.md) (ROS-free) hold each task's required inputs, reference sources, finish rule and reverse flag; motion authority and the stopping assessment read them.
 The [operator view](uamc_operator/README.md) shows the course and run. Find
 the operating scenarios and acceptance criteria in the [design overview](../../docs/design/README.md).

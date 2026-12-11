@@ -10,7 +10,7 @@ namespace uamc::task
 {
 // The named inputs that task state and drive requests refer to. The strings exist only at the
 // ROS boundary (`DriveRequestV2.source`, `TaskState.sources[].name`); everything else holds a
-// `Source`. T5 adds the course reference here.
+// `Source`. The task that first drives from the course reference (T9 onward) adds it here.
 enum class Source
 {
   LaneTracker,  // the lane tracker's steering reference (DriveRequestV2.source "lane_tracker")
@@ -82,6 +82,10 @@ struct TaskDefinition
   // Whether the task may ever command reverse. The live TaskState.reverse_allowed must also
   // be set; nothing reverses yet.
   bool reverse_allowed{false};
+  // D12: the overlay start (`uamc_course` `starts`, by ID) the car is placed at for this task.
+  // The course matcher initialises its route position from it. Empty: the task has no declared
+  // route start (Qualification and Basic run on fixed scenes, not on a course).
+  std::string start_id;
 
   bool has_reference_source(Source source) const;
   bool has_handler(std::string_view kind) const;

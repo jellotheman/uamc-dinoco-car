@@ -83,6 +83,34 @@ force). `obstacle:=absent` is required, Basic refuses it and `environment:=physi
 refuses it. `truth_seed`, `truth_dropout`, `truth_latency_s` and the sigma arguments
 set the observer's stated noise (blank keeps the defaults in the uamc_sim README).
 
+## Course matcher sim check (sim only)
+
+`./scripts/test-sim.sh localize [--odom-error car_like|none] --incremental` is the sim check of the
+[course matcher](../uamc_localization/README.md) (Increment 3, T5). The course session has no
+autonomous route driving yet (that is T9 onward, through mission and authority), so this mode
+starts the standalone simulator (`practice_sim.launch.py course:=intermediate`: world, truth
+observer, light scheduler) and `launch/localize_sim.launch.py`, which adds `sim_odom_relay` with the
+error preset (default `car_like`), `course_matcher` and **`sim_route_driver`**
+(`uamc_mission`, **simulation only**): a node that steers the car along the 77-edge, 31 m route
+through the tracker seam (`ReferenceAdapter::adapt_course`, Nav2 RPP by default, `--tracker lane_steering`
+for pure pursuit at 0.5 m lookahead, the route window placed in `odom`) at the simulator's practice speed (0.16 m/s), commanding `/sim/cmd_vel`
+directly. It has **no mission and no motion authority**: authority and mission need a route task (T9
+onward), so this is a test driver, not the car's driver. It refuses to start unless its session file says
+`Simulation`. It steers from the **true pose** (`/sim/truth`), standing in for the lane tracker that keeps
+the real car in its lane; the matcher is scored on the odometry the car actually produced
+(`odom_error`), not on what steers it. `localize_smoke.py` records the run (`/sim/route_truth`,
+`/localization/route_progress`, the landmark events, `/odometry/filtered`, `/tf`) and runs
+`score_course`; the `localization_error` evaluator checks along-route error at most 0.15 m in the
+0.5 s after each applied snap and 0.30 m otherwise (`scored_localization` in the scene manifest,
+provisional until C4), no snap rejected, never lost. A second run declares `start_junction` while the
+car is placed at `start_route`, and must show the first snap rejected, status LOST with a reason
+and no correction ever applied. The truth is the truth observer's `/sim/route_truth`: T2's projection of
+`/sim/truth` onto the same route path.
+
+The combined course session (`practice.launch.py course:=intermediate`) also runs the matcher and
+records `/localization/route_progress` and `/sim/route_truth` (optional for the monitor; replayed when
+present); there the car does not move, so it only shows the start.
+
 ## Scorer core
 
 `score_practice` (Qualification), `score_basic` (Basic Heat) and `score_course` (a course

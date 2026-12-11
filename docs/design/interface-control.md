@@ -440,6 +440,13 @@ source. The lamp truth the observer reads is `/sim/signal_truth`
 (`SignalObservation`, from the light scheduler). Details and defaults:
 [uamc_sim README](../../ros2_ws/src/uamc_sim/README.md#truth-observer-sim-only).
 
+Topics (T5): the course matcher publishes `RouteProgress` on `/localization/route_progress` and the
+`map` to `odom` transform on `/tf`, from `/odometry/filtered` and `/perception/landmarks`
+([uamc_localization README](../../ros2_ws/src/uamc_localization/README.md)). `RouteProgress` gained
+`route_s_m` (distance along the whole route, the one arc-length parameterisation) and
+`snaps_accepted` / `snaps_rejected`. The sim-only truth observer publishes the simulator's own
+`RouteProgress` on `/sim/route_truth` for scoring.
+
 Field-by-field review (2026-12-10). Mismatches left open:
 - IF-COURSE asks for each rule's source, revision, scope and activation. The
   set carries the course revision and a feature ID per proposal, not a per-rule

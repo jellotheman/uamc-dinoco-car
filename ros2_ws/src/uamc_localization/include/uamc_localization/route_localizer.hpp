@@ -1,0 +1,243 @@
+#pragma once
+
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "uamc_course/reference.hpp"
+#include "uamc_course/snapshot.hpp"
+
+namespace uamc_localization
+{
+
+/// Tunables of the estimator. Every bound is provisional until the supervised route drive (C4).
+struct LocalizerConfig
+{
+  /// 1-sigma of the declared start position along the route, metres (the car is placed by hand).
+  double start_sigma_m = 0.05;
+  /// Odometry scale error as a fraction of the distance travelled (A4 measured up to 4.6 %).
+  /// The uncertainty after a correction grows as `odom_scale_sigma * distance`.
+  double odom_scale_sigma = 0.05;
+  /// A snap is rejected when |innovation| exceeds clamp(gate_sigmas * sqrt(P + R), min, max).
+  double gate_sigmas = 4.0;
+  double min_gate_m = 0.30;
+  double max_gate_m = 1.50;
+  /// Used when an event states no measurement variance.
+  double default_ahead_sigma_m = 0.05;
+  // Added (in quadrature) to the range sigma of a landmark beside the lane (sign, bay).
+  double beside_lane_sigma_m = 0.25;
+  /// A correction never claims more certainty than this (1-sigma, metres).
+  double min_sigma_m = 0.01;
+  /// `d` and heading error from a landmark or the declared start stay valid for this much travel.
+  double lateral_valid_travel_m = 1.0;
+  /// Travel without an accepted snap after which the status is DEAD_RECKONING.
+  double dead_reckoning_after_m = 10.0;
+  /// This many rejected snaps in a row (or one before any accepted snap) make the status LOST.
+  int lost_after_rejections = 3;
+  /// The declared start must lie within this distance of the route and within `start_yaw_tolerance_rad`
+  /// of its heading, or the start is refused.
+  double max_start_offset_m = 0.15;
+  double start_yaw_tolerance_rad = 0.6;
+  /// How far back an event's stamp may reach into the odometry history.
+  double history_s = 5.0;
+};
+
+enum class LandmarkKind { Unknown = 0, StopLine = 1, Crosswalk = 2, Sign = 3, Finish = 4, Bay = 5 };
+
+/// Where an overlay landmark lies on the route: every route position where its edge is driven
+/// (a route may use an edge twice). Built once from the snapshot and the route path.
+class LandmarkIndex
+{
+public:
+  struct Entry
+  {
+    LandmarkKind kind = LandmarkKind::Unknown;
+    std::vector<double> s_m;  ///< route arc length of each pass; empty if not on the route
+  };
+
+  LandmarkIndex(const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path);
+
+  /// Null if the ID is not an overlay stop line, crosswalk, sign or bay.
+  const Entry * find(const std::string & id) const;
+  std::size_t size() const {return entries_.size();}
+
+private:
+  std::map<std::string, Entry> entries_;
+};
+
+/// One landmark report, whatever its source (lane image, detector, truth observer). Times are
+/// nanoseconds on the odometry clock.
+struct LandmarkObservation
+{
+  std::int64_t stamp_ns = 0;  ///< acquisition time of the observation
+  std::string landmark_id;  ///< overlay ID; empty if the source could not associate it
+  bool valid = true;  ///< the source's own validity flag
+  bool crossed = false;  ///< the rear axle is at the landmark (ahead is then 0)
+  bool ahead_valid = false;
+  double ahead_m = 0.0;  ///< body frame: forward from the rear axle
+  double lateral_m = 0.0;  ///< body frame: left positive
+  double yaw_rad = 0.0;  ///< landmark heading minus vehicle heading
+  double ahead_variance_m2 = 0.0;  ///< 0 or less: the configured default
+};
+
+/// An odometry sample: the rear-axle pose in the odometry frame.
+struct OdomSample
+{
+  std::int64_t stamp_ns = 0;
+  double x = 0.0;
+  double y = 0.0;
+  double yaw = 0.0;
+};
+
+enum class Status { Uninitialised = 0, Acquiring = 1, Localised = 2, DeadReckoning = 3, Lost = 4 };
+
+enum class SnapOutcome
+{
+  Accepted,
+  Rejected,  ///< failed the jump gate
+  Ignored  ///< not used: unknown landmark, not on the route, invalid, not started, frozen
+};
+
+/// The record of one snap decision (also kept for rejections).
+struct SnapRecord
+{
+  std::int64_t stamp_ns = 0;  ///< the observation's stamp
+  std::string landmark_id;
+  SnapOutcome outcome = SnapOutcome::Ignored;
+  double innovation_m = 0.0;  ///< measured minus estimated route position at the stamp
+  double gate_m = 0.0;
+  double applied_m = 0.0;  ///< the shift applied to the estimate (0 unless accepted)
+  std::string detail;
+};
+
+/// Route-relative state published to consumers, mirrors `uamc_interfaces/RouteProgress`.
+struct Progress
+{
+  std::int64_t stamp_ns = 0;  ///< the odometry the pose was computed for
+  Status status = Status::Uninitialised;
+  uamc_course::EdgeId edge = 0;  ///< 0 with no estimate
+  double edge_s_m = 0.0;  ///< distance along the edge
+  double route_s_m = 0.0;  ///< distance along the whole route
+  double s_variance_m2 = 0.0;
+  bool d_valid = false;
+  double d_m = 0.0;
+  bool psi_valid = false;
+  double psi_rad = 0.0;
+  std::int64_t correction_stamp_ns = 0;  ///< 0: no correction applied yet
+  double correction_age_s = 0.0;
+  double correction_size_m = 0.0;
+  std::string correction_landmark_id;
+  bool frozen = false;
+  int snaps_accepted = 0;
+  int snaps_rejected = 0;
+  std::string reason;
+};
+
+/// A rigid transform `map` <- `odom`, planar.
+struct MapFromOdom
+{
+  double x = 0.0;
+  double y = 0.0;
+  double yaw = 0.0;
+};
+
+/// Route-relative localizer (D3): the state is the position `s` along the route's one arc-length
+/// parameterisation (T2's `ArcLengthPath`), with the sideways offset `d` and heading error `psi`
+/// where they are measured. ROS-free.
+///
+///  - Prediction: `s` advances by the distance odometry says the rear axle travelled. While `d`
+///    and `psi` are valid (briefly after the declared start or a landmark that measures them) the
+///    advance follows the path projection; otherwise the car is assumed to be in its lane.
+///  - Snaps: a landmark with a known overlay position corrects `s` by a Kalman gain from the
+///    uncertainty (growing with distance) and the report's variance, measured at the report's
+///    stamp so latency does not matter. A jump gate rejects an innovation beyond a bound that
+///    scales with the same uncertainty; rejections are recorded.
+///  - Start: initialised from a declared start pose (D12). A wrong start shows as a rejected
+///    first snap and status LOST, never a silent jump.
+class RouteLocalizer
+{
+public:
+  RouteLocalizer(
+    std::shared_ptr<const uamc_course::CourseSnapshot> course,
+    std::shared_ptr<const uamc_course::ArcLengthPath> path, LocalizerConfig config = {});
+
+  /// Initialise from the declared start pose. Returns the refusal reason, or empty on success; a
+  /// refused start leaves the status UNINITIALISED. Resets the whole estimate.
+  std::string start(const uamc_course::StartPose & start);
+
+  /// Odometry (pose in the odom frame). The first sample after start only sets the reference.
+  void update_odometry(const OdomSample & sample);
+
+  /// Apply or reject a landmark report. Needs at least one odometry sample after `start`.
+  SnapRecord snap(const LandmarkObservation & observation);
+
+  /// Corrections are ignored while frozen (a maneuver such as parking runs bay-relative, T11).
+  void set_frozen(bool frozen) {frozen_ = frozen;}
+
+  /// Current state at the latest odometry sample.
+  Progress progress() const;
+  /// `map` <- `odom` for the latest odometry sample: the estimated map pose of the rear axle
+  /// (the route point at `s`, shifted by `d` and turned by `psi` while those are valid) composed
+  /// with the inverse of the odometry pose. Empty before the first sample.
+  std::optional<MapFromOdom> map_from_odom() const;
+
+  const std::vector<SnapRecord> & records() const {return records_;}
+  const uamc_course::ArcLengthPath & path() const {return *path_;}
+  const LandmarkIndex & landmarks() const {return index_;}
+  const LocalizerConfig & config() const {return config_;}
+
+private:
+  struct HistoryEntry
+  {
+    std::int64_t stamp_ns = 0;
+    double s = 0.0;
+    double d = 0.0;
+    double psi = 0.0;
+    double travel = 0.0;  ///< total distance travelled since start
+  };
+
+  struct Correction
+  {
+    std::int64_t stamp_ns = 0;  ///< odometry time at which it was applied
+    double size_m = 0.0;
+    std::string landmark_id;
+  };
+
+  HistoryEntry history_at(std::int64_t stamp_ns) const;
+  double sigma_at_travel(double travel) const;
+  Status status() const;
+
+  std::shared_ptr<const uamc_course::CourseSnapshot> course_;
+  std::shared_ptr<const uamc_course::ArcLengthPath> path_;
+  LocalizerConfig config_;
+  LandmarkIndex index_;
+
+  bool started_ = false;
+  bool frozen_ = false;
+  bool lost_ = false;
+  std::optional<OdomSample> last_;
+  double s_ = 0.0;
+  double d_ = 0.0;
+  double psi_ = 0.0;
+  bool lateral_valid_ = false;
+  double lateral_travel_ = 0.0;
+  double travel_ = 0.0;
+  double sigma_corrected_ = 0.0;  ///< 1-sigma just after the last correction (or the start)
+  double travel_at_correction_ = 0.0;
+  std::optional<Correction> correction_;
+  int accepted_ = 0;
+  int rejected_ = 0;
+  int consecutive_rejections_ = 0;
+  std::string last_reason_;
+  std::deque<HistoryEntry> history_;
+  std::vector<SnapRecord> records_;
+};
+
+const char * to_string(Status status);
+const char * to_string(SnapOutcome outcome);
+
+}  // namespace uamc_localization

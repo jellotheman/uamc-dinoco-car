@@ -59,7 +59,8 @@ Contract: [IF-COURSE](../../../docs/design/interface-control.md#if-course).
   on the real graph 14 movements (keep right) and 13 (keep left) cannot be
   rounded to 0.411 m. See the T2 entry on the
   [decisions page](../../../docs/wiki/2026-12-10-increment-03-decisions.md).
-- **Not here.** Localization (T5), world writing (T6; it lives in [uamc_sim](../uamc_sim/README.md#intermediate-course-scene-sim-only) and reads the JSON export).
+- **Planning the declared route.** `plan_route_reference(course, start_id, via, to)` plans (Dijkstra, active closures blocked) and builds the reference in one call; the truth observer and the course matcher both use it, so they share one route and one `s`.
+- **Not here.** Localization (the [course matcher](../uamc_localization/README.md), T5), world writing (T6; it lives in [uamc_sim](../uamc_sim/README.md#intermediate-course-scene-sim-only) and reads the JSON export).
 
 ## Test data and practice data
 

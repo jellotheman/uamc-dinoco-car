@@ -1,0 +1,193 @@
+#include "course_matcher_node.hpp"
+
+#include <cmath>
+#include <stdexcept>
+#include <vector>
+
+#include "uamc_assessment/angle.hpp"
+#include "uamc_course/graph.hpp"
+#include "uamc_course/overlay.hpp"
+#include "uamc_task/task_definition.hpp"
+
+namespace uamc_localization
+{
+
+using uamc_interfaces::msg::LandmarkEvent;
+using uamc_interfaces::msg::RouteProgress;
+
+namespace
+{
+std::uint8_t status_code(Status status)
+{
+  switch (status) {
+    case Status::Uninitialised: return RouteProgress::UNINITIALISED;
+    case Status::Acquiring: return RouteProgress::ACQUIRING;
+    case Status::Localised: return RouteProgress::LOCALISED;
+    case Status::DeadReckoning: return RouteProgress::DEAD_RECKONING;
+    case Status::Lost: return RouteProgress::LOST;
+  }
+  return RouteProgress::UNINITIALISED;
+}
+}  // namespace
+
+CourseMatcher::CourseMatcher(const rclcpp::NodeOptions & options)
+: Node("course_matcher", options)
+{
+  const auto text = [this](const char * name, const std::string & fallback = "") {
+      return declare_parameter<std::string>(name, fallback);
+    };
+  const std::string graph = text("graph_file");
+  const std::string overlay = text("overlay_file");
+  const std::string task = text("task");
+  const std::string declared = text("start_id");
+  const std::string route_start = text("route_start_id");
+  const auto via = declare_parameter("route_via", std::vector<std::string>{});
+  const std::string to = text("route_to");
+  route_id_ = text("route_id", "route");
+  publish_tf_ = declare_parameter("publish_tf", true);
+  const std::string odometry_topic = text("odometry_topic", "/odometry/filtered");
+
+  LocalizerConfig config;
+  config.start_sigma_m = declare_parameter("start_sigma_m", config.start_sigma_m);
+  config.odom_scale_sigma = declare_parameter("odom_scale_sigma", config.odom_scale_sigma);
+  config.gate_sigmas = declare_parameter("gate_sigmas", config.gate_sigmas);
+  config.min_gate_m = declare_parameter("min_gate_m", config.min_gate_m);
+  config.max_gate_m = declare_parameter("max_gate_m", config.max_gate_m);
+  config.default_ahead_sigma_m = declare_parameter("default_ahead_sigma_m", config.default_ahead_sigma_m);
+  config.beside_lane_sigma_m = declare_parameter("beside_lane_sigma_m", config.beside_lane_sigma_m);
+  config.lateral_valid_travel_m = declare_parameter("lateral_valid_travel_m", config.lateral_valid_travel_m);
+  config.dead_reckoning_after_m = declare_parameter("dead_reckoning_after_m", config.dead_reckoning_after_m);
+  config.lost_after_rejections = static_cast<int>(
+    declare_parameter<int64_t>("lost_after_rejections", config.lost_after_rejections));
+
+  course_ = uamc_course::CourseSnapshot::build(
+    uamc_course::load_graphml_file(graph), uamc_course::load_overlay_file(overlay));
+  course_revision_ = course_->revision();
+
+  // D12: the start is declared by the task. An explicit `start_id` (a simulation check placing the
+  // car elsewhere, or a launch that knows better) wins over the task definition's.
+  start_id_ = declared;
+  if (start_id_.empty() && !task.empty()) {
+    if (const auto * definition = uamc::task::find_task_named(task)) {
+      start_id_ = definition->start_id;
+    } else {
+      throw std::runtime_error("course matcher: unknown task '" + task + "'");
+    }
+  }
+  const std::string planned_from = route_start.empty() ? start_id_ : route_start;
+  if (planned_from.empty()) {
+    throw std::runtime_error("course matcher: no route start (set the task's start or route_start_id)");
+  }
+  const auto path = uamc_course::plan_route_reference(*course_, planned_from, via, to);
+  localizer_ = std::make_unique<RouteLocalizer>(course_, path, config);
+  if (start_id_.empty()) {
+    start_problem_ = "the task declares no start and none was given";
+  } else if (const auto * start = course_->find_start(start_id_)) {
+    start_problem_ = localizer_->start(*start);
+  } else {
+    start_problem_ = "unknown start '" + start_id_ + "'";
+  }
+  if (!start_problem_.empty()) {
+    RCLCPP_ERROR(get_logger(), "No usable declared start: %s", start_problem_.c_str());
+  }
+
+  progress_pub_ = create_publisher<RouteProgress>("/localization/route_progress", 10);
+  if (publish_tf_) {
+    tf_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
+  }
+  odometry_sub_ = create_subscription<nav_msgs::msg::Odometry>(
+    odometry_topic, rclcpp::SensorDataQoS(),
+    [this](nav_msgs::msg::Odometry::ConstSharedPtr m) {on_odometry(*m);});
+  landmark_sub_ = create_subscription<LandmarkEvent>(
+    "/perception/landmarks", 20, [this](LandmarkEvent::ConstSharedPtr m) {on_landmark(*m);});
+  RCLCPP_INFO(
+    get_logger(), "Course matcher: course %s r%s, route %.2f m from '%s', declared start '%s'%s",
+    course_->course_id().c_str(), course_revision_.c_str(), path->length(), planned_from.c_str(),
+    start_id_.c_str(), start_problem_.empty() ? "" : " (refused)");
+}
+
+RouteProgress CourseMatcher::progress_message(const Progress & progress) const
+{
+  RouteProgress out;
+  out.header.stamp = rclcpp::Time(progress.stamp_ns);
+  out.header.frame_id = "map";
+  out.course_revision = course_revision_;
+  out.route_id = route_id_;
+  out.edge_id = progress.edge == 0 ? "" : std::to_string(progress.edge);
+  out.s_m = progress.edge_s_m;
+  out.s_variance_m2 = progress.s_variance_m2;
+  out.route_s_m = progress.route_s_m;
+  out.d_valid = progress.d_valid;
+  out.d_m = progress.d_m;
+  out.psi_valid = progress.psi_valid;
+  out.psi_rad = progress.psi_rad;
+  out.status = status_code(progress.status);
+  if (progress.correction_stamp_ns != 0) {
+    out.correction_stamp = rclcpp::Time(progress.correction_stamp_ns);
+  }
+  out.correction_age_s = progress.correction_age_s;
+  out.correction_size_m = progress.correction_size_m;
+  out.correction_landmark_id = progress.correction_landmark_id;
+  out.snaps_accepted = static_cast<std::uint32_t>(progress.snaps_accepted);
+  out.snaps_rejected = static_cast<std::uint32_t>(progress.snaps_rejected);
+  out.frozen = progress.frozen;
+  out.reason = progress.status == Status::Uninitialised && !start_problem_.empty() ?
+    start_problem_ : progress.reason;
+  return out;
+}
+
+void CourseMatcher::on_odometry(const nav_msgs::msg::Odometry & message)
+{
+  const auto & q = message.pose.pose.orientation;
+  OdomSample sample;
+  sample.stamp_ns = rclcpp::Time(message.header.stamp).nanoseconds();
+  sample.x = message.pose.pose.position.x;
+  sample.y = message.pose.pose.position.y;
+  sample.yaw = uamc_assessment::yaw_from_quaternion(q.x, q.y, q.z, q.w);
+  if (!std::isfinite(sample.x) || !std::isfinite(sample.y) || !std::isfinite(sample.yaw)) {
+    return;
+  }
+  localizer_->update_odometry(sample);
+  Progress progress = localizer_->progress();
+  progress.stamp_ns = sample.stamp_ns;
+  progress_pub_->publish(progress_message(progress));
+  if (const auto transform = localizer_->map_from_odom(); transform && tf_) {
+    geometry_msgs::msg::TransformStamped out;
+    out.header.stamp = message.header.stamp;
+    out.header.frame_id = "map";
+    out.child_frame_id = message.header.frame_id.empty() ? "odom" : message.header.frame_id;
+    out.transform.translation.x = transform->x;
+    out.transform.translation.y = transform->y;
+    out.transform.rotation.z = std::sin(transform->yaw / 2.0);
+    out.transform.rotation.w = std::cos(transform->yaw / 2.0);
+    tf_->sendTransform(out);
+  }
+}
+
+void CourseMatcher::on_landmark(const LandmarkEvent & message)
+{
+  LandmarkObservation observation;
+  observation.stamp_ns = rclcpp::Time(message.header.stamp).nanoseconds();
+  observation.landmark_id = message.landmark_id;
+  observation.valid = message.meta.valid;
+  observation.crossed = message.event == LandmarkEvent::EVENT_CROSSED;
+  observation.ahead_valid = message.ahead_valid;
+  observation.ahead_m = message.ahead_m;
+  observation.lateral_m = message.lateral_m;
+  observation.yaw_rad = message.yaw_rad;
+  observation.ahead_variance_m2 = message.ahead_variance_m2;
+  const SnapRecord record = localizer_->snap(observation);
+  switch (record.outcome) {
+    case SnapOutcome::Accepted:
+      RCLCPP_INFO(get_logger(), "%s", record.detail.c_str());
+      break;
+    case SnapOutcome::Rejected:
+      RCLCPP_WARN(get_logger(), "%s", record.detail.c_str());
+      break;
+    case SnapOutcome::Ignored:
+      RCLCPP_DEBUG(get_logger(), "landmark '%s' ignored: %s", record.landmark_id.c_str(), record.detail.c_str());
+      break;
+  }
+}
+
+}  // namespace uamc_localization

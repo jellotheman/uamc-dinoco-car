@@ -57,7 +57,7 @@ which the `course` mode runs on its own recording of the route drive). Prints a 
 summary table and exits non-zero if any case fails.
 
 ```bash
-./scripts/test-sim.sh [quick|basic|qual|all|course] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
+./scripts/test-sim.sh [quick|basic|qual|all|course|localize] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Modes:**
@@ -71,6 +71,15 @@ summary table and exits non-zero if any case fails.
     `/sim/signal_truth` names every movement and a lamp visibly changes colour.
     Not scored and not part of `quick`/`all`; see the
     [simulator README](../../ros2_ws/src/uamc_sim/README.md#intermediate-course-scene-sim-only).
+  - `localize`: the course matcher's check (T5, sim only). A sim-only route
+    driver (no mission, no authority) drives the 77-edge Intermediate route with
+    Nav2 RPP (`--tracker lane_steering` is selectable and oscillates in the
+    junction corner), `--odom-error` defaults to `car_like`, and the matcher's
+    along-route error is scored against `/sim/route_truth`: at most 0.15 m after
+    each snap, 0.30 m between (provisional until C4). A second run declares
+    `start_junction` for a car placed at `start_route`: its first snap must be
+    rejected and the status LOST. About 8 minutes; not part of `quick`/`all`.
+    See the [bringup README](../../ros2_ws/src/uamc_bringup/README.md#course-matcher-sim-check-sim-only).
 - **Options:**
   - `--tracker lane_steering|rpp`: Lane tracker for every case of the mode, passed
     to `practice.launch.py` as `tracker:=`. Without it the launch default

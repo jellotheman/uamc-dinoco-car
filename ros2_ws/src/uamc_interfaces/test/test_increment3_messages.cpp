@@ -127,6 +127,9 @@ TEST(Increment3Messages, RouteProgressStatus) {
   progress.edge_id = "edge_12";
   progress.s_m = 0.4;
   EXPECT_FALSE(progress.d_valid);
+  EXPECT_EQ(progress.route_s_m, 0.0);
+  EXPECT_EQ(progress.snaps_accepted, 0U);
+  EXPECT_EQ(progress.snaps_rejected, 0U);
 }
 
 TEST(Increment3Messages, LandmarkEventKinds) {

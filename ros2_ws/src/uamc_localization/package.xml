@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>uamc_localization</name>
+  <version>0.1.0</version>
+  <description>Course matcher: route-relative localization on the course's reference route, with landmark snaps, publishing RouteProgress and the map to odom transform.</description>
+  <maintainer email="uamc@example.org">UAMC team</maintainer>
+  <license>UNLICENSED</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>rclcpp</depend>
+  <depend>tf2_ros</depend>
+  <depend>uamc_assessment</depend>
+  <depend>uamc_course</depend>
+  <depend>uamc_interfaces</depend>
+  <depend>uamc_task</depend>
+  <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>tf2_msgs</test_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

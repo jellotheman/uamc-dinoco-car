@@ -41,7 +41,7 @@ PHYSICAL_TOPICS = (
 
 # A course session (sim only, Increment 3) also records the lamp truth and the truth observer's
 # observations; they are replayed when the recording has them.
-COURSE_TOPICS = ('/sim/signal_truth', *truth_config.TOPICS)
+COURSE_TOPICS = ('/sim/signal_truth', *truth_config.TOPICS, *truth_config.LOCALIZATION_TOPICS)
 
 VERSIONED_VIEW_TOPICS = (
     '/perception/stopping', '/mission/status', '/mission/result', '/authority/status',

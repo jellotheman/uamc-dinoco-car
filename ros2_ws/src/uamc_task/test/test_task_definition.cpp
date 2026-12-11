@@ -119,3 +119,17 @@ TEST(TaskDefinition, EveryDefinitionAppearsInTheJsonTheLaunchReads)
 }
 
 }  // namespace
+
+namespace
+{
+using namespace uamc::task;
+
+TEST(TaskDefinition, NoRegisteredTaskDeclaresARouteStartYet)
+{
+  // D12: the start is an overlay start ID on the definition. Qualification and Basic run on
+  // fixed scenes, so neither names one; the first course task (T12) will.
+  for (const auto & task : task_definitions()) {
+    EXPECT_TRUE(task.start_id.empty()) << task.id;
+  }
+}
+}  // namespace

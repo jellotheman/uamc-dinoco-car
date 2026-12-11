@@ -47,7 +47,7 @@ RECORD_TOPICS = (
 )
 # A course session also records the observations the truth observer publishes (what the real
 # detectors will publish later) and the lamp truth; replay carries them (replay.launch.py).
-COURSE_TOPICS = ('/sim/signal_truth', *truth_config.TOPICS)
+COURSE_TOPICS = ('/sim/signal_truth', *truth_config.TOPICS, *truth_config.LOCALIZATION_TOPICS)
 BASIC_DIAGNOSTICS = (
     '/perception/course_features', '/perception/crossing_occupancy',
 )
@@ -55,7 +55,7 @@ BASIC_DIAGNOSTICS = (
 # /sim/signal_truth only exists in a course scene (sim light scheduler); the Qualification and Basic scenes never publish it.
 # The truth observer's topics exist only in a course session (the sim-only truth observer, D11).
 OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf', '/odometry/filtered', '/sim/signal_truth',
-                          *truth_config.TOPICS)
+                          *truth_config.TOPICS, *truth_config.LOCALIZATION_TOPICS)
 RECORD_SERVICES = (
     '/authority/arm', '/authority/reset', '/authority/stop', '/authority/register_run',
     '/authority/cancel_run', '/authority/complete_run', '/authority/fault_run',
@@ -440,6 +440,25 @@ def assemble(context):
             settings['costmap_footprint'], settings['local_costmap'], use_sim_time=True)],
     )] if effective.lidar else []
     children = [simulation, recorder, monitor, adapter, odometry, *costmaps, *drive]
+    if course:
+        # The course matcher (T5) localizes the car on the declared route from `odom` and the
+        # truth observer's landmark events; the task is Qualification, which declares no start,
+        # so the scene manifest's start is given explicitly. Nothing in the motion path reads it.
+        declared = effective.scene['course']
+        course_data = get_package_share_path('uamc_course') / 'data'
+        manifest = read_config(sim_share / 'config/course_intermediate.json', json.load)
+        children.append(Node(
+            package='uamc_localization', executable='course_matcher', exec_name='course_matcher',
+            prefix=owner_prefix, output='screen',
+            parameters=[{
+                'use_sim_time': True,
+                'graph_file': str(course_data / manifest['course']['graph']),
+                'overlay_file': str(course_data / manifest['course']['overlay']),
+                'start_id': declared['start']['start'],
+                'route_start_id': declared['start']['start'],
+                'route_via': declared['route']['via'], 'route_to': declared['route']['to'],
+            }],
+        ))
     if value('headless') != 'true':
         children.append(Node(
             package='uamc_operator', executable='practice_view', exec_name='practice_view',

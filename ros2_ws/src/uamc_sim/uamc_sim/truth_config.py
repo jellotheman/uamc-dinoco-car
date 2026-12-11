@@ -39,6 +39,9 @@ ARGUMENTS = {
 
 TOPICS = ('/perception/signs', '/perception/signals', '/perception/bays', '/perception/zones',
           '/perception/landmarks')
+# The truth of where the car is on the route (truth observer) and the course matcher's estimate of
+# it (T5), both `RouteProgress`; a course session records both so a localizer can be scored.
+LOCALIZATION_TOPICS = ('/sim/route_truth', '/localization/route_progress')
 INPUT_TOPICS = ('/sim/truth', '/sim/signal_truth')
 
 

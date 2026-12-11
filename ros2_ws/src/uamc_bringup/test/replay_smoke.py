@@ -20,7 +20,7 @@ from rosgraph_msgs.msg import Clock
 from uamc_bringup.archive import decoded_fields, validate_topics
 from uamc_interfaces.msg import (AuthorizedDrive, AuthorizedDriveV2, AuthorityStatusV2,
                                  BayObservation, DecisionRecord, LandmarkEvent, LaneObservation,
-                                 MissionStatus, MissionStatusV2, SignalObservation, SignObservation,
+                                 MissionStatus, MissionStatusV2, RouteProgress, SignalObservation, SignObservation,
                                  ZoneObservation)
 from uamc_sim.domain import REPLAY_DOMAIN, live_domain
 
@@ -30,6 +30,7 @@ COURSE_TOPIC_TYPES = {
     '/sim/signal_truth': SignalObservation, '/perception/signs': SignObservation,
     '/perception/signals': SignalObservation, '/perception/bays': BayObservation,
     '/perception/zones': ZoneObservation, '/perception/landmarks': LandmarkEvent,
+    '/sim/route_truth': RouteProgress, '/localization/route_progress': RouteProgress,
 }
 
 
@@ -227,7 +228,8 @@ def verify(args, settings, replay, executor, commands, recomputed, results, cloc
     # A course recording replays the truth observer's observations, all still marked truth.
     for name, count in (course_recorded or {}).items():
         assert course_replayed[name], f'Replay did not carry the recorded {name} ({count} messages)'
-        assert all(item.meta.source == item.meta.SOURCE_TRUTH for item in course_replayed[name])
+        if hasattr(course_replayed[name][0], 'meta'):  # RouteProgress carries no source field
+            assert all(item.meta.source == item.meta.SOURCE_TRUTH for item in course_replayed[name])
     return {
         'recorded_course_topics': course_recorded or {},
         'replayed_course_topics': {name: len(items) for name, items in (course_replayed or {}).items()},

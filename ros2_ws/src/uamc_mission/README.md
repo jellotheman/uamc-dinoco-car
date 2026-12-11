@@ -86,8 +86,8 @@ that runs in simulation is the code that runs on the car.
   narrator's, else the lane's. The narrator (whose activity and reason the tick shows) is
   the hold owner, else the cap owner, else the path owner.
 - **Route cursor hook** (`route_cursor.hpp`). `RouteCursor` (edge ID, distance along it) is
-  the one input a route-following handler reads (`HandlerInput::route`). Nothing fills it
-  yet: the route tracker (T5) turns `RouteProgress` into it. Mission does not estimate
+  the one input a route-following handler reads (`HandlerInput::route`). `route_cursor_from_progress` (`route_progress_cursor.hpp`) turns the course matcher's
+  `RouteProgress` into it (no cursor while uninitialised or lost); no handler is handed it until T9. Mission does not estimate
   position, and Qualification and Basic have no route.
 - **Decision record** (`/mission/decision_record`, `DecisionRecord`). One per tick while a
   run is active, for both tasks: every live handler's proposal and the arbiter's choice (see
@@ -125,12 +125,14 @@ from `/odometry/filtered` as the `TrackerState`; missing odometry is
 `sensor_timeout_s`. Mission creates its TF listener only for an odom-frame tracker.
 One TF buffer serves both instances.
 
+**Sim route driver (T5, simulation only).** `RouteDriver` (ROS-free, `route_driver.hpp`) and the node `sim_route_driver` move the car along a course route through this seam for the course matcher's sim check ([bringup](../uamc_bringup/README.md#course-matcher-sim-check-sim-only)). They steer from the true pose, publish `/sim/cmd_vel` directly, have no authority, hold rules or behaviour, and refuse to start unless the session file says `Simulation`. Not the car's driver. `route_driver_test` drives the real route in a kinematic loop (worst cross-track error under 12 cm, offset odom frame).
+
 `ReferenceAdapter::adapt_course` (T2) is the same seam for a route reference:
 it slices `[s, s + length]` out of an `uamc_course::ArcLengthPath`, transforms it
 from the course frame by an `OdomFromCourse` pose (and then to the body frame
 for a body-frame tracker), cuts the window where forward becomes reverse, and
-refuses a stale, empty or untransformable window like `adapt`. Nothing calls it
-yet: the course matcher (T5) supplies `s` and the transform.
+refuses a stale, empty or untransformable window like `adapt`. Only the sim route driver
+calls it so far; T9 onward drive the route from mission, with `s` and the transform from the course matcher (T5).
 
 Behaviour that differs only for an odom-frame tracker:
 

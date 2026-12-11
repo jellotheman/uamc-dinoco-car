@@ -42,7 +42,7 @@ fields hold the stable string IDs of the course overlay. See the
 | Message | Purpose |
 | --- | --- |
 | `TaskState` (with `NamedSourceRef`) | Generic task state replacing `BasicStateV2` in T3b: `task_id`, `handler`, `phase` and `phase_id`, `state` (Travel, Hold, Finish, Fault), `hold`, `epoch` (never decreases) with `epoch_since` (today's `reference_since`), `progress_m`, route edge and `s`, `reverse_allowed`, `finish_status`, named `sources` (Basic camera and scan), `evidence_coverage` (Basic bypass coverage), `reason`. The task definition (required inputs, finish rule, start pose, handlers) is configuration, not a message. |
-| `RouteProgress` | Edge, `s`, `d`, heading error, `status` (uninitialised, acquiring, localised, dead reckoning, lost), correction age and size. |
+| `RouteProgress` | Edge, `s` along the edge and `route_s_m` along the whole route, `d`, heading error, `status` (uninitialised, acquiring, localised, dead reckoning, lost), correction age and size, snaps accepted and rejected. |
 | `LandmarkEvent` | Overlay landmark seen or crossed: kind, body-relative `ahead_m`, optional along-route `s`, variance, confidence. |
 | `ObservationMeta` | Source (`SOURCE_CAMERA`, `LIDAR`, `WIFI`, `TRUTH`, `FUSED`), producer, input `SourceRef`s, validity. Used by every observation, so truth and camera publishers differ only in this field. |
 | `SignalObservation` (`SignalState`) | Red, yellow, green or unknown per controlled movement. |

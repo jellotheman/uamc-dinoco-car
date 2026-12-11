@@ -27,6 +27,12 @@
     "comment": "The overlay landmarks the T6c scorer expects the car to cross, in route order (a stop line, signs and the two bays). Each is one event keyed by its overlay ID; a later ticket adds events of other kinds here.",
     "landmark_passed": ["sl_junction_south", "sign_roundabout_318", "sl_ring_318", "sign_parking_bays", "bay_s2", "bay_s1"]
   },
+  "scored_localization": {
+    "comment": "Course matcher bounds (T5), provisional until the supervised route drive C4: along-route error against the simulator's truth, within window_s of an applied landmark snap and between snaps.",
+    "after_snap_m": 0.15,
+    "between_m": 0.30,
+    "window_s": 0.5
+  },
   "spawn_z_m": 0.052,
   "signals": {
     "tl_junction": {
