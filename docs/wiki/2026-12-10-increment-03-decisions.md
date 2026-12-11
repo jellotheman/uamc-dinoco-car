@@ -723,8 +723,7 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
     because the sim lamps are cleaner than real ones. The domain gap stays
     the main risk. Everything here is sim-only.
 
-- **2026-12-11, T3b task-neutral authority and stopping.** Commit: see the
-  `T3b:` commit on `increment-3`.
+- **2026-12-11, T3b task-neutral authority and stopping.** Commit: `605eed7` on `increment-3`.
   - **Task definition.** New ROS-free package `uamc_task`: one `TaskDefinition`
     type and registry (`find_task`) holding per task the ID, required inputs
     with a freshness class, reference sources, the `TaskState` sources to join,
@@ -782,8 +781,7 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
     fix was made after the sim run, so a final clean `test-sim.sh all` belongs
     to the stage-end gate.
 
-- **2026-12-11, T4 behaviour layer and task registry.** Commit: see the `T4:`
-  commit on `increment-3`. One ticket (not split): handler interface, arbiter,
+- **2026-12-11, T4 behaviour layer and task registry.** Commit: `43f5ced` on `increment-3`. One ticket (not split): handler interface, arbiter,
   decision record, registry extension and the Qualification and Basic port.
   - **Handlers (mission, ROS-free).** `RuleHandler<Evidence>` with `propose`
     (returns a `Proposal`), `settle` (sees the hold engine's outcome of the same
@@ -873,8 +871,7 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
     operator packages passed again (229 tests) and `test-sim.sh quick` passed
     (qual nominal, basic nominal). Evidence: `increment-03-evidence/T4/`.
 
-- **2026-12-11, T2 reference builder (`uamc_course/reference.hpp`).** Commit: see the
-  `T2:` commit on `increment-3`. ROS-free `build_reference(course, route_edges,
+- **2026-12-11, T2 reference builder (`uamc_course/reference.hpp`).** Commit: `42a7c93` on `increment-3`. ROS-free `build_reference(course, route_edges,
   config)` returns an `ArcLengthPath` or named refusals; `ReferenceAdapter::adapt_course`
   in `uamc_mission` is the output through the existing adapter. No message changed
   and no launch file touched, so no T3a-rule commit part was needed.
@@ -921,3 +918,38 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
   - **Checks.** `./scripts/test-ros.sh --incremental --packages-select uamc_course
     uamc_mission`: 260 tests pass (18 new reference tests incl. both traffic sides
     over every movement, 4 new adapter tests). `MAKEFLAGS=-j2 ./scripts/test-ros.sh --incremental`: 1622 tests, 0 failures, 2 skipped. No launch or live code touched, so test-sim was not run.
+
+- **2026-12-11, Review half 1 fixes (R1).** Commits on `increment-3` after `42a7c93`
+  (see the `R1:` commits). Fixes for the
+  [stage A review, half 1](../development/reviews/2026-12-11-increment-03-stage-a-review-half-1.md#fixes-applied).
+  The guiding rule was fewer, clearer concepts and no speculative generality.
+  - **Fixed.** P1 (progress may not fall in any epoch; a future reset needs an explicit
+    `TaskState` flag, not an epoch bump; the old `phase_id` upper bound is dropped on
+    purpose because the range is the task's, noted in the rule). S1 (`tasks.py` now
+    `uamc_task.tasks`; the car launch no longer imports `uamc_sim`). S2/P4 (`RunMachine`,
+    `RouteCursorTracker` deleted; only `RouteCursor` remains as the T5 hook). S3 (one
+    handler style: handlers own phase and state; `BasicPolicy::activate_next` is the single
+    sequencer driven by the definition's list; `BasicRunState` is limits plus conflict
+    handover). S4 (one `TaskStatePublisher`). S5 (one narration path,
+    `apply_settlements`; Qualification reads the arbiter's narrative). S6 (Qualification
+    handlers from the definition). S7/P5 (unread definition fields deleted). S8 (typed
+    `Source`). P2 (records on hold ticks). P3 (`task` for every node; unknown task fails
+    loudly). P6 (`finish_status`). P7 (G6 ticked in the pre-Increment 3 plan with a dated
+    note). S9, S10, S11, S13, P8, P11. Yaw and angle-wrap helpers consolidated in
+    `uamc_assessment/angle.hpp` (no dependency cycle: `uamc_assessment` has no
+    dependencies).
+  - **Skipped or accepted.** `lane_source` message field not renamed: archived bags and the
+    frozen scorers decode it by name, so a rename needs V3 messages; the `.msg` comments
+    say what it means. S12: `title` stays (authority prints it); removed from `tasks.json`
+    only. S14: enum order is deterministic with one source. P9: moot after S1. P10:
+    accepted, the window is titled "UAMC Qualification practice". `nav2_controller_tracker`
+    yaw-to-quaternion lines remain (listed on the plan).
+  - **Tests.** Added for P1 (red confirmed by a temporary revert), P2, P3, P6, S3
+    sequencing, the factories and `apply_settlements`. Honest note: apart from P1 these were
+    written with or just before the fix, not witnessed red, and T3b and T4 were likewise
+    not red-first.
+  - **Checks.** `MAKEFLAGS=-j2 ./scripts/test-ros.sh --incremental`: 1617 tests, the only
+    failure the known `mission_nav2_host_test` timeout flake (hung in
+    `DoesNotHoldOnAStaleLane`, no result file); it passed 3 of 3 standalone and with
+    `--packages-select uamc_mission` (214 tests, 0 failures). Sim and replay results are in
+    the commit message and the final report.

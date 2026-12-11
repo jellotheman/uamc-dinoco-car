@@ -386,7 +386,7 @@ task"; Basic on the car moved to Increment 3.
 | **G3. Before the car drives itself** | **A2 bench gates (U4)**; **Drive power**; **Pi power supply**; **No physical standstill source** (done in code); **Costmap CPU load on the Pi**; closed: one serial owner, physical launch, `usb_cam` timestamps | U4, then A6-phys | Charge the 2S drive battery and run T8. Give the Pi a supply that doesn't undervolt. Verify `/feedback/motion` on the car and measure CPU with the full launch in T11. |
 | **G4. Odometry accuracy under real driving** | **Encoder in tight turns**; **Gyro scale under drive**; **Encoder speed limit**; **Turning radius on the car** (set in config) | A6-phys | The limit is 0.514 rad and the radius 0.411 m, rounded the safe way. T10's sweep measures the real locks; T10 and T11 recheck the encoder and heading under drive. Trial speed is capped at 0.24 m/s, well under 2.48. |
 | **G5. Simulation realism** | **Practice launch loads the physical profile**; **Sim courses don't stress odometry** | Any later task | Sim `odom` error is now injectable (`odom_error:=car_like`, A6-sim). Add a tight-turn sim course if a later benchmark needs the drift to bite. A6-sim didn't need sim-only costmap settings. |
-| **G6. Housekeeping and test debt** | **Test debt from A3**; **`ekf_synthetic_test` under parallel ctest**; **`mission_authority_contract_test` under parallel ctest**; **Sim scorer flakes**; **LiDAR stamps mark scan start**; **`nav2_costmap_2d` SIGSEGV on SIGINT**; **`rplidar_node` shutdown**; **Uncommitted raw data on the Pi**; **Generic task-state interface**; **Duplicate yaw helpers**; new from A6-phys: **`physical_adapter` exception path**, **Sweep test runtime**, **Late banner ends the link**, **No car pose in the operator view**, **Camera on the Pi**, **`usb_cam` dependencies on a fresh Pi**, **Leftovers on the Pi**, **Costmap keeps its last obstacles**, **Wheel slip** | Any later task | None blocks a trial. Fix when convenient. Closed in A6-phys: the `mission_nav2_host_test` flake (a test race, `d4811ab`). |
+| **G6. Housekeeping and test debt** | **Test debt from A3**; **`ekf_synthetic_test` under parallel ctest**; **`mission_authority_contract_test` under parallel ctest**; **Sim scorer flakes**; **LiDAR stamps mark scan start**; **`nav2_costmap_2d` SIGSEGV on SIGINT**; **`rplidar_node` shutdown**; **Uncommitted raw data on the Pi**; **Generic task-state interface** (closed 2026-12-11, Increment 3 T3a+T3b); **Duplicate yaw helpers** (partly closed 2026-12-11); new from A6-phys: **`physical_adapter` exception path**, **Sweep test runtime**, **Late banner ends the link**, **No car pose in the operator view**, **Camera on the Pi**, **`usb_cam` dependencies on a fresh Pi**, **Leftovers on the Pi**, **Costmap keeps its last obstacles**, **Wheel slip** | Any later task | None blocks a trial. Fix when convenient. Closed in A6-phys: the `mission_nav2_host_test` flake (a test race, `d4811ab`). |
 | **G7. Later heats reusing A6-sim and A6-phys** | **Grand Finale overtaking**; **Tracker comparison on the car**; **Basic on the car** | Increment 3 and later (comparison: A6-phys T12) | Reuse the bypass reference and `bypass_tracker:=` for the overtake. Repeat the RPP vs `lane_steering` comparison on the car. Basic on the car needs white stop-line and crosswalk perception (Increment 3). |
 
 **Why G4 isn't the turn geometry.** The encoder reads the rear differential
@@ -632,11 +632,16 @@ drivetrain when the car is pushed by hand.
   of it (the RPP host has its own costmap in `trackers.yaml`)
   ([A5 decisions](../../wiki/2026-12-09-a5-rolling-local-costmap-decisions.md)).
 
-- ☐ **Generic task-state interface (2026-12-10).**
+- ☑ **Generic task-state interface (2026-12-10).**
   `/mission/basic_state`/`BasicStateV2` and the authority's `basic_` join tie
   mission state to the Basic heat. When the Intermediate heat needs mission
   state, add a generic task-state interface rather than renaming the Basic
   one (naming audit 2026-12-10).
+  *Closed 2026-12-11 by Increment 3 T3a (`TaskState`, `DecisionRecord`) and T3b
+  (`uamc_task` definitions; authority joins `/mission/task_state` by epoch, no
+  `basic_` flag). The Stage A review, half 1, confirmed the port ("Verdict"), and
+  its P1 gap (progress could fall across an epoch) was closed in R1. See the
+  [review](../reviews/2026-12-11-increment-03-stage-a-review-half-1.md#fixes-applied).*
 
 - ☐ **`mission_authority_contract_test` under parallel ctest** failed
   occasionally with `--ctest-jobs`, like `ekf_synthetic_test`. It passes in
@@ -649,6 +654,10 @@ drivetrain when the car is pushed by hand.
 - ☐ **Duplicate yaw helpers.** Quaternion-to-yaw and yaw-to-quaternion are
   written out in both `practice_mission.cpp` and `nav2_controller_tracker.cpp`;
   use `tf2::getYaw` and `tf2::Quaternion::setRPY` (review finding S4, skipped).
+  *Partly closed 2026-12-11 (Increment 3 R1): quaternion-to-yaw and angle wrapping
+  now live in `uamc_assessment/angle.hpp`, used by mission, the operator view, the
+  odometry relay and `uamc_course`. The yaw-to-quaternion lines in
+  `nav2_controller_tracker.cpp` remain.*
 - ☑ **`mission_nav2_host_test` flake (2026-12-10).** A race in the test,
   not in mission: it read the run id after the fault handler had cleared it.
   Fixed in the test (A6-phys `d4811ab`).

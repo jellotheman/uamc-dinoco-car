@@ -300,3 +300,36 @@ gtests in `test/`.
 - **Spec:** 11 findings: 1 must-fix, 6 should-fix, 4 nits. The worst is P1:
   authority accepts a fall in progress across an epoch, which the old gate
   refused.
+
+## Fixes applied
+
+**2026-12-11, R1 (`increment-3`).** Every finding below is fixed, skipped with a reason, or
+noted. The decisions page has the matching entry
+("Review half 1 fixes"); the user's brief was elegance and simplicity (fewer, clearer
+concepts, no speculative generality), so structure with no reader was deleted, not wired up.
+
+| Finding | Outcome |
+| --- | --- |
+| **P1** progress across epochs | **Fixed.** `order_task_state` refuses a fall in progress in any epoch (`ANewEpochMayNotLowerProgress`, red then green). A task that must restart progress needs an explicit `TaskState` flag authority reads; a higher epoch alone does not excuse a fall. The old `phase > FAULT` bound was dropped on purpose: `phase_id` is task-defined and authority is task-neutral, and `state` (still bounded) is the generic guard. Noted in the rule's comment. |
+| **S1** car launch imports `uamc_sim` | **Fixed.** `tasks.py` moved to `uamc_task` (`ament_python_install_package`, `from uamc_task import tasks`). The car launch no longer imports `uamc_sim`. (`uamc_bringup` keeps its `exec_depend` on `uamc_sim` for the sim and replay launches.) |
+| **S2, P4** run and route machine | **Deleted** (`RunMachine`, `RouteCursorTracker`, their test). Only `RouteCursor` (edge ID, `s`) remains, in `route_cursor.hpp`, as the input T5 feeds through `HandlerInput::route`. |
+| **S3** overlapping state | **Fixed.** Handlers own their phase and state; none writes another's. `BasicPolicy::activate_next` is the one place the course sequence lives, driven by the definition's list. `BasicRunState` shrank to the limits and the conflict area handed from one handler to the next. `BasicDecision::bypass_progress_m` (no reader) and `RunState` are gone. Before and after is in the mission README. |
+| **S4** two publishers | **Fixed.** `TaskStatePublisher` publishes `TaskState` and `DecisionRecord` for both tasks and owns the epoch. `course_revision` is a parameter of `make_decision_record`. |
+| **S5** narration | **Fixed.** One path: a handler's narrative lives in its proposal; `apply_settlements` revises it there; the tick's line is the narrator's. Qualification's status line now reads it too (its two literals in mission are gone), so the arbiter's combining and narrator choice run in live code for both tasks. |
+| **S6** Qualification handler list | **Fixed.** `QualificationPolicy` builds its stack from the definition's list through `make_qualification_handler` and refuses an unknown or empty list. The `has_handler` policy choice in mission stays: it picks which policy class, which two different evidence types need. |
+| **S7, P5** unread fields | **Deleted:** `RequiredInput`, `Freshness`, `Input`, `FinishRule::needs_finish_state`. Authority reads `state_sources.empty()` and `course_marks` instead. The Scan input was required of every task already. |
+| **S8** source strings | **Fixed.** `uamc::task::Source` (`LaneTracker`, `Camera`, `Scan`) with `to_string`/`parse_source` at the ROS boundary; the definition, authority, the stopping assessment, mission and `BasicCourse` use it. `lane_source` **not renamed**: `DriveRequestV2` and `StoppingAssessmentV2` are decoded by name in archived recordings (`archive.py`), so a rename needs a V3 message. Both `.msg` files now say what the field means. |
+| **P2** record on hold ticks | **Fixed.** `publish_run_record`: a `run` proposal with the reason, on the tracker-startup hold, the startup-deadline fault and Qualification's no-steering hold. Test: `FaultsWhenTheStartupHoldReachesItsDeadline`. No `TaskState` is published for those ticks (authority's join sees none, as before). |
+| **P3** `task` parameter | **Fixed.** Every node gets `task`; `session.json` keeps `parameters` for course-mark tasks only. Test in `test_effective_session.py`. An unknown task already failed in `load()` before any session is created (test added). |
+| **P6** `FINISH_IN_BAND` | **Fixed.** `finish_status()`: `IN_BAND` only while holding at the finish with the marker inside the window, `PROVEN` when finished, else `NOT_REACHED` (unit tests). |
+| **P7** definition of done | **G6 ticked** in the [pre-Increment 3 plan](../plans/2026-12-06-pre-increment-03-physical-navigation.md) (the finding named the handoff file; the checklist and grouped overview are in the plan), with a dated note; the review confirms T3a+T3b closed it. The test-first exception for T3b and the clean-gate coverage of its done-check are recorded on the decisions page. |
+| **S9** yaw helper | **Fixed with G6 consolidation:** `uamc_assessment/angle.hpp` (`wrap_angle`, `yaw_from_quaternion`) replaces mission's `yaw_of` body, the operator's `heading`, bringup's `yaw_from_quaternion` and `wrap_pi`, and T2's `wrap`. `uamc_assessment` has no dependencies, so `uamc_course` can depend on it without a cycle. The yaw-to-quaternion lines in `nav2_controller_tracker.cpp` remain (listed on the plan). |
+| **S10** operator README, include order | **Fixed.** |
+| **S11** replay smoke | **Fixed.** `--require-decision-records`; `test-replay.sh` passes it for the recording it generates. A caller-supplied archive may predate the topic. |
+| **S12** `title` | **Kept in the definition** (authority prints it in status texts, so the review's "nothing reads it" was wrong); dropped from `tasks.json`, where nothing read it. |
+| **S13** `RouteCursor` header | **Fixed** with S2. |
+| **S14** source order | **Skipped.** One source today; the order is the enum order, deterministic, and the single-source message does not change. |
+| **P8** hashes in the log | **Fixed** (`605eed7`, `43f5ced`, `42a7c93`). |
+| **P9** `uamc_sim` README | **Moot** (S1). |
+| **P10** window title | **Accepted** on the decisions page: "UAMC Qualification practice" stays. |
+| **P11** `"lane"` source name | **Fixed** by S8: one `Source::LaneTracker`; the stale comment is gone. |
