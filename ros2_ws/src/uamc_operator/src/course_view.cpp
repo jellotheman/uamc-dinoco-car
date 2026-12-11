@@ -7,12 +7,27 @@
 #include <QJsonArray>
 #include <QPainter>
 #include <QPainterPath>
+#include <QTransform>
 
 namespace uamc
 {
 namespace
 {
 constexpr double PI = 3.14159265358979323846;
+// uamc_interfaces/SignalState values; the view only needs the colours.
+constexpr uint8_t SIGNAL_RED = 1;
+constexpr uint8_t SIGNAL_YELLOW = 2;
+constexpr uint8_t SIGNAL_GREEN = 3;
+
+QColor lamp_colour(uint8_t state)
+{
+  switch (state) {
+    case SIGNAL_RED: return QColor("#d93636");
+    case SIGNAL_YELLOW: return QColor("#f2b01e");
+    case SIGNAL_GREEN: return QColor("#2fa84f");
+    default: return QColor("#8a949b");
+  }
+}
 
 Pose2d pose(const QJsonArray & values)
 {
@@ -39,7 +54,9 @@ QPainterPath polyline(const std::vector<QPointF> & points)
 }
 }  // namespace
 
-CourseView::CourseView(const QJsonObject & settings, QWidget * parent) : QWidget(parent)
+CourseView::CourseView(
+  const QJsonObject & settings, std::optional<CourseModel> course, QWidget * parent)
+: QWidget(parent), course_(std::move(course))
 {
   setMinimumSize(520, 360);
   const auto scene = settings.value("scene").toObject();
@@ -99,11 +116,23 @@ void CourseView::update_observations(
   update();
 }
 
+void CourseView::update_course_state(
+  std::optional<Pose2d> map_car, std::map<std::string, uint8_t> signal_states)
+{
+  map_car_ = map_car;
+  signal_states_ = std::move(signal_states);
+  update();
+}
+
 void CourseView::paintEvent(QPaintEvent *)
 {
   QPainter painter(this);
   painter.setRenderHint(QPainter::Antialiasing);
   painter.fillRect(rect(), QColor("#e9edf0"));
+  if (course_) {
+    paint_course(painter);
+    return;
+  }
   if (center_.empty()) {
     painter.setPen(QColor("#243640"));
     painter.drawText(rect(), Qt::AlignCenter, "Practice geometry unavailable");
@@ -155,5 +184,164 @@ void CourseView::paintEvent(QPaintEvent *)
   painter.setPen(QColor("#243640"));
   painter.drawText(12, 22, car_ ? "Simulator world pose   ·   Planned obstacle placement" :
     "Simulator world pose unknown   ·   Planned obstacle placement");
+}
+}  // namespace uamc
+
+namespace uamc
+{
+void CourseView::paint_course(QPainter & painter)
+{
+  const auto & course = *course_;
+  const auto & truth = car_;
+  // Carry the same footprint the old scene uses; follow mode keeps whichever car is known.
+  QRectF bounds = course.bounds;
+  const auto followed = truth ? truth : map_car_;
+  if (follow_ && followed) {
+    bounds = QRectF(followed->x - 1.25, followed->y - 0.9, 2.5, 1.8);
+  }
+  const double scale = std::min((width() - 24.0) / bounds.width(), (height() - 48.0) / bounds.height());
+  painter.save();
+  painter.translate(width() / 2.0, height() / 2.0 + 8.0);
+  painter.scale(scale, -scale);
+  painter.translate(-bounds.center());
+  const QTransform world = painter.transform();
+  const double road = course.lane_width_m + 0.11;
+
+  // Road: one stroke per lane, the roundabout ring tinted so it reads as one thing.
+  for (const bool ring : {false, true}) {
+    painter.setPen(QPen(QColor(ring ? "#3b4a57" : "#36414a"), road, Qt::SolidLine, Qt::RoundCap));
+    for (const auto & lane : course.lanes) {
+      if (lane.ring == ring) {
+        painter.drawLine(lane.from, lane.to);
+      }
+    }
+  }
+  // Lane paint: both edges of every lane, dashed on an edge that may be passed over.
+  for (const auto & lane : course.lanes) {
+    const QPointF delta = lane.to - lane.from;
+    const double length = std::hypot(delta.x(), delta.y());
+    if (length < 1e-6) {
+      continue;
+    }
+    const QPointF normal(-delta.y() / length, delta.x() / length);
+    const double offset = (course.lane_width_m + 0.02) / 2.0;
+    for (const double side : {1.0, -1.0}) {
+      const bool centre = lane.dotted && side == (course.traffic_side == "keep_left" ? -1.0 : 1.0);
+      painter.setPen(QPen(QColor("#f5f4ec"), 0.02, centre ? Qt::DashLine : Qt::SolidLine,
+          Qt::FlatCap));
+      painter.drawLine(lane.from + normal * (side * offset), lane.to + normal * (side * offset));
+    }
+  }
+  // The planned route, over the road and under everything standing on it.
+  if (!course.route.points.empty()) {
+    painter.setPen(QPen(QColor(242, 177, 52, 150), 0.10, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawPath(polyline(course.route.points));
+  }
+  for (const auto & crosswalk : course.crosswalks) {
+    painter.save();
+    painter.translate(crosswalk.at.x, crosswalk.at.y);
+    painter.rotate(crosswalk.at.yaw * 180.0 / PI);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor("#f5f4ec"));
+    const int stripes = 9;
+    const double step = crosswalk.width_m / stripes;
+    for (int i = 0; i < stripes; i += 2) {
+      painter.drawRect(QRectF(-crosswalk.length_m / 2.0, -crosswalk.width_m / 2.0 + i * step,
+          crosswalk.length_m, step));
+    }
+    painter.restore();
+  }
+  for (const auto & bay : course.bays) {
+    painter.save();
+    painter.translate(bay.at.x, bay.at.y);
+    painter.rotate(bay.at.yaw * 180.0 / PI);
+    painter.setPen(QPen(QColor("#f5f4ec"), 0.02));
+    painter.setBrush(QColor(101, 181, 230, 70));
+    painter.drawRect(QRectF(-bay.length_m / 2.0, -bay.width_m / 2.0, bay.length_m, bay.width_m));
+    painter.restore();
+  }
+  for (const auto & line : course.stop_lines) {
+    painter.save();
+    painter.translate(line.at.x, line.at.y);
+    painter.rotate(line.at.yaw * 180.0 / PI);
+    QColor colour("#f5f4ec");
+    if (!line.signal_id.empty()) {
+      const auto state = signal_states_.find(line.signal_id);
+      colour = lamp_colour(state == signal_states_.end() ? 0 : state->second);
+    }
+    painter.setPen(QPen(colour, 0.04, line.yield ? Qt::DashLine : Qt::SolidLine, Qt::FlatCap));
+    const double half = course.lane_width_m / 2.0;
+    painter.drawLine(QPointF(0.0, -half), QPointF(0.0, half));
+    painter.restore();
+  }
+  for (const auto & signal : course.heads) {
+    const auto state = signal_states_.find(signal.id);
+    painter.setPen(QPen(QColor("#1c242a"), 0.012));
+    painter.setBrush(lamp_colour(state == signal_states_.end() ? 0 : state->second));
+    painter.drawEllipse(QPointF(signal.at.x, signal.at.y), 0.05, 0.05);
+  }
+  painter.setPen(QPen(QColor("#1c242a"), 0.01));
+  painter.setBrush(QColor("#fff3b0"));
+  for (const auto & sign : course.signs) {
+    painter.drawRect(QRectF(sign.at.x - 0.035, sign.at.y - 0.035, 0.07, 0.07));
+  }
+
+  auto draw_car = [&](const Pose2d & at, bool estimate) {
+      painter.save();
+      painter.translate(at.x, at.y);
+      painter.rotate(at.yaw * 180.0 / PI);
+      if (estimate) {
+        painter.setPen(QPen(QColor("#b0289a"), 0.02, Qt::DashLine));
+        painter.setBrush(Qt::NoBrush);
+      } else {
+        painter.setPen(QPen(QColor("#175378"), 0.016));
+        painter.setBrush(QColor("#65b5e6"));
+      }
+      painter.drawRect(QRectF(-rear_, -half_width_, front_ + rear_, 2 * half_width_));
+      painter.drawLine(QPointF(0.0, 0.0), QPointF(front_ + 0.07, 0.0));
+      painter.drawLine(QPointF(front_ + 0.07, 0.0), QPointF(front_ + 0.02, 0.045));
+      painter.drawLine(QPointF(front_ + 0.07, 0.0), QPointF(front_ + 0.02, -0.045));
+      painter.restore();
+    };
+  if (truth) {
+    painter.save();
+    painter.translate(truth->x, truth->y);
+    painter.rotate(truth->yaw * 180.0 / PI);
+    painter.setPen(QPen(QColor("#f07d30"), 0.016, Qt::SolidLine, Qt::RoundCap));
+    for (const auto & hit : scan_) {
+      painter.drawPoint(hit);
+    }
+    painter.setPen(QPen(QColor("#00c8b0"), 0.020, Qt::SolidLine, Qt::RoundCap));
+    painter.drawPath(polyline(lane_));
+    painter.restore();
+    draw_car(*truth, false);
+  }
+  if (map_car_) {
+    draw_car(*map_car_, true);
+  }
+  painter.restore();
+
+  // Names go on after the world transform is undone, so they stay readable at any scale.
+  QFont font = painter.font();
+  font.setPointSizeF(7.5);
+  painter.setFont(font);
+  painter.setPen(QColor("#243640"));
+  auto label = [&](const QPointF & at, const std::string & name) {
+      painter.drawText(world.map(at) + QPointF(4.0, -4.0), QString::fromStdString(name));
+    };
+  for (const auto & bay : course.bays) {label({bay.at.x, bay.at.y}, bay.id);}
+  for (const auto & sign : course.signs) {label({sign.at.x, sign.at.y}, sign.type);}
+  for (const auto & signal : course.heads) {label({signal.at.x, signal.at.y}, signal.id);}
+  for (const auto & ring : course.roundabouts) {
+    painter.drawText(world.map(ring.centre) - QPointF(8.0, -3.0), "ring");
+  }
+  font.setPointSizeF(font.pointSizeF() + 1.0);
+  painter.setFont(font);
+  painter.setPen(QColor("#175378"));
+  painter.drawText(12, 22, truth ? "Sim world pose (blue)" : "Sim world pose unknown");
+  painter.setPen(QColor("#b0289a"));
+  painter.drawText(width() / 2 - 40, 22, map_car_ ? "Map pose (dashed)" : "Map pose: none");
+  painter.setPen(QColor("#b07a10"));
+  painter.drawText(width() - 110, 22, course.route.points.empty() ? "No route" : "Route (amber)");
 }
 }  // namespace uamc

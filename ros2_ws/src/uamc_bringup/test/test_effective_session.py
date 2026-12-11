@@ -43,6 +43,7 @@ def practice(tmp_path, monkeypatch):
         shutil.copytree(package / 'config', share / 'config')
         shares[package.name] = str(share)
     shutil.copytree(SIM / 'worlds', tmp_path / 'uamc_sim/worlds')
+    shutil.copytree(SIM / 'textures', tmp_path / 'uamc_sim/textures')
     monkeypatch.setattr(launch, 'get_package_share_directory', shares.__getitem__)
     monkeypatch.setattr(launch, 'get_package_prefix', shares.__getitem__)
     monkeypatch.setattr(Path, 'home', lambda: tmp_path)
@@ -399,6 +400,19 @@ def test_course_session_records_the_truth_observer_and_the_declared_start(
     assert course['route']['to'] == '227'
     assert settings['scene']['spawn'] == {key: course['start'][key] for key in ('x', 'y', 'z', 'yaw')}
     assert settings['scene']['segments'] == [] and settings['obstacle'] == 'absent'
+
+    # The operator view draws the course from a file beside the session: the section of the
+    # snapshot, the world index and the planned route (so a replay draws it too).
+    assert settings['course_view'] == 'course_view.json'
+    view = json.loads((settings_path.parent / settings['course_view']).read_text())
+    assert view['schema'] == 'uamc.course_view/1' and view['revision'] == course['revision']
+    assert set(view['index']['edges']) == {e['id'] for e in view['snapshot']['edges']}
+    assert len(view['snapshot']['edges']) < 556
+    assert {'bay_s1', 'bay_s2'} <= set(view['index']['parking_bays'])
+    route = view['snapshot']['planned_route']
+    assert route['start'] == 'start_route' and route['to'] == '227'
+    assert set(route['edges']) <= set(view['index']['edges'])
+    assert route['path'][-1][3] == pytest.approx(route['length_m'])
 
     # The recorder carries the lamp truth and the observations; the monitor does not require them.
     recorder, = processes.call_args_list

@@ -31,7 +31,7 @@ from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_param
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
 from uamc_sim import truth_config
-from uamc_sim.course_world import load_course_scene, start_pose
+from uamc_sim.course_world import course_view_document, load_course_scene, start_pose
 from uamc_sim.domain import live_domain
 from uamc_task import tasks
 
@@ -220,15 +220,23 @@ def assemble_physical(context, value, selections):
     ]
 
 
+COURSE_VIEW_FILE = 'course_view.json'
+
+
 def course_scene(name, sim_share, qualification_scene):
     """The scene entry of a course session: the manifest's start as the spawn (D12) and the
     course's identity. It has no lane segments or obstacle placements; the simulator draws the
     scene from the course snapshot."""
     manifest, snapshot, _ = load_course_scene(
         name, sim_share, get_package_share_path('uamc_course'),
-        Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'))
+        Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'),
+        with_route=True)
     start = start_pose(snapshot, manifest)
-    return {
+    # What the operator view draws is built here, with the scene, and written beside the
+    # session once its directory exists (it is not part of the validated session settings).
+    view = course_view_document(
+        snapshot, manifest, sim_share / 'worlds/practice_base.sdf', sim_share / 'textures')
+    return view, {
         'scene_revision': manifest['scene_revision'], 'world': manifest['world'],
         'spawn': {key: start[key] for key in ('x', 'y', 'z', 'yaw')},
         'clear_lane_width_m': qualification_scene['clear_lane_width_m'],
@@ -284,11 +292,11 @@ def assemble(context):
     basic = tasks.course_marks(task)
     scene_name = 'basic_practice.json' if basic else 'practice.json'
     scene = read_config(sim_share / 'config' / scene_name, json.load)
-    course = None
+    course = course_view = None
     if course_name := value('course', ''):
         if basic:
             raise ValueError('course scenes run the Qualification task, not Basic')
-        course = course_scene(course_name, sim_share, scene)
+        course_view, course = course_scene(course_name, sim_share, scene)
     effective = load(
         read_config(sim_share / 'config/profile.yaml', yaml.safe_load),
         None if basic or course else scene,
@@ -344,6 +352,10 @@ def assemble(context):
         # its observations for perception evidence.
         settings['truth_observer'] = truth_config.session_record(truth_config.from_arguments(
             {name: value(name, '') for name in truth_config.ARGUMENTS}))
+        # The operator view draws the course from this file, beside the session file, so a
+        # replay of the recording draws it too. It records the planned route as well.
+        (record_dir / COURSE_VIEW_FILE).write_text(json.dumps(course_view))
+        settings['course_view'] = COURSE_VIEW_FILE
     settings_path.write_text(json.dumps(settings, indent=2) + '\n')
     # Mission is told the trackers from the snapshot just written. The Nav2 host reads its
     # ROS parameters from a file kept with the evidence.

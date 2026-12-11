@@ -13,6 +13,7 @@ import json
 import math
 from pathlib import Path
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 
 CLEAR_LANE_M = 0.35
@@ -83,23 +84,30 @@ def _text(tag, text):
     return element
 
 
-def export_snapshot(graph_path, overlay_path, executable):
-    """Run uamc_course's exporter and return the snapshot document."""
-    done = subprocess.run(
-        [str(executable), '--graph', str(graph_path), '--overlay', str(overlay_path)],
-        capture_output=True, text=True, check=False)
+def export_snapshot(graph_path, overlay_path, executable, route=None):
+    """Run uamc_course's exporter and return the snapshot document. `route` is (start id, via
+    nodes, to node): the document then also holds `planned_route` (edges and the drawn path),
+    planned by the same code the truth observer and the course matcher use."""
+    command = [str(executable), '--graph', str(graph_path), '--overlay', str(overlay_path)]
+    if route is not None:
+        start, via, to = route
+        command += ['--route-start', start, '--route-via', ','.join(via), '--route-to', to]
+    done = subprocess.run(command, capture_output=True, text=True, check=False)
     if done.returncode != 0:
         raise SceneError(f'course_export failed: {done.stderr.strip()}')
     return json.loads(done.stdout)
 
 
-def load_course_scene(name, sim_share, course_share, exporter):
+def load_course_scene(name, sim_share, course_share, exporter, with_route=False):
     """(manifest, snapshot, data_dir) of the named course scene: `config/course_<name>.json`
-    plus the snapshot its graph and overlay export to."""
+    plus the snapshot its graph and overlay export to (with the manifest's planned route if
+    `with_route`)."""
     manifest = json.loads((Path(sim_share) / f'config/course_{name}.json').read_text())
     data = Path(course_share) / 'data'
+    route = (manifest['start'], manifest['route']['via'], manifest['route']['to']) \
+        if with_route else None
     snapshot = export_snapshot(
-        data / manifest['course']['graph'], data / manifest['course']['overlay'], exporter)
+        data / manifest['course']['graph'], data / manifest['course']['overlay'], exporter, route)
     return manifest, snapshot, data
 
 
@@ -446,6 +454,23 @@ def _signal(world_el, world, signal, stop_lines):
             'stop_line': signal['stop_line'],
             'movements': [m['id'] for m in signal['movements']],
             'lamps': {c: lamp_visual(c) for c in COLOURS}}
+
+
+def course_view_document(snapshot, manifest, base, textures):
+    """What the operator view draws for a course session (`course_view.json`): the section's
+    part of the snapshot (nodes, edges and every overlay item), the planned route, and the
+    world index (the pose of every sign, signal head, stop line, crosswalk and bay as the
+    simulator drew them). The world is built in a scratch file and thrown away."""
+    with tempfile.TemporaryDirectory(prefix='uamc-course-view-') as scratch:
+        index = write_course_world(base, Path(scratch) / 'view.sdf', snapshot, manifest, textures)
+    keep = set(index['edges'])
+    edges = [e for e in snapshot['edges'] if e['id'] in keep]
+    nodes = {n for e in edges for n in (e['from'], e['to'])}
+    section = {key: value for key, value in snapshot.items() if key not in ('nodes', 'edges')}
+    section['nodes'] = [n for n in snapshot['nodes'] if n['id'] in nodes]
+    section['edges'] = edges
+    return {'schema': 'uamc.course_view/1', 'course_id': snapshot['course_id'],
+            'revision': snapshot['revision'], 'snapshot': section, 'index': index}
 
 
 def write_course_world(base, destination, snapshot, manifest, textures):

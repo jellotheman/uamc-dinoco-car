@@ -82,6 +82,13 @@ before). `session.json` gets `scene.course` (identity, start pose, route) and a
 force). `obstacle:=absent` is required, Basic refuses it and `environment:=physical`
 refuses it. `truth_seed`, `truth_dropout`, `truth_latency_s` and the sigma arguments
 set the observer's stated noise (blank keeps the defaults in the uamc_sim README).
+The launch also writes `course_view.json` beside `session.json` (named by the session's
+`course_view` entry): the section of the exported course snapshot, the world index and the
+planned route (`course_export --route-start/--route-via/--route-to`, the same planning the truth
+observer and the matcher use). The [operator view](../uamc_operator/README.md#course-sessions-courseintermediate)
+draws the course, the route, the car from `/sim/truth` and from the matcher, the task and the
+signals from it, live and in replay (the replay launch hands it the same session directory).
+`headless:=true` omits the view.
 
 ## Course matcher sim check (sim only)
 

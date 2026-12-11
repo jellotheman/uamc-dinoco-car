@@ -256,7 +256,12 @@ playback, lane recomputation, and absence of live authority leaks.
   `bays`, `zones`, `landmarks`) also has them replayed, every message still
   marked `source = truth`.
 - **What it cannot prove:** Live closed-loop driving changes, operator Qt GUI
-  interactions, or interactive seek/restart.
+  interactions, or interactive seek/restart. (This mode runs the viewer headless.
+  The operator view of a course recording is checked by the `uamc_operator`
+  `view_launch_test` against synthetic topics and, by hand, with
+  `ros2 launch uamc_bringup replay.launch.py record:=... headless:=false` under
+  `QT_QPA_PLATFORM=offscreen` and `UAMC_OPERATOR_SCREENSHOT=<png>`; see the
+  [operator README](../../ros2_ws/src/uamc_operator/README.md).)
 - **Where to inspect failures:** Under `<evidence-dir>/replay/`:
   - `replay.log`: Isolated replay launch log
   - `live.log`: Concurrent disarmed Gazebo graph log

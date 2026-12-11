@@ -5,6 +5,8 @@
 #include <sstream>
 #include <vector>
 
+#include "uamc_course/reference.hpp"
+
 namespace uamc_course
 {
 namespace
@@ -192,6 +194,36 @@ std::string snapshot_to_json(const CourseSnapshot & course)
     });
   j.close('}');
   return j.str() + "\n";
+}
+
+std::string snapshot_to_json(
+  const CourseSnapshot & course, const PlannedRoute & route, double spacing_m)
+{
+  std::vector<EdgeId> edges;
+  const auto path = plan_route_reference(course, route.start_id, route.via, route.to, &edges);
+  Json j;
+  j.open('{');
+  j.field("start", route.start_id);
+  j.key("via").open('[');
+  for (const auto & node : route.via) {j.value(node);}
+  j.close(']');
+  j.field("to", route.to).field("length_m", path->length());
+  edge_ids(j, "edges", edges);
+  j.key("path").open('[');
+  double next = 0.0;
+  const auto & points = path->points();
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    const auto & p = points[i];
+    if (i != 0 && i + 1 != points.size() && p.s < next) {continue;}
+    next = p.s + spacing_m;
+    j.open('[').value(p.x).value(p.y).value(p.yaw).value(p.s).close(']');
+  }
+  j.close(']');
+  j.close('}');
+  std::string document = snapshot_to_json(course);
+  const auto end = document.rfind('}');
+  document.resize(end);
+  return document + ",\"planned_route\":" + j.str() + "}\n";
 }
 
 }  // namespace uamc_course

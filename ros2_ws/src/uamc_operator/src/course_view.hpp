@@ -1,33 +1,41 @@
 #pragma once
 
+#include <cstdint>
+#include <map>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include <QJsonObject>
 #include <QPointF>
 #include <QWidget>
 
+#include "course_model.hpp"
+
 namespace uamc
 {
-struct Pose2d
-{
-  double x{};
-  double y{};
-  double yaw{};
-};
-
 class CourseView : public QWidget
 {
 public:
-  CourseView(const QJsonObject & settings, QWidget * parent);
+  // `course` is the drawing of a course session (see course_model.hpp); without it the scene is
+  // the session's lane segments and planned obstacle, as before.
+  CourseView(
+    const QJsonObject & settings, std::optional<CourseModel> course, QWidget * parent);
   void update_observations(
     std::optional<Pose2d> car, std::vector<QPointF> lane, std::vector<QPointF> scan);
+  // Course session only: the car as the course matcher puts it on the map, and the state of each
+  // signal head (overlay signal ID to SignalState value; a head not listed is unknown).
+  void update_course_state(
+    std::optional<Pose2d> map_car, std::map<std::string, uint8_t> signal_states);
   void set_follow(bool enabled);
+  bool has_course() const {return course_.has_value();}
+  bool map_pose_drawn() const {return course_ && map_car_;}
 
 protected:
   void paintEvent(QPaintEvent * event) override;
 
 private:
+  void paint_course(QPainter & painter);
   std::vector<QPointF> center_;
   std::vector<QPointF> left_;
   std::vector<QPointF> right_;
@@ -43,5 +51,8 @@ private:
   std::vector<QPointF> lane_;
   std::vector<QPointF> scan_;
   bool follow_{false};
+  std::optional<CourseModel> course_;
+  std::optional<Pose2d> map_car_;
+  std::map<std::string, uint8_t> signal_states_;
 };
 }  // namespace uamc

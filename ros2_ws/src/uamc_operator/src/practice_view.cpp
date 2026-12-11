@@ -3,11 +3,15 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <map>
 #include <memory>
+#include <optional>
 #include <functional>
 #include <string>
 
 #include <QApplication>
+#include <QJsonObject>
 #include <QFile>
 #include <QFrame>
 #include <QGroupBox>
@@ -22,9 +26,11 @@
 #include <QVBoxLayout>
 
 #include "uamc_assessment/angle.hpp"
+#include "course_model.hpp"
 #include "course_view.hpp"
 #include "display_data.hpp"
 #include "operator_state.hpp"
+#include "task_display.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
@@ -32,6 +38,11 @@
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
 #include "uamc_interfaces/msg/authority_status.hpp"
+#include "uamc_interfaces/msg/decision_record.hpp"
+#include "uamc_interfaces/msg/landmark_event.hpp"
+#include "uamc_interfaces/msg/route_progress.hpp"
+#include "uamc_interfaces/msg/signal_observation.hpp"
+#include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_interfaces/msg/authorized_drive.hpp"
 #include "uamc_interfaces/msg/drive_request.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
@@ -70,6 +81,11 @@ using Stopping = uamc_interfaces::msg::StoppingAssessment;
 using Truth = geometry_msgs::msg::PoseStamped;
 using Image = sensor_msgs::msg::Image;
 using Scan = sensor_msgs::msg::LaserScan;
+using TaskState = uamc_interfaces::msg::TaskState;
+using Decision = uamc_interfaces::msg::DecisionRecord;
+using Progress = uamc_interfaces::msg::RouteProgress;
+using Signals = uamc_interfaces::msg::SignalObservation;
+using Landmark = uamc_interfaces::msg::LandmarkEvent;
 
 QJsonObject read_settings(const std::string & path)
 {
@@ -111,6 +127,11 @@ struct Observation
     return item && stamp > 0 && age >= -10000000 && age <= 600000000 &&
       SteadyClock::now() - received <= 900ms;
   }
+
+  Freshness freshness(int64_t now) const
+  {
+    return !item ? Freshness::Never : (current(now) ? Freshness::Current : Freshness::Stale);
+  }
 };
 
 QString text(const std::string & value) {return QString::fromStdString(value);}
@@ -133,7 +154,21 @@ public:
     replay_ = node_->declare_parameter("replay", false);
     legacy_replay_topics_ = node_->declare_parameter<std::vector<std::string>>("legacy_replay_topics", std::vector<std::string>{});
     capture_end_reason_ = node_->declare_parameter("capture_end_reason", "");
+    // Test hook: save the window as a PNG (and its panel texts beside it) after this many
+    // seconds of wall time, then close. Empty (the default) does neither.
+    // The environment gives a launch that starts the view a way to set them (UAMC_OPERATOR_SCREENSHOT
+    // and UAMC_OPERATOR_SCREENSHOT_AFTER_S).
+    const char * from_environment = std::getenv("UAMC_OPERATOR_SCREENSHOT");
+    const char * after_environment = std::getenv("UAMC_OPERATOR_SCREENSHOT_AFTER_S");
+    screenshot_path_ = node_->declare_parameter(
+      "screenshot_path", std::string(from_environment ? from_environment : ""));
+    const double screenshot_after_s = node_->declare_parameter(
+      "screenshot_after_s", after_environment ? std::atof(after_environment) : 4.0);
     settings_ = read_settings(path);
+    course_session_ = settings_.value("scene").toObject().contains("course");
+    if (course_session_) {
+      course_model_ = load_course_view(settings_, path);
+    }
     task_ = settings_.value("task").toString("obstacle_stop").toStdString();
     session_ = settings_.value("session_id").toString().toStdString();
     operator_state_.set_session_id(session_);
@@ -168,6 +203,17 @@ public:
       refresh();
     });
     timer->start(50);
+    if (!screenshot_path_.empty()) {
+      QTimer::singleShot(static_cast<int>(screenshot_after_s * 1000.0), this, [this]() {
+        refresh();
+        grab().save(text(screenshot_path_));
+        QFile texts(text(screenshot_path_ + ".json"));
+        if (texts.open(QIODevice::WriteOnly)) {
+          texts.write(QJsonDocument(panel_texts()).toJson());
+        }
+        close();
+      });
+    }
   }
 
 private:
@@ -204,6 +250,17 @@ private:
       .arg(spawn.value("yaw").toDouble(), 0, 'f', 2)
       .arg(settings_.value("obstacle").toString()));
     setup->setWordWrap(true);
+    if (course_session_) {
+      const auto declared = scene_object.value("course").toObject();
+      const auto route = declared.value("route").toObject();
+      setup->setText(setup->text() + "\n" + (course_model_ ?
+        QString("Course %1 (%2 side)  |  route %3 to node %4  |  drawn from the session's course view")
+        .arg(declared.value("name").toString(), declared.value("traffic_side").toString(),
+          declared.value("start").toObject().value("start").toString(),
+          route.value("to").toString()) :
+        QString("Course %1: the course view file is not in this recording, so the course is not drawn")
+        .arg(declared.value("name").toString())));
+    }
     window_layout->addWidget(setup);
 
     auto * body = new QHBoxLayout;
@@ -215,7 +272,7 @@ private:
     views->addWidget(follow);
     views->addStretch();
     course_panel->addLayout(views);
-    course_ = new CourseView(settings_, this);
+    course_ = new CourseView(settings_, course_model_, this);
     course_panel->addWidget(course_, 1);
     connect(overhead, &QPushButton::clicked, this, [this]() {course_->set_follow(false);});
     connect(follow, &QPushButton::clicked, this, [this]() {course_->set_follow(true);});
@@ -230,6 +287,25 @@ private:
     details->addWidget(camera_view_);
     camera_state_ = add_label(details);
     assessment_view_ = add_label(details);
+    if (course_session_) {
+      // Course sessions only; the Qualification and Basic windows are unchanged.
+      auto * task_group = new QGroupBox(replay_ ? "Recorded task" : "Task");
+      auto * task_layout = new QVBoxLayout(task_group);
+      task_view_ = add_label(task_layout);
+      decision_view_ = add_label(task_layout);
+      progress_view_ = add_label(task_layout);
+      signals_view_ = add_label(task_layout);
+      landmarks_view_ = add_label(task_layout);
+      for (auto * label : {task_view_, decision_view_, progress_view_, signals_view_,
+          landmarks_view_})
+      {
+        QFont small = label->font();
+        small.setPointSizeF(small.pointSizeF() * 0.9);
+        label->setFont(small);
+      }
+      details->addWidget(task_group);
+      camera_view_->setMinimumSize(280, 140);
+    }
     details->addStretch();
     body->addLayout(details, 2);
     window_layout->addLayout(body, 1);
@@ -267,7 +343,7 @@ private:
     recorder_view_ = add_label(control_layout);
     status->addWidget(control_group, 2);
     window_layout->addLayout(status);
-    resize(1040, 700);
+    resize(1040, course_session_ ? 860 : 700);
   }
 
   QLabel * add_label(QVBoxLayout * layout)
@@ -350,6 +426,16 @@ private:
           result_ = *item;
         }
       });
+    if (course_session_) {
+      // The Increment 3 topics have one type each; an older recording does not carry them, so
+      // their panels read "no data" and nothing else changes.
+      subscribe("/mission/task_state", task_state_, rclcpp::QoS(10));
+      subscribe("/mission/decision_record", decision_, rclcpp::QoS(10));
+      subscribe("/localization/route_progress", progress_, rclcpp::QoS(10));
+      subscribe("/perception/signals", signals_, rclcpp::QoS(10));
+      subscribers_.push_back(node_->create_subscription<Landmark>("/perception/landmarks",
+        rclcpp::QoS(20), [this](Landmark::ConstSharedPtr item) {landmarks_.add(*item);}));
+    }
     subscribers_.push_back(node_->create_subscription<Image>("/camera/image_raw",
       rclcpp::SensorDataQoS(), [this](Image::ConstSharedPtr item) {
         if (!camera_.update(item, item->header.stamp)) {
@@ -467,6 +553,9 @@ private:
       }
     }
     course_->update_observations(car, std::move(lane), std::move(scan));
+    if (course_session_) {
+      refresh_task(now);
+    }
     if (!camera_image_.isNull() && camera_.current(now)) {
       camera_view_->setPixmap(QPixmap::fromImage(camera_image_).scaled(
         camera_view_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation));
@@ -482,6 +571,53 @@ private:
     }
     assessment_view_->setText(stopping_.current(now) ?
       "Stopping assessment: " + text(stopping_.item->reason) : "Stopping assessment unknown");
+  }
+
+  // The matcher's pose is only drawn while it has one: localised or dead reckoning.
+  std::optional<Pose2d> map_pose(int64_t now) const
+  {
+    if (!course_model_ || !progress_.current(now)) {
+      return std::nullopt;
+    }
+    const auto & p = *progress_.item;
+    if (p.status != Progress::LOCALISED && p.status != Progress::DEAD_RECKONING) {
+      return std::nullopt;
+    }
+    return course_model_->pose_on_route(p.route_s_m,
+      p.d_valid ? std::optional<double>(p.d_m) : std::nullopt,
+      p.psi_valid ? std::optional<double>(p.psi_rad) : std::nullopt);
+  }
+
+  void refresh_task(int64_t now)
+  {
+    std::map<std::string, uint8_t> states;
+    if (signals_.current(now)) {
+      states = signal_states(*signals_.item);
+    }
+    course_->update_course_state(map_pose(now), std::move(states));
+    task_view_->setText(text(task_text(task_state_.item.get(), task_state_.freshness(now))));
+    decision_view_->setText(text(decision_text(decision_.item.get(), decision_.freshness(now))));
+    progress_view_->setText(text(progress_text(progress_.item.get(), progress_.freshness(now))));
+    signals_view_->setText(text(signals_text(signals_.item.get(), signals_.freshness(now), now)));
+    landmarks_view_->setText(text(landmarks_.text(now)));
+  }
+
+  QJsonObject panel_texts() const
+  {
+    QJsonObject out;
+    for (const auto & [name, label] : {std::pair<const char *, QLabel *>{"task", task_view_}, {"decision", decision_view_}, {"progress", progress_view_},
+        {"signals", signals_view_}, {"landmarks", landmarks_view_}, {"mission", mission_view_},
+        {"authority", authority_view_}})
+    {
+      if (label) {
+        out.insert(name, label->text());
+      }
+    }
+    out.insert("course_drawn", course_->has_course());
+    out.insert("map_pose_drawn", course_->map_pose_drawn());
+    out.insert("course_session", course_session_);
+    out.insert("title", windowTitle());
+    return out;
   }
 
   void refresh()
@@ -578,6 +714,14 @@ private:
   Observation<Scan> scan_;
   Observation<Lane> lane_;
   Observation<StoppingDisplay> stopping_;
+  Observation<TaskState> task_state_;
+  Observation<Decision> decision_;
+  Observation<Progress> progress_;
+  Observation<Signals> signals_;
+  LandmarkLog landmarks_;
+  bool course_session_{false};
+  std::optional<CourseModel> course_model_;
+  std::string screenshot_path_;
   std::optional<MissionDisplay> result_;
   QImage camera_image_;
   std::vector<rclcpp::SubscriptionBase::SharedPtr> subscribers_;
@@ -597,6 +741,11 @@ private:
   QLabel * assessment_view_{};
   QLabel * operation_view_{};
   QLabel * recorder_view_{};
+  QLabel * task_view_{};
+  QLabel * decision_view_{};
+  QLabel * progress_view_{};
+  QLabel * signals_view_{};
+  QLabel * landmarks_view_{};
   QPushButton * arm_{};
   QPushButton * start_{};
   QPushButton * stop_{};

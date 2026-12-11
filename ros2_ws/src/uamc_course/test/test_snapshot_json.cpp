@@ -1,9 +1,14 @@
+#include <algorithm>
+#include <cstdio>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "uamc_course/graph.hpp"
 #include "uamc_course/overlay.hpp"
+#include "uamc_course/reference.hpp"
 #include "uamc_course/snapshot.hpp"
 #include "uamc_course/snapshot_json.hpp"
 
@@ -76,6 +81,31 @@ TEST(SnapshotJson, EscapesStrings)
   const std::string json = snapshot_to_json(*CourseSnapshot::build(graph, overlay));
   EXPECT_TRUE(balanced(json));
   EXPECT_NE(json.find("\"course_id\":\"a\\\"b\\\\c\\nd\""), std::string::npos);
+}
+
+TEST(SnapshotJson, PlannedRouteIsTheReferenceThePlannerDraws)
+{
+  const auto course = practice_course();
+  const PlannedRoute route{"start_route", {"318", "333"}, "227"};
+  const std::string json = snapshot_to_json(*course, route);
+  EXPECT_TRUE(balanced(json));
+  EXPECT_EQ(json.back(), '\n');
+  // The plain snapshot is still in it, and the route sits beside it.
+  EXPECT_NE(json.find("\"schema\":\"uamc.course_snapshot/1\""), std::string::npos);
+  EXPECT_NE(json.find("\"planned_route\":{\"start\":\"start_route\",\"via\":[\"318\",\"333\"],"
+      "\"to\":\"227\",\"length_m\":"), std::string::npos);
+  std::vector<EdgeId> edges;
+  const auto path = plan_route_reference(*course, "start_route", {"318", "333"}, "227", &edges);
+  EXPECT_NE(json.find("\"edges\":[" + std::to_string(edges.front())), std::string::npos);
+  // The last path point is the route's end: [x, y, yaw, s] with s the whole length.
+  char tail[64];
+  std::snprintf(tail, sizeof tail, ",%.17g]]", path->length());
+  EXPECT_NE(json.find(tail), std::string::npos);
+  // Thinned to the spacing, not every resampled point.
+  const std::size_t points = std::count(json.begin(), json.end(), '[');
+  EXPECT_LT(points, path->points().size());
+  EXPECT_THROW(
+    snapshot_to_json(*course, PlannedRoute{"no_such_start", {}, "227"}), std::runtime_error);
 }
 
 }  // namespace
