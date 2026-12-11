@@ -51,11 +51,11 @@ RECORD_TOPICS = (
 COURSE_TOPICS = ('/sim/signal_truth', *truth_config.TOPICS, *truth_config.LOCALIZATION_TOPICS)
 # The 2-D detector (T8a) is opt-in (`detector:=true`); with a model it publishes these, without one
 # it publishes nothing, so they are optional and recorded only when the detector is on.
-DETECTOR_TOPICS = ('/perception/detections',)
+DETECTOR_TOPICS = truth_config.DETECTOR_TOPICS
 # The camera observation node (T8b, `observation:=true`, needs the detector) publishes the typed
 # observations, and in a course session the truth observer's signs and signals move to reference
 # topics. Recorded only then, so optional.
-OBSERVATION_TOPICS = ('/perception/signs', '/perception/signals', *truth_config.OBSERVATION_TOPICS)
+CAMERA_OBSERVATION_TOPICS = truth_config.CAMERA_OBSERVATION_TOPICS
 BASIC_DIAGNOSTICS = (
     '/perception/course_features', '/perception/crossing_occupancy',
 )
@@ -64,7 +64,7 @@ BASIC_DIAGNOSTICS = (
 # The truth observer's topics exist only in a course session (the sim-only truth observer, D11).
 OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf', '/odometry/filtered', '/sim/signal_truth',
                           *truth_config.TOPICS, *truth_config.LOCALIZATION_TOPICS, *DETECTOR_TOPICS,
-                          *OBSERVATION_TOPICS, *truth_config.TRUTH_REFERENCE_TOPICS)
+                          *CAMERA_OBSERVATION_TOPICS, *truth_config.TRUTH_REFERENCE_TOPICS)
 RECORD_SERVICES = (
     '/authority/arm', '/authority/reset', '/authority/stop', '/authority/register_run',
     '/authority/cancel_run', '/authority/complete_run', '/authority/fault_run',
@@ -355,7 +355,7 @@ def assemble(context):
     if observation:
         if not detector:
             raise ValueError('observation:=true reads the detector: it needs detector:=true')
-        record_topics = (*record_topics, *(t for t in OBSERVATION_TOPICS if t not in record_topics))
+        record_topics = (*record_topics, *(t for t in CAMERA_OBSERVATION_TOPICS if t not in record_topics))
         if course:
             record_topics = (*record_topics, *truth_config.TRUTH_REFERENCE_TOPICS)
 
@@ -422,7 +422,7 @@ def assemble(context):
             settings['oracle'] = True  # replay refuses it as camera evidence (D11)
         settings['observation'] = {
             'enabled': True, 'params_file': observation_params, 'source': 'oracle' if oracle else 'camera',
-            'topics': list(OBSERVATION_TOPICS),
+            'topics': list(CAMERA_OBSERVATION_TOPICS),
             'truth_reference_topics': list(truth_config.TRUTH_REFERENCE_TOPICS) if course else [],
             'note': 'The camera observation node publishes /perception/signs, /perception/signals '
                     'and /perception/objects from the 2-D detector. In a course session the truth '

@@ -48,6 +48,13 @@ TRUTH_REFERENCE_PARAMETERS = {'signs_topic': '/sim/truth_signs', 'signals_topic'
 TRUTH_REFERENCE_TOPICS = tuple(TRUTH_REFERENCE_PARAMETERS.values())
 # What only the camera observation node publishes (pedestrians and obstacle cars, with LiDAR range).
 OBSERVATION_TOPICS = ('/perception/objects',)
+# The 2-D detector's output (T8a), recorded only when `detector:=true`.
+DETECTOR_TOPICS = ('/perception/detections',)
+# What a session with the camera observation node records of it: its typed observations (the signs
+# and signals topics are the truth observer's too, one source per topic) and the object topic.
+CAMERA_OBSERVATION_TOPICS = ('/perception/signs', '/perception/signals', *OBSERVATION_TOPICS)
+# What a replay carries beyond the course topics when the recording has them.
+REPLAYED_OBSERVATION_TOPICS = (*OBSERVATION_TOPICS, *TRUTH_REFERENCE_TOPICS)
 LOCALIZATION_TOPICS = ('/sim/route_truth', '/localization/route_progress')
 INPUT_TOPICS = ('/sim/truth', '/sim/signal_truth')
 
