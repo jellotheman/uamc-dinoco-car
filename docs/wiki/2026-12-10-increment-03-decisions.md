@@ -525,3 +525,30 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
 - **2026-12-10, go-ahead.** The user approved stages S and A ("go wild") while
   away from the keyboard, so open questions are settled by the coordinator and
   recorded here, not asked. S3 stays waiting for a powered Pi.
+- **2026-12-10, T3a interface set.** Added 17 messages to `uamc_interfaces`
+  (existing messages untouched): `TaskState`, `NamedSourceRef`, `RouteProgress`,
+  `LandmarkEvent`, `ObservationMeta`, `SignalObservation`/`SignalState`,
+  `SignObservation`/`SignInstance`, `BayObservation`/`BayState`,
+  `ZoneObservation`/`ZoneState`, `ObjectObservation`/`ObjectInstance`,
+  `DecisionRecord`/`HandlerProposal`. `geometry_msgs` is a new dependency. No
+  topic is published, so the recording list is unchanged.
+  - **Choices.** `TaskState` keeps today's Basic fields as generic ones:
+    `phase_id` (Basic constants) plus a `phase` name, `state` (Travel, Hold,
+    Finish, Fault, so authority can revoke on Fault without knowing a task's
+    phases), `epoch` counter plus `epoch_since` (today's `reference_since`),
+    named `sources` (camera, scan) and `evidence_coverage` (bypass coverage).
+    Runtime `reverse_allowed` and `finish_status` are in; the task definition
+    (required inputs, finish rule, start pose, handlers) is configuration owned
+    by T3b's task-definition type, per the seams page. One `DecisionRecord` per
+    tick. Every observation shares `ObservationMeta`, so truth and camera
+    publishers differ only in `source`. Per-kind observation messages (not one
+    aggregate) keep each source's acquisition stamp separate for freshness.
+    No `vision_msgs` dependency: the detector output stays
+    `Detection2DArray` and these are the typed layer above it. Kept minimal:
+    nothing only T9-T11 might need beyond the listed observations.
+  - **Interface-control check.** Mismatches are listed in the new "Increment 3
+    interface set" section of `docs/design/interface-control.md` (no per-rule
+    revision, no deadline fields, no full state covariance, no predicted
+    intervals for moving traffic). Only that section was added.
+  - **Tests.** gtest `test_increment3_messages` (8 cases) pins constants,
+    defaults and that the occupancy values equal the Basic coverage values.

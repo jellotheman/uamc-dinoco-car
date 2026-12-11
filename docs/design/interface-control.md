@@ -409,6 +409,41 @@ and the action binding remain unchanged; versioned message type names require
 consumer migration. Historical and new replay each need independent
 verification, including isolation and service-event evidence.
 
+## Increment 3 interface set (T3a)
+
+These messages in `uamc_interfaces` declare the Intermediate Heat bindings of
+[IF-COURSE](#if-course), [IF-STATE](#if-state) and
+[IF-OBSERVATIONS](#if-observations). They are declarations only: no node
+publishes them yet, and `BasicStateV2` and `MissionStatusV2` stay live until
+the consumers migrate. All IDs (edges, landmarks, movements, signals, bays,
+zones) are the stable strings of the course overlay.
+
+| Message | Binds |
+| --- | --- |
+| `TaskState` | IF-STATE task and run progress: task, course revision, handler, phase, hold-engine state, `epoch` and `epoch_since`, route edge and `s`, runtime `reverse_allowed` and `finish_status`, named source references, reason. Carries Basic and Qualification state. |
+| `RouteProgress` | IF-STATE course matching: edge, `s`, `d`, heading error, localisation status, age and size of the last correction. |
+| `LandmarkEvent` | IF-OBSERVATIONS feature association: overlay landmark ID, kind, body-relative and along-route measurement, variance, confidence, source. |
+| `SignalObservation`, `SignObservation`, `BayObservation`, `ZoneObservation`, `ObjectObservation` | IF-OBSERVATIONS typed layer. Each carries an acquisition stamp, `ObservationMeta` (source camera, lidar, wifi, truth or fused; input `SourceRef`s; validity) and a list of items. Unknown is explicit in every item. |
+| `DecisionRecord` | IF-COURSE rule effect per decision: each handler's proposal, the chosen cap, hold and path owner. |
+
+`Detection2DArray` stays the detector output. These messages are the team's
+typed layer above it, so no `vision_msgs` dependency is added.
+
+Field-by-field review (2026-12-10). Mismatches left open:
+- IF-COURSE asks for each rule's source, revision, scope and activation. The
+  set carries the course revision and a feature ID per proposal, not a per-rule
+  revision; the overlay checksum stands in until rules change during a run.
+- IF-COURSE deadline, time source and expiry semantics (Semifinal) have no
+  field. Add them to `TaskState` when the Semifinal task defines them.
+- IF-STATE asks for quality or uncertainty. `RouteProgress` has `s` variance
+  and a status, not a full covariance; `d` and heading carry validity only.
+- IF-OBSERVATIONS moving traffic asks for the time basis and usable horizon of
+  gap evidence, and observed against predicted intervals. `ObjectInstance`
+  carries observed pose and velocity with a validity flag only; prediction is
+  deferred to Increment 5.
+- `TaskState.epoch` is a counter. Basic's `reference_since` stamp is kept as
+  `epoch_since`, so freshness rules that compare request stamps to it carry over.
+
 ## First practice bindings
 
 The first scene exercises source-stamped local lane following, tracking,

@@ -32,6 +32,28 @@ These declarations alone do not migrate the runtime or establish replay
 compatibility. The existing `ChangeAuthority` endpoint is deprecated for the
 migration; its schema remains available for archived service events.
 
+## Increment 3 interface set
+
+Declared by T3a; no node publishes these yet (so no topic is recorded), and the
+existing messages are unchanged. Edge, landmark, movement, signal, bay and zone
+fields hold the stable string IDs of the course overlay. See the
+[ICD binding](../../../docs/design/interface-control.md#increment-3-interface-set-t3a).
+
+| Message | Purpose |
+| --- | --- |
+| `TaskState` (with `NamedSourceRef`) | Generic task state replacing `BasicStateV2` in T3b: `task_id`, `handler`, `phase` and `phase_id`, `state` (Travel, Hold, Finish, Fault), `hold`, `epoch` (never decreases) with `epoch_since` (today's `reference_since`), `progress_m`, route edge and `s`, `reverse_allowed`, `finish_status`, named `sources` (Basic camera and scan), `evidence_coverage` (Basic bypass coverage), `reason`. The task definition (required inputs, finish rule, start pose, handlers) is configuration, not a message. |
+| `RouteProgress` | Edge, `s`, `d`, heading error, `status` (uninitialised, acquiring, localised, dead reckoning, lost), correction age and size. |
+| `LandmarkEvent` | Overlay landmark seen or crossed: kind, body-relative `ahead_m`, optional along-route `s`, variance, confidence. |
+| `ObservationMeta` | Source (`SOURCE_CAMERA`, `LIDAR`, `WIFI`, `TRUTH`, `FUSED`), producer, input `SourceRef`s, validity. Used by every observation, so truth and camera publishers differ only in this field. |
+| `SignalObservation` (`SignalState`) | Red, yellow, green or unknown per controlled movement. |
+| `SignObservation` (`SignInstance`) | Voted signs with class, matched landmark and optional range. |
+| `BayObservation` (`BayState`) | Free, occupied or unknown per bay, with optional relative pose. |
+| `ZoneObservation` (`ZoneState`) | Clear, occupied or unknown per zone (ring yield, junction exit). |
+| `ObjectObservation` (`ObjectInstance`) | Car, pedestrian or obstacle with pose and optional velocity. |
+| `DecisionRecord` (`HandlerProposal`) | One record per tick: every handler's proposal and the chosen cap, hold and path owner. |
+
+`gtest test_increment3_messages` pins the constants and defaults.
+
 ## Physical sensor topics
 
 | Topic | Message | Time and validity |
