@@ -22,6 +22,7 @@ state, permissions, and next actions refer to its own date.
 | 2026-12-10 | [A6-sim close](2026-12-10-a6-sim-close.md) | A6-sim merged and verified; environment, the A6-phys next step, and the open context-packet and plan-archive questions |
 | 2026-12-10 | [A6-phys Phase A](2026-12-10-a6-phys-phase-a.md) | Car-free A6-phys work done on `A6-phys` (not pushed): DRIVE firmware, `vehicle_link`, camera, actuator sweep, physical launch, review fixes and gates; the car steps next |
 | 2026-12-10 | [A6-phys Phase B, part 1](2026-12-10-a6-phys-phase-b-part-01.md) | T7 done and the `usb_cam` timestamp fix; T8 blocked on a flat drive battery; T9 board not detectable when hand-drawn |
+| 2026-12-11 | [Increment 3, stages S and A](2026-12-11-increment-03-stages-s-a.md) | Stages S and A done in simulation on `increment-3` at `f22c8a0` (not pushed; S3 waits for the Pi): tickets with commits, final gate, open items, ownership seams, and the stage B go-ahead as the next action |
 
 The rewrite-planning note was recovered from the original write in the
 **Rewrite planning** chat after its Temp file was unavailable. The Increment 1
