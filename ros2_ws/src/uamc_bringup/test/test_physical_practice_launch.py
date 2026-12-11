@@ -199,6 +199,8 @@ def test_perception_gets_the_profiles_physical_group(physical):
     assert (parameters['rear_axle_height'], parameters['lane_min_brightness'],
             parameters['paint_center_spacing_m']) == (0.042, 145, 0.37)
     assert type(parameters['lane_min_brightness']) is int
+    # The car's marks are white and the lane node has no default paint (T8f-a).
+    assert parameters['course_mark_paint'] == 'white'
     assert parameters['footprint_front'] == 0.281
 
 

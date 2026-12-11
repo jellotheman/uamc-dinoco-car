@@ -271,8 +271,20 @@ def test_white_stop_line_is_reported_and_published_as_a_camera_landmark_event(tm
     assert event.header.frame_id == 'base_link'
 
 
+def test_course_marks_without_a_paint_refuse_to_start_instead_of_defaulting_to_colour(tmp_path):
+    # T8f-a: the colour detector sees nothing on white paint, so there is no default paint.
+    env = dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST', ROS_LOG_DIR=str(tmp_path))
+    env.setdefault('ROS_DOMAIN_ID', '95')
+    exe = Path(get_package_prefix('uamc_perception')) / 'lib/uamc_perception/lane_perception'
+    done = subprocess.run(
+        [str(exe), '--ros-args', '-p', 'observe_course_marks:=true'], env=env,
+        capture_output=True, text=True, timeout=30, check=False)
+    assert done.returncode != 0
+    assert 'course_mark_paint' in done.stderr + done.stdout
+
+
 def test_colour_mode_ignores_white_paint_and_publishes_no_landmark_events_by_default(tmp_path):
-    parameters = {'observe_course_marks': 'true'}
+    parameters = {'observe_course_marks': 'true', 'course_mark_paint': 'colour'}
     features, landmarks = observe_marks(tmp_path, render_marks(np.zeros(5)), parameters)
     assert features and not any(f.stop_line_observed for f in features)
     assert landmarks == []

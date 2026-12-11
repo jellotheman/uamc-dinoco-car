@@ -53,22 +53,25 @@ public:
     rear_axle_height_ = declare_parameter("rear_axle_height", 0.045);
     lane_width_ = declare_parameter("paint_center_spacing_m", 0.37);
     minimum_brightness_ = declare_parameter("lane_min_brightness", 145);
-    // The paint of the stop line and the crosswalk: "colour" (the rehearsal paint, the default,
-    // so Qualification and the old Basic behave as before) or "white" (D6, the competition paint).
-    const auto paint = declare_parameter<std::string>("course_mark_paint", "colour");
-    if (paint != "colour" && paint != "white") {
-      throw std::runtime_error("course_mark_paint must be colour or white, not '" + paint + "'");
-    }
-    mark_options_.paint = paint == "white" ? MarkPaint::White : MarkPaint::Colour;
-    mark_options_.white_min_level = minimum_brightness_;
-    if (mark_options_.paint == MarkPaint::White) {
-      // White paint is confirmed over frames (a glare frame must not latch the mission); the
-      // colour paint is reported frame by frame as before.
-      const int window = static_cast<int>(declare_parameter("course_mark_vote_window", 5));
-      const int required = static_cast<int>(declare_parameter("course_mark_vote_required", 3));
-      confirmation_ = std::make_unique<MarkConfirmation>(observation::VoteRule{window, required});
-    }
-    if (declare_parameter("observe_course_marks", false)) {
+    const bool observing_marks = declare_parameter("observe_course_marks", false);
+    if (observing_marks) {
+      // The paint of the stop line and the crosswalk: "colour" (the rehearsal paint) or "white"
+      // (D6, the competition paint, and the car's). There is NO default (T8f-a): the colour
+      // detector sees nothing on white paint, so every launch that turns marks on says which
+      // paint it means (the sim from the Basic scene's `marks`, the car from its profile).
+      const auto paint = declare_parameter<std::string>("course_mark_paint");
+      if (paint != "colour" && paint != "white") {
+        throw std::runtime_error("course_mark_paint must be colour or white, not '" + paint + "'");
+      }
+      mark_options_.paint = paint == "white" ? MarkPaint::White : MarkPaint::Colour;
+      mark_options_.white_min_level = minimum_brightness_;
+      if (mark_options_.paint == MarkPaint::White) {
+        // White paint is confirmed over frames (a glare frame must not latch the mission); the
+        // colour paint is reported frame by frame as before.
+        const int window = static_cast<int>(declare_parameter("course_mark_vote_window", 5));
+        const int required = static_cast<int>(declare_parameter("course_mark_vote_required", 3));
+        confirmation_ = std::make_unique<MarkConfirmation>(observation::VoteRule{window, required});
+      }
       features_ = create_publisher<CourseFeatures>("/perception/course_features", 5);
       // Off by default: in a course session the truth observer already publishes the landmark
       // events the matcher snaps to, and two publishers would feed it the same crossing twice.

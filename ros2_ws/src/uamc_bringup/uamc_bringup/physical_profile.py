@@ -305,7 +305,12 @@ def validate(data):
 
     perception = data['perception']
     _keys(perception, {'rear_axle_height', 'lane_min_brightness', 'paint_center_spacing_m',
-                       'provenance'}, 'perception')
+                       'course_mark_paint', 'provenance'}, 'perception')
+    # The paint of the real track's stop lines and crosswalks. The lane node has no default for it
+    # (T8f-a): the colour detector sees nothing on white paint, so the car says which it means.
+    if perception['course_mark_paint'] not in ('white', 'colour'):
+        raise ValueError(
+            f"perception.course_mark_paint: expected 'white' or 'colour', got {perception['course_mark_paint']!r}")
     result['perception'] = {
         'rear_axle_height': _bounded_number(
             perception['rear_axle_height'], 'perception.rear_axle_height',
@@ -315,6 +320,7 @@ def validate(data):
         'paint_center_spacing_m': _bounded_number(
             perception['paint_center_spacing_m'], 'perception.paint_center_spacing_m',
             _MAX_PAINT_SPACING_M),
+        'course_mark_paint': perception['course_mark_paint'],
         'provenance': _provenance(perception['provenance'], 'perception.provenance'),
     }
 
