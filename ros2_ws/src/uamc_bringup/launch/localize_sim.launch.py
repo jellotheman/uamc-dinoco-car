@@ -12,7 +12,6 @@ the car's route driving comes with T9 onward.
 
 `declared_start:=start_junction` declares a start the car was not placed at (the wrong-start check).
 """
-import json
 from pathlib import Path
 
 from ament_index_python.packages import get_package_share_path
@@ -22,6 +21,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from uamc_bringup.effective_session import ODOM_ERROR_PRESETS
 from uamc_bringup.tracker_params import load_trackers, write_parameters_file
+from uamc_sim.course_world import load_manifest
 
 
 def assemble(context):
@@ -37,7 +37,7 @@ def assemble(context):
                          'Simulation session file')
     share = get_package_share_path('uamc_sim')
     data = get_package_share_path('uamc_course') / 'data'
-    manifest = json.loads((share / 'config/course_intermediate.json').read_text())
+    manifest = load_manifest(value('course'), share)
     files = {'graph_file': str(data / manifest['course']['graph']),
              'overlay_file': str(data / manifest['course']['overlay'])}
     route = {'route_start_id': manifest['start'], 'route_via': manifest['route']['via'],
@@ -56,7 +56,9 @@ def assemble(context):
              output='screen', parameters=[{'use_sim_time': True, **ODOM_ERROR_PRESETS[odom_error]}]),
         Node(package='uamc_localization', executable='course_matcher', name='course_matcher',
              output='screen',
-             parameters=[{'use_sim_time': True, **files, **route, 'start_id': declared}]),
+             parameters=[{'use_sim_time': True, **files, **route, 'start_id': declared,
+                          # No authority in this check: the run starts at the first odometry.
+                          'start_on_arm': False}]),
         Node(package='uamc_mission', executable='sim_route_driver', name='sim_route_driver',
              output='screen',
              parameters=[{'use_sim_time': True, **files, **route, 'session_file': session_file, **driver}]),
@@ -65,6 +67,9 @@ def assemble(context):
 
 def generate_launch_description():
     return LaunchDescription([
+        DeclareLaunchArgument('course', default_value='intermediate',
+                              description='The course scene (config/course_<name>.json) the '
+                                          'simulator was started with'),
         DeclareLaunchArgument('session_file', default_value='',
                               description='A session file whose environment is Simulation (guard '
                                           'of the sim-only route driver)'),

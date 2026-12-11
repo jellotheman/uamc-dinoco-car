@@ -36,6 +36,8 @@
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
+#include "tf2_ros/buffer.h"
+#include "tf2_ros/transform_listener.h"
 #include "uamc_interfaces/action/drive_practice.hpp"
 #include "uamc_interfaces/msg/authority_status.hpp"
 #include "uamc_interfaces/msg/decision_record.hpp"
@@ -168,6 +170,10 @@ public:
     course_session_ = settings_.value("scene").toObject().contains("course");
     if (course_session_) {
       course_model_ = load_course_view(settings_, path);
+      // The matcher's pose is the `map` frame's: the car's base_link in `map`, from the matcher's
+      // map -> odom and the odometry's odom -> base_link, as any other consumer reads it.
+      tf_buffer_ = std::make_unique<tf2_ros::Buffer>(node_->get_clock());
+      tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_, node_, false);
     }
     task_ = settings_.value("task").toString("obstacle_stop").toStdString();
     session_ = settings_.value("session_id").toString().toStdString();
@@ -573,7 +579,8 @@ private:
       "Stopping assessment: " + text(stopping_.item->reason) : "Stopping assessment unknown");
   }
 
-  // The matcher's pose is only drawn while it has one: localised or dead reckoning.
+  // The car in `map`, drawn only while the matcher has a pose (localised or dead reckoning) and
+  // the transform tree has one for base_link.
   std::optional<Pose2d> map_pose(int64_t now) const
   {
     if (!course_model_ || !progress_.current(now)) {
@@ -583,9 +590,14 @@ private:
     if (p.status != Progress::LOCALISED && p.status != Progress::DEAD_RECKONING) {
       return std::nullopt;
     }
-    return course_model_->pose_on_route(p.route_s_m,
-      p.d_valid ? std::optional<double>(p.d_m) : std::nullopt,
-      p.psi_valid ? std::optional<double>(p.psi_rad) : std::nullopt);
+    try {
+      const auto transform = tf_buffer_->lookupTransform("map", "base_link", tf2::TimePointZero);
+      const auto & q = transform.transform.rotation;
+      return Pose2d{transform.transform.translation.x, transform.transform.translation.y,
+        uamc_assessment::yaw_from_quaternion(q.x, q.y, q.z, q.w)};
+    } catch (const tf2::TransformException &) {
+      return std::nullopt;
+    }
   }
 
   void refresh_task(int64_t now)
@@ -720,6 +732,8 @@ private:
   Observation<Signals> signals_;
   LandmarkLog landmarks_;
   bool course_session_{false};
+  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
+  std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
   std::optional<CourseModel> course_model_;
   std::string screenshot_path_;
   std::optional<MissionDisplay> result_;

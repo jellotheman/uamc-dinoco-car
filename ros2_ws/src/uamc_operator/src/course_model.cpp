@@ -41,35 +41,20 @@ std::optional<CourseModel> parse_course_view(const QJsonObject & document)
   model.revision = text(document.value("revision"));
   model.traffic_side = text(snapshot.value("traffic_side"));
 
-  std::map<int, std::pair<std::string, std::string>> ends;
-  for (const auto & item : snapshot.value("edges").toArray()) {
-    const auto edge = item.toObject();
-    ends[edge.value("id").toInt()] = {text(edge.value("from")), text(edge.value("to"))};
-  }
+  // The ring's circle and the junctions are the course library's: the snapshot carries them.
   std::set<int> ring_edges;
   for (const auto & item : snapshot.value("roundabouts").toArray()) {
     const auto ring = item.toObject();
-    // The centre is the mean of the ring's distinct nodes (they lie on a circle).
-    std::set<std::string> seen;
-    QPointF sum;
     for (const auto & id : ring.value("ring_edges").toArray()) {
       ring_edges.insert(id.toInt());
-      const auto edge = ends.find(id.toInt());
-      if (edge == ends.end()) {
-        continue;
-      }
-      for (const auto & node : {edge->second.first, edge->second.second}) {
-        if (nodes.count(node) && seen.insert(node).second) {
-          sum += nodes[node];
-        }
-      }
     }
-    if (!seen.empty()) {
-      model.roundabouts.push_back({text(ring.value("id")), sum / static_cast<double>(seen.size())});
-    }
+    model.roundabouts.push_back({text(ring.value("id")),
+        QPointF(ring.value("centre_x").toDouble(), ring.value("centre_y").toDouble())});
   }
-
-  std::map<std::pair<long, long>, std::set<std::string>> groups;
+  for (const auto & item : snapshot.value("junctions").toArray()) {
+    const auto junction = item.toObject();
+    model.junctions.emplace_back(junction.value("x").toDouble(), junction.value("y").toDouble());
+  }
   for (const auto & item : snapshot.value("edges").toArray()) {
     const auto edge = item.toObject();
     const auto from = nodes.find(text(edge.value("from")));
@@ -79,18 +64,6 @@ std::optional<CourseModel> parse_course_view(const QJsonObject & document)
     }
     model.lanes.push_back({from->second, to->second, edge.value("dotted").toBool(),
         ring_edges.count(edge.value("id").toInt()) > 0});
-    for (const auto & end : {std::make_pair(text(edge.value("from")), from->second),
-        std::make_pair(text(edge.value("to")), to->second)})
-    {
-      groups[{std::lround(end.second.x() * 1000.0), std::lround(end.second.y() * 1000.0)}]
-        .insert(end.first);
-    }
-  }
-  // Co-located nodes (three or more) are a junction's centre.
-  for (const auto & group : groups) {
-    if (group.second.size() >= 3) {
-      model.junctions.emplace_back(group.first.first / 1000.0, group.first.second / 1000.0);
-    }
   }
 
   std::map<std::string, std::string> signal_of_line;
@@ -145,8 +118,6 @@ std::optional<CourseModel> parse_course_view(const QJsonObject & document)
       continue;
     }
     model.route.points.emplace_back(point.at(0).toDouble(), point.at(1).toDouble());
-    model.route.yaw.push_back(point.at(2).toDouble());
-    model.route.s.push_back(point.at(3).toDouble());
   }
 
   if (model.lanes.empty()) {
@@ -168,32 +139,6 @@ std::optional<CourseModel> parse_course_view(const QJsonObject & document)
     model.bounds = QRectF(low, high).adjusted(-1.0, -1.0, 1.0, 1.0);
   }
   return model;
-}
-
-std::optional<Pose2d> CourseModel::pose_on_route(
-  double route_s_m, std::optional<double> d_m, std::optional<double> psi_rad) const
-{
-  if (route.s.empty() || !std::isfinite(route_s_m)) {
-    return std::nullopt;
-  }
-  const double s = std::clamp(route_s_m, route.s.front(), route.s.back());
-  const auto upper = std::lower_bound(route.s.begin(), route.s.end(), s);
-  const std::size_t hi = std::min<std::size_t>(upper - route.s.begin(), route.s.size() - 1);
-  const std::size_t lo = hi > 0 && route.s[hi] > s ? hi - 1 : hi;
-  const double span = route.s[hi] - route.s[lo];
-  const double t = span > 1e-9 ? (s - route.s[lo]) / span : 0.0;
-  const QPointF p = route.points[lo] + (route.points[hi] - route.points[lo]) * t;
-  // The tangent changes slowly between samples, so the nearer sample's heading is close enough.
-  const double yaw = route.yaw[t < 0.5 ? lo : hi];
-  Pose2d pose{p.x(), p.y(), yaw};
-  if (d_m && std::isfinite(*d_m)) {
-    pose.x += -std::sin(yaw) * *d_m;
-    pose.y += std::cos(yaw) * *d_m;
-  }
-  if (psi_rad && std::isfinite(*psi_rad)) {
-    pose.yaw += *psi_rad;
-  }
-  return pose;
 }
 
 std::optional<CourseModel> load_course_view(

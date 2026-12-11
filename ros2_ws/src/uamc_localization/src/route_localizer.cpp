@@ -27,10 +27,10 @@ std::string format(const char * pattern, ...)
   return buffer;
 }
 
-bool line_like(LandmarkKind kind)
+// A line across the lane (as against a sign or bay beside it) also fixes the sideways offset.
+bool line_like(uamc_course::LandmarkKind kind)
 {
-  return kind == LandmarkKind::StopLine || kind == LandmarkKind::Crosswalk ||
-         kind == LandmarkKind::Finish;
+  return kind == uamc_course::LandmarkKind::StopLine || kind == uamc_course::LandmarkKind::Crosswalk;
 }
 }  // namespace
 
@@ -59,37 +59,10 @@ const char * to_string(SnapOutcome outcome)
 LandmarkIndex::LandmarkIndex(
   const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path)
 {
-  const auto & overlay = course.overlay();
-  // Positions come from the overlay, never from a report: a source that states none (the lane
+  // Positions come from the course, never from a report: a source that states none (the lane
   // image, a detector) snaps the same way as the truth observer, which does.
-  auto on_edge = [&](const std::string & id, LandmarkKind kind, uamc_course::EdgeId edge, double offset) {
-      Entry entry;
-      entry.kind = kind;
-      for (const auto & span : path.spans()) {
-        if (span.edge == edge) {
-          entry.s_m.push_back(std::clamp(span.s_begin + offset, span.s_begin, span.s_end));
-        }
-      }
-      entries_[id] = std::move(entry);
-    };
-  for (const auto & line : overlay.stop_lines) {
-    on_edge(line.id, LandmarkKind::StopLine, line.edge, line.offset_m);
-  }
-  for (const auto & walk : overlay.crosswalks) {
-    on_edge(walk.id, LandmarkKind::Crosswalk, walk.edge, walk.offset_m);
-  }
-  for (const auto & sign : overlay.signs) {
-    on_edge(sign.id, LandmarkKind::Sign, sign.edge, sign.offset_m);
-  }
-  for (const auto & bay : overlay.parking_bays) {
-    Entry entry;
-    entry.kind = LandmarkKind::Bay;
-    for (const auto & span : path.spans()) {
-      if (span.edge == bay.edge) {
-        entry.s_m.push_back(path.project(bay.x, bay.y, span.s_begin, span.s_end).s);
-      }
-    }
-    entries_[bay.id] = std::move(entry);
+  for (const auto & landmark : course.landmarks()) {
+    entries_[landmark.id] = {landmark.kind, path.s_of_edge_offset(landmark.edge, landmark.offset_m)};
   }
 }
 
@@ -111,6 +84,7 @@ std::string RouteLocalizer::start(const uamc_course::StartPose & start)
   started_ = false;
   lost_ = false;
   last_.reset();
+  map_from_odom_.reset();
   history_.clear();
   records_.clear();
   correction_.reset();
@@ -161,6 +135,7 @@ void RouteLocalizer::update_odometry(const OdomSample & sample)
   if (!last_) {
     last_ = sample;
     history_.push_back({sample.stamp_ns, s_, d_, psi_, travel_});
+    anchor_map_from_odom();
     return;
   }
   if (sample.stamp_ns <= last_->stamp_ns) {return;}
@@ -246,16 +221,8 @@ SnapRecord RouteLocalizer::snap(const LandmarkObservation & observation)
     (lateral ? observation.lateral_m * std::sin(psi_measured) : 0.0);
 
   // A route can drive a landmark's edge twice: take the pass nearest the estimate.
-  double innovation = std::numeric_limits<double>::infinity();
-  double landmark_s = 0.0;
-  for (const double candidate : landmark->s_m) {
-    const double nu = candidate - along_back - at.s;
-    if (std::fabs(nu) < std::fabs(innovation)) {
-      innovation = nu;
-      landmark_s = candidate;
-    }
-  }
-  (void)landmark_s;
+  const double innovation = uamc_course::nearest_pass(landmark->s_m, at.s + along_back) -
+    along_back - at.s;
   double variance = observation.ahead_variance_m2 > 0.0 ?
     observation.ahead_variance_m2 : config_.default_ahead_sigma_m * config_.default_ahead_sigma_m;
   // A sign or bay stands beside the lane: its distance ahead along the car's heading is not the
@@ -305,6 +272,7 @@ SnapRecord RouteLocalizer::snap(const LandmarkObservation & observation)
     lateral_valid_ = true;
     lateral_travel_ = std::max(0.0, travel_ - at.travel);
   }
+  anchor_map_from_odom();
   correction_ = Correction{last_->stamp_ns, std::fabs(applied), observation.landmark_id};
   ++accepted_;
   consecutive_rejections_ = 0;
@@ -370,9 +338,8 @@ Progress RouteLocalizer::progress() const
   return out;
 }
 
-std::optional<MapFromOdom> RouteLocalizer::map_from_odom() const
+void RouteLocalizer::anchor_map_from_odom()
 {
-  if (!started_ || !last_) {return std::nullopt;}
   const auto point = path_->at(s_);
   double x = point.x;
   double y = point.y;
@@ -386,7 +353,7 @@ std::optional<MapFromOdom> RouteLocalizer::map_from_odom() const
   out.yaw = wrap_angle(yaw - last_->yaw);
   out.x = x - (std::cos(out.yaw) * last_->x - std::sin(out.yaw) * last_->y);
   out.y = y - (std::sin(out.yaw) * last_->x + std::cos(out.yaw) * last_->y);
-  return out;
+  map_from_odom_ = out;
 }
 
 }  // namespace uamc_localization

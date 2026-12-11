@@ -34,6 +34,11 @@ the interface messages.
   crosswalk, finish) also gives `d` and `psi` from `lateral_m` and `yaw_rad`; they stay valid for
   1 m of travel. Corrections are applied at once (D3's spread over 0.3 to 0.5 m is not done: the
   tracker does not read `s`, and a heading or offset change is small for a line; open item).
+  A landmark is placed by `uamc_course` (`landmarks()` and `ArcLengthPath::s_of_edge_offset`, every pass); the one nearest the estimate is used.
+- **Start at Arm.** The run starts, and `map` to `odom` is initialised from the declared start, when
+  `/authority/status` shows a new armed run (a new `identity.arm_id`); a second run in the same session
+  starts again, and odometry before Arm is not counted. `start_on_arm:=false` starts at the first odometry
+  sample instead, for the sim checks that have no authority (`localize_sim.launch.py`).
 - **Jump gate.** A snap whose innovation exceeds `clamp(4 sqrt(P + R), 0.30, 1.5)` m is rejected
   and recorded (`records()`, `RouteProgress.snaps_rejected`, `reason`). Events that cannot be used
   (unknown landmark, not on this route, invalid, frozen) are ignored with a recorded reason, not
@@ -70,7 +75,7 @@ ros2 run uamc_localization course_matcher --ros-args -p use_sim_time:=true \
 | `/odometry/filtered` | `nav_msgs/Odometry` in | The EKF output (physical) or `sim_odom_relay` (simulation): pose in `odom`. The EKF keeps `odom` to `base_link`. |
 | `/perception/landmarks` | `LandmarkEvent` in | From any source: lane image, detector (T7, T8), truth observer. |
 | `/localization/route_progress` | `RouteProgress` out | At the odometry rate, stamped with the odometry. `frame_id` `map`. `edge_id`/`s_m` along the edge, `route_s_m` along the whole route. Mission turns it into `RouteCursor` with `route_cursor_from_progress`. |
-| `/tf` | `map` to `odom` out | The route point at `s` (shifted by `d` and turned by `psi` while valid) composed with the inverse of the odometry pose. It jumps at a snap, as REP-105 allows for `map`. |
+| `/tf` | `map` to `odom` out | The route point at `s` (shifted by `d` and turned by `psi` while valid) composed with the inverse of the odometry pose. It is held between snaps and steps only at an accepted snap (and at the start), as REP-105 allows for `map`; odometry carries the car in between, so the pose from `map` to `base_link` is smooth. |
 
 A start that cannot be resolved (no task start and no `start_id`, an unknown ID, off the route)
 leaves the matcher publishing status UNINITIALISED with the reason; it does not stop the node.

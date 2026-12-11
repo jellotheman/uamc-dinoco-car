@@ -2,6 +2,7 @@
 scene, feed it the Increment 3 topics, and check what it subscribed to, what it says and what it
 drew. Needs the built workspace; uses ROS domain 80 (pinned in CMakeLists.txt)."""
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -9,11 +10,12 @@ import subprocess
 import time
 
 from ament_index_python.packages import get_package_prefix, get_package_share_path
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, TransformStamped
 import numpy as np
 from PIL import Image
 import pytest
 import rclpy
+from tf2_ros import TransformBroadcaster
 from uamc_interfaces.msg import (
     DecisionRecord, HandlerProposal, LandmarkEvent, ObservationMeta, RouteProgress,
     SignalObservation, SignalState, TaskState)
@@ -44,9 +46,23 @@ def old_settings():
             'backend_session_id': 'b1', 'scene': scene, 'obstacle': 'in_path', 'profile': {}}
 
 
-def feed(node, publishers):
-    """One round of the Increment 3 topics: a car on the route, a red light, a stop line crossed."""
+def transform(stamp, parent, child, x, y, yaw):
+    message = TransformStamped()
+    message.header.stamp, message.header.frame_id, message.child_frame_id = stamp, parent, child
+    message.transform.translation.x, message.transform.translation.y = x, y
+    message.transform.rotation.z, message.transform.rotation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+    return message
+
+
+def feed(node, publishers, with_map=True):
+    """One round of the Increment 3 topics: a car on the route, a red light, a stop line crossed.
+    The matcher's pose comes from the `map` frame: map -> odom (the matcher) and odom -> base_link
+    (the odometry), here with the car at the route's start and an odometry frame 5 m west of it."""
     stamp = node.get_clock().now().to_msg()
+    if with_map:
+        node.broadcaster.sendTransform([
+            transform(stamp, 'map', 'odom', 15.29 - 5.0, 1.54, 1.597),
+            transform(stamp, 'odom', 'base_link', 0.0, 0.0, 0.0)])
     truth = PoseStamped()
     truth.header.stamp = stamp
     truth.pose.position.x, truth.pose.position.y = 15.29, 2.0
@@ -100,7 +116,7 @@ TYPES = {
 }
 
 
-def run_view(tmp_path, settings, name, publish=True, replay=False):
+def run_view(tmp_path, settings, name, publish=True, replay=False, with_map=True):
     session = tmp_path / name / 'session.json'
     session.parent.mkdir()
     session.write_text(json.dumps(settings))
@@ -116,6 +132,7 @@ def run_view(tmp_path, settings, name, publish=True, replay=False):
     os.environ.update(ROS_DOMAIN_ID='80', ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
     rclpy.init()
     node = rclpy.create_node('operator_view_test')
+    node.broadcaster = TransformBroadcaster(node)
     publishers = {topic: node.create_publisher(kind, topic, 10) for topic, kind in TYPES.items()}
     process = subprocess.Popen(command, env=environment)
     subscribed = set()
@@ -124,7 +141,7 @@ def run_view(tmp_path, settings, name, publish=True, replay=False):
         while process.poll() is None and time.monotonic() < deadline:
             subscribed |= {t for t, p in publishers.items() if p.get_subscription_count() > 0}
             if publish:
-                feed(node, publishers)
+                feed(node, publishers, with_map)
             rclpy.spin_once(node, timeout_sec=0.05)
         assert process.poll() == 0, 'the view did not close itself after its screenshot'
     finally:
@@ -163,6 +180,15 @@ def test_course_session_subscribes_draws_and_reports(tmp_path):
     assert count(png, AMBER, 30) > 200
     assert texts['map_pose_drawn'] is True and count(png, MAP_POSE) > 20
     assert count(png, RED_LAMP) > 8
+
+
+def test_the_matcher_pose_is_not_drawn_without_a_map_transform(tmp_path):
+    # The matcher reports itself localised, but nothing says where `map` puts base_link: the
+    # operator draws no pose of its own from the route position.
+    png, texts, _ = run_view(tmp_path, course_settings(), 'course-no-map', with_map=False)
+    assert 'localised' in texts['progress']
+    assert texts['map_pose_drawn'] is False and count(png, MAP_POSE, 12) < 5  # text fringes are near, not equal
+    assert count(png, AMBER, 30) > 200
 
 
 def test_course_session_without_the_new_topics_says_no_data(tmp_path):

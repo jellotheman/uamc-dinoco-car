@@ -10,6 +10,7 @@
   <depend>rclcpp</depend>
   <depend>rclcpp_action</depend>
   <depend>sensor_msgs</depend>
+  <depend>tf2_ros</depend>
   <depend>uamc_interfaces</depend>
   <depend>uamc_assessment</depend>
   <depend>uamc_task</depend>
@@ -20,6 +21,7 @@
   <test_depend>python3-numpy</test_depend>
   <test_depend>python3-pil</test_depend>
   <test_depend>rclpy</test_depend>
+  <test_depend>tf2_ros_py</test_depend>
   <test_depend>uamc_sim</test_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

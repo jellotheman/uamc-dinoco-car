@@ -80,9 +80,7 @@ struct CourseRoute
   std::string to;
   double length_m{};
   std::vector<int> edges;
-  std::vector<QPointF> points;
-  std::vector<double> yaw;
-  std::vector<double> s;
+  std::vector<QPointF> points;  ///< the drawn reference path, about every 5 cm
 };
 
 struct CourseModel
@@ -101,12 +99,6 @@ struct CourseModel
   std::vector<CourseBay> bays;
   std::vector<CourseSignal> heads;
   CourseRoute route;
-
-  // The pose at distance `route_s_m` along the planned route, moved left by `d_m` and turned by
-  // `psi_rad` when those are known (a `RouteProgress` with `d_valid` / `psi_valid`). Empty if the
-  // model has no route; `route_s_m` is clamped to the route.
-  std::optional<Pose2d> pose_on_route(
-    double route_s_m, std::optional<double> d_m = {}, std::optional<double> psi_rad = {}) const;
 };
 
 // Reads a `uamc.course_view/1` document. Empty if the schema is another or nothing is drawable.

@@ -45,6 +45,7 @@ CourseMatcher::CourseMatcher(const rclcpp::NodeOptions & options)
   const std::string to = text("route_to");
   route_id_ = text("route_id", "route");
   publish_tf_ = declare_parameter("publish_tf", true);
+  start_on_arm_ = declare_parameter("start_on_arm", true);
   const std::string odometry_topic = text("odometry_topic", "/odometry/filtered");
 
   LocalizerConfig config;
@@ -80,16 +81,7 @@ CourseMatcher::CourseMatcher(const rclcpp::NodeOptions & options)
   }
   const auto path = uamc_course::plan_route_reference(*course_, planned_from, via, to);
   localizer_ = std::make_unique<RouteLocalizer>(course_, path, config);
-  if (start_id_.empty()) {
-    start_problem_ = "the task declares no start and none was given";
-  } else if (const auto * start = course_->find_start(start_id_)) {
-    start_problem_ = localizer_->start(*start);
-  } else {
-    start_problem_ = "unknown start '" + start_id_ + "'";
-  }
-  if (!start_problem_.empty()) {
-    RCLCPP_ERROR(get_logger(), "No usable declared start: %s", start_problem_.c_str());
-  }
+  start_problem_ = start_on_arm_ ? "waiting for the run to be armed" : "waiting for odometry";
 
   progress_pub_ = create_publisher<RouteProgress>("/localization/route_progress", 10);
   if (publish_tf_) {
@@ -100,10 +92,42 @@ CourseMatcher::CourseMatcher(const rclcpp::NodeOptions & options)
     [this](nav_msgs::msg::Odometry::ConstSharedPtr m) {on_odometry(*m);});
   landmark_sub_ = create_subscription<LandmarkEvent>(
     "/perception/landmarks", 20, [this](LandmarkEvent::ConstSharedPtr m) {on_landmark(*m);});
+  if (start_on_arm_) {
+    authority_sub_ = create_subscription<uamc_interfaces::msg::AuthorityStatusV2>(
+      "/authority/status", 10,
+      [this](uamc_interfaces::msg::AuthorityStatusV2::ConstSharedPtr m) {on_authority(*m);});
+  }
   RCLCPP_INFO(
-    get_logger(), "Course matcher: course %s r%s, route %.2f m from '%s', declared start '%s'%s",
+    get_logger(), "Course matcher: course %s r%s, route %.2f m from '%s', declared start '%s', %s",
     course_->course_id().c_str(), course_revision_.c_str(), path->length(), planned_from.c_str(),
-    start_id_.c_str(), start_problem_.empty() ? "" : " (refused)");
+    start_id_.c_str(), start_on_arm_ ? "run starts at Arm" : "run starts at the first odometry");
+}
+
+void CourseMatcher::begin_run()
+{
+  run_started_ = true;
+  if (start_id_.empty()) {
+    start_problem_ = "the task declares no start and none was given";
+  } else if (const auto * start = course_->find_start(start_id_)) {
+    start_problem_ = localizer_->start(*start);
+  } else {
+    start_problem_ = "unknown start '" + start_id_ + "'";
+  }
+  if (!start_problem_.empty()) {
+    RCLCPP_ERROR(get_logger(), "No usable declared start: %s", start_problem_.c_str());
+  } else {
+    RCLCPP_INFO(get_logger(), "Run started from declared start '%s'", start_id_.c_str());
+  }
+}
+
+void CourseMatcher::on_authority(const uamc_interfaces::msg::AuthorityStatusV2 & message)
+{
+  // A new arm identity is a new run. Status is repeated while armed, so the same one is ignored.
+  if (!message.armed || message.identity.arm_id.empty() || message.identity.arm_id == arm_id_) {
+    return;
+  }
+  arm_id_ = message.identity.arm_id;
+  begin_run();
 }
 
 RouteProgress CourseMatcher::progress_message(const Progress & progress) const
@@ -146,6 +170,9 @@ void CourseMatcher::on_odometry(const nav_msgs::msg::Odometry & message)
   sample.yaw = uamc_assessment::yaw_from_quaternion(q.x, q.y, q.z, q.w);
   if (!std::isfinite(sample.x) || !std::isfinite(sample.y) || !std::isfinite(sample.yaw)) {
     return;
+  }
+  if (!run_started_ && !start_on_arm_) {
+    begin_run();
   }
   localizer_->update_odometry(sample);
   Progress progress = localizer_->progress();

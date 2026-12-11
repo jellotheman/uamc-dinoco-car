@@ -46,16 +46,15 @@ struct LocalizerConfig
   double history_s = 5.0;
 };
 
-enum class LandmarkKind { Unknown = 0, StopLine = 1, Crosswalk = 2, Sign = 3, Finish = 4, Bay = 5 };
-
 /// Where an overlay landmark lies on the route: every route position where its edge is driven
-/// (a route may use an edge twice). Built once from the snapshot and the route path.
+/// (a route may use an edge twice), from the path's one landmark-to-`s` mapping. Built once from
+/// the snapshot and the route path.
 class LandmarkIndex
 {
 public:
   struct Entry
   {
-    LandmarkKind kind = LandmarkKind::Unknown;
+    uamc_course::LandmarkKind kind = uamc_course::LandmarkKind::StopLine;
     std::vector<double> s_m;  ///< route arc length of each pass; empty if not on the route
   };
 
@@ -180,10 +179,14 @@ public:
 
   /// Current state at the latest odometry sample.
   Progress progress() const;
-  /// `map` <- `odom` for the latest odometry sample: the estimated map pose of the rear axle
+  /// `map` <- `odom`: the slow correction frame (REP-105). It is set at the first odometry sample
+  /// after `start` and again at each accepted snap, to the estimated map pose of the rear axle
   /// (the route point at `s`, shifted by `d` and turned by `psi` while those are valid) composed
-  /// with the inverse of the odometry pose. Empty before the first sample.
-  std::optional<MapFromOdom> map_from_odom() const;
+  /// with the inverse of the odometry pose, and held between snaps. So the car's heading wobble
+  /// in its lane is not absorbed into it, and a rejected snap leaves it alone. It steps at a
+  /// snap; the tracker does not read it, so the step is not smoothed. Empty before the first
+  /// sample.
+  std::optional<MapFromOdom> map_from_odom() const {return map_from_odom_;}
 
   const std::vector<SnapRecord> & records() const {return records_;}
   const uamc_course::ArcLengthPath & path() const {return *path_;}
@@ -208,6 +211,7 @@ private:
   };
 
   HistoryEntry history_at(std::int64_t stamp_ns) const;
+  void anchor_map_from_odom();
   double sigma_at_travel(double travel) const;
   Status status() const;
 
@@ -220,6 +224,7 @@ private:
   bool frozen_ = false;
   bool lost_ = false;
   std::optional<OdomSample> last_;
+  std::optional<MapFromOdom> map_from_odom_;
   double s_ = 0.0;
   double d_ = 0.0;
   double psi_ = 0.0;

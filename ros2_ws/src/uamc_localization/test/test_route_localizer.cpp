@@ -222,10 +222,10 @@ TEST_F(LocalizerTest, LandmarkIndexPlacesEveryLandmarkOnEachPassOfItsEdge)
 {
   LandmarkIndex index(*course, *two_laps);
   ASSERT_NE(index.find("sl_1"), nullptr);
-  EXPECT_EQ(index.find("sl_1")->kind, LandmarkKind::StopLine);
+  EXPECT_EQ(index.find("sl_1")->kind, uamc_course::LandmarkKind::StopLine);
   EXPECT_EQ(index.find("sl_1")->s_m.size(), 2U);
   EXPECT_NEAR(index.find("sl_1")->s_m[1] - index.find("sl_1")->s_m[0], two_laps->length() / 2.0, 0.01);
-  EXPECT_EQ(index.find("bay_1")->kind, LandmarkKind::Bay);
+  EXPECT_EQ(index.find("bay_1")->kind, uamc_course::LandmarkKind::ParkingBay);
   // The bay's centre is at (6.0, 0.5); the route's first pass of its edge is the nearest one.
   const auto at_bay = two_laps->at(index.find("bay_1")->s_m[0]);
   EXPECT_NEAR(at_bay.x, 6.0, 0.2);
@@ -581,6 +581,49 @@ TEST_F(LocalizerTest, MapFromOdomPutsTheCarOnTheRouteAtItsEstimate)
   EXPECT_NEAR(mx, point.x, 1e-9);
   EXPECT_NEAR(my, point.y + localizer.progress().d_m, 1e-9);
   EXPECT_NEAR(myaw, point.yaw + localizer.progress().psi_rad, 1e-9);
+}
+
+TEST_F(LocalizerTest, MapFromOdomHoldsBetweenSnapsAndMovesOnlyAtAnAcceptedOne)
+{
+  RouteLocalizer localizer(course, one_lap);
+  ASSERT_EQ(localizer.start(*course->find_start("start")), "");
+  std::int64_t stamp = 1'000'000'000;
+  const auto feed = [&](double travelled, double yaw) {
+      stamp += 33'000'000;
+      localizer.update_odometry({stamp, 10.0 + travelled, 5.0, yaw});
+    };
+  feed(0.0, 0.0);
+  const auto held = localizer.map_from_odom();
+  ASSERT_TRUE(held);
+  // 3.8 m of odometry with the heading wobbling by up to 0.2 rad: the lane keeper's wobble is the
+  // car's, not a correction of the map frame.
+  for (int i = 1; i <= 115; ++i) {
+    feed(0.033 * i, 0.2 * std::sin(0.4 * i));
+    const auto now = localizer.map_from_odom();
+    ASSERT_TRUE(now);
+    EXPECT_DOUBLE_EQ(now->x, held->x);
+    EXPECT_DOUBLE_EQ(now->y, held->y);
+    EXPECT_DOUBLE_EQ(now->yaw, held->yaw);
+  }
+  // A rejected snap (a landmark seven metres away) leaves it alone.
+  LandmarkObservation far;
+  far.stamp_ns = stamp;
+  far.landmark_id = "sign_2";
+  far.crossed = true;
+  EXPECT_EQ(localizer.snap(far).outcome, SnapOutcome::Rejected);
+  EXPECT_DOUBLE_EQ(localizer.map_from_odom()->x, held->x);
+  EXPECT_DOUBLE_EQ(localizer.map_from_odom()->yaw, held->yaw);
+  // An accepted one moves it, and the car's estimated pose is then on the route at the new `s`.
+  LandmarkObservation line;
+  line.stamp_ns = stamp;
+  line.landmark_id = "sl_1";
+  line.crossed = true;
+  ASSERT_EQ(localizer.snap(line).outcome, SnapOutcome::Accepted);
+  const auto moved = localizer.map_from_odom();
+  ASSERT_TRUE(moved);
+  EXPECT_GT(std::fabs(moved->x - held->x) + std::fabs(moved->yaw - held->yaw), 0.05);
+  const auto point = one_lap->at(localizer.progress().route_s_m);
+  EXPECT_NEAR(moved->x + std::cos(moved->yaw) * 13.795 - std::sin(moved->yaw) * 5.0, point.x, 1e-9);
 }
 
 }  // namespace

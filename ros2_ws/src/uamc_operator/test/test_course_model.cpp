@@ -78,9 +78,13 @@ TEST(CourseModel, FindsTheJunctionAndTheRoundaboutRing)
   }
   EXPECT_GT(low, 0.3);
   EXPECT_LT(high, 1.0);
+  // The centre is the course library's circle, read from the snapshot, not recomputed here.
+  const auto ring_item = fixture().value("snapshot").toObject().value("roundabouts").toArray().at(0).toObject();
+  EXPECT_DOUBLE_EQ(model->roundabouts[0].centre.x(), ring_item.value("centre_x").toDouble());
+  EXPECT_DOUBLE_EQ(model->roundabouts[0].centre.y(), ring_item.value("centre_y").toDouble());
 }
 
-TEST(CourseModel, TheRouteIsTheDeclaredOneAndPosesFollowIt)
+TEST(CourseModel, TheRouteIsTheDeclaredOne)
 {
   const auto model = parse_course_view(fixture());
   ASSERT_TRUE(model);
@@ -90,28 +94,12 @@ TEST(CourseModel, TheRouteIsTheDeclaredOneAndPosesFollowIt)
   EXPECT_NEAR(model->route.length_m, 30.49, 0.01);
   ASSERT_GT(model->route.points.size(), 400u);
 
-  const auto start = model->pose_on_route(0.0);
-  ASSERT_TRUE(start);
-  EXPECT_NEAR(start->x, 15.29, 1e-6);
-  EXPECT_NEAR(start->y, 1.54, 1e-6);
-  EXPECT_NEAR(start->yaw, 1.597, 1e-3);  // the declared start heads north
-  // Beyond either end it is clamped to the route.
-  EXPECT_NEAR(model->pose_on_route(-3.0)->x, start->x, 1e-9);
-  const auto end = model->pose_on_route(1e6);
-  ASSERT_TRUE(end);
-  EXPECT_NEAR(end->x, model->route.points.back().x(), 1e-9);
-
-  // Half a metre along a nearly straight start is 0.5 m further on.
-  const auto along = model->pose_on_route(0.5);
-  EXPECT_NEAR(std::hypot(along->x - start->x, along->y - start->y), 0.5, 0.01);
-  // d moves the pose to the left of travel; psi turns it.
-  const auto left = model->pose_on_route(0.5, 0.1, 0.2);
-  EXPECT_NEAR(std::hypot(left->x - along->x, left->y - along->y), 0.1, 1e-9);
-  EXPECT_NEAR(left->yaw - along->yaw, 0.2, 1e-9);
-  EXPECT_LT(left->x, along->x);  // heading north, left is west
+  // The route is drawn from the exported reference points: it starts at the declared start.
+  EXPECT_NEAR(model->route.points.front().x(), 15.29, 1e-6);
+  EXPECT_NEAR(model->route.points.front().y(), 1.54, 1e-6);
 }
 
-TEST(CourseModel, NoRouteMeansNoRoutePose)
+TEST(CourseModel, NoRouteMeansNothingToDraw)
 {
   auto document = fixture();
   auto snapshot = document.value("snapshot").toObject();
@@ -120,7 +108,6 @@ TEST(CourseModel, NoRouteMeansNoRoutePose)
   const auto model = parse_course_view(document);
   ASSERT_TRUE(model);
   EXPECT_TRUE(model->route.points.empty());
-  EXPECT_FALSE(model->pose_on_route(1.0));
 }
 
 TEST(CourseModel, RefusesAnotherSchemaOrAnEmptyScene)

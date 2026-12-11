@@ -14,6 +14,7 @@
 #include "uamc_course/graph.hpp"
 #include "uamc_course/overlay.hpp"
 #include "uamc_course/reference.hpp"
+#include "uamc_interfaces/msg/authority_status_v2.hpp"
 #include "uamc_interfaces/msg/landmark_event.hpp"
 #include "uamc_interfaces/msg/route_progress.hpp"
 #include "uamc_localization/route_localizer.hpp"
@@ -22,6 +23,7 @@
 namespace
 {
 using namespace std::chrono_literals;
+using uamc_interfaces::msg::AuthorityStatusV2;
 using uamc_interfaces::msg::LandmarkEvent;
 using uamc_interfaces::msg::RouteProgress;
 
@@ -30,7 +32,7 @@ const std::string kData = UAMC_COURSE_DATA_DIR;
 class Rig
 {
 public:
-  explicit Rig(const std::string & declared_start)
+  explicit Rig(const std::string & declared_start, bool arm_now = true, bool start_on_arm = true)
   {
     rclcpp::NodeOptions options;
     options.parameter_overrides({
@@ -40,9 +42,11 @@ public:
         {"route_start_id", "start_route"},
         {"route_via", std::vector<std::string>{"318", "333"}},
         {"route_to", "227"},
+        {"start_on_arm", start_on_arm},
       });
     matcher = std::make_shared<uamc_localization::CourseMatcher>(options);
     peer = std::make_shared<rclcpp::Node>("matcher_test_peer");
+    authority = peer->create_publisher<AuthorityStatusV2>("/authority/status", 10);
     odometry = peer->create_publisher<nav_msgs::msg::Odometry>("/odometry/filtered", rclcpp::SensorDataQoS());
     landmarks = peer->create_publisher<LandmarkEvent>("/perception/landmarks", 20);
     progress_sub = peer->create_subscription<RouteProgress>(
@@ -58,6 +62,19 @@ public:
       uamc_course::load_overlay_file(kData + "/practice_intermediate_section_overlay.yaml"));
     path = uamc_course::plan_route_reference(*course, "start_route", {"318", "333"}, "227");
     localizer_index = std::make_unique<uamc_localization::LandmarkIndex>(*course, *path);
+    if (arm_now) {
+      arm("arm-1");
+    }
+  }
+
+  // The authority's status while armed under this arm identity (it is repeated; each call is one).
+  void arm(const std::string & arm_id)
+  {
+    AuthorityStatusV2 status;
+    status.armed = true;
+    status.identity.arm_id = arm_id;
+    authority->publish(status);
+    spin(30ms);
   }
 
   void spin(std::chrono::milliseconds duration)
@@ -103,6 +120,7 @@ public:
   std::shared_ptr<uamc_localization::CourseMatcher> matcher;
   std::shared_ptr<rclcpp::Node> peer;
   rclcpp::executors::SingleThreadedExecutor executor;
+  rclcpp::Publisher<AuthorityStatusV2>::SharedPtr authority;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odometry;
   rclcpp::Publisher<LandmarkEvent>::SharedPtr landmarks;
   rclcpp::Subscription<RouteProgress>::SharedPtr progress_sub;
@@ -181,6 +199,80 @@ TEST_F(MatcherNode, AWrongDeclaredStartIsRejectedAtTheFirstSnapAndReported)
   EXPECT_EQ(last.snaps_rejected, 1U);
   EXPECT_EQ(last.snaps_accepted, 0U);
   EXPECT_NE(last.reason.find("rejected"), std::string::npos);
+}
+
+TEST_F(MatcherNode, NoOdometryIsCountedBeforeArmAndTheRunStartsFromTheDeclaredStartAtArm)
+{
+  Rig rig("start_route", /*arm_now=*/false);
+  std::int64_t t = 1'000'000'000;
+  // The car is driven about before Arm: nothing is counted and nothing is published as a pose.
+  for (double s = 0.0; s <= 2.0; s += 0.1) {
+    t += 100'000'000;
+    rig.drive_to(s, t);
+  }
+  ASSERT_FALSE(rig.progress.empty());
+  EXPECT_EQ(rig.progress.back().status, RouteProgress::UNINITIALISED);
+  EXPECT_NE(rig.progress.back().reason.find("armed"), std::string::npos);
+  EXPECT_TRUE(rig.transforms.empty());
+  // Armed at route distance 2.0 m: the run starts from the declared start (s = 0 on the route)
+  // however far the odometry has already read.
+  rig.arm("arm-1");
+  t += 100'000'000;
+  rig.drive_to(2.0, t);
+  t += 100'000'000;
+  rig.drive_to(2.5, t);
+  EXPECT_EQ(rig.progress.back().status, RouteProgress::ACQUIRING);
+  EXPECT_NEAR(rig.progress.back().route_s_m, 0.5, 0.05);
+  EXPECT_FALSE(rig.transforms.empty());
+}
+
+TEST_F(MatcherNode, ANewArmStartsASecondRunAndTheSameArmDoesNot)
+{
+  Rig rig("start_route");
+  const double line_s = rig.localizer_index->find("sl_junction_south")->s_m.front();
+  std::int64_t t = 1'000'000'000;
+  rig.drive_to(0.0, t);
+  double s = 0.0;
+  while (s < line_s) {
+    s += 0.05;
+    t += 100'000'000;
+    rig.drive_to(s, t);
+  }
+  rig.cross("sl_junction_south", t);
+  rig.drive_to(s + 0.05, t + 100'000'000);
+  t += 100'000'000;
+  ASSERT_EQ(rig.progress.back().snaps_accepted, 1U);
+  const double first_run_s = rig.progress.back().route_s_m;
+  EXPECT_GT(first_run_s, 1.0);
+
+  // The authority repeats its status while armed: the same arm is the same run.
+  rig.arm("arm-1");
+  t += 100'000'000;
+  rig.drive_to(s + 0.10, t);
+  EXPECT_EQ(rig.progress.back().snaps_accepted, 1U);
+  EXPECT_NEAR(rig.progress.back().route_s_m, first_run_s + 0.05, 0.05);
+
+  // A new arm identity is a second run: the estimate is rebuilt from the declared start, and
+  // distance driven since is counted from there (the odometry is not reset between runs).
+  rig.arm("arm-2");
+  t += 100'000'000;
+  rig.drive_to(s + 0.15, t);
+  t += 100'000'000;
+  rig.drive_to(s + 0.65, t);
+  EXPECT_EQ(rig.progress.back().status, RouteProgress::ACQUIRING);
+  EXPECT_EQ(rig.progress.back().snaps_accepted, 0U);
+  EXPECT_NEAR(rig.progress.back().route_s_m, 0.5, 0.05);
+}
+
+TEST_F(MatcherNode, WithoutAnAuthorityTheRunStartsAtTheFirstOdometry)
+{
+  Rig rig("start_route", /*arm_now=*/false, /*start_on_arm=*/false);
+  std::int64_t t = 1'000'000'000;
+  rig.drive_to(3.0, t);
+  t += 100'000'000;
+  rig.drive_to(3.5, t);
+  EXPECT_EQ(rig.progress.back().status, RouteProgress::ACQUIRING);
+  EXPECT_NEAR(rig.progress.back().route_s_m, 0.5, 0.05);
 }
 
 TEST_F(MatcherNode, NoDeclaredStartMeansUninitialisedWithAReason)
