@@ -133,6 +133,27 @@ observer (`source = truth`); camera, LiDAR and Wi-Fi sources, gap evidence and
 moving-traffic fields are not built (stage B, Increment 5). Consumers read
 `ObservationMeta` and must not branch on the source.
 
+**Raw 2-D detections (T8a).** The camera detector (`uamc_perception`
+`object_detector`, off unless started) publishes `/perception/detections`,
+`vision_msgs/Detection2DArray`, below the typed layer. It is the input of the
+observation node (T8b), not a consumer-facing observation, and nothing in the
+motion path reads it.
+- **Header.** The source image's own `stamp` and `frame_id`, never `now()`;
+  every `Detection2D.header` repeats it. A frame with a zero stamp is skipped.
+- **Detection.** One `ObjectHypothesisWithPose` per box: `hypothesis.class_id` is
+  the class name from the configured class list (the nine sign names as the
+  overlay's `signs[].type`, `traffic_light`, `pedestrian`, `obstacle_car`),
+  `hypothesis.score` is objectness times class score in 0..1, and `bbox` is the
+  centre and size in the source image's pixels (x right, y down). `id` is empty
+  (no tracking).
+- **Rate and loss.** At most `rate_hz` (default 7) frames per second, always the
+  newest frame, so the array's age is the processing delay and older frames are
+  dropped without notice. An empty array is a processed frame with nothing in
+  it. With no usable model the topic has no messages at all, which is not the
+  same as an empty array: the observation node must treat it as no detector.
+- **QoS.** Reliable, depth 5. Light state is not a class (T8b reads the crop).
+- Recorded and replayed only in a session started with `detector:=true`.
+
 ### IF-LANE
 
 **Lane perception → mission, reference generation, tracking and authorization.**
@@ -451,8 +472,9 @@ zones) are the stable strings of the course overlay.
 | `SignalObservation`, `SignObservation`, `BayObservation`, `ZoneObservation`, `ObjectObservation` | IF-OBSERVATIONS typed layer. Each carries an acquisition stamp, `ObservationMeta` (source camera, lidar, wifi, truth or fused; input `SourceRef`s; validity) and a list of items. Unknown is explicit in every item. |
 | `DecisionRecord` | IF-COURSE rule effect per decision: each handler's proposal, the chosen cap, hold and path owner. |
 
-`Detection2DArray` stays the detector output. These messages are the team's
-typed layer above it, so no `vision_msgs` dependency is added.
+`Detection2DArray` stays the detector output (T8a, see IF-OBSERVATIONS). These
+messages are the team's typed layer above it, so the interface package itself
+adds no `vision_msgs` dependency.
 
 Topics (T6b): the observations are published on `/perception/signs`
 (`SignObservation`), `/perception/signals` (`SignalObservation`),

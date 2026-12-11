@@ -23,6 +23,7 @@ from uamc_interfaces.msg import (AuthorizedDrive, AuthorizedDriveV2, AuthoritySt
                                  MissionStatus, MissionStatusV2, ObservationMeta, RouteProgress,
                                  SignalObservation, SignObservation, ZoneObservation)
 from uamc_sim.domain import REPLAY_DOMAIN, live_domain
+from vision_msgs.msg import Detection2DArray
 
 
 # A course session (sim only) records the lamp truth and the truth observer's observations.
@@ -31,6 +32,8 @@ COURSE_TOPIC_TYPES = {
     '/perception/signals': SignalObservation, '/perception/bays': BayObservation,
     '/perception/zones': ZoneObservation, '/perception/landmarks': LandmarkEvent,
     '/sim/route_truth': RouteProgress, '/localization/route_progress': RouteProgress,
+    # The opt-in 2-D detector (T8a): only a session started with detector:=true records it.
+    '/perception/detections': Detection2DArray,
 }
 
 
@@ -256,6 +259,17 @@ def verify(args, settings, replay, executor, commands, recomputed, results, cloc
                 f'{name}: truth observations in a session that records no truth observer')
             if item.meta.source == ObservationMeta.SOURCE_CAMERA:
                 assert item.kind != item.KIND_UNKNOWN and item.ahead_valid, name
+    # The detector's output, when the session ran it, replays well formed: the source image's own
+    # stamp and frame, one named and scored box per detection (T8a).
+    for item in course_replayed.get('/perception/detections', []):
+        assert 'detector' in settings, '/perception/detections in a session that records no detector'
+        assert item.header.stamp.sec or item.header.stamp.nanosec, 'detections without the image stamp'
+        assert item.header.frame_id, 'detections without the image frame'
+        for detection in item.detections:
+            assert detection.header.stamp == item.header.stamp and detection.header.frame_id == item.header.frame_id
+            assert len(detection.results) == 1 and detection.results[0].hypothesis.class_id
+            assert 0.0 <= detection.results[0].hypothesis.score <= 1.0
+            assert detection.bbox.size_x > 0 and detection.bbox.size_y > 0
     return {
         'recorded_course_topics': course_recorded or {},
         'replayed_course_topics': {name: len(items) for name, items in (course_replayed or {}).items()},

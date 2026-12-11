@@ -47,11 +47,23 @@ delegates directly to `test-ros.sh` for CI compatibility.
   - Full test summary: `<dir>/log/test-result.txt`
   - Per-package build/test logs: `<dir>/log/build_*/` and `<dir>/log/test_*/`
 
+## Optional NCNN for the detector (T8a)
+
+`uamc_perception` builds its NCNN detector backend, `detect_image` and `ncnn_backend_test`
+only when `find_package(ncnn)` succeeds; without NCNN everything else, including the
+detector node (which then idles) and `detection_core_test`, builds and passes, so the gates
+work on a machine with no NCNN. To include NCNN, build it into a user prefix once (commands in the
+[perception README](../../ros2_ws/src/uamc_perception/README.md#ncnn)) and export
+`UAMC_NCNN_PREFIX=<prefix>` before `test-ros.sh`, `test-sim.sh` or `test-replay.sh`
+(the first passes it through its clean environment). The CMake status line says which case
+built. CI has no NCNN, so it runs the skipped-NCNN case.
+
 ## Increment 3 status in these checks
 
 Increment 3 (Intermediate Heat) is **partial**: stages S and A (course model,
 behaviour layer, course matcher, course-driven sim, operator course view) are
-done in simulation and replay; stages B (perception), C (junction, roundabout,
+done in simulation and replay; stage B has T7 (white marks) and T8a (the 2-D detector
+node, opt-in with `detector:=true`; T8b and T8c are not built); stages C (junction, roundabout,
 parking, end-to-end) and D (car checks) are not started. So the checks below
 cover the foundations only. There is no `test-sim.sh intermediate` mode yet (T12
 adds it), the `course` and `localize` modes run the Qualification task or a

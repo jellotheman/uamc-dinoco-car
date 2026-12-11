@@ -62,6 +62,16 @@ overlay IDs, because Basic has no course). The geometry the mission and the scor
 obstacle variants are `in_path`, `blocked`, and `absent`. Qualification also
 supports `adjacent` through its own scene.
 
+`detector:=true` (sim only, default false, any scene with the camera) also starts the
+2-D detector `object_detector` ([uamc_perception](../uamc_perception/README.md#2-d-detector-t8a-d5-sim-and-replay-only-until-the-car))
+with `detector_params:=FILE` (a ROS parameter YAML; the default
+`uamc_perception/config/detector.yaml` names no model, so the detector idles and says so).
+The recorder adds `/perception/detections` (optional for the session monitor, since a
+detector without a model publishes nothing), `session.json` gets a `detector` block (the
+parameter file, the topic and a note that nothing in the motion path reads it), and
+replay plays the topic when the bag has it. It is not in any default launch;
+`environment:=physical` refuses it for now.
+
 Every node (mission, authority, perception, the session monitor) is given the `task`
 parameter for any task, so a task of the registry cannot run silently as Qualification; an
 unknown task fails at launch, before a session is created. Only course-mark tasks (Basic)
@@ -1095,7 +1105,7 @@ directory is written:
 | Request | Why |
 | --- | --- |
 | `task:=basic_heat`, or any other task | Basic Heat on the car is Increment 3 (D8). |
-| `odom_error:=` anything but none, `bypass_tracker:=`, Basic options (including `marks:=`), `camera:=false` or `lidar:=false` | Simulation-only arguments; the car has the real camera and LiDAR. |
+| `odom_error:=` anything but none, `bypass_tracker:=`, `detector:=true`, Basic options (including `marks:=`), `camera:=false` or `lidar:=false` | Simulation-only arguments; the car has the real camera and LiDAR. |
 | A camera calibration that is missing, malformed, or for another image size or camera name | `load_camera_calibration`; `camera_intrinsics` writes it. |
 | A missing actuator calibration, or one the C++ loader or its caps check refuses for the profile's `max_speed_mps` and the car's `max_steering` | Run through the installed `calibration_check`. If the measured steering lock is below the car's `vehicle.max_steering_rad` (0.514), the message says to lower `vehicle.max_steering_rad` and `vehicle.min_turn_radius_m` together; the check has no tolerance. |
 | A practice cruise speed below the calibration's minimum moving speed | The car would never move. |

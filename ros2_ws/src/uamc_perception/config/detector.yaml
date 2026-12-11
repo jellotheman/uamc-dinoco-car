@@ -1,0 +1,24 @@
+# Parameters of the 2-D detector node (`object_detector`, T8a, D5). Model-agnostic: the model is
+# configuration. Without model_param/model_bin the node logs why and stays idle.
+# Pass it with `--ros-args --params-file` or the practice launch's `detector_params:=`.
+object_detector:
+  ros__parameters:
+    image_topic: /camera/image_raw
+    detections_topic: /perception/detections
+    # NCNN model files (not committed; see the package README). Absolute paths.
+    model_param: ""
+    model_bin: ""
+    class_names_file: ""   # the share directory's config/uamc_classes.txt for our classes
+    input_name: in0        # blob names: pnnx exports in0/out0, the old onnx2ncnn path images/output
+    output_name: out0
+    input_width: 416       # must be a multiple of 32 and match the model's export
+    input_height: 320
+    strides: [8, 16, 32]
+    rgb_input: false       # true if the model was trained on RGB
+    mean: []               # empty = none; else three values, applied as (pixel - mean) * norm
+    norm: []
+    score_threshold: 0.4
+    nms_threshold: 0.45
+    max_detections: 50
+    rate_hz: 7.0
+    num_threads: 2

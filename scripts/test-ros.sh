@@ -93,6 +93,11 @@ if (( !incremental )) && { (( ${#select_args[@]} > 0 )) || (( build_only )); }; 
 fi
 
 declare -a env_extra=()
+# The gate runs in a clean environment; an optional user-prefix NCNN install (see the
+# uamc_perception README) is passed through so the NCNN detector backend builds and is tested.
+if [[ -n "${UAMC_NCNN_PREFIX:-}" ]]; then
+  env_extra+=("UAMC_NCNN_PREFIX=$UAMC_NCNN_PREFIX")
+fi
 if (( incremental )); then
   if [[ -z "$incremental_dir" ]]; then
     # shellcheck source=lib/incremental.sh

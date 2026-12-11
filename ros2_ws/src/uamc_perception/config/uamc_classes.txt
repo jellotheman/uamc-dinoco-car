@@ -1,0 +1,19 @@
+# The detector's class list (T8a, D5): one name per line, in the model's class-index order.
+# Line 1 is class 0. Change it together with the model: the model's output has one score
+# column per line here, and the detector refuses a model whose output does not match.
+#
+# The nine TechFest sign faces, by the names the course overlay's `signs[].type` uses
+# (uamc_course; the sim's sign textures are stop, yield (the priority stand-in), roundabout, parking).
+stop
+parking
+priority
+crosswalk
+highway_entrance
+highway_exit
+roundabout
+one_way
+no_entry
+# Not signs.
+traffic_light
+pedestrian
+obstacle_car

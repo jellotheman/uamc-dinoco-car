@@ -43,6 +43,9 @@ PHYSICAL_TOPICS = (
 # observations; they are replayed when the recording has them.
 COURSE_TOPICS = ('/sim/signal_truth', *truth_config.TOPICS, *truth_config.LOCALIZATION_TOPICS)
 
+# The opt-in 2-D detector (T8a, `detector:=true`) records its Detection2DArray; replayed when present.
+DETECTOR_TOPICS = ('/perception/detections',)
+
 VERSIONED_VIEW_TOPICS = (
     '/perception/stopping', '/mission/status', '/mission/result', '/authority/status',
     '/drive/request', '/drive/authorized',
@@ -122,7 +125,7 @@ def assemble(context):
     reader = SequentialReader()
     reader.open(StorageOptions(uri=str(bag)), ConverterOptions('', ''))
     recorded = validate_topics(reader.get_all_topics_and_types())
-    topics += tuple(name for name in COURSE_TOPICS if name in recorded)
+    topics += tuple(name for name in (*COURSE_TOPICS, *DETECTOR_TOPICS) if name in recorded)
     legacy = [
         '/historical' + name if name.startswith('/drive/') else name
         for name in VERSIONED_VIEW_TOPICS

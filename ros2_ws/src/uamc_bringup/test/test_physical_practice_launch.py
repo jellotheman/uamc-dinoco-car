@@ -748,3 +748,11 @@ def test_scorers_refuse_a_physical_session_with_a_clear_message(physical, scorer
         capture_output=True, text=True)
     assert result.returncode != 0
     assert 'Physical session is not scored' in result.stdout + result.stderr
+
+
+def test_the_detector_is_simulation_only_and_refused_before_anything_is_created(physical):
+    launch, context, tmp_path, _, _ = physical
+    context.launch_configurations['detector'] = 'true'
+    with pytest.raises(ValueError, match='detector:=true is simulation only'):
+        assemble(launch, context)
+    assert not (tmp_path / 'recordings').exists()  # no evidence directory, no domain lock
