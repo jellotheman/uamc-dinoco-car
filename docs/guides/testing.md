@@ -69,7 +69,7 @@ which the `course` mode runs on its own recording of the route drive). Prints a 
 summary table and exits non-zero if any case fails.
 
 ```bash
-./scripts/test-sim.sh [quick|basic|qual|all|course|localize] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
+./scripts/test-sim.sh [quick|basic|qual|all|course|localize] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Modes:**
@@ -109,6 +109,14 @@ summary table and exits non-zero if any case fails.
     dead-reckons a drifting `odom` from a fit to the A4 hand measurements, so
     tracking runs on an odometry that is not ground truth; it combines with
     `--tracker`. The preset is recorded in `session.json`.
+  - `--marks colour|white`: Basic paint (T7, D6), passed to `practice.launch.py` as
+    `marks:=`. Only with the `basic` mode (the other modes reject it). `colour`, the
+    default, is the rehearsal blue stop line and green crosswalk. `white` draws a white
+    stop bar and white crosswalk stripes in the same scene and has lane perception detect
+    white; the six Basic cases then run as usual, for example
+    `./scripts/test-sim.sh basic --marks white --incremental`. The finish stays magenta.
+    Recorded in `session.json` (`scene.basic.marks`, `parameters.course_mark_paint`);
+    sim and replay only, not physical evidence.
   - `--install-base DIR`: Reuse a prebuilt colcon install directory (for
     example `<jazzy-run-dir>/install`) instead of building a clean temp workspace.
   - `--incremental [DIR]`: Development shortcut. Brings the persistent

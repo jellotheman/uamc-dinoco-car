@@ -104,6 +104,258 @@ std::pair<double, double> distort(const std::vector<double> & d, double x, doubl
     x * radial + 2.0 * at(2) * x * y + at(3) * (r2 + 2.0 * x * x),
     y * radial + at(2) * (r2 + 2.0 * y * y) + 2.0 * at(3) * x * y};
 }
+
+// White paint (D6). The ground is sampled on the same 1 cm grid as the colour scan, further out.
+// A grid row is "wide" when its white, once lane lines and dashes (runs under 5 cm) are set
+// aside, reaches across most of the lane (a stop line, or a crosswalk stripe, possibly with a
+// gap where something stands on it). Consecutive wide rows are a band; an isolated band is a stop
+// line and a regular run of two or more bands is a crosswalk. Everything else white (lane lines,
+// a dashed centre line, a patch that does not span the lane, glare) is no event.
+constexpr int GRID_ROW_FIRST = 40;
+constexpr int GRID_ROW_LAST = 150;
+constexpr int GRID_COL_FIRST = -36;
+constexpr int GRID_COL_LAST = 36;
+constexpr double WHITE_LANE_CLEAR_M = 0.35;
+constexpr double WHITE_LANE_COVER = 0.75;
+constexpr double WHITE_MAX_EXTENT_M = 0.34;
+constexpr double WHITE_MIN_RUN_M = 0.05;
+// The share of the row's extent that must be white: a doll or a car standing on a crosswalk hides
+// the middle of the stripes behind it, so a stripe can be little more than its two ends.
+constexpr double WHITE_MIN_FILL = 0.20;
+constexpr double WHITE_BAND_MIN_M = 0.02;
+constexpr double WHITE_BAND_MAX_M = 0.10;
+constexpr double WHITE_GAP_MIN_M = 0.02;
+constexpr double WHITE_GAP_MAX_M = 0.12;
+constexpr int WHITE_STRIPES_MIN = 2;
+// A lone band is a stop line only if no other chunky white (a stripe, even a hidden one) lies
+// within this distance either side: a crosswalk stripe whose neighbour is hard to see must not
+// pass for a stop line, and a stop line that is mis-reported for one frame stops the mission.
+constexpr double WHITE_ISOLATION_M = 0.15;
+// ... but the first 4 cm beside the band are the slanted ends of a bar seen at a small angle.
+constexpr double WHITE_ISOLATION_SLACK_M = 0.04;
+constexpr double WHITE_CHUNK_M = 0.10;
+constexpr double WHITE_PITCH_RATIO_MAX = 1.4;
+constexpr int WHITE_EDGE_WINDOW_ROWS = 10;
+
+enum class Cell : uint8_t {Unseen, Dark, White};
+
+bool is_white(const cv::Vec3b & bgr, int minimum)
+{
+  const int low = std::min({bgr[0], bgr[1], bgr[2]});
+  const int high = std::max({bgr[0], bgr[1], bgr[2]});
+  return low >= minimum && high - low <= 50;
+}
+
+class WhiteGrid
+{
+public:
+  static constexpr int ROWS = GRID_ROW_LAST - GRID_ROW_FIRST + 1;
+  static constexpr int COLUMNS = GRID_COL_LAST - GRID_COL_FIRST + 1;
+
+  WhiteGrid(const cv::Mat & bgr, const GroundProjection & projection, int minimum)
+  {
+    for (int row = 0; row < ROWS; ++row) {
+      for (int column = 0; column < COLUMNS; ++column) {
+        const auto pixel = projection.pixel(
+          bgr, forward(row), (column + GRID_COL_FIRST) * GRID_STEP_M);
+        cells_[row][column] = !pixel ? Cell::Unseen :
+          is_white(bgr.at<cv::Vec3b>(*pixel), minimum) ? Cell::White : Cell::Dark;
+      }
+    }
+  }
+
+  Cell at(int row, int column) const {return cells_[row][column];}
+  static double forward(int row) {return (row + GRID_ROW_FIRST) * GRID_STEP_M;}
+  static double left(int column) {return (column + GRID_COL_FIRST) * GRID_STEP_M;}
+
+private:
+  Cell cells_[ROWS][COLUMNS];
+};
+
+struct Band
+{
+  int first_row{};
+  int last_row{};
+  int first_column{};
+  int last_column{};
+  bool complete{};
+};
+
+// The extent of the white that spans the lane in a row, if it does: its first and last column.
+std::optional<std::pair<int, int>> wide_run(const WhiteGrid & grid, int row)
+{
+  const int min_run = static_cast<int>(std::lround(WHITE_MIN_RUN_M / GRID_STEP_M));
+  int first = -1;
+  int last = -1;
+  int white = 0;
+  int begin = -1;
+  for (int column = 0; column <= WhiteGrid::COLUMNS; ++column) {
+    const bool is_white_cell = column < WhiteGrid::COLUMNS && grid.at(row, column) == Cell::White;
+    if (is_white_cell && begin < 0) {
+      begin = column;
+    } else if (!is_white_cell && begin >= 0) {
+      if (column - begin >= min_run) {
+        first = first < 0 ? begin : first;
+        last = column - 1;
+        white += column - begin;
+      }
+      begin = -1;
+    }
+  }
+  if (first < 0) {
+    return std::nullopt;
+  }
+  const int extent = last - first + 1;
+  const int minimum = static_cast<int>(std::ceil(WHITE_LANE_COVER * WHITE_LANE_CLEAR_M / GRID_STEP_M - 1e-9));
+  const int maximum = static_cast<int>(std::floor(WHITE_MAX_EXTENT_M / GRID_STEP_M + 1e-9));
+  if (extent < minimum || extent > maximum || white < WHITE_MIN_FILL * extent) {
+    return std::nullopt;
+  }
+  return std::make_pair(first, last);
+}
+
+// White in runs of at least 5 cm, together at least 10 cm across, in a row: lane lines and
+// dashes are narrower, a stripe is wider, a stripe with something standing on it still counts.
+bool has_chunky_white(const WhiteGrid & grid, int row)
+{
+  const int min_run = static_cast<int>(std::lround(WHITE_MIN_RUN_M / GRID_STEP_M));
+  const int needed = static_cast<int>(std::lround(WHITE_CHUNK_M / GRID_STEP_M));
+  int total = 0;
+  int begin = -1;
+  for (int column = 0; column <= WhiteGrid::COLUMNS; ++column) {
+    const bool white = column < WhiteGrid::COLUMNS && grid.at(row, column) == Cell::White;
+    if (white && begin < 0) {
+      begin = column;
+    } else if (!white && begin >= 0) {
+      total += column - begin >= min_run ? column - begin : 0;
+      begin = -1;
+    }
+  }
+  return total >= needed;
+}
+
+bool isolated(const WhiteGrid & grid, const Band & band)
+{
+  const int reach = static_cast<int>(std::lround(WHITE_ISOLATION_M / GRID_STEP_M));
+  const int slack = static_cast<int>(std::lround(WHITE_ISOLATION_SLACK_M / GRID_STEP_M));
+  for (int offset = slack; offset <= reach; ++offset) {
+    for (const int row : {band.first_row - offset, band.last_row + offset}) {
+      if (row >= 0 && row < WhiteGrid::ROWS && has_chunky_white(grid, row)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+std::vector<Band> find_bands(const WhiteGrid & grid)
+{
+  std::vector<Band> bands;
+  std::vector<std::optional<std::pair<int, int>>> runs;
+  for (int row = 0; row < WhiteGrid::ROWS; ++row) {
+    runs.push_back(wide_run(grid, row));
+  }
+  for (int row = 0; row < WhiteGrid::ROWS; ++row) {
+    if (!runs[row] || (row > 0 && runs[row - 1])) {
+      continue;
+    }
+    Band band{row, row, runs[row]->first, runs[row]->second, true};
+    while (band.last_row + 1 < WhiteGrid::ROWS && runs[band.last_row + 1]) {
+      ++band.last_row;
+      band.first_column = std::min(band.first_column, runs[band.last_row]->first);
+      band.last_column = std::max(band.last_column, runs[band.last_row]->second);
+    }
+    // The ground before the near edge and after the far edge must be in view, or the band is cut.
+    const int middle = (runs[row]->first + runs[row]->second) / 2;
+    const bool near_seen = row > 0 && grid.at(row - 1, middle) != Cell::Unseen;
+    const bool far_seen = band.last_row + 1 < WhiteGrid::ROWS &&
+      grid.at(band.last_row + 1, middle) != Cell::Unseen;
+    band.complete = near_seen && far_seen;
+    if (!near_seen) {
+      row = band.last_row;
+      continue;
+    }
+    bands.push_back(band);
+    row = band.last_row;
+  }
+  return bands;
+}
+
+// The near edge of a band, one point per column of its run, forward then left.
+CourseMark white_edge(const WhiteGrid & grid, const Band & band)
+{
+  std::vector<cv::Point2d> points;
+  for (int column = band.first_column; column <= band.last_column; ++column) {
+    const int from = std::max(1, band.first_row - WHITE_EDGE_WINDOW_ROWS);
+    const int to = std::min(WhiteGrid::ROWS - 1, band.first_row + WHITE_EDGE_WINDOW_ROWS);
+    for (int row = from; row <= to; ++row) {
+      if (grid.at(row, column) == Cell::White && grid.at(row - 1, column) == Cell::Dark) {
+        points.emplace_back(WhiteGrid::forward(row), WhiteGrid::left(column));
+        break;
+      }
+    }
+  }
+  const double columns = band.last_column - band.first_column + 1;
+  if (points.size() < WHITE_MIN_FILL * columns) {
+    return {};
+  }
+  return fit_edge(points);
+}
+
+void observe_white_marks(
+  const cv::Mat & bgr, const GroundProjection & projection, int minimum, CourseMarkings & result)
+{
+  const WhiteGrid grid(bgr, projection, minimum);
+  std::vector<Band> bands;
+  for (const auto & band : find_bands(grid)) {
+    const double depth = (band.last_row - band.first_row + 1) * GRID_STEP_M;
+    if (band.complete && depth >= WHITE_BAND_MIN_M - 1e-9 && depth <= WHITE_BAND_MAX_M + 1e-9) {
+      bands.push_back(band);
+    }
+  }
+  const int gap_min = static_cast<int>(std::lround(WHITE_GAP_MIN_M / GRID_STEP_M));
+  const int gap_max = static_cast<int>(std::lround(WHITE_GAP_MAX_M / GRID_STEP_M));
+  const int isolation_rows = static_cast<int>(std::lround(WHITE_ISOLATION_M / GRID_STEP_M));
+  std::optional<CourseMark> stop;
+  std::optional<CourseMark> crosswalk;
+  for (std::size_t begin = 0; begin < bands.size();) {
+    std::size_t end = begin + 1;
+    while (end < bands.size()) {
+      const int gap = bands[end].first_row - bands[end - 1].last_row - 1;
+      if (gap < gap_min || gap > gap_max) {
+        break;
+      }
+      ++end;
+    }
+    const std::size_t count = end - begin;
+    // Whether anything could follow the group within a stripe gap: if that ground is past the
+    // grid the group may be the start of a longer one, so a short group is not decided.
+    const bool decided = bands[end - 1].last_row + 1 + isolation_rows < WhiteGrid::ROWS;
+    if (count == 1 && decided) {
+      if (!stop && isolated(grid, bands[begin])) {
+        stop = white_edge(grid, bands[begin]);
+      }
+    } else if (count >= static_cast<std::size_t>(WHITE_STRIPES_MIN)) {
+      double smallest = 1e9;
+      double largest = 0.0;
+      for (std::size_t i = begin + 1; i < end; ++i) {
+        const double pitch = bands[i].first_row - bands[i - 1].first_row;
+        smallest = std::min(smallest, pitch);
+        largest = std::max(largest, pitch);
+      }
+      if (!crosswalk && largest <= WHITE_PITCH_RATIO_MAX * smallest) {
+        crosswalk = white_edge(grid, bands[begin]);
+      }
+    }
+    begin = end;
+  }
+  if (stop) {
+    result.stop_line = *stop;
+  }
+  if (crosswalk) {
+    result.crosswalk = *crosswalk;
+  }
+}
 }  // namespace
 
 std::optional<cv::Point> GroundProjection::pixel(
@@ -130,7 +382,8 @@ std::optional<cv::Point> GroundProjection::pixel(
   return cv::Point(static_cast<int>(std::lround(col)), static_cast<int>(std::lround(row)));
 }
 
-CourseMarkings observe_course_markings(const cv::Mat & bgr, const GroundProjection & projection)
+CourseMarkings observe_course_markings(
+  const cv::Mat & bgr, const GroundProjection & projection, const MarkOptions & options)
 {
   CourseMarkings result;
   if (bgr.empty() || bgr.type() != CV_8UC3 ||
@@ -168,9 +421,13 @@ CourseMarkings observe_course_markings(const cv::Mat & bgr, const GroundProjecti
       previous_visible = pixel.has_value();
     }
   }
-  result.stop_line = fit_edge(candidates[0]);
-  result.crosswalk = fit_edge(candidates[1]);
   result.finish = fit_edge(candidates[2]);
+  if (options.paint == MarkPaint::White) {
+    observe_white_marks(bgr, projection, options.white_min_level, result);
+  } else {
+    result.stop_line = fit_edge(candidates[0]);
+    result.crosswalk = fit_edge(candidates[1]);
+  }
   return result;
 }
 

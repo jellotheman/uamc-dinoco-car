@@ -36,6 +36,8 @@
     "mark_width_m": 0.28,
     "mark_length_m": 0.06,
     "pair_max_skew_s": 0.10,
+    "marks": "colour",
+    "white_crosswalk": {"count": 3, "stripe_depth_m": 0.05, "pitch_m": 0.11},
     "crossing": "occupied",
     "intersection_allowed": true,
     "bypass_allowed": true,

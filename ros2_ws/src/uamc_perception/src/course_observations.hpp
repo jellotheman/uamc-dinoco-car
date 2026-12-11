@@ -45,8 +45,25 @@ struct CourseMarkings
   CourseMark finish;
 };
 
-// Expected course-mark colors in a BGR image. A valid view may contain no mark.
-CourseMarkings observe_course_markings(const cv::Mat & bgr, const GroundProjection & projection);
+// Which paint the stop line and the crosswalk are. Colour is the rehearsal paint (blue stop,
+// green crosswalk, magenta finish); White is the competition paint (D6): a stop line is one
+// transverse white bar across most of the lane, a crosswalk is a run of at least three of them.
+// The finish stays magenta in both, because the organiser's finish marking is not known yet.
+enum class MarkPaint {Colour, White};
+
+struct MarkOptions
+{
+  MarkPaint paint{MarkPaint::Colour};
+  // White only: a ground sample is white paint when every channel is at least this and the
+  // channels differ by at most 50 (the lane node's `lane_min_brightness`, provisional until C3).
+  int white_min_level{145};
+};
+
+// Expected course-mark paint in a BGR image, sampled on the ground grid through `projection`.
+// A valid view may contain no mark. Both paints report the same CourseMarkings: the near edge of
+// the mark, forward and left in metres, and its heading.
+CourseMarkings observe_course_markings(
+  const cv::Mat & bgr, const GroundProjection & projection, const MarkOptions & options = {});
 
 bool course_pair_matches(const Time & camera_stamp, const Time & scan_stamp, double max_skew_s);
 

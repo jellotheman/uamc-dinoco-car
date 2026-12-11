@@ -236,7 +236,8 @@ def _select_basic_scene(scene, profile, limits, overrides):
         'conflict_region_width_m', 'mark_width_m', 'mark_length_m', 'pair_max_skew_s',
     }
     _keys(basic, set(coordinates) | dimensions | _BASIC_PERMISSIONS |
-          {'crossing', 'crossing_occupant', 'crossing_occluder'}, f'{source}.basic')
+          {'crossing', 'crossing_occupant', 'crossing_occluder', 'marks', 'white_crosswalk'},
+          f'{source}.basic')
     for key in coordinates:
         _number(basic[key], f'{source}.basic.{key}')
     for key in sorted(dimensions):
@@ -248,6 +249,12 @@ def _select_basic_scene(scene, profile, limits, overrides):
     basic['crossing'] = overrides.get('crossing', basic['crossing'])
     if basic['crossing'] not in ('occupied', 'occluded', 'clear'):
         raise ValueError(f'{source}.basic.crossing: expected occupied, occluded or clear')
+    # The paint of the stop line and the crosswalk: the rehearsal colours or white (D6). Same
+    # scene and event geometry either way.
+    basic['marks'] = overrides.get('marks', basic['marks'])
+    if basic['marks'] not in ('colour', 'white'):
+        raise ValueError(f'{source}.basic.marks: expected colour or white')
+    _validate_white_crosswalk(basic, source)
     occupant = basic['crossing_occupant']
     _validate_box(occupant, f'{source}.basic.crossing_occupant')
     _validate_crossing_occluder(basic, profile, source)
@@ -302,6 +309,24 @@ def _select_basic_scene(scene, profile, limits, overrides):
     return result
 
 
+def _validate_white_crosswalk(basic, source):
+    field = f'{source}.basic.white_crosswalk'
+    stripes = basic['white_crosswalk']
+    _keys(stripes, {'count', 'stripe_depth_m', 'pitch_m'}, field)
+    _number(stripes['count'], f'{field}.count', types=(int,), positive=True)
+    for key in ('stripe_depth_m', 'pitch_m'):
+        _number(stripes[key], f'{field}.{key}', types=(float,), positive=True)
+    if basic['marks'] != 'white':
+        return  # drawn only in the white variant
+    length = basic['crosswalk_exit_x_m'] - basic['crosswalk_x_m']
+    extent = (stripes['count'] - 1) * stripes['pitch_m'] + stripes['stripe_depth_m']
+    # Three or more stripes are a crosswalk to the detector; they must not touch each other and
+    # must end inside the crossing's region.
+    if stripes['count'] < 3 or stripes['stripe_depth_m'] >= stripes['pitch_m'] or extent > length + 1e-9:
+        raise ValueError(
+            f'{field}: expected at least 3 separate stripes inside the {length:.2f} m crossing')
+
+
 def _validate_crossing_occluder(basic, profile, source):
     field = f'{source}.basic.crossing_occluder'
     box = basic['crossing_occluder']
@@ -347,6 +372,10 @@ def _validate_basic_seeks(basic, obstacles, spawn, profile, source):
 def _basic_parameters(basic):
     return {
         'observe_course_marks': True,
+        'course_mark_paint': basic['marks'],
+        # A white-marked session records the camera's landmark events (no course, so no IDs); the
+        # colour sessions and every course session leave the topic to its other publisher.
+        'publish_landmarks': basic['marks'] == 'white',
         'course_pair_max_skew_s': basic['pair_max_skew_s'],
         'course_intersection_length_m': float(basic['intersection_exit_x_m'] - basic['stop_line_x_m']),
         'course_crosswalk_length_m': float(basic['crosswalk_exit_x_m'] - basic['crosswalk_x_m']),
@@ -426,7 +455,7 @@ def load(profile, scene, limits, overrides, *, trackers, basic_scene=None, cours
         raise ValueError(f'practice launch task: unknown task {task!r}')
     allowed = selections | {'task', 'tracker', 'bypass_tracker', 'odom_error'}
     if tasks.course_marks(task):
-        allowed |= {'crossing'} | {f'basic_{key}' for key in _BASIC_PERMISSIONS}
+        allowed |= {'crossing', 'marks'} | {f'basic_{key}' for key in _BASIC_PERMISSIONS}
     if unknown := overrides.keys() - allowed:
         raise ValueError(f'practice launch selections: unknown keys {sorted(map(repr, unknown))}')
     _text(profile['profile_revision'], 'profile.yaml.profile_revision')

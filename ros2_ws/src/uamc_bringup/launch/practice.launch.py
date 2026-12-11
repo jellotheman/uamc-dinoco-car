@@ -258,7 +258,7 @@ def assemble(context):
             'bypass_tracker': value('bypass_tracker', DEFAULT_BYPASS_TRACKER),
             'odom_error': value('odom_error', DEFAULT_ODOM_ERROR),
             'camera': value('camera') == 'true', 'lidar': value('lidar') == 'true',
-            'crossing': value('crossing', ''),
+            'crossing': value('crossing', ''), 'marks': value('marks', ''),
             'basic_intersection_allowed': value('basic_intersection_allowed', ''),
             'basic_bypass_allowed': value('basic_bypass_allowed', ''),
         })
@@ -279,6 +279,8 @@ def assemble(context):
     }
     if crossing := value('crossing', ''):
         selections['crossing'] = crossing
+    if marks := value('marks', ''):
+        selections['marks'] = marks
     for name in ('basic_intersection_allowed', 'basic_bypass_allowed'):
         if selected := value(name, ''):
             if selected not in ('true', 'false'):
@@ -312,6 +314,9 @@ def assemble(context):
     }
     validate_simulation_world(effective.scene['world'], sim_share, scene_name)
     record_topics = (*RECORD_TOPICS, *BASIC_DIAGNOSTICS) if basic else RECORD_TOPICS
+    if basic and effective.scene['basic']['marks'] == 'white':
+        # The camera's landmark events (T7), published only in the white variant.
+        record_topics = (*record_topics, '/perception/landmarks')
     if course:
         record_topics = (*record_topics, *(t for t in COURSE_TOPICS if t not in record_topics))
 
@@ -528,6 +533,10 @@ def generate_launch_description():
             f'{truth_config.DEFAULTS[parameter]})')) for name, parameter in truth_config.ARGUMENTS.items()],
         DeclareLaunchArgument('crossing', default_value='', choices=['', 'occupied', 'occluded', 'clear'],
                               description='Basic crossing occupancy variant'),
+        DeclareLaunchArgument('marks', default_value='', choices=['', 'colour', 'white'],
+                              description='Basic paint of the stop line and crosswalk (sim only): '
+                                          'colour (rehearsal, the scene default) or white (D6), '
+                                          'with lane perception detecting white'),
         DeclareLaunchArgument('basic_intersection_allowed', default_value='', choices=['', 'true', 'false'],
                               description='Override Basic intersection permission'),
         DeclareLaunchArgument('basic_bypass_allowed', default_value='', choices=['', 'true', 'false'],

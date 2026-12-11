@@ -2,6 +2,7 @@
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,10 +20,17 @@
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
 #include "uamc_interfaces/msg/course_features.hpp"
+#include "uamc_interfaces/msg/landmark_event.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
+#include "uamc_interfaces/msg/route_progress.hpp"
+#include "uamc_course/graph.hpp"
+#include "uamc_course/overlay.hpp"
+#include "uamc_course/reference.hpp"
+#include "uamc_course/snapshot.hpp"
 
 #include "camera_model.hpp"
 #include "course_observations.hpp"
+#include "landmark_events.hpp"
 
 namespace uamc
 {
@@ -30,6 +38,8 @@ using CameraInfo = sensor_msgs::msg::CameraInfo;
 using Image = sensor_msgs::msg::Image;
 using CourseFeatures = uamc_interfaces::msg::CourseFeatures;
 using LaneObservation = uamc_interfaces::msg::LaneObservation;
+using LandmarkEvent = uamc_interfaces::msg::LandmarkEvent;
+using RouteProgress = uamc_interfaces::msg::RouteProgress;
 
 constexpr double GROUND_ROW_STEP = 0.025;
 constexpr double LATERAL_STEP = 0.005;
@@ -48,8 +58,22 @@ public:
     rear_axle_height_ = declare_parameter("rear_axle_height", 0.045);
     lane_width_ = declare_parameter("paint_center_spacing_m", 0.37);
     minimum_brightness_ = declare_parameter("lane_min_brightness", 145);
+    // The paint of the stop line and the crosswalk: "colour" (the rehearsal paint, the default,
+    // so Qualification and the old Basic behave as before) or "white" (D6, the competition paint).
+    const auto paint = declare_parameter<std::string>("course_mark_paint", "colour");
+    if (paint != "colour" && paint != "white") {
+      throw std::runtime_error("course_mark_paint must be colour or white, not '" + paint + "'");
+    }
+    mark_options_.paint = paint == "white" ? MarkPaint::White : MarkPaint::Colour;
+    mark_options_.white_min_level = minimum_brightness_;
     if (declare_parameter("observe_course_marks", false)) {
       features_ = create_publisher<CourseFeatures>("/perception/course_features", 5);
+      // Off by default: in a course session the truth observer already publishes the landmark
+      // events the matcher snaps to, and two publishers would feed it the same crossing twice.
+      if (declare_parameter("publish_landmarks", false)) {
+        landmarks_ = create_publisher<LandmarkEvent>("/perception/landmarks", 20);
+        configure_binder();
+      }
     }
     lane_ = create_publisher<LaneObservation>("/perception/lane", 5);
     camera_info_ = create_subscription<CameraInfo>("/camera/camera_info", rclcpp::SensorDataQoS(),
@@ -122,7 +146,7 @@ private:
     }
     try {
       const auto color = cv_bridge::toCvShare(image, sensor_msgs::image_encodings::BGR8);
-      const auto marks = observe_course_markings(color->image, projection);
+      const auto marks = observe_course_markings(color->image, projection, mark_options_);
       message.valid = marks.valid;
       message.stop_line_observed = marks.stop_line.observed;
       message.stop_line_distance_m = marks.stop_line.distance_m;
@@ -137,9 +161,50 @@ private:
       message.finish_lateral_m = marks.finish.lateral_m;
       message.finish_yaw_rad = marks.finish.yaw_rad;
       message.reason = marks.valid ? "Course marking view available" : "Course marking view unavailable";
+      if (landmarks_) {
+        const auto route_s = current_route_s(rclcpp::Time(image->header.stamp));
+        for (const auto & event : landmark_events(
+            marks, message.header, LandmarkContext{binder_.get(), route_s}))
+        {
+          landmarks_->publish(event);
+        }
+      }
     } catch (const cv_bridge::Exception &) {
       message.reason = "Course marking color conversion failed";
     }
+  }
+
+  // A course session names its course and route (the same parameters as the course matcher), so
+  // seen marks are bound to overlay landmark IDs; without them the IDs stay empty (Basic).
+  void configure_binder()
+  {
+    const auto graph = declare_parameter<std::string>("graph_file", "");
+    const auto overlay = declare_parameter<std::string>("overlay_file", "");
+    const auto start = declare_parameter<std::string>("route_start_id", "");
+    const auto via = declare_parameter("route_via", std::vector<std::string>{});
+    const auto to = declare_parameter<std::string>("route_to", "");
+    max_progress_age_s_ = declare_parameter("route_progress_max_age_s", 1.0);
+    if (graph.empty() || overlay.empty()) {
+      return;
+    }
+    auto course = uamc_course::CourseSnapshot::build(
+      uamc_course::load_graphml_file(graph), uamc_course::load_overlay_file(overlay));
+    std::shared_ptr<const uamc_course::ArcLengthPath> route =
+      uamc_course::plan_route_reference(*course, start, via, to);
+    binder_ = std::make_unique<LandmarkBinder>(std::move(course), std::move(route));
+    progress_ = create_subscription<RouteProgress>("/localization/route_progress", 5,
+        [this](RouteProgress::ConstSharedPtr message) {route_progress_ = std::move(message);});
+  }
+
+  std::optional<double> current_route_s(const rclcpp::Time & stamp) const
+  {
+    if (!binder_ || !route_progress_ || (route_progress_->status != RouteProgress::LOCALISED &&
+      route_progress_->status != RouteProgress::DEAD_RECKONING))
+    {
+      return std::nullopt;
+    }
+    const double age = std::abs((stamp - rclcpp::Time(route_progress_->header.stamp)).seconds());
+    return age <= max_progress_age_s_ ? std::optional<double>(route_progress_->route_s_m) : std::nullopt;
   }
 
   std::vector<double> stripe_centers(
@@ -247,6 +312,12 @@ private:
   rclcpp::Subscription<Image>::SharedPtr camera_image_;
   rclcpp::Publisher<LaneObservation>::SharedPtr lane_;
   rclcpp::Publisher<CourseFeatures>::SharedPtr features_;
+  rclcpp::Publisher<LandmarkEvent>::SharedPtr landmarks_;
+  rclcpp::Subscription<RouteProgress>::SharedPtr progress_;
+  RouteProgress::ConstSharedPtr route_progress_;
+  std::unique_ptr<LandmarkBinder> binder_;
+  double max_progress_age_s_{1.0};
+  MarkOptions mark_options_;
 };
 }  // namespace uamc
 

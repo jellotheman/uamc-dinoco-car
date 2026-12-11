@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course|localize] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course|localize] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run live Gazebo simulation smoke scenarios sequentially and immediately score
 each fresh recording against ground truth.
@@ -43,6 +43,11 @@ Options:
                        measurements: curvature-dependent speed shortfall, yaw-rate
                        scale and bias). Default: none, so the modes run exactly
                        as without it.
+  --marks NAME         Basic paint, passed to practice.launch.py as marks:=NAME: colour
+                       (the rehearsal blue stop line, green crosswalk; the default) or
+                       white (D6: a white stop bar and white crosswalk stripes, with lane
+                       perception detecting white). Only with the basic mode: the
+                       Qualification scene has no course marks. Magenta finish in both.
   --install-base DIR   Prebuilt colcon install directory (default: clean temp build)
   --incremental [DIR]  Development shortcut: bring the persistent test-ros.sh
                        --incremental workspace up to date (default
@@ -111,6 +116,14 @@ while (( $# > 0 )); do
       esac
       shift 2
       ;;
+    --marks)
+      [[ $# -ge 2 ]] || { echo '--marks requires colour or white.' >&2; exit 2; }
+      case "$2" in
+        colour|white) launch_options+=("marks=$2") ;;
+        *) echo "Unknown --marks '$2' (expected colour or white)." >&2; exit 2 ;;
+      esac
+      shift 2
+      ;;
     --domain)
       [[ $# -ge 2 ]] || { echo '--domain requires a domain ID.' >&2; exit 2; }
       domain=$2
@@ -134,6 +147,12 @@ while (( $# > 0 )); do
 done
 
 mode=${mode:-quick}
+for option in ${launch_options[@]+"${launch_options[@]}"}; do
+  if [[ "$option" == marks=* && "$mode" != basic ]]; then
+    echo "--marks applies to the Basic cases only: use it with the basic mode, not '$mode'." >&2
+    exit 2
+  fi
+done
 repo_root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 
 if (( incremental )); then

@@ -159,6 +159,8 @@ def assemble(context):
         if basic and (recorded.get('observe_course_marks') is True
                       or recorded.get('observe_basic_course') is True):
             parameters['observe_course_marks'] = True
+            # Recordings made before white marks carry no paint: the rehearsal colours.
+            parameters['course_mark_paint'] = recorded.get('course_mark_paint', 'colour')
             remappings.append(('/perception/course_features', '/recomputed/perception/course_features'))
         consumers.append(Node(
             package='uamc_perception', executable='lane_perception', name='recompute_lane',

@@ -18,7 +18,7 @@ from rclpy.executors import SingleThreadedExecutor
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import CameraInfo, Image
 from tf2_msgs.msg import TFMessage
-from uamc_interfaces.msg import LaneObservation
+from uamc_interfaces.msg import CourseFeatures, LandmarkEvent, LaneObservation, ObservationMeta
 
 WIDTH, HEIGHT = 640, 480
 K = np.array([[480.0, 0.0, 322.0], [0.0, 475.0, 238.0], [0.0, 0.0, 1.0]])
@@ -99,7 +99,7 @@ def stop(proc):
 
 
 @contextmanager
-def lane_perception(tmp_path):
+def lane_perception(tmp_path, extra_args=()):
     env = dict(os.environ, ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST',
                ROS_LOG_DIR=str(tmp_path / 'ros_logs'))
     env.setdefault('ROS_DOMAIN_ID', '95')
@@ -108,7 +108,7 @@ def lane_perception(tmp_path):
     assert exe.is_file(), f'Missing executable: {exe}'
     log = (tmp_path / 'lane_perception.log').open('w')
     proc = subprocess.Popen(
-        [str(exe), '--ros-args', '-p', f'rear_axle_height:={REAR_AXLE_HEIGHT}'],
+        [str(exe), '--ros-args', '-p', f'rear_axle_height:={REAR_AXLE_HEIGHT}', *extra_args],
         env=env, stdout=log, stderr=subprocess.STDOUT)
     os.environ['ROS_DOMAIN_ID'] = env['ROS_DOMAIN_ID']
     os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE'] = 'LOCALHOST'
@@ -182,3 +182,102 @@ def test_unsupported_distortion_model_is_refused_with_its_reason(tmp_path):
     assert observation is not None and not observation.valid
     assert 'Unsupported camera distortion' in observation.reason
     assert 'equidistant' in observation.reason
+
+
+def render_marks(distortion, stop_forward=0.80):
+    """The two lane lines and a white transverse bar (0.28 m wide, 0.06 m deep), as a BGR image."""
+    rotation = camera_rotation()
+    image = np.full((HEIGHT, WIDTH, 3), 30, np.uint8)
+
+    def fill(forward_range, left_range, step=0.01):
+        for forward in np.arange(forward_range[0], forward_range[1], step):
+            quad = np.array([
+                [f, left, -REAR_AXLE_HEIGHT]
+                for f, left in ((forward, left_range[0]), (forward + step * 1.05, left_range[0]),
+                                (forward + step * 1.05, left_range[1]), (forward, left_range[1]))])
+            camera = (quad - CAMERA_XYZ) @ rotation
+            if np.any(camera[:, 2] < 0.05):
+                continue
+            pixels, _ = cv2.projectPoints(camera, np.zeros(3), np.zeros(3), K, distortion)
+            cv2.fillConvexPoly(image, np.round(pixels.reshape(-1, 2) * 16).astype(np.int32),
+                               (240, 240, 240), cv2.LINE_8, 4)
+
+    for centre in (-LANE_HALF_SPACING, LANE_HALF_SPACING):
+        fill((0.30, 1.40), (centre - PAINT_WIDTH / 2, centre + PAINT_WIDTH / 2))
+    fill((stop_forward, stop_forward + 0.06), (-0.14, 0.14), step=0.005)
+    return image
+
+
+def observe_marks(tmp_path, image, parameters, wait_s=10.0):
+    """Publish one fixed colour scene until course features arrive; return what the node published."""
+    arguments = [item for name, value in parameters.items() for item in ('-p', f'{name}:={value}')]
+    with lane_perception(tmp_path, arguments):
+        node = rclpy.create_node('lane_perception_marks_feeder')
+        static = node.create_publisher(
+            TFMessage, '/tf_static',
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                       reliability=ReliabilityPolicy.RELIABLE))
+        images = node.create_publisher(Image, '/camera/image_raw', qos_profile_sensor_data)
+        infos = node.create_publisher(CameraInfo, '/camera/camera_info', qos_profile_sensor_data)
+        features, landmarks = [], []
+        node.create_subscription(CourseFeatures, '/perception/course_features', features.append, 5)
+        node.create_subscription(LandmarkEvent, '/perception/landmarks', landmarks.append, 20)
+        message = Image()
+        message.header.frame_id = 'camera_optical_frame'
+        message.width, message.height = WIDTH, HEIGHT
+        message.encoding, message.step = 'bgr8', WIDTH * 3
+        message.data = image.tobytes()
+        tf = static_transform()
+        tf.header.stamp = node.get_clock().now().to_msg()
+        static.publish(TFMessage(transforms=[tf]))
+        executor = SingleThreadedExecutor()
+        executor.add_node(node)
+        deadline = time.monotonic() + wait_s
+        try:
+            while time.monotonic() < deadline:
+                stamp = node.get_clock().now().to_msg()
+                message.header.stamp = stamp
+                infos.publish(camera_info(stamp, np.zeros(5)))
+                images.publish(message)
+                executor.spin_once(timeout_sec=0.1)
+                if len([f for f in features if f.valid]) >= 3:
+                    break
+            executor.spin_once(timeout_sec=0.2)
+            return [f for f in features if f.valid], landmarks
+        finally:
+            executor.shutdown()
+            node.destroy_node()
+
+
+MARK_PARAMETERS = {'observe_course_marks': 'true', 'course_mark_paint': 'white',
+                   'publish_landmarks': 'true'}
+
+
+def test_white_stop_line_is_reported_and_published_as_a_camera_landmark_event(tmp_path):
+    features, landmarks = observe_marks(tmp_path, render_marks(np.zeros(5)), MARK_PARAMETERS)
+    assert features, 'no valid course features'
+    assert all(f.stop_line_observed for f in features[-2:])
+    assert features[-1].stop_line_distance_m == pytest.approx(0.80, abs=0.03)
+    assert not features[-1].crosswalk_observed
+    stops = [m for m in landmarks if m.kind == LandmarkEvent.KIND_STOP_LINE]
+    assert stops, 'no stop-line landmark event'
+    event = stops[-1]
+    assert event.meta.source == ObservationMeta.SOURCE_CAMERA
+    assert event.meta.source_id == 'lane_perception'
+    assert event.ahead_valid and event.ahead_m == pytest.approx(0.80, abs=0.03)
+    assert event.landmark_id == '', 'a session without a course names no overlay landmark'
+    assert event.header.frame_id == 'base_link'
+
+
+def test_colour_mode_ignores_white_paint_and_publishes_no_landmark_events_by_default(tmp_path):
+    parameters = {'observe_course_marks': 'true'}
+    features, landmarks = observe_marks(tmp_path, render_marks(np.zeros(5)), parameters)
+    assert features and not any(f.stop_line_observed for f in features)
+    assert landmarks == []
+
+
+def test_landmark_events_are_opt_in_even_for_white_marks(tmp_path):
+    parameters = {'observe_course_marks': 'true', 'course_mark_paint': 'white'}
+    features, landmarks = observe_marks(tmp_path, render_marks(np.zeros(5)), parameters)
+    assert features and features[-1].stop_line_observed
+    assert landmarks == [], 'the truth observer owns /perception/landmarks unless this node is asked'

@@ -75,7 +75,7 @@ NODE_ORDER = (
     'stopping_assessment', 'motion_authority', 'practice_mission', 'practice_view',
 )
 
-_SIM_ONLY_SELECTIONS = ('crossing', 'basic_intersection_allowed', 'basic_bypass_allowed')
+_SIM_ONLY_SELECTIONS = ('crossing', 'marks', 'basic_intersection_allowed', 'basic_bypass_allowed')
 
 
 @dataclass(frozen=True)

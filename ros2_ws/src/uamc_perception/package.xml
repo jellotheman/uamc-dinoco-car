@@ -16,7 +16,9 @@
   <depend>tf2</depend>
   <depend>tf2_geometry_msgs</depend>
   <depend>tf2_ros</depend>
+  <depend>std_msgs</depend>
   <depend>uamc_assessment</depend>
+  <depend>uamc_course</depend>
   <depend>uamc_interfaces</depend>
   <depend>uamc_task</depend>
   <test_depend>ament_cmake_gtest</test_depend>

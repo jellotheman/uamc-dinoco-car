@@ -64,17 +64,31 @@ def _static_box(world, box):
     _box(link, 'visual', 'shell', size, '0.57 0.08 0.055 1')
 
 
+WHITE_PAINT = '0.96 0.96 0.94 1'
+
+
 def _basic_marks(markings, basic):
     length = basic['mark_length_m']
     width = basic['mark_width_m']
-    # The color saturations identify each event in the camera's BGR input.
-    for name, edge, color in (
-        ('basic_stop_line', basic['stop_line_x_m'], '0.035 0.12 0.82 1'),
-        ('basic_crosswalk', basic['crosswalk_x_m'], '0.05 0.66 0.09 1'),
-        ('basic_finish', basic['finish_x_m'], '0.73 0.037 0.78 1'),
-    ):
-        visual = _box(markings, 'visual', name, (length, width, 0.001), color)
-        _element(visual, 'pose', _format((edge + length / 2, 0.0, 0.001, 0.0, 0.0, 0.0)))
+    white = basic['marks'] == 'white'
+    # The colour variant: saturated paint identifies each event in the camera's BGR input. The
+    # white variant (D6) draws the stop line as one white bar and the crosswalk as repeated
+    # white stripes; the geometry the scorer and the mission use (the near edges) is the same.
+    # The finish stays magenta in both: the organiser's finish marking is not known yet.
+    marks = [
+        ('basic_stop_line', basic['stop_line_x_m'], length, WHITE_PAINT if white else '0.035 0.12 0.82 1'),
+        ('basic_finish', basic['finish_x_m'], length, '0.73 0.037 0.78 1'),
+    ]
+    if white:
+        stripes = basic['white_crosswalk']
+        marks += [
+            (f'basic_crosswalk_{index}', basic['crosswalk_x_m'] + index * stripes['pitch_m'],
+             stripes['stripe_depth_m'], WHITE_PAINT) for index in range(stripes['count'])]
+    else:
+        marks.append(('basic_crosswalk', basic['crosswalk_x_m'], length, '0.05 0.66 0.09 1'))
+    for name, edge, depth, color in marks:
+        visual = _box(markings, 'visual', name, (depth, width, 0.001), color)
+        _element(visual, 'pose', _format((edge + depth / 2, 0.0, 0.001, 0.0, 0.0, 0.0)))
 
 
 def write_world(base, destination, scene, obstacle_name):

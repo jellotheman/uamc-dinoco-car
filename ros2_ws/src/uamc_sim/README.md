@@ -21,6 +21,24 @@ The intersection and crossing regions are 0.35 m wide. Each color mark is
 leading edge is 0.54 m. At that crossing target the footprint's rear is
 0.11 m beyond the intersection exit.
 
+### White-marked variant (T7, sim only)
+
+`practice.launch.py task:=basic_heat marks:=white` (or
+`./scripts/test-sim.sh basic --marks white`) draws the same Basic scene with white
+marks (D6): the stop line is a white bar (the same 0.28 x 0.06 m at x = 1.15 m, in the
+lane-paint colour) and the crosswalk is three white stripes (`basic.white_crosswalk`:
+`count` 3, `stripe_depth_m` 0.05, `pitch_m` 0.11) from x = 2.30 m, so the first stripe's
+near edge is where the colour mark began and the last ends at the crossing's exit
+(x = 2.57 m). The finish stays magenta. `basic.marks` in
+[`config/basic_practice.json`](config/basic_practice.json) is `colour`, the default, so
+Qualification and Basic run as before; the launch argument overrides it for one run and
+is recorded in `session.json`. The variant sets lane perception's
+`course_mark_paint:=white` and `publish_landmarks:=true`
+([perception](../uamc_perception/README.md#white-stop-lines-and-crosswalks-t7-d6)).
+The writer (`uamc_sim/scene.py`, `write_world`) draws one variant from one manifest, not a
+copy of the world. The occupied crossing hides the middle of the stripes behind it, as a
+doll would on a crosswalk, and the detector copes with that.
+
 The occupied crossing variant includes removable model
 `basic_crossing_occupant` centered at x = 2.435 m. The occluded variant uses
 the same model name for a 50 × 100 × 80 mm static panel centered at

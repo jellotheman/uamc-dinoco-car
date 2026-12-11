@@ -20,8 +20,8 @@ from rosgraph_msgs.msg import Clock
 from uamc_bringup.archive import decoded_fields, validate_topics
 from uamc_interfaces.msg import (AuthorizedDrive, AuthorizedDriveV2, AuthorityStatusV2,
                                  BayObservation, DecisionRecord, LandmarkEvent, LaneObservation,
-                                 MissionStatus, MissionStatusV2, RouteProgress, SignalObservation, SignObservation,
-                                 ZoneObservation)
+                                 MissionStatus, MissionStatusV2, ObservationMeta, RouteProgress,
+                                 SignalObservation, SignObservation, ZoneObservation)
 from uamc_sim.domain import REPLAY_DOMAIN, live_domain
 
 
@@ -238,10 +238,24 @@ def verify(args, settings, replay, executor, commands, recomputed, results, cloc
     # A course recording replays the truth observer's observations, all still marked truth.
     for name, count in (course_recorded or {}).items():
         assert course_replayed[name], f'Replay did not carry the recorded {name} ({count} messages)'
-    # The truth observer's observations are all still marked truth. Only those it publishes: the
-    # matcher's route progress and the route truth carry no per-observation source.
+    # Who produced each replayed observation, still as recorded. The truth observer is the only
+    # producer of its topics, with one exception: /perception/landmarks may also carry the lane
+    # node's camera events (T7, a white-marked Basic session). So each message's source must be
+    # one a producer of that topic can state, agree with its source id, and truth needs a session
+    # that records a truth observer.
+    truth_session = 'truth_observer' in settings
     for name in TRUTH_OBSERVATIONS & set(course_replayed):
-        assert all(item.meta.source == item.meta.SOURCE_TRUTH for item in course_replayed[name]), name
+        producers = {ObservationMeta.SOURCE_TRUTH: 'truth_observer'}
+        if name == '/perception/landmarks':
+            producers[ObservationMeta.SOURCE_CAMERA] = 'lane_perception'
+        for item in course_replayed[name]:
+            assert item.meta.source in producers, (name, item.meta.source)
+            if name != '/sim/signal_truth':  # the light scheduler's own source id
+                assert item.meta.source_id == producers[item.meta.source], (name, item.meta.source_id)
+            assert truth_session or item.meta.source != ObservationMeta.SOURCE_TRUTH, (
+                f'{name}: truth observations in a session that records no truth observer')
+            if item.meta.source == ObservationMeta.SOURCE_CAMERA:
+                assert item.kind != item.KIND_UNKNOWN and item.ahead_valid, name
     return {
         'recorded_course_topics': course_recorded or {},
         'replayed_course_topics': {name: len(items) for name, items in (course_replayed or {}).items()},

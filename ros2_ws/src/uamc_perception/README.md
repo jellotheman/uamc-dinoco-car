@@ -10,6 +10,48 @@ perception. A fit to a transverse edge reports forward and lateral metres
 and road heading in the image-time `base_link`. A valid view can contain no
 course mark. Use its observed flags before using the corresponding geometry.
 
+### White stop lines and crosswalks (T7, D6)
+
+Lane perception's `course_mark_paint` parameter selects the paint of the stop line
+and the crosswalk: `colour` (default) is the rehearsal paint above, `white` is the
+competition paint. Both fill the same `CourseMarkings` (`observe_course_markings`, one
+output struct and one `/perception/course_features` message); the paint is a second
+implementation behind it, chosen per run, so Qualification, the old Basic and old
+recordings are unchanged. Sim and replay evidence only, until C3 captures real paint.
+
+The white detector samples the same ground grid (1 cm, through the shared
+`GroundProjection` and camera model, forward 0.40 to 1.50 m) and treats a ground sample
+as white when every channel is at least `lane_min_brightness` (145) and the channels
+differ by at most 50. A row is *wide* when its white, ignoring runs under 5 cm (lane
+lines, a dashed centre line), reaches across 75 % of the 0.35 m lane (and not more than
+0.34 m) and is at least 20 % of its extent, so a doll standing on a crosswalk still
+leaves its stripes readable. Consecutive wide rows form a band 2 to 10 cm deep.
+- **Stop line:** a band with no other chunky white within 4 to 15 cm either side and
+  whose far side is in view; a lone bar near the far limit is left undecided, since the
+  next stripe of a crosswalk could be just beyond it. A stop line is reported down to
+  0.41 m, like the colour mark.
+- **Crosswalk:** two or more bands, 2 to 12 cm apart, with pitches within a factor 1.4
+  (the real crosswalk's 3 cm stripes and 4 cm gaps are inside this; C3 checks the range
+  at which they resolve).
+- **Edge:** the near edge of the band, fitted as for colour marks (forward, lateral,
+  heading); glare blobs, which are round, fail the straight-edge fit.
+- **Finish:** still the magenta colour mark in both paints, because the organiser's
+  finish marking is not known.
+
+`publish_landmarks` (default false, needs `observe_course_marks`) also publishes one
+`LandmarkEvent` per observed mark on `/perception/landmarks`, `source = camera`,
+`source_id = lane_perception`, geometry in the image's `base_link`
+(`landmark_events`, `landmark_events.hpp`). Off by default because in a course session
+the truth observer already feeds the matcher; the white Basic variant turns it on. A
+mark is bound to an overlay landmark ID by `LandmarkBinder` (built from the
+`uamc_course` snapshot and the planned route) when `graph_file`, `overlay_file`,
+`route_start_id`, `route_via` and `route_to` are given and the matcher's
+`/localization/route_progress` is fresh: the landmark of that kind nearest to
+`route_s + ahead_m` within 0.75 m. Basic has no course, so its events carry an empty
+landmark ID ("could not be associated", which the matcher ignores). Wiring a course
+session to camera events (and the full-width bars and longitudinal zebra of the course
+scene, which this detector does not read) is T12's.
+
 Stopping assessment associates the observed stop and crosswalk edges with
 the selected practice region depths and width. It checks the entire region
 against actual scan rays. It emits at most one result per original scan and

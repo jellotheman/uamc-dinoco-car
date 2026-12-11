@@ -457,10 +457,14 @@ typed layer above it, so no `vision_msgs` dependency is added.
 Topics (T6b): the observations are published on `/perception/signs`
 (`SignObservation`), `/perception/signals` (`SignalObservation`),
 `/perception/bays` (`BayObservation`), `/perception/zones` (`ZoneObservation`)
-and `/perception/landmarks` (`LandmarkEvent`). Today the only publisher is the
-sim-only truth observer (`source = truth`, D11); the real detectors publish the
-same topics later, one source at a time, and consumers must not branch on the
-source. The lamp truth the observer reads is `/sim/signal_truth`
+and `/perception/landmarks` (`LandmarkEvent`). The sim-only truth observer
+publishes them (`source = truth`, D11). The lane node also publishes
+`/perception/landmarks` with `source = camera` (T7), for the stop line and
+crosswalk (and the finish, with no landmark ID), when its `publish_landmarks`
+parameter is true: the white-marked Basic variant sets it, and a course session
+leaves it off so the matcher is fed by one publisher. The real detectors publish
+the other topics later, one source at a time, and consumers must not branch on
+the source. The lamp truth the observer reads is `/sim/signal_truth`
 (`SignalObservation`, from the light scheduler). Details and defaults:
 [uamc_sim README](../../ros2_ws/src/uamc_sim/README.md#truth-observer-sim-only).
 

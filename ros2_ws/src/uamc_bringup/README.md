@@ -52,7 +52,13 @@ after the rehearsal actor is removed. The [Basic scene guide](../uamc_sim/README
 gives the entity name and removal command. Set `crossing:=occluded` for the
 raised panel that obscures part of the scan coverage, or `crossing:=clear`
 for an empty crossing. Set `basic_intersection_allowed:=false` to withhold entry
-permission or `basic_bypass_allowed:=false` to prohibit the bypass. The Basic
+permission or `basic_bypass_allowed:=false` to prohibit the bypass. Set `marks:=white`
+(sim only; default is the scene's `colour`) for the white-marked variant of the same
+scene (D6): a white stop bar and three white crosswalk stripes in place of the blue
+and green marks, with lane perception running `course_mark_paint:=white` and
+publishing the camera's `LandmarkEvent`s on `/perception/landmarks` (recorded; no
+overlay IDs, because Basic has no course). The geometry the mission and the scorer use
+(the marks' near edges) is unchanged and the finish stays magenta. The Basic
 obstacle variants are `in_path`, `blocked`, and `absent`. Qualification also
 supports `adjacent` through its own scene.
 
@@ -1089,7 +1095,7 @@ directory is written:
 | Request | Why |
 | --- | --- |
 | `task:=basic_heat`, or any other task | Basic Heat on the car is Increment 3 (D8). |
-| `odom_error:=` anything but none, `bypass_tracker:=`, Basic options, `camera:=false` or `lidar:=false` | Simulation-only arguments; the car has the real camera and LiDAR. |
+| `odom_error:=` anything but none, `bypass_tracker:=`, Basic options (including `marks:=`), `camera:=false` or `lidar:=false` | Simulation-only arguments; the car has the real camera and LiDAR. |
 | A camera calibration that is missing, malformed, or for another image size or camera name | `load_camera_calibration`; `camera_intrinsics` writes it. |
 | A missing actuator calibration, or one the C++ loader or its caps check refuses for the profile's `max_speed_mps` and the car's `max_steering` | Run through the installed `calibration_check`. If the measured steering lock is below the car's `vehicle.max_steering_rad` (0.514), the message says to lower `vehicle.max_steering_rad` and `vehicle.min_turn_radius_m` together; the check has no tolerance. |
 | A practice cruise speed below the calibration's minimum moving speed | The car would never move. |
