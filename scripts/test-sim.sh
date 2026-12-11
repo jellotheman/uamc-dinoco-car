@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-sim.sh [quick|basic|qual|all] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run live Gazebo simulation smoke scenarios sequentially and immediately score
 each fresh recording against ground truth.
@@ -13,6 +13,9 @@ Modes (default: quick):
   basic    All 6 Basic cases (nominal, uncertain, withheld, prohibited, blocked, stale)
   qual     Qualification nominal, operator_stop, adjacent, input_loss
   all      All qual + basic cases
+  course   Intermediate course scene smoke (course:=intermediate): camera, light
+           scheduler truth and a lamp that visibly changes colour. Not scored;
+           the old scenes are not run.
 
 Options:
   --tracker NAME       Lane tracker for every case, passed to practice.launch.py as
@@ -54,7 +57,7 @@ declare -a launch_options=()
 
 while (( $# > 0 )); do
   case "$1" in
-    quick|basic|qual|all)
+    quick|basic|qual|all|course)
       if [[ -n "$mode" ]]; then
         echo "Multiple modes specified: '$mode' and '$1'." >&2
         exit 2
@@ -70,7 +73,7 @@ while (( $# > 0 )); do
     --incremental)
       incremental=1
       shift
-      if (( $# > 0 )) && [[ "$1" != -* ]] && [[ ! "$1" =~ ^(quick|basic|qual|all)$ ]]; then
+      if (( $# > 0 )) && [[ "$1" != -* ]] && [[ ! "$1" =~ ^(quick|basic|qual|all|course)$ ]]; then
         incremental_dir=$1
         shift
       fi
@@ -270,6 +273,13 @@ declare -a smoke_options=()
 for option in ${launch_options[@]+"${launch_options[@]}"}; do
   smoke_options+=(--launch-arg "$option")
 done
+
+if [[ "$mode" == 'course' ]]; then
+  echo "==> [course] intermediate scene smoke"
+  python3 "$repo_root/ros2_ws/src/uamc_sim/test/course_smoke.py" "$evidence_dir/course/intermediate"
+  echo "==> course smoke passed (frames and check.json in $evidence_dir/course/intermediate)"
+  exit 0
+fi
 
 declare -a cases=()
 case "$mode" in

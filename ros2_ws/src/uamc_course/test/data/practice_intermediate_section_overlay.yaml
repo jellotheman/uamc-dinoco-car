@@ -18,10 +18,15 @@ starts:
   - {id: start_junction, node: 51, dx_m: 0.0, dy_m: 0.0, yaw_rad: 1.5708}
   # One edge leaves node 224 on the bottom road, so the heading is derived.
   - {id: start_bottom, node: 224, dx_m: 0.0, dy_m: 0.0}
+  # East end of the bays, facing west toward them (one edge leaves node 235).
+  - {id: start_bays, node: 235, dx_m: 0.0, dy_m: 0.0}
 
 # Junction near nodes 49-60 (co-located nodes 57-60 at about 15.48, 3.83).
+# The junction box reaches about 0.4 m from its centre, so the approach stop line
+# sits on the road edge 1069 (258 to 51, ends 0.8 m before the centre) and the
+# crosswalk on the first 0.2 m of the junction edges beyond it.
 stop_lines:
-  - {id: sl_junction_south, edge: 1073, offset_m: 0.70, kind: signal}
+  - {id: sl_junction_south, edge: 1069, offset_m: 0.12, kind: signal}
   - {id: sl_ring_342, edge: 1366, offset_m: 0.30, kind: yield}
 
 signals:
@@ -33,10 +38,11 @@ signals:
       - {id: tl_junction_to_56, from_edge: 1081, to_edge: 1072}
 
 crosswalks:
-  - {id: cw_junction_south, edge: 1081, offset_m: 0.55, length_m: 0.12}
+  - {id: cw_junction_south, edge: 1073, offset_m: 0.12, length_m: 0.20}
 
 signs:
   - {id: sign_stop_342, type: stop, edge: 1366, offset_m: 0.35}
+  - {id: sign_roundabout_343, type: roundabout, edge: 1375, offset_m: 0.10}
 
 # Roundabout, nodes 333-341. Clockwise after reversal.
 roundabouts:
@@ -52,11 +58,12 @@ roundabouts:
       - {id: rb1_exit_397, edge: 1430}
       - {id: rb1_exit_405, edge: 1439}
 
-# Two bays beside the bottom road (south side, on the left in keep-left).
+# Two bays beside the bottom road (south side, on the left in keep-left). Their
+# long edge touches the lane's left line (lane centre y 0.90, line at 0.715).
 parking_bays:
-  - {id: bay_s1, edge: 1255, side: left, x: 8.60, y: 0.40, yaw_rad: 3.1416,
+  - {id: bay_s1, edge: 1255, side: left, x: 8.60, y: 0.54, yaw_rad: 3.1416,
      length_m: 0.765, width_m: 0.35, entry: either}
-  - {id: bay_s2, edge: 1255, side: left, x: 9.45, y: 0.40, yaw_rad: 3.1416,
+  - {id: bay_s2, edge: 1257, side: left, x: 9.45, y: 0.54, yaw_rad: 3.1416,
      length_m: 0.765, width_m: 0.35, entry: reverse}
 
 zones:

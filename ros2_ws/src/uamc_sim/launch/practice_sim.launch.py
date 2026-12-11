@@ -18,6 +18,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
+from uamc_sim.course_world import export_snapshot, write_course_world
 from uamc_sim.scene import write_world
 from uamc_sim.domain import live_domain
 from uamc_task import tasks
@@ -65,7 +66,28 @@ def _start(context):
         # Release the lock only once launch exits, after subprocess teardown.
         return []
 
-    if settings is not None:
+    course = LaunchConfiguration('course').perform(context)
+    if course and settings is not None:
+        raise ValueError('Course scenes are standalone for now; the combined session has no course selection')
+    manifest = None
+    if course:
+        manifest = json.loads((share / f'config/course_{course}.json').read_text())
+        data = get_package_share_path('uamc_course') / 'data'
+        snapshot = export_snapshot(
+            data / manifest['course']['graph'], data / manifest['course']['overlay'],
+            Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'))
+        (work / 'course_snapshot.json').write_text(json.dumps(snapshot))
+        (work / 'scene_manifest.json').write_text(json.dumps(manifest))
+
+    if manifest is not None:
+        profile = (share / 'config/profile.yaml').resolve()
+        world = work / 'practice.sdf'
+        index = write_course_world(share / 'worlds/practice_base.sdf', world, snapshot, manifest,
+                                   share / 'textures')
+        (work / 'course_world_index.json').write_text(json.dumps(index, indent=1))
+        scene = {'world': manifest['world'], 'spawn': {
+            key: index['spawn'][key] for key in ('x', 'y', 'z', 'yaw')}}
+    elif settings is not None:
         # The combined launch records the validated inputs before starting the simulator.
         scene = settings['scene']
         profile = work / 'profile.yaml'
@@ -73,8 +95,9 @@ def _start(context):
     else:
         scene = json.loads((share / 'config/practice.json').read_text())
         profile = (share / 'config/profile.yaml').resolve()
-    world = work / 'practice.sdf'
-    write_world(share / 'worlds/practice_base.sdf', world, scene, obstacle)
+    if manifest is None:
+        world = work / 'practice.sdf'
+        write_world(share / 'worlds/practice_base.sdf', world, scene, obstacle)
 
     robot_description = xacro.process_file(
         str(share / 'urdf/vehicle.urdf.xacro'),
@@ -119,6 +142,15 @@ def _start(context):
                    name='practice_command_bridge', prefix=owner_prefix,
                    parameters=[{'config_file': str(share / 'config/command.yaml')}],
                    additional_env=gazebo_env, output='screen')
+    lights = []
+    if manifest is not None:
+        # Sim-only: switches the lamps on the schedule and publishes /sim/signal_truth.
+        lights.append(Node(package='uamc_sim', executable='light_scheduler',
+                           name='sim_light_scheduler', prefix=owner_prefix,
+                           parameters=[{'snapshot_json': str(work / 'course_snapshot.json'),
+                                        'scene_manifest': str(work / 'scene_manifest.json'),
+                                        'use_sim_time': True}],
+                           additional_env=gazebo_env, output='screen'))
     # Capture the lock for lifetime of launch. Closing the descriptor releases
     # it after all launched processes have finished.
     def on_shutdown(_event, _context):
@@ -132,12 +164,15 @@ def _start(context):
         RegisterEventHandler(OnProcessExit(target_action=spawn,
                                           on_exit=_shutdown_if_spawn_failed)),
         RegisterEventHandler(OnShutdown(on_shutdown=on_shutdown)),
-        gazebo, sensors, command, state, spawn,
+        gazebo, sensors, command, state, spawn, *lights,
     ]
 
 
 def generate_launch_description():
     return LaunchDescription([
+        DeclareLaunchArgument('course', default_value='', choices=['', 'intermediate'],
+                              description='Sim-only course scene drawn from the course snapshot; '
+                                          'empty keeps the Qualification scene.'),
         DeclareLaunchArgument('obstacle', default_value='in_path',
                               choices=['in_path', 'adjacent', 'blocked', 'absent']),
         DeclareLaunchArgument('camera', default_value='true', choices=['true', 'false']),

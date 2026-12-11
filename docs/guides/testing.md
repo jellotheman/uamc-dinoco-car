@@ -55,7 +55,7 @@ Qualification, `score_basic` for Basic Heat). Prints a per-case `PASS`/`FAIL`
 summary table and exits non-zero if any case fails.
 
 ```bash
-./scripts/test-sim.sh [quick|basic|qual|all] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
+./scripts/test-sim.sh [quick|basic|qual|all|course] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Modes:**
@@ -64,6 +64,11 @@ summary table and exits non-zero if any case fails.
     `prohibited`, `blocked`, `stale`)
   - `qual`: Qualification `nominal`, `operator_stop`, `adjacent`, `input_loss`
   - `all`: `qual` + `basic`
+  - `course`: the sim-only Intermediate course scene (`practice_sim.launch.py
+    course:=intermediate`): camera publishes, the light scheduler's
+    `/sim/signal_truth` names every movement and a lamp visibly changes colour.
+    Not scored and not part of `quick`/`all`; see the
+    [simulator README](../../ros2_ws/src/uamc_sim/README.md#intermediate-course-scene-sim-only).
 - **Options:**
   - `--tracker lane_steering|rpp`: Lane tracker for every case of the mode, passed
     to `practice.launch.py` as `tracker:=`. Without it the launch default

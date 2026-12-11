@@ -13,7 +13,8 @@ add_library(uamc_course SHARED
   src/overlay.cpp
   src/snapshot.cpp
   src/route.cpp
-  src/reference.cpp)
+  src/reference.cpp
+  src/snapshot_json.cpp)
 target_compile_features(uamc_course PUBLIC cxx_std_17)
 target_include_directories(uamc_course PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
@@ -22,12 +23,20 @@ target_include_directories(uamc_course PUBLIC
 target_link_libraries(uamc_course PRIVATE tinyxml2::tinyxml2 yaml-cpp OpenSSL::Crypto
   uamc_assessment::uamc_assessment)
 
+# Sim-tool: writes the snapshot as JSON for the Python sim world writer.
+add_executable(course_export src/course_export.cpp)
+target_link_libraries(course_export uamc_course)
+
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(course_test test/test_course.cpp)
   target_link_libraries(course_test uamc_course)
   ament_add_gtest(reference_test test/test_reference.cpp)
   target_link_libraries(reference_test uamc_course)
+  ament_add_gtest(snapshot_json_test test/test_snapshot_json.cpp)
+  target_link_libraries(snapshot_json_test uamc_course)
+  target_compile_definitions(snapshot_json_test PRIVATE
+    UAMC_COURSE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
   target_compile_definitions(reference_test PRIVATE
     UAMC_COURSE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
   target_compile_definitions(course_test PRIVATE
@@ -35,6 +44,9 @@ if(BUILD_TESTING)
 endif()
 
 install(DIRECTORY include/ DESTINATION include)
+install(TARGETS course_export RUNTIME DESTINATION lib/${PROJECT_NAME})
+# The sim scenes read the real graph and the team practice overlay at launch.
+install(DIRECTORY test/data/ DESTINATION share/${PROJECT_NAME}/data)
 install(TARGETS uamc_course EXPORT export_uamc_course
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib

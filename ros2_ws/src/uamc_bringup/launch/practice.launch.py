@@ -36,7 +36,7 @@ from uamc_task import tasks
 
 RECORD_TOPICS = (
     '/clock', '/tf_static', '/tf', '/camera/image_raw', '/camera/camera_info', '/scan',
-    '/imu/data', '/sim/truth', '/sim/odometry', '/sim/cmd_vel', '/sim/backend',
+    '/imu/data', '/sim/truth', '/sim/signal_truth', '/sim/odometry', '/sim/cmd_vel', '/sim/backend',
     '/feedback/motion', '/perception/lane', '/perception/stopping',
     '/mission/intent', '/mission/status', '/mission/result', '/mission/task_state', '/mission/decision_record',
     '/drive/request',
@@ -47,7 +47,8 @@ BASIC_DIAGNOSTICS = (
     '/perception/course_features', '/perception/crossing_occupancy',
 )
 # /odometry/filtered is recorded for the tracker benchmark (odom against truth), not required.
-OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf', '/odometry/filtered')
+# /sim/signal_truth only exists in a course scene (sim light scheduler); the Qualification and Basic scenes never publish it.
+OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf', '/odometry/filtered', '/sim/signal_truth')
 RECORD_SERVICES = (
     '/authority/arm', '/authority/reset', '/authority/stop', '/authority/register_run',
     '/authority/cancel_run', '/authority/complete_run', '/authority/fault_run',

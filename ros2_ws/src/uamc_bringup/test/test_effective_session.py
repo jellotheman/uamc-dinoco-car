@@ -328,6 +328,45 @@ def test_standalone_simulator_applies_obstacle_and_sensor_arguments(simulator):
     assert sensors.isdisjoint({'/scan', '/sim/cmd_vel'})
 
 
+def test_course_scene_is_drawn_from_the_snapshot_and_starts_the_light_scheduler(
+        simulator, tmp_path, monkeypatch):
+    from ament_index_python.packages import get_package_prefix, get_package_share_path
+    launch, context = simulator
+    # Only the simulator package comes from the source tree; the course data and exporter are the built ones.
+    monkeypatch.setattr(launch, 'get_package_share_path',
+                        lambda name: SIM if name == 'uamc_sim' else get_package_share_path(name))
+    monkeypatch.setattr(launch, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else str(tmp_path)))
+    context.launch_configurations.update(course='intermediate')
+    # Keep the launch's work directory alive so its generated files can be read afterwards.
+    kept = []
+    monkeypatch.setattr(launch, 'TemporaryDirectory', lambda **kwargs: kept.append(
+        TemporaryDirectory(dir=tmp_path, **kwargs)) or kept[-1])
+    world, nodes, sensors = simulator_artifacts(launch, context)
+
+    assert world.attrib['name'] == 'practice'
+    models = {model.attrib['name'] for model in world.findall('model')}
+    assert {'course_markings', 'signal_tl_junction', 'sign_sign_stop_342'} <= models
+    assert world.find("model[@name='practice_obstacle']") is None
+    scheduler = nodes['sim_light_scheduler']
+    parameters, = scheduler['parameters']
+    assert parameters['use_sim_time'] is True
+    assert json.loads(Path(parameters['snapshot_json']).read_text())['traffic_side'] == 'keep_left'
+    assert json.loads(Path(parameters['scene_manifest']).read_text())['signals']['tl_junction']
+    assert {'/clock', '/camera/image_raw', '/camera/camera_info', '/scan', '/sim/truth'} <= sensors
+    start, = (s for s in json.loads(Path(parameters['snapshot_json']).read_text())['starts']
+              if s['id'] == 'start_bays')
+    spawn = nodes['spawn_practice_vehicle']['arguments']
+    assert float(spawn[spawn.index('-x') + 1]) == pytest.approx(start['x'])
+    assert float(spawn[spawn.index('-Y') + 1]) == pytest.approx(start['yaw_rad'])
+
+
+def test_default_simulator_scene_has_no_light_scheduler(simulator):
+    launch, context = simulator
+    _, nodes, _ = simulator_artifacts(launch, context)
+    assert 'sim_light_scheduler' not in nodes
+
+
 def test_missing_limit_does_not_silently_fall_back(inputs):
     del inputs['limits']['lookahead_m']
     with pytest.raises(ValueError, match=r'missing.*lookahead_m'):

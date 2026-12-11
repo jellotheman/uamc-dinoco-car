@@ -127,6 +127,77 @@ gz service -s /world/practice/remove --reqtype gz.msgs.Entity \
 Removing an obstacle is a simulation fault or lifecycle test. Reload the
 session to restore the published layout.
 
+## Intermediate course scene (sim only)
+
+`ros2 launch uamc_sim practice_sim.launch.py course:=intermediate` starts the
+same car, sensors and bridges in a world **drawn from the course snapshot**
+(Increment 3, [D8](../../../docs/wiki/2026-12-10-increment-03-decisions.md)).
+The default `course:=` (empty) is the Qualification scene, unchanged, and the
+Basic scene is untouched. Course scenes are standalone for now: the combined
+session has no course selection yet.
+
+Where each part comes from:
+
+| Part | Source |
+| --- | --- |
+| Geometry, traffic side, signals, stop lines, crosswalks, signs, bays, ring | The `uamc_course` snapshot, exported as JSON by its `course_export` tool (only T1's code reads GraphML or the overlay). Real TechFest graph plus the team's practice overlay, keep-left. |
+| Section, start, light timing | [`config/course_intermediate.json`](config/course_intermediate.json): a union of boxes in course metres (junction at nodes 57-60, roundabout 333-341, two bays on the bottom road), the start (`start_bays`), and the schedule per signal ID. It excludes every node T2 could not round to the minimum radius (186, 187, 199, 200, 206-208, 210, 242, 245, 262, 270, 402, 482); the writer refuses a section that uses one. |
+| World writer | [`uamc_sim/course_world.py`](uamc_sim/course_world.py), `write_course_world(base, out, snapshot, manifest, textures)`. The **world frame is the course frame**: a position in the snapshot is the same position in Gazebo and in `/sim/truth`. It returns an index of every overlay ID with its pose; the launch also writes it to the session's temporary directory as `course_world_index.json`. |
+| Sign art | [`textures/`](textures): original 256 x 256 PNGs drawn by [`uamc_sim/sign_art.py`](uamc_sim/sign_art.py) (`stop`, `yield`, `roundabout`, `parking`). A sign whose `type` has no PNG is an error. |
+
+What is drawn: lane lines along every section edge (each lane is 0.35 m clear
+with 20 mm white lines, the same as the other scenes; dotted edges give a dashed
+line on the oncoming side, the right of travel in keep-left), no lane paint
+inside a junction box (a point where three or more nodes coincide) and a gap in
+the ring's outer line and in the paint of a road at its ring entry or exit; a
+white stop bar across the lane (dashed for a `yield` line); zebra stripes for a
+crosswalk; an outline per parking bay; one model per sign (pole plus textured
+6 cm face, `sign_<overlay id>`) and one per signal head (`signal_<overlay id>`).
+Signs and heads stand 0.30 m from the lane centre on the **left** of travel
+(keep-left; the right in a keep-right course) and face oncoming traffic. There
+is one head per signal; its movements share its state.
+
+Names the other tickets rely on: models `sign_<sign id>`, `signal_<signal id>`
+with visuals `lamp_red`, `lamp_yellow`, `lamp_green`; static model
+`course_markings`. Edge IDs, stop line IDs, crosswalk IDs and bay IDs are the
+overlay's. Model names for bays, stop lines and crosswalks are not separate
+entities: they are visuals named `stop_<id>*`, `cw_<id>_<n>`, `bay_<id>_<n>`
+inside `course_markings`.
+
+### Light scheduler
+
+`uamc_sim/light_scheduler` is a sim-only node started by the course launch. It
+reads the lamp visual ids from the world's `scene/info` once Gazebo is up
+(`gz.transport13` Python bindings from the ROS Gazebo vendor packages), then
+switches lamps with the `visual_config` service on the manifest's schedule
+(phases of `red`, `yellow`, `green` with a duration, repeating, in **sim time
+since the lamps were found**). Looking a lamp up by name and parent switches the
+wrong visual; it must be the entity id (S2 finding). A switch takes a few tenths
+of a second, so it runs off the ROS executor.
+
+| Topic | Type | Content |
+| --- | --- | --- |
+| `/sim/signal_truth` | `uamc_interfaces/SignalObservation` | One `SignalState` per overlay movement ID: `movement_id`, `signal_id`, `state` (`RED`/`YELLOW`/`GREEN`, `UNKNOWN` until the first change is applied), `state_since` in sim time. `meta.source` is `SOURCE_TRUTH`, `source_id` `sim_light_scheduler`. Published at 10 Hz. It is the state that was **applied** to the lamps (what the camera shows from its next frame), not the schedule's intent. No driving node reads it. |
+
+`/sim/signal_truth` is in the combined launch's `RECORD_TOPICS` as an optional
+topic (the Qualification and Basic scenes never publish it).
+
+Run the smoke (headless, one Gazebo, ROS domain other than 97) with
+`./scripts/test-sim.sh course --incremental`, or
+`ROS_DOMAIN_ID=120 python3 ros2_ws/src/uamc_sim/test/course_smoke.py EVIDENCE_DIR`
+after sourcing the workspace. It checks that the camera publishes, that the
+truth topic names every movement, and that the lit lamp changes colour in the
+rendered image (it moves the car in front of the signal with `set_pose`), and
+saves frames. Unit tests: `test/test_course_world.py` (writer),
+`test/test_light_schedule.py` (timing), `test/test_course_export.py` (real graph
+through the exporter into the writer); the bag-free launch check is in
+[bringup](../uamc_bringup/README.md#launch-checks-and-simulation-smoke-tests).
+
+Limits to know: signs and lamps are provisional 1:10 sizes (S2: signs are usable
+to about 1.5 m, a lit lamp to about 2 m); the section's far edges stop abruptly
+(it is not a closed circuit); the practice overlay's zones (bus lane, fog) are
+not drawn; the rendered shade of a sign depends on the sun direction.
+
 ## Bag-free launch coverage
 
 The [bringup Ament checks](../uamc_bringup/README.md#launch-checks-and-simulation-smoke-tests)

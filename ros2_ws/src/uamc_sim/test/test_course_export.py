@@ -1,0 +1,45 @@
+"""The real graph and overlay through course_export into the writer (needs the built workspace)."""
+import json
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+from ament_index_python.packages import get_package_prefix, get_package_share_path
+import pytest
+from uamc_sim import course_world
+
+SIM = Path(__file__).resolve().parents[1]
+MANIFEST = json.loads((SIM / 'config/course_intermediate.json').read_text())
+REFUSED = {'186', '187', '199', '200', '206', '207', '208', '210', '242', '245', '262', '270',
+           '402', '482'}
+
+
+@pytest.fixture(scope='module')
+def snapshot():
+    data = get_package_share_path('uamc_course') / 'data'
+    exporter = Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export')
+    return course_world.export_snapshot(
+        data / MANIFEST['course']['graph'], data / MANIFEST['course']['overlay'], exporter)
+
+
+def test_export_is_keep_left_with_overlay_ids(snapshot):
+    assert snapshot['traffic_side'] == 'keep_left'
+    assert len(snapshot['nodes']) == 505 and len(snapshot['edges']) == 556
+    assert {s['id'] for s in snapshot['signals']} == set(MANIFEST['signals'])
+
+
+def test_intermediate_scene_is_drawn_and_avoids_refused_nodes(snapshot, tmp_path):
+    out = tmp_path / 'intermediate.sdf'
+    index = course_world.write_course_world(
+        SIM / 'worlds/practice_base.sdf', out, snapshot, MANIFEST, SIM / 'textures')
+    world = ET.parse(out).getroot().find('world')
+    names = {m.attrib['name'] for m in world.findall('model')}
+    assert {'course_markings', 'signal_tl_junction', 'sign_sign_stop_342',
+            'sign_sign_roundabout_343'} <= names
+    assert set(index['parking_bays']) == {'bay_s1', 'bay_s2'}
+    assert set(index['stop_lines']) == {'sl_junction_south', 'sl_ring_342'}
+    edges = {e['id']: e for e in snapshot['edges']}
+    used = {n for i in index['edges'] for n in (edges[i]['from'], edges[i]['to'])}
+    assert not used & REFUSED
+    # Roundabout 333-341 and the junction 57-60 are inside the drawn section.
+    assert {'333', '341', '57', '60'} <= used
+    assert index['spawn']['start'] == 'start_bays'

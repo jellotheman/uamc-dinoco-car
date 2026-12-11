@@ -17,6 +17,7 @@ Contract: [IF-COURSE](../../../docs/design/interface-control.md#if-course).
 | `snapshot.hpp`, `CourseSnapshot::build` | Applies the traffic side, validates every reference, resolves start poses, returns `shared_ptr<const CourseSnapshot>`. |
 | `route.hpp` | `RouteProvider` interface (the seam for `nav2_route` later) and `DijkstraRouteProvider`: shortest path over directed edge IDs, cost in metres, `via` nodes, `blocked_edges` input. `route_is_legal` checks any edge list. |
 | `reference.hpp`, `build_reference` | The reference builder (T2): a planned route (edge IDs) becomes one `ArcLengthPath`. Drawn nodes are joined by straight edges and every corner becomes a circular fillet (line-arc-line, the construction behind Dubins paths): at least the minimum radius (`ReferenceConfig::min_radius_m`, default 0.411 m, provisional), as gentle as the neighbouring corners allow. Output is tangent-continuous with exact piecewise-constant curvature, resampled every 5 cm. A corner the edge lengths cannot round to the minimum radius gives a `ReferenceRefusal` (`reference.radius_below_minimum`) naming the movement (two edge IDs and the node), the metres along the route and the radius it would achieve; no path is returned. |
+| `snapshot_json.hpp`, `course_export` | `snapshot_to_json` writes the whole snapshot as one JSON document (`uamc.course_snapshot/1`: nodes, edges in final travel direction, starts, and every overlay list). The `course_export --graph G --overlay O [--out F]` tool prints it, so the Python sim world writer never parses GraphML or YAML. Data files are installed under `share/uamc_course/data` for the sim launch. |
 | `error.hpp` | `CourseError` carries every `Issue` (stable `code` plus message), not only the first. |
 
 ## Rules to know
@@ -58,7 +59,7 @@ Contract: [IF-COURSE](../../../docs/design/interface-control.md#if-course).
   on the real graph 14 movements (keep right) and 13 (keep left) cannot be
   rounded to 0.411 m. See the T2 entry on the
   [decisions page](../../../docs/wiki/2026-12-10-increment-03-decisions.md).
-- **Not here.** Localization (T5), world writing (T6).
+- **Not here.** Localization (T5), world writing (T6; it lives in [uamc_sim](../uamc_sim/README.md#intermediate-course-scene-sim-only) and reads the JSON export).
 
 ## Test data and practice data
 
