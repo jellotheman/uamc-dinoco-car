@@ -14,8 +14,9 @@ Modes (default: quick):
   qual     Qualification nominal, operator_stop, adjacent, input_loss
   all      All qual + basic cases
   course   Intermediate course scene smoke (course:=intermediate): camera, light
-           scheduler truth and a lamp that visibly changes colour. Not scored;
-           the old scenes are not run.
+           scheduler truth, a lamp that visibly changes colour, and the connected
+           route driven by teleport: the truth observer's landmark events, and the
+           recording scored per landmark by score_course. The old scenes are not run.
 
   localize Course matcher check (T5, sim only): the car drives the connected
            Intermediate route (a sim-only route driver, no mission or authority)

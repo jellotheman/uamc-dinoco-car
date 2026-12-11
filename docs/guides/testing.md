@@ -254,7 +254,11 @@ playback, lane recomputation, and absence of live authority leaks.
   Gazebo session. A recording that carries the course session's lamp truth and
   truth observer topics (`/sim/signal_truth`, `/perception/signs`, `signals`,
   `bays`, `zones`, `landmarks`) also has them replayed, every message still
-  marked `source = truth`.
+  marked `source = truth`. `./scripts/test-replay.sh --course` generates such a
+  recording (the Intermediate course, a Qualification operator stop, so `--expect 2`)
+  and replays it, which also checks `/sim/route_truth`, the matcher's route progress
+  and the recorded decision records; the replay check waits for every recorded topic
+  or times out.
 - **What it cannot prove:** Live closed-loop driving changes, operator Qt GUI
   interactions, or interactive seek/restart. (This mode runs the viewer headless.
   The operator view of a course recording is checked by the `uamc_operator`
@@ -305,7 +309,7 @@ Narrow compatibility wrapper around `scorer_regression compare` for the frozen
 - **What it proves:** Offline scorer reports and `.msg` bag decoding remain
   byte/value-compatible with the baseline across the retained S6/S7 bags.
 - **What it cannot prove:** Live runtime driving code (`uamc_mission`,
-  `uamc_authority`, `uamc_perception`, `uamc_tracking`, `uamc_sim`,
+  `uamc_authority`, `uamc_perception`, `uamc_tracking`, `uamc_sim`, `uamc_sim_guard`,
   `uamc_operator`) — archived bags never execute live nodes.
 - **How to capture a baseline:** See the
   [archived scorer regression guide](../archive/scorer-regression.md).

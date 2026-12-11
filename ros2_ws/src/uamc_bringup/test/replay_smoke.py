@@ -34,6 +34,11 @@ COURSE_TOPIC_TYPES = {
 }
 
 
+# The observation topics the truth observer publishes; each message carries `meta.source`.
+TRUTH_OBSERVATIONS = {'/sim/signal_truth', '/perception/signs', '/perception/signals',
+                      '/perception/bays', '/perception/zones', '/perception/landmarks'}
+
+
 @contextmanager
 def launch(arguments, log):
     with log.open('w') as output:
@@ -172,6 +177,7 @@ def main():
 def verify(args, settings, replay, executor, commands, recomputed, results, clocks,
            service_events, decision_records, decision_records_recorded,
            live=None, live_executor=None, course_recorded=None, course_replayed=None):
+    course_replayed = course_replayed or {}
     log = args.evidence / 'replay.log'
     replay_clock_gids = set()
     replay_event_gids = {name: set() for name in service_events}
@@ -204,7 +210,11 @@ def verify(args, settings, replay, executor, commands, recomputed, results, cloc
             assert services.isdisjoint({'/authority/control', '/authority/arm', '/authority/reset',
                                         '/authority/stop', '/authority/register_run', '/authority/cancel_run',
                                         '/authority/complete_run', '/authority/fault_run'})
-            if clocks and any(item.valid for item in recomputed) and commands and results and args.expect:
+            # Done once everything the recording carries has been seen, not at the first sign of the
+            # main topics: a course recording's topics and the decision records arrive later.
+            if args.expect and clocks and any(item.valid for item in recomputed) and commands \
+                    and results and (decision_records or not decision_records_recorded) \
+                    and all(course_replayed[name] for name in course_replayed):
                 break
             if args.expect == 0 and '[replay_player-1]: process has finished cleanly' in log.read_text():
                 break
@@ -228,8 +238,10 @@ def verify(args, settings, replay, executor, commands, recomputed, results, cloc
     # A course recording replays the truth observer's observations, all still marked truth.
     for name, count in (course_recorded or {}).items():
         assert course_replayed[name], f'Replay did not carry the recorded {name} ({count} messages)'
-        if hasattr(course_replayed[name][0], 'meta'):  # RouteProgress carries no source field
-            assert all(item.meta.source == item.meta.SOURCE_TRUTH for item in course_replayed[name])
+    # The truth observer's observations are all still marked truth. Only those it publishes: the
+    # matcher's route progress and the route truth carry no per-observation source.
+    for name in TRUTH_OBSERVATIONS & set(course_replayed):
+        assert all(item.meta.source == item.meta.SOURCE_TRUTH for item in course_replayed[name]), name
     return {
         'recorded_course_topics': course_recorded or {},
         'replayed_course_topics': {name: len(items) for name, items in (course_replayed or {}).items()},

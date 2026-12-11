@@ -43,7 +43,7 @@ from uamc_sim import course_world
 LIGHT = 'tl_junction'
 SIGN = 'sign_stop_342'
 RECORDED = ('/clock', '/sim/truth', '/sim/signal_truth', '/perception/signs', '/perception/signals',
-            '/perception/bays', '/perception/zones', '/perception/landmarks')
+            '/perception/bays', '/perception/zones', '/perception/landmarks', '/sim/route_truth')
 
 
 OBSERVATIONS = {
@@ -238,9 +238,11 @@ def start_recording(directory, manifest, snapshot):
     """Record the drive as a course session (what `practice.launch.py` records for one): the
     session file the scorers read, and a bag of the truth and observation topics."""
     directory.mkdir(parents=True, exist_ok=True)
+    # The course scene the recording is scored against, as the launch records it.
+    (directory / 'course_view.json').write_text(json.dumps(course_world.course_view_for('intermediate')[0]))
     (directory / 'session.json').write_text(json.dumps({
         'environment': 'Simulation', 'mode': 'Course smoke', 'session_id': 'course-smoke',
-        'revision': 'course smoke recording', 'obstacle': 'absent',
+        'revision': 'course smoke recording', 'obstacle': 'absent', 'course_view': 'course_view.json',
         'scene': {'scene_revision': manifest['scene_revision'], 'segments': [],
                   'course': {'name': 'intermediate', 'course_id': snapshot['course_id'], 'revision': snapshot['revision'],
                              'start': manifest['start'], 'route': manifest['route']}},
@@ -276,9 +278,7 @@ def score_recording(directory, result):
 
 
 def manifest_landmarks(directory):
-    share = get_package_share_path('uamc_sim')
-    return json.loads((share / 'config/course_intermediate.json').read_text())[
-        'scored_landmarks']['landmark_passed']
+    return course_world.load_manifest('intermediate')['scored_landmarks']['landmark_passed']
 
 
 def view_of(furniture, back_m):
@@ -303,7 +303,7 @@ def main():
 
     # The same writer the launch uses, only to know where the furniture stands.
     share = get_package_share_path('uamc_sim')
-    manifest = json.loads((share / 'config/course_intermediate.json').read_text())
+    manifest = course_world.load_manifest('intermediate')
     data = get_package_share_path('uamc_course') / 'data'
     snapshot = course_world.export_snapshot(
         data / manifest['course']['graph'], data / manifest['course']['overlay'],

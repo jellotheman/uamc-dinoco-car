@@ -89,7 +89,7 @@ def main():
     os.environ['GZ_PARTITION'] = os.environ.get('GZ_PARTITION', f'uamc_practice_{domain}')
 
     share = get_package_share_path('uamc_sim')
-    manifest = json.loads((share / 'config/course_intermediate.json').read_text())
+    manifest = course_world.load_manifest('intermediate')
     data = get_package_share_path('uamc_course') / 'data'
     snapshot = course_world.export_snapshot(
         data / manifest['course']['graph'], data / manifest['course']['overlay'],
@@ -109,6 +109,9 @@ def main():
                              'route': manifest['route'],
                              'localization': {'declared_start': declared, 'placed_start': manifest['start']}}},
     }
+    # The course scene the recording is scored against, as the launch records it.
+    (recording / 'course_view.json').write_text(json.dumps(course_world.course_view_for('intermediate')[0]))
+    session['course_view'] = 'course_view.json'
     (recording / 'session.json').write_text(json.dumps(session, indent=2) + '\n')
 
     result = {'odom_error': args.odom_error, 'tracker': args.tracker, 'declared_start': declared, 'placed_start': manifest['start']}

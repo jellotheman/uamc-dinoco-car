@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-replay.sh [--record PATH] [--expect N] [--install-base DIR] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-replay.sh [--record PATH | --course] [--expect N] [--install-base DIR] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run isolated read-only replay verification (domain 97) alongside a separate
 disarmed live Gazebo graph (--live). If --record is omitted, first generates a
@@ -11,6 +11,10 @@ fresh closed Qualification nominal recording using practice_smoke.py.
 
 Options:
   --record PATH        Closed recording directory containing session.json and bag/
+  --course             Instead of the Qualification recording, generate a fresh course-session
+                       recording (Intermediate course, Qualification operator stop, so
+                       --expect 2) and replay it: the truth observer's topics, the route
+                       truth, the matcher's route progress and the course view are checked
   --expect N           Recorded terminal outcome the replay must show with --record
                        (default 1, Qualification success; 2 for an operator stop; 0
                        for no terminal result)
@@ -23,6 +27,7 @@ EOF
 
 record_dir=''
 expect=1
+course=false
 install_base=''
 domain=''
 evidence_dir=''
@@ -33,6 +38,11 @@ while (( $# > 0 )); do
       [[ $# -ge 2 ]] || { echo '--record requires a directory.' >&2; exit 2; }
       record_dir=$2
       shift 2
+      ;;
+    --course)
+      course=true
+      expect=2
+      shift
       ;;
     --expect)
       [[ $# -ge 2 && "$2" =~ ^[0-3]$ ]] || { echo '--expect requires an outcome from 0 to 3.' >&2; exit 2; }
@@ -224,13 +234,21 @@ echo "==> Replay domain: 97 | Live comparison domain: $domain"
 replay_args=()
 if [[ -z "$record_dir" ]]; then
   replay_args+=(--require-decision-records)
-  echo '==> Generating fresh Qualification nominal recording for replay'
+  scenario=nominal
+  smoke_args=()
+  if [[ "$course" == true ]]; then
+    scenario=operator_stop
+    smoke_args=(--launch-arg course=intermediate --launch-arg obstacle=absent)
+    echo '==> Generating fresh course-session recording (Intermediate, operator stop) for replay'
+  else
+    echo '==> Generating fresh Qualification nominal recording for replay'
+  fi
   mkdir -p "$evidence_dir/source"
-  python3 "$practice_smoke" nominal "$evidence_dir/source"
-  found=$(find "$evidence_dir/source/nominal" -mindepth 2 -maxdepth 2 -name session.json -print)
+  python3 "$practice_smoke" "$scenario" "$evidence_dir/source" "${smoke_args[@]}"
+  found=$(find "$evidence_dir/source/$scenario" -mindepth 2 -maxdepth 2 -name session.json -print)
   count=$(printf '%s\n' "$found" | sed '/^$/d' | wc -l)
   if (( count != 1 )); then
-    echo "Expected one generated session.json under $evidence_dir/source/nominal" >&2
+    echo "Expected one generated session.json under $evidence_dir/source/$scenario" >&2
     exit 1
   fi
   record_dir=$(dirname -- "$found")

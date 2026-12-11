@@ -16,18 +16,31 @@ ORDER = ['sl_junction_south', 'sign_roundabout_318', 'sl_ring_318', 'sign_parkin
          'bay_s2', 'bay_s1']
 
 
-def crossing(landmark, t, event=1, edge='1069', s=1.0, valid=True):
+# The car drives the route at 1 m/s from t = 9 s (route position s = t - 9). Landmark number i is
+# 1 + 2i m along it, so the car reaches it at t = 10 + 2i.
+LANDMARK_S = {name: [1.0 + 2.0 * i] for i, name in enumerate(ORDER)}
+
+
+def header(t):
     sec = int(t)
-    return SimpleNamespace(
-        header=SimpleNamespace(stamp=SimpleNamespace(sec=sec, nanosec=int((t - sec) * 1e9))),
-        landmark_id=landmark, event=event, EVENT_CROSSED=1, EVENT_OBSERVED=0,
-        along_route_valid=valid, edge_id=edge, s_m=s)
+    return SimpleNamespace(stamp=SimpleNamespace(sec=sec, nanosec=int(round((t - sec) * 1e9))))
 
 
-def recording(*messages):
+def route_truth(until=25.0, rate=1.0):
+    return [SimpleNamespace(header=header(9.0 + i * 0.1), route_s_m=rate * i * 0.1)
+            for i in range(int((until - 9.0) * 10) + 1)]
+
+
+def recording(passes=None, truth=None, extra=None):
+    topics = {'/sim/route_truth': route_truth() if truth is None else truth, **(extra or {})}
+    passes = LANDMARK_S if passes is None else passes
     return SimpleNamespace(
-        directory=Path('fixture'), course={'name': 'intermediate'},
-        messages=lambda topic: list(messages) if topic == '/perception/landmarks' else [])
+        directory=Path('fixture'), course={'name': 'intermediate'}, landmark_passes=passes,
+        scene_manifest=MANIFEST, messages=lambda topic: list(topics.get(topic, [])))
+
+
+MANIFEST = json.loads((Path(get_package_share_directory('uamc_sim'))
+                       / 'config/course_intermediate.json').read_text())
 
 
 # --- The result format ---------------------------------------------------------------------
@@ -77,35 +90,45 @@ def test_landmark_events_chain_in_route_order():
 
 
 def test_landmarks_passed_in_order_pass_each_event_by_overlay_id():
-    rec = recording(*(crossing(name, 10 + i, s=i) for i, name in enumerate(ORDER)))
-    verdict = core.evaluate_events(core.landmark_events(ORDER), rec).verdict()
+    verdict = core.evaluate_events(core.landmark_events(ORDER), recording()).verdict()
     assert verdict['pass'] is True
     assert list(verdict['events']) == ORDER
-    assert verdict['events']['bay_s1']['metrics']['crossed_s'] == 15.0
+    assert verdict['events']['bay_s1']['metrics']['crossed_s'] == pytest.approx(20.0, abs=0.11)
     assert verdict['events']['bay_s1']['kind'] == 'landmark_passed'
 
 
-def test_an_out_of_order_crossing_fails_only_that_event():
-    rec = recording(crossing('a', 10), crossing('c', 11), crossing('b', 12))
-    verdict = core.evaluate_events(core.landmark_events(['a', 'b', 'c']), rec).verdict()
+def test_a_detector_that_misses_or_invents_crossings_cannot_change_a_driving_verdict():
+    # Scoring reads the truth and the course; /perception/landmarks (a detector's channel once T7
+    # and T8 publish on it) is not an input. Lying detector output changes nothing.
+    liar = [SimpleNamespace(header=header(10), landmark_id='bay_s1', event=1, EVENT_CROSSED=1)]
+    plain = core.evaluate_events(core.landmark_events(ORDER), recording()).verdict()
+    lied = core.evaluate_events(
+        core.landmark_events(ORDER), recording(extra={'/perception/landmarks': liar})).verdict()
+    assert lied == plain and plain['pass'] is True
+
+
+def test_an_out_of_order_landmark_fails_only_that_event():
+    # c lies before b on the route (a course whose order is wrong): c is passed before b.
+    passes = {'a': [1.0], 'b': [5.0], 'c': [3.0]}
+    verdict = core.evaluate_events(core.landmark_events(['a', 'b', 'c']), recording(passes)).verdict()
     events = verdict['events']
     assert not verdict['pass']
     assert events['a']['pass'] and events['b']['pass']
-    assert events['c']['checks'] == {'crossed': True, 'on_route': True, 'after_b': False}
+    assert events['c']['checks'] == {'on_route': True, 'crossed': True, 'after_b': False}
 
 
-def test_a_landmark_only_observed_or_missing_is_not_passed():
-    rec = recording(crossing('a', 10), crossing('b', 11, event=0))
-    events = core.evaluate_events(core.landmark_events(['a', 'b', 'c']), rec).verdict()['events']
-    assert events['a']['pass']
-    assert events['b']['checks']['crossed'] is False
-    assert events['c']['checks']['crossed'] is False and events['c']['metrics']['crossed_s'] is None
+def test_a_landmark_the_car_never_reached_is_not_passed():
+    rec = recording(truth=route_truth(until=13.0))  # the car stops at s = 4 m
+    events = core.evaluate_events(core.landmark_events(ORDER), rec).verdict()['events']
+    assert events['sl_junction_south']['pass'] and events['sign_roundabout_318']['pass']
+    assert events['sl_ring_318']['checks']['crossed'] is False
+    assert events['bay_s1']['metrics']['crossed_s'] is None
 
 
-def test_a_crossing_off_the_route_does_not_count_as_on_route():
-    rec = recording(crossing('a', 10, valid=False))
+def test_a_landmark_off_the_planned_route_is_not_on_route():
+    rec = recording(passes={'a': []})
     event, = core.evaluate_events(core.landmark_events(['a']), rec).verdict()['events'].values()
-    assert event['checks'] == {'crossed': True, 'on_route': False}
+    assert event['checks'] == {'on_route': False, 'crossed': False}
 
 
 def test_an_unknown_event_kind_is_refused_and_a_kind_registers_once():
@@ -122,12 +145,14 @@ def test_a_new_kind_is_one_registered_function(monkeypatch):
     assert verdict['events']['tl_junction']['kind'] == 'always' and verdict['pass']
 
 
-def test_course_events_come_from_the_scene_manifest_in_route_order():
+def test_course_events_come_from_the_recorded_scene_manifest_in_route_order():
     events = core.course_events(recording())
     assert [e['id'] for e in events] == ORDER
-    manifest = json.loads((Path(get_package_share_directory('uamc_sim'))
-                           / 'config/course_intermediate.json').read_text())
-    assert manifest['scored_landmarks']['landmark_passed'] == ORDER
+    assert MANIFEST['scored_landmarks']['landmark_passed'] == ORDER
+    # The recording's own manifest decides, not whatever is installed today.
+    other = recording()
+    other.scene_manifest = {'scored_landmarks': {'landmark_passed': ['only_this']}}
+    assert [e['id'] for e in core.course_events(other)] == ['only_this']
 
 
 def test_an_older_scene_is_not_a_course_session():
@@ -136,11 +161,6 @@ def test_an_older_scene_is_not_a_course_session():
 
 
 # --- The localization evaluator (T5) -------------------------------------------------------
-
-def header(t):
-    sec = int(t)
-    return SimpleNamespace(stamp=SimpleNamespace(sec=sec, nanosec=int(round((t - sec) * 1e9))))
-
 
 def progress_msg(t, s, accepted=0, rejected=0, status=2, reason='', landmark=''):
     return SimpleNamespace(header=header(t), route_s_m=s, snaps_accepted=accepted,
@@ -151,7 +171,7 @@ def progress_msg(t, s, accepted=0, rejected=0, status=2, reason='', landmark='')
 def localization_recording(progress, truth, localization=None):
     topics = {'/localization/route_progress': progress, '/sim/route_truth': truth}
     course = {'name': 'intermediate', **({'localization': localization} if localization else {})}
-    return SimpleNamespace(directory=Path('fixture'), course=course,
+    return SimpleNamespace(directory=Path('fixture'), course=course, scene_manifest=MANIFEST,
                            messages=lambda topic: list(topics.get(topic, [])))
 
 
@@ -222,6 +242,7 @@ def test_the_localization_event_needs_both_topics():
 def test_course_events_add_localization_only_for_a_recording_with_route_progress():
     plain = recording()
     assert 'localization' not in [e['id'] for e in core.course_events(plain)]
+    assert recording().scene_manifest is MANIFEST
     plain.counts = {'/localization/route_progress': 10}
     events = core.course_events(plain)
     assert events[-1]['kind'] == 'localization_error'
@@ -256,29 +277,44 @@ def write_bag(directory, topics_and_messages):
     del writer
 
 
-def course_messages(order=ORDER):
-    from uamc_interfaces.msg import DecisionRecord, LandmarkEvent, SignalObservation, TaskState
+def course_messages(swapped=False):
+    """A course drive: the car's true route position, and a (not scored) detector event."""
+    from uamc_interfaces.msg import (
+        DecisionRecord, LandmarkEvent, RouteProgress, SignalObservation, TaskState)
     rows = []
-    for i, name in enumerate(order):
-        message = LandmarkEvent()
-        message.header.stamp.sec = 10 + i
-        message.landmark_id, message.event = name, LandmarkEvent.EVENT_CROSSED
-        message.along_route_valid, message.edge_id, message.s_m = True, '1069', float(i)
-        rows.append(('/perception/landmarks', 'uamc_interfaces/msg/LandmarkEvent', message))
+    for i in range(0, 161):
+        message = RouteProgress()
+        message.header.stamp.sec = 9 + i // 10
+        message.header.stamp.nanosec = (i % 10) * 100_000_000
+        message.route_s_m = i * 0.1
+        rows.append(('/sim/route_truth', 'uamc_interfaces/msg/RouteProgress', message))
+    event = LandmarkEvent()
+    event.header.stamp.sec, event.landmark_id, event.event = 10, ORDER[0], LandmarkEvent.EVENT_CROSSED
+    rows.append(('/perception/landmarks', 'uamc_interfaces/msg/LandmarkEvent', event))
     rows.append(('/sim/signal_truth', 'uamc_interfaces/msg/SignalObservation', SignalObservation()))
     rows.append(('/mission/task_state', 'uamc_interfaces/msg/TaskState', TaskState()))
     rows.append(('/mission/decision_record', 'uamc_interfaces/msg/DecisionRecord', DecisionRecord()))
     return rows
 
 
-def course_session(directory, rows, course=True, environment='Simulation'):
+def course_session(directory, rows, course=True, environment='Simulation', passes=None,
+                   view=True):
     directory.mkdir(parents=True)
     scene = {'scene_revision': 'intermediate_route_1', 'segments': [], 'obstacles': {'absent': None}}
+    settings = {'environment': environment, 'task': 'obstacle_stop', 'session_id': 'fixture',
+                'revision': 'fixture', 'scene': scene, 'obstacle': 'absent'}
     if course:
         scene['course'] = {'name': 'intermediate', 'course_id': 'practice-intermediate-section'}
-    (directory / 'session.json').write_text(json.dumps({
-        'environment': environment, 'task': 'obstacle_stop', 'session_id': 'fixture',
-        'revision': 'fixture', 'scene': scene, 'obstacle': 'absent'}))
+    if course and view:
+        # What the launch records beside session.json: the manifest the run was set up with and
+        # the snapshot with the planned route (where each landmark is on it).
+        passes = LANDMARK_S if passes is None else passes
+        settings['course_view'] = 'course_view.json'
+        (directory / 'course_view.json').write_text(json.dumps({
+            'schema': 'uamc.course_view/1', 'scene_manifest': MANIFEST,
+            'snapshot': {'planned_route': {'landmarks': [
+                {'id': name, 's': s} for name, s in passes.items()]}}}))
+    (directory / 'session.json').write_text(json.dumps(settings))
     write_bag(directory, rows)
     return directory
 
@@ -287,7 +323,9 @@ def test_a_course_session_reads_the_course_topics(tmp_path):
     session = course_session(tmp_path / 'run', course_messages())
     rec = core.open_recording(session)
     assert rec.course['name'] == 'intermediate'
-    assert len(rec.messages('/perception/landmarks')) == len(ORDER)
+    assert len(rec.messages('/perception/landmarks')) == 1
+    assert len(rec.messages('/sim/route_truth')) == 161
+    assert rec.landmark_passes == LANDMARK_S and rec.scene_manifest['scored_landmarks']
     for topic in ('/sim/signal_truth', '/mission/task_state', '/mission/decision_record'):
         assert len(rec.messages(topic)) == 1, topic
 
@@ -296,7 +334,7 @@ def test_an_older_scene_does_not_decode_course_topics(tmp_path):
     session = course_session(tmp_path / 'run', course_messages(), course=False)
     rec = core.open_recording(session)
     assert rec.course is None and rec.messages('/perception/landmarks') == []
-    assert rec.counts['/perception/landmarks'] == len(ORDER)
+    assert rec.counts['/perception/landmarks'] == 1
 
 
 def test_a_physical_session_is_not_scored(tmp_path):
@@ -313,14 +351,26 @@ def test_score_course_gives_one_verdict_per_overlay_event(tmp_path, capsys):
     assert verdict['pass'] is True and list(verdict['events']) == ORDER
     assert verdict['session_id'] == 'fixture' and verdict['course'] == 'intermediate'
 
-    swapped = ORDER[:]
-    swapped[3], swapped[4] = swapped[4], swapped[3]
-    session = course_session(tmp_path / 'bad', course_messages(swapped))
+    # A route whose landmarks are not in the manifest's order: bay_s2 comes before the sign.
+    swapped = {**LANDMARK_S, 'bay_s2': LANDMARK_S['sign_parking_bays'],
+               'sign_parking_bays': LANDMARK_S['bay_s2']}
+    session = course_session(tmp_path / 'bad', course_messages(), passes=swapped)
     assert scorer['main']([str(session)]) == 1
     verdict = json.loads(capsys.readouterr().out)
     assert verdict['pass'] is False
     failed = [name for name, event in verdict['events'].items() if not event['pass']]
-    assert failed == ['bay_s2']  # crossed before the parking sign that precedes it
+    assert failed == ['bay_s2']  # passed before the parking sign that precedes it
+
+
+def test_a_recording_without_its_own_scene_falls_back_to_the_installed_one_with_a_warning(tmp_path):
+    session = course_session(tmp_path / 'old', course_messages(), view=False)
+    with pytest.warns(UserWarning, match='no course scene of its own.*installed'):
+        rec = core.open_recording(session)
+    # The installed scene knows the real route; its landmarks are on it, in route order.
+    passes = rec.landmark_passes
+    assert set(ORDER) <= set(passes) and all(len(passes[name]) == 1 for name in ORDER)
+    assert [passes[name][0] for name in ORDER] == sorted(passes[name][0] for name in ORDER)
+    assert [e['id'] for e in core.course_events(rec)] == ORDER
 
 
 def test_a_course_session_without_a_course_is_refused(tmp_path, capsys):

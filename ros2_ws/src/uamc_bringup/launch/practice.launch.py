@@ -31,7 +31,7 @@ from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_param
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
 from uamc_sim import truth_config
-from uamc_sim.course_world import course_view_document, load_course_scene, start_pose
+from uamc_sim.course_world import course_view_for, load_manifest, start_pose
 from uamc_sim.domain import live_domain
 from uamc_task import tasks
 
@@ -227,15 +227,11 @@ def course_scene(name, sim_share, qualification_scene):
     """The scene entry of a course session: the manifest's start as the spawn (D12) and the
     course's identity. It has no lane segments or obstacle placements; the simulator draws the
     scene from the course snapshot."""
-    manifest, snapshot, _ = load_course_scene(
-        name, sim_share, get_package_share_path('uamc_course'),
-        Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'),
-        with_route=True)
+    # What the operator view draws and the scorer reads (the manifest, the planned route) is built
+    # here, with the scene, and written beside the session once its directory exists (it is not
+    # part of the validated session settings).
+    view, manifest, snapshot = course_view_for(name, sim_share)
     start = start_pose(snapshot, manifest)
-    # What the operator view draws is built here, with the scene, and written beside the
-    # session once its directory exists (it is not part of the validated session settings).
-    view = course_view_document(
-        snapshot, manifest, sim_share / 'worlds/practice_base.sdf', sim_share / 'textures')
     return view, {
         'scene_revision': manifest['scene_revision'], 'world': manifest['world'],
         'spawn': {key: start[key] for key in ('x', 'y', 'z', 'yaw')},
@@ -458,7 +454,7 @@ def assemble(context):
         # so the scene manifest's start is given explicitly. Nothing in the motion path reads it.
         declared = effective.scene['course']
         course_data = get_package_share_path('uamc_course') / 'data'
-        manifest = read_config(sim_share / 'config/course_intermediate.json', json.load)
+        manifest = load_manifest(declared['name'], sim_share)
         children.append(Node(
             package='uamc_localization', executable='course_matcher', exec_name='course_matcher',
             prefix=owner_prefix, output='screen',

@@ -304,3 +304,39 @@ None.
 - Spec S3 and S7 (scorer truth source and recorded events), before T12
 - Spec S4 and S5 (pass-aware landmark `s` and cursor), before the Semifinal loop
 - Standards S1 (geometry in `uamc_course`), before T10's ring occupancy
+
+## Fixes applied
+
+Fixed on `increment-3` in the `R2:` commits after `9cf7a81`. Details and checks are in the
+"Review half 2 fixes" entry of the [decisions log](../../wiki/2026-12-10-increment-03-decisions.md).
+
+| Finding | Result |
+| --- | --- |
+| Standards S1 (geometry in the course library) | Fixed. `uamc_course` computes landmark poses, junctions and ring circles once and exports them; the writer, truth observer, matcher and operator read them. |
+| Standards S2 (one sim guard) | Fixed. New package `uamc_sim_guard` (C++ and Python); the truth observer, `sim_route_driver` and the light scheduler use it. |
+| Standards S3 (manifest path) | Fixed. `course_world.manifest_path` / `load_manifest` are the one reader; `localize_sim.launch.py` has a `course` argument. |
+| Standards S4 (message constants) | Fixed. The scorer uses `RouteProgress.LOST` and `UNINITIALISED`. |
+| Spec S1 (`map` to `odom` every tick) | Fixed. Held between snaps, stepping at an accepted snap; test added. D3 smoothing is still not done (open item, unchanged). |
+| Spec S2 (start at Arm) | Fixed. The matcher starts a run on a new armed `arm_id` from `/authority/status`; a second run is tested. `start_on_arm:=false` for the authority-less sim check. |
+| Spec S3 (scorer truth source) | Fixed. Crossings come from `/sim/route_truth` against the route positions in the recorded snapshot; `/perception/landmarks` is not read. |
+| Spec S4 and S5 (every pass, cursor) | Fixed. `s_of_edge_offset` returns every pass, `nearest_pass` picks one, and both the localizer and the observer use them; `RouteCursor` carries `route_s_m` and the status. A loop-route test drives two laps. |
+| Spec S6 (replay race, course case) | Fixed. `replay_smoke.py` waits for every recorded topic and the decision records, or its timeout. `test-replay.sh --course` generates and replays a course recording. |
+| Spec S7 (recorded manifest) | Fixed. `course_view.json` embeds `scene_manifest`; the scorer reads it and falls back to the installed one with a warning for old recordings. |
+| Spec S8 (O1 map pose) | Fixed. The operator draws the pose from the `map` to `base_link` transform (tf2); no pose without the transform. |
+
+Nits:
+
+| Nit | Result |
+| --- | --- |
+| Standards N1 (hand-written JSON writer) | Skipped. Small and tested; change it with the next schema change (needs a rosdep key and a package dependency). |
+| Standards N2 (middle man) | Fixed. The node calls `plan_route_reference`. |
+| Standards N3 (observer defaults in three places) | Skipped. The C++ literals are the library defaults the unit tests rely on; a mismatch is not present today. |
+| Standards N4 (drawn heights copied) | Skipped. Needs the world index to carry heights; do it when T7 needs the camera heights. |
+| Standards N5 (sim driver in a car package) | Skipped. Moving it needs `practice_driving` and `ReferenceAdapter` exported from `uamc_mission`; it is guarded now and goes at T9. |
+| Standards N6 (stale help text) | Fixed. |
+| Spec N1 (truth-only assertion) | Skipped. The replay check still asserts truth only on the topics the truth observer publishes; nothing else publishes them yet. Revisit at T7. |
+| Spec N2 to N4 | Skipped. Increment 4 carry-forward notes, not code. |
+
+Flaky timing tests (separate commit): see the decisions log. `PacedRun.QEndsTheRunCleanlyAtAPause`
+failed under full CPU load because its 20 s wait for a prompt is wall-clock; the bound is now 60 s.
+The other two did not fail in repeated runs under load here and are documented, not changed.

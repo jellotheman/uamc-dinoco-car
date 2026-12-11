@@ -18,12 +18,14 @@ from itertools import pairwise
 import json
 import math
 from pathlib import Path
+import warnings
 
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import get_package_prefix, get_package_share_path
 from rclpy.serialization import deserialize_message
 from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
 from rosidl_runtime_py.utilities import get_message
 from uamc_bringup.archive import decoded_fields, validate_topics
+from uamc_interfaces.msg import RouteProgress
 
 
 # --- Time and planar geometry -------------------------------------------------------------
@@ -177,16 +179,59 @@ COURSE_TOPICS = (
 RUN_TOPICS = ('/sim/truth', '/mission/result', '/mission/status', '/drive/authorized', '/feedback/motion')
 
 
-class Recording:
-    """One closed recording: the session settings, topic counts and decoded messages by topic."""
+def installed_course_scene(name):
+    """The course scene as the installed packages build it now (the manifest and the snapshot with
+    its planned route), in the shape of a recorded `course_view.json`. Only for a recording made
+    before the scene was recorded with it."""
+    from uamc_sim.course_world import load_course_scene
+    manifest, snapshot, _ = load_course_scene(
+        name, get_package_share_path('uamc_sim'), get_package_share_path('uamc_course'),
+        Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'), with_route=True)
+    return {'scene_manifest': manifest, 'snapshot': snapshot}
 
-    def __init__(self, directory, settings, counts, decoded):
+
+def recorded_course_scene(directory, settings):
+    """The course scene a course session was recorded with: its scene manifest (what to score)
+    and the snapshot with the planned route (where each landmark is on it), both from the
+    `course_view.json` beside `session.json`, so a recording scores the same later whatever is
+    installed. A recording made before that file existed falls back to the installed scene, with
+    a warning."""
+    name = settings['scene']['course']['name']
+    recorded = directory / settings['course_view'] if settings.get('course_view') else None
+    if recorded is not None and recorded.is_file():
+        document = json.loads(recorded.read_text())
+        if 'scene_manifest' in document:
+            return document
+    warnings.warn(
+        f'{directory}: the recording has no course scene of its own; scoring against the '
+        f"installed '{name}' scene, which may differ from the one it was recorded with",
+        stacklevel=2)
+    return installed_course_scene(name)
+
+
+class Recording:
+    """One closed recording: the session settings, topic counts and decoded messages by topic.
+    A course session also carries the `scene` it was recorded with (see `recorded_course_scene`)."""
+
+    def __init__(self, directory, settings, counts, decoded, scene=None):
         self.directory, self.settings, self.counts, self.decoded = directory, settings, counts, decoded
+        self.scene = scene
 
     @property
     def course(self):
         """The course block of a course session (`scene.course`), or None for an older scene."""
         return self.settings.get('scene', {}).get('course')
+
+    @property
+    def scene_manifest(self):
+        """The scene manifest the course was recorded with: the events to score and their bounds."""
+        return self.scene['scene_manifest']
+
+    @property
+    def landmark_passes(self):
+        """`{overlay id: [route position of each pass]}` of the landmarks on the planned route."""
+        route = self.scene['snapshot'].get('planned_route', {})
+        return {item['id']: item['s'] for item in route.get('landmarks', [])}
 
     def messages(self, topic):
         return self.decoded.get(topic, [])
@@ -220,7 +265,8 @@ def open_recording(directory, *, extra_topics=(), receipt_times=None, topic_type
             decoded[name].append(decoded_fields(deserialize_message(data, classes[name])))
             if receipt_times is not None:
                 receipt_times.setdefault(name, []).append(received)
-    return Recording(directory, settings, counts, decoded)
+    scene = recorded_course_scene(directory, settings) if settings.get('scene', {}).get('course') else None
+    return Recording(directory, settings, counts, decoded, scene)
 
 
 def open_record(directory, **options):
@@ -338,36 +384,44 @@ KIND_LANDMARK_PASSED = 'landmark_passed'
 
 
 def landmark_crossings(recording):
-    """The first `EVENT_CROSSED` of each overlay landmark: `{landmark_id: message}`, by stamp."""
+    """When the car first reached each overlay landmark on the planned route: `{id: (time, s)}`.
+
+    From the simulator's truth, not from a detector: `/sim/route_truth` is `/sim/truth` projected
+    onto the route path by the one arc-length path (`route_s_m`), and each landmark's route position
+    is the course library's (`planned_route.landmarks` of the recorded scene). A landmark is
+    reached at the first truth sample at or beyond its first pass. A detector that misses or
+    invents a crossing therefore cannot change a driving verdict.
+    """
+    truth = sorted(recording.messages(ROUTE_TRUTH_TOPIC), key=lambda m: stamp(m.header))
     crossed = {}
-    rows = sorted(recording.messages('/perception/landmarks'), key=lambda m: stamp(m.header))
-    for message in rows:
-        if message.event == message.EVENT_CROSSED and message.landmark_id:
-            crossed.setdefault(message.landmark_id, message)
+    for landmark, passes in recording.landmark_passes.items():
+        if not passes:
+            continue
+        reached = next((m for m in truth if m.route_s_m >= passes[0]), None)
+        if reached is not None:
+            crossed[landmark] = (stamp(reached.header), passes[0])
     return crossed
 
 
 @evaluator(KIND_LANDMARK_PASSED)
 def landmark_passed(event, recording, ledger):
-    """The car crossed the overlay landmark `event['id']`, after `event['after']` if one is named.
+    """The car passed the overlay landmark `event['id']`, after `event['after']` if one is named.
 
-    `/perception/landmarks` carries `EVENT_CROSSED` from the sim truth observer, keyed by overlay
-    ID. The checks are that it was crossed, that the crossing is placed on the route, and that
-    it came later than the previous landmark of the route.
+    The checks are that the landmark is on the planned route, that the car's true route position
+    reached it, and that this came later than the previous landmark of the route (see
+    `landmark_crossings`).
     """
     event_id, after = event['id'], event.get('after')
     crossings = landmark_crossings(recording)
     crossing = crossings.get(event_id)
+    ledger.check(event_id, 'on_route', bool(recording.landmark_passes.get(event_id)))
     ledger.check(event_id, 'crossed', crossing is not None)
-    ledger.check(event_id, 'on_route', crossing is not None and crossing.along_route_valid
-                 and bool(crossing.edge_id))
     if after is not None:
         earlier = crossings.get(after)
         ledger.check(event_id, 'after_' + after, crossing is not None and earlier is not None
-                     and stamp(crossing.header) > stamp(earlier.header))
-    ledger.metric(event_id, 'crossed_s', stamp(crossing.header) if crossing else None)
-    ledger.metric(event_id, 'edge_id', crossing.edge_id if crossing else None)
-    ledger.metric(event_id, 's_m', crossing.s_m if crossing else None)
+                     and crossing[0] > earlier[0])
+    ledger.metric(event_id, 'crossed_s', crossing[0] if crossing else None)
+    ledger.metric(event_id, 's_m', crossing[1] if crossing else None)
 
 
 def landmark_events(landmark_ids):
@@ -381,7 +435,6 @@ def landmark_events(landmark_ids):
 KIND_LOCALIZATION_ERROR = 'localization_error'
 ROUTE_TRUTH_TOPIC = '/sim/route_truth'
 ROUTE_PROGRESS_TOPIC = '/localization/route_progress'
-STATUS_LOST = 4
 
 
 def _route_truth_at(times, values, t):
@@ -429,7 +482,7 @@ def localization_error(event, recording, ledger):
         first = next((m for m in progress if m.snaps_rejected > 0), None)
         ledger.check(event_id, 'first_snap_rejected', first is not None and first.snaps_accepted == 0)
         ledger.check(event_id, 'status_lost_reported',
-                     first is not None and first.status == STATUS_LOST and 'rejected' in first.reason)
+                     first is not None and first.status == RouteProgress.LOST and 'rejected' in first.reason)
         ledger.check(event_id, 'no_correction_applied',
                      all(m.snaps_accepted == 0 and m.correction_landmark_id == '' for m in progress))
         ledger.metric(event_id, 'first_rejection_s', stamp(first.header) if first else None)
@@ -447,7 +500,7 @@ def localization_error(event, recording, ledger):
     after, between = [], []
     for message in progress:
         t = stamp(message.header)
-        if message.status == 0:
+        if message.status == RouteProgress.UNINITIALISED:
             continue
         reference = _route_truth_at(truth_t, truth_s, t)
         if reference is None:
@@ -462,7 +515,7 @@ def localization_error(event, recording, ledger):
 
     ledger.check(event_id, 'snaps_applied', bool(apply_times))
     ledger.check(event_id, 'no_snap_rejected', progress[-1].snaps_rejected == 0)
-    ledger.check(event_id, 'not_lost', all(m.status != STATUS_LOST for m in progress))
+    ledger.check(event_id, 'not_lost', all(m.status != RouteProgress.LOST for m in progress))
     ledger.check(event_id, 'error_after_snap_within_bound',
                  bool(after) and max(after) <= event['after_snap_m'])
     ledger.check(event_id, 'error_between_snaps_within_bound',
@@ -478,24 +531,27 @@ def localization_error(event, recording, ledger):
 
 
 def course_events(recording):
-    """The events a course session is scored on: `scored_landmarks` of the course's scene manifest.
+    """The events a course session is scored on: `scored_landmarks` and `scored_localization` of
+    the scene manifest the session was recorded with (`Recording.scene_manifest`).
 
     The manifest (`uamc_sim/config/course_<name>.json`) lists overlay IDs by evaluator kind; the
     kinds are the keys of `EVALUATORS`. Landmarks are listed in route order.
     """
     if recording.course is None:
         raise NotScorable(f'{recording.directory}: not a course session (no scene.course)')
-    path = Path(get_package_share_directory('uamc_sim')) / f"config/course_{recording.course['name']}.json"
-    listed = json.loads(path.read_text()).get('scored_landmarks', {})
+    manifest = recording.scene_manifest
+    listed = manifest.get('scored_landmarks', {})
     unknown = sorted(set(listed) - {'comment', *EVALUATORS})
     if unknown:
-        raise ValueError(f'{path.name}: no evaluator for event kinds {unknown}')
+        raise ValueError(f"{recording.course['name']} manifest: no evaluator for event kinds {unknown}")
     events = landmark_events(listed.get(KIND_LANDMARK_PASSED, []))
     # A recording with the course matcher's progress is also scored on its localization (T5).
     if getattr(recording, 'counts', {}).get(ROUTE_PROGRESS_TOPIC):
-        bounds = json.loads(path.read_text()).get('scored_localization')
+        bounds = manifest.get('scored_localization')
         if bounds is None:
-            raise ValueError(f'{path.name}: the recording has route progress but no scored_localization bounds')
+            raise ValueError(
+                f"{recording.course['name']} manifest: the recording has route progress but no "
+                'scored_localization bounds')
         events.append({'id': 'localization', 'kind': KIND_LOCALIZATION_ERROR,
                        **{k: v for k, v in bounds.items() if k != 'comment'}})
     return events

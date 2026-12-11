@@ -154,8 +154,7 @@ the overlay IDs of that kind in the course scene manifest, `uamc_sim/config/cour
 under `scored_landmarks` (renamed `scored_events` when the second kind arrives), and have
 `course_events` return them as `{'id', 'kind', ...}` items. `evaluate_events` runs each by its
 kind, so the verdict, `score_course`, and the smoke test pick the new event up with no new
-scorer. The one evaluator that exists, `landmark_passed`, checks that the truth observer's
-`EVENT_CROSSED` for the overlay landmark was seen, is placed on the route, and came after the
+scorer. The manifest a course is scored from is the one recorded with the run (`scene_manifest` in `course_view.json`, beside `session.json`); a recording without it is scored against the installed manifest, with a warning. The one evaluator that exists, `landmark_passed`, takes the crossing from the simulator's truth, not a detector: the first `/sim/route_truth` sample at or beyond the landmark's route position (`planned_route.landmarks` in the recorded snapshot). It checks the landmark is on the route, was reached, and came after the
 previous landmark of the route; the demonstrator is the course smoke
 (`test-sim.sh course`), which records its drive and scores it. Nothing scores signals, the
 roundabout or parking yet (T9-T11).
