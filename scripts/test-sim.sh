@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run live Gazebo simulation smoke scenarios sequentially and immediately score
 each fresh recording against ground truth.
@@ -57,6 +57,9 @@ Options:
                        white (D6: a white stop bar and white crosswalk stripes, with lane
                        perception detecting white). Only with the basic mode: the
                        Qualification scene has no course marks. Magenta finish in both.
+  --cases NAMES        Run only these cases of quick, basic, qual or all, by scenario
+                       name, comma separated (e.g. --cases stale,prohibited). A name
+                       that is no case of the mode is an error. Order follows the mode.
   --detector PARAMS    Also run the 2-D detector (T8a, sim only), passed to practice.launch.py as
                        detector:=true detector_params:=PARAMS (an object_detector parameter
                        file). Off by default. With observe: the model run's parameters.
@@ -84,6 +87,7 @@ evidence_dir=''
 declare -a launch_options=()
 detector_params=''
 observation=0
+case_filter=''
 
 while (( $# > 0 )); do
   case "$1" in
@@ -130,6 +134,11 @@ while (( $# > 0 )); do
         none|car_like) launch_options+=("odom_error=$2") ;;
         *) echo "Unknown --odom-error '$2' (expected none or car_like)." >&2; exit 2 ;;
       esac
+      shift 2
+      ;;
+    --cases)
+      [[ $# -ge 2 ]] || { echo '--cases requires scenario names, e.g. stale,prohibited.' >&2; exit 2; }
+      case_filter=$2
       shift 2
       ;;
     --marks)
@@ -192,6 +201,20 @@ for option in ${launch_options[@]+"${launch_options[@]}"}; do
     exit 2
   fi
 done
+# --cases is checked here, before any build, against the scenario names of the mode.
+if [[ -n "$case_filter" ]]; then
+  case "$mode" in
+    quick) known=' nominal ' ;;
+    basic) known=' nominal uncertain withheld prohibited blocked stale ' ;;
+    qual) known=' nominal operator_stop adjacent input_loss ' ;;
+    all) known=' nominal uncertain withheld prohibited blocked stale operator_stop adjacent input_loss ' ;;
+    *) echo "--cases applies to the quick, basic, qual and all modes, not '${mode:-quick}'." >&2; exit 2 ;;
+  esac
+  IFS=',' read -r -a wanted_names <<<"$case_filter"
+  for name in "${wanted_names[@]}"; do
+    [[ "$known" == *" $name "* ]] || { echo "--cases: '$name' is no case of the $mode mode." >&2; exit 2; }
+  done
+fi
 repo_root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=lib/render.sh
 source "$repo_root/scripts/lib/render.sh"
@@ -401,6 +424,17 @@ case "$mode" in
     )
     ;;
 esac
+
+if [[ -n "$case_filter" ]]; then
+  IFS=',' read -r -a wanted <<<"$case_filter"
+  declare -a picked=()
+  for spec in "${cases[@]}"; do
+    for name in "${wanted[@]}"; do
+      [[ "${spec#*:}" == "$name" ]] && picked+=("$spec")
+    done
+  done
+  cases=("${picked[@]}")
+fi
 
 find_record_dir() {
   local case_dir=$1

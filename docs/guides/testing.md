@@ -100,7 +100,7 @@ which the `course` mode runs on its own recording of the route drive). Prints a 
 summary table and exits non-zero if any case fails.
 
 ```bash
-./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
+./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Modes:**
@@ -134,6 +134,10 @@ summary table and exits non-zero if any case fails.
     reported, not asserted. About 10 minutes; not part of `quick`/`all`. See the
     [perception README](../../ros2_ws/src/uamc_perception/README.md#camera-observation-node-t8b-d5-sim-and-replay-only-until-the-car).
 - **Options:**
+  - `--cases NAME[,NAME...]`: run only these scenarios of `quick`, `basic`, `qual` or `all`, by
+    name (`./scripts/test-sim.sh basic --cases stale,prohibited --incremental`). Use it to rerun a
+    case that failed instead of the whole mode. An unknown name, or a mode without cases
+    (`course`, `localize`, `observe`), is refused before anything builds. The cases keep the mode's order.
   - `--detector PARAMS [--observation]`: also run the 2-D detector (`detector:=true
     detector_params:=PARAMS`) and, with `--observation`, the camera observation node, beside
     the quick, basic and qual cases. Off by default; the truth observer stays the source.
