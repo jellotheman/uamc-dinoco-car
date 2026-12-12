@@ -128,7 +128,8 @@ def test_the_floor_is_the_organisers_paint_in_tiles_covering_the_section(tmp_pat
         texture = Path(v.find('material/pbr/metal/albedo_map').text)
         assert texture.is_absolute() and texture.is_file()
         assert Path(v.find('geometry/mesh/uri').text.removeprefix('file://')).is_file()
-        covered.append(track_paint.tile_bounds(col, row))
+        covered.append(((col) * track_paint.BLOCK_M, row * track_paint.BLOCK_M,
+                        (col + 1) * track_paint.BLOCK_M, (row + 1) * track_paint.BLOCK_M))
     assert min(b[0] for b in covered) <= x0 and max(b[2] for b in covered) >= x1
     assert min(b[1] for b in covered) <= y0 and max(b[3] for b in covered) >= y1
     assert index['paint']['tiles'] == len(visuals)

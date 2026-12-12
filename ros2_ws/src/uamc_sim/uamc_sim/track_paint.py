@@ -132,6 +132,13 @@ class PaintAsset:
 
 FINE_MARGIN_M = 1.0       # tiles this close to a section box get the full resolution
 COARSE_PX = 128           # elsewhere a tile is 8 mm per pixel (seen only from far away)
+# A floor block is GROUP x GROUP paint tiles in one texture and one quad. The renderer's cost grows with
+# the number of distinct textures, not their size: 196 textures of one tile each ran the Intermediate world
+# at a quarter of real time (a mission's wall-clock sensor timeouts then never held), the same floor as 16
+# blocks does not (measured in the merge of T8d/T8g, see the decisions page).
+GROUP = 4
+BLOCK_PX = GROUP * TILE_PX
+BLOCK_M = GROUP * TILE_M
 # Each floor texture carries a border this wide copied from its neighbours, and the quad's texture
 # coordinates skip it: a renderer samples a texture with wrap-around, so without it paint near one edge
 # of a tile bleeds onto the opposite edge. 8 px keeps mip levels 0-3 clean.
@@ -150,15 +157,14 @@ FLOOR_MESH = 'floor_tile.obj'
 
 @dataclass(frozen=True)
 class FloorTile:
-    col: int
+    col: int        # block column: the block covers paint tiles GROUP * col ... GROUP * col + GROUP - 1
     row: int
-    size_px: int    # pixels across the tile itself; the texture adds the gutter on each side
+    size_px: int    # TILE_PX (full resolution) or COARSE_PX per paint tile; the texture adds a gutter all round
     texture: Path
 
     @property
     def centre(self):
-        x0, y0, x1, y1 = tile_bounds(self.col, self.row)
-        return ((x0 + x1) / 2, (y0 + y1) / 2)
+        return ((self.col + 0.5) * BLOCK_M, (self.row + 0.5) * BLOCK_M)
 
     @property
     def visual_name(self):
@@ -172,14 +178,16 @@ def _near(bounds, boxes, margin):
 
 
 def plan_floor(bounds, boxes):
-    """[(col, row, size_px)] of the tiles covering `bounds` (x0, y0, x1, y1 in course metres): full
-    resolution within FINE_MARGIN_M of a section box, COARSE_PX elsewhere."""
+    """[(block col, block row, size_px)] of the floor blocks covering `bounds` (x0, y0, x1, y1 in course
+    metres): a block is full resolution when any of its paint tiles is within FINE_MARGIN_M of a section
+    box, COARSE_PX per tile elsewhere."""
     x0, y0, x1, y1 = bounds
     plan = []
-    for row in range(math.floor(y0 / TILE_M), math.ceil(y1 / TILE_M)):
-        for col in range(math.floor(x0 / TILE_M), math.ceil(x1 / TILE_M)):
-            fine = _near(tile_bounds(col, row), boxes, FINE_MARGIN_M)
-            plan.append((col, row, TILE_PX if fine else COARSE_PX))
+    for brow in range(math.floor(y0 / BLOCK_M), math.ceil(y1 / BLOCK_M)):
+        for bcol in range(math.floor(x0 / BLOCK_M), math.ceil(x1 / BLOCK_M)):
+            fine = _near((bcol * BLOCK_M, brow * BLOCK_M, (bcol + 1) * BLOCK_M, (brow + 1) * BLOCK_M),
+                         boxes, FINE_MARGIN_M)
+            plan.append((bcol, brow, TILE_PX if fine else COARSE_PX))
     return plan
 
 
@@ -223,13 +231,13 @@ def compose(paint_bgra, ground_bgr):
 
 
 def write_floor_mesh(path):
-    """One TILE_M square quad centred on the origin; its texture coordinates run over the texture
+    """One BLOCK_M square quad centred on the origin; its texture coordinates run over the texture
     inside the gutter, (0, 0) towards the lower-left."""
-    h = TILE_M / 2
-    lo = GUTTER_PX / (TILE_PX + 2 * GUTTER_PX)
+    h = BLOCK_M / 2
+    lo = GUTTER_PX / (BLOCK_PX + 2 * GUTTER_PX)
     hi = 1.0 - lo
     Path(path).write_text(
-        '# uamc floor tile: one quad, the texture once inside its gutter\n'
+        '# uamc floor block: one quad, the texture once inside its gutter\n'
         f'v {-h:.6g} {-h:.6g} 0\nv {h:.6g} {-h:.6g} 0\nv {h:.6g} {h:.6g} 0\nv {-h:.6g} {h:.6g} 0\n'
         f'vt {lo:.9g} {lo:.9g}\nvt {hi:.9g} {lo:.9g}\nvt {hi:.9g} {hi:.9g}\nvt {lo:.9g} {hi:.9g}\n'
         'vn 0 0 1\n'
@@ -246,9 +254,9 @@ def write_floor(bounds, boxes, out_dir, ground=None, asset=None):
     write_floor_mesh(out_dir / FLOOR_MESH)
     ground_texture = read_ground(ground.albedo) if ground is not None else None
     tiles = []
-    full = TILE_PX + 2 * GUTTER_PX
+    full = BLOCK_PX + 2 * GUTTER_PX
     for col, row, size in plan_floor(bounds, boxes):
-        c0, r0 = col * TILE_PX - GUTTER_PX, row * TILE_PX - GUTTER_PX
+        c0, r0 = col * BLOCK_PX - GUTTER_PX, row * BLOCK_PX - GUTTER_PX
         ground_bgr = background(c0, r0, full, ground_texture, ground.tile_m if ground is not None else None)
         image = compose(asset.window(c0, r0, c0 + full, r0 + full), ground_bgr)
         if size != TILE_PX:

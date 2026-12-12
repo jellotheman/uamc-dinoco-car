@@ -316,14 +316,21 @@ def test_paint_moved_by_three_centimetres_fails_the_comparison(snapshot, asset, 
     assert agreement.precision < 0.8 and agreement.recall < 0.8, agreement
 
 
-def test_floor_tiles_are_full_resolution_near_the_section_and_join_without_seams(tmp_path, asset):
+def test_floor_blocks_are_full_resolution_near_the_section_and_join_without_seams(tmp_path, asset):
+    # Blocks are GROUP x GROUP paint tiles (4.096 m): the section at x 15 to 16, y 2 to 3 sits in block (3, 0).
     plan = track_paint.plan_floor((14.0, 1.0, 18.0, 4.0), [[15.0, 2.0, 16.0, 3.0]])
     sizes = {(c, r): s for c, r, s in plan}
-    assert sizes[(14, 2)] == track_paint.TILE_PX and sizes[(17, 0)] == track_paint.COARSE_PX
-    # A tile's gutter holds its neighbour's paint: the texture inside the gutter is the same pixels.
-    tiles = {(t.col, t.row): t for t in track_paint.write_floor((14.4, 2.1, 15.9, 2.9), [[14.4, 2.1, 15.9, 2.9]],
-                                                                 tmp_path, asset=asset)}
+    assert sizes[(3, 0)] == track_paint.TILE_PX
+    far = track_paint.plan_floor((0.0, 0.0, 12.0, 4.0), [[11.0, 2.0, 12.0, 3.0]])
+    assert {(c, r): s for c, r, s in far}[(0, 0)] == track_paint.COARSE_PX
+    # The renderer's cost grows with the number of textures (T8d/T8g merge): the Intermediate world's
+    # floor is a few dozen at most, not hundreds.
+    whole = track_paint.plan_floor((-1.0, -1.0, 22.0, 15.0), [[6.0, 0.0, 18.5, 13.2]])
+    assert len(whole) <= 40, len(whole)
+    # A block's gutter holds its neighbour's paint: the texture inside the gutter is the same pixels.
+    box = [15.8, 2.1, 16.9, 2.9]   # across the block boundary at x = 16.384
+    tiles = {(t.col, t.row): t for t in track_paint.write_floor(tuple(box), [box], tmp_path, asset=asset)}
     g = track_paint.GUTTER_PX
-    left = cv2.imread(str(tiles[(14, 2)].texture))
-    right = cv2.imread(str(tiles[(15, 2)].texture))
+    left = cv2.imread(str(tiles[(3, 0)].texture))
+    right = cv2.imread(str(tiles[(4, 0)].texture))
     assert np.array_equal(left[:, -2 * g:], right[:, :2 * g])

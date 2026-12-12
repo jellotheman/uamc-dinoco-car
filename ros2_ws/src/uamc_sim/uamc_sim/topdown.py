@@ -107,14 +107,14 @@ def render(world_sdf, grid):
             boxes.append((pose, visual))
         elif visual.find('geometry/plane') is not None and visual.find('material') is not None:
             image[:] = _colour(visual)   # the plain ground plane of a world without floor tiles
-    half = track_paint.TILE_M / 2
+    half = track_paint.BLOCK_M / 2
     for pose, texture in floor:
         if abs(pose[5]) > 1e-9:
             raise ValueError('Floor tiles are never rotated')
         tile = cv2.imread(str(texture), cv2.IMREAD_COLOR)
         if tile is None:
             raise ValueError(f'Cannot read floor texture {texture}')
-        gutter = round(track_paint.GUTTER_PX * tile.shape[1] / (track_paint.TILE_PX + 2 * track_paint.GUTTER_PX))
+        gutter = round(track_paint.GUTTER_PX * tile.shape[1] / (track_paint.BLOCK_PX + 2 * track_paint.GUTTER_PX))
         tile = tile[gutter:tile.shape[0] - gutter, gutter:tile.shape[1] - gutter]
         c0, r0 = grid.pixel(pose[0] - half, pose[1] + half)
         c1, r1 = grid.pixel(pose[0] + half, pose[1] - half)

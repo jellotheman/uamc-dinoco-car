@@ -169,8 +169,10 @@ Where each part comes from:
 What is drawn (T8g): **the floor is the organiser's drawing**, so the lanes, curves, the roundabout, junction
 marks, crosswalks, stop bars, bays, the red bus lane, the start box and the street names are exactly where
 the drawing puts them, not reconstructed from graph edges. The writer replaces the ground's visual with one
-textured quad per 1.024 m tile over the section's bounds (2 mm per pixel within 1 m of a section box, 8 mm
-elsewhere); each tile's texture is the drawing's paint composited over the ground (the flat default, or the
+textured quad per 4.096 m floor block (4 x 4 paint tiles) over the section's bounds (2 mm per pixel in a block
+within 1 m of a section box, 8 mm elsewhere; about 35 blocks, not hundreds of tiles: the renderer's cost grows
+with the number of distinct textures, and one 1.024 m texture per tile ran the Intermediate world at a quarter
+of real time, so a mission's wall-clock sensor timeouts never held); each block's texture is the drawing's paint composited over the ground (the flat default, or the
 T8d `asphalt`/`slate` texture repeating every 0.5 m in the course frame) and carries an 8 px border copied
 from its neighbours, which the quad's texture coordinates skip, so the renderer's wrap-around sampling
 cannot bleed one edge's paint onto the opposite edge. The frame is one to one: course x is drawing x, course
