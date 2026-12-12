@@ -273,6 +273,19 @@ parallel package builds have been OOM-killed on this machine. The compile jobs
 inside a package are set by `UAMC_BUILD_JOBS` (see
 [Running checks](#running-checks-people-and-agents)).
 
+Tests after `testspeed` (2026-12-12): the table above is from before the test
+suite grew and ran in parallel. At that time the tests took 9:31 in the clean
+gate (622 s of test time added up, 557 s of it in 21 tests over 5 s, 8:06 in
+`uamc_bringup`), most of it real-time waits: `test_actuator_sweep` 200 s (each
+case needs the 3 s ESC arming neutral and holds of 1 s or more, both safety
+minimums), `test_actuator_sweep_cli` 54 s, `ekf_synthetic_test` 40 s. The
+sweep, CLI, sensor bridge, vehicle link, terminal continuity, Nav2 mission,
+camera tools, effective session and track paint suites are now split into
+shards (see [ROS test domains and parallel runs](#ros-test-domains-and-parallel-runs))
+and ctest runs 8 tests at a time by default. No test was given a shorter wait
+and none was moved to simulated time: the waits that remain are production
+minimums or real-time properties the test exists to check.
+
 ### Commands
 
 ```bash
@@ -296,14 +309,15 @@ inside a package are set by `UAMC_BUILD_JOBS` (see
 - `--packages-select PKG...` and `--packages-above PKG...` limit **testing**
   (not building) to those packages, or those packages and everything that
   depends on them. Use `--packages-above` for the package you changed.
-- `--ctest-jobs N` runs up to N tests in parallel inside each package (the
-  gate runs them one at a time; colcon already runs packages in parallel).
-  `4` is enough: the longest single test is then the critical path, and `8`
-  was no faster. On `v2` it passed 10 runs at `-j4` and 5 at `-j8`. On `A4`,
-  `ekf_synthetic_test` (40 s, wall-clock paced) failed once in 10 parallel runs
-  (yaw pose variance over its limit) and passed 6 of 6 runs alone. If a
-  wall-clock-paced test fails under `--ctest-jobs`, rerun it without the option
-  before treating it as a regression; the clean gate runs it alone.
+- `--ctest-jobs N` runs up to N tests at a time inside each package (colcon
+  also tests packages side by side). The default is 8, for the clean gate too;
+  `--ctest-jobs 1` runs them one at a time, to isolate a failure. Measured on
+  the clean tree: 8, 12 and 16 gave 143 s, 98 s and 91 s of incremental build plus
+  test with nothing marked serial (other runs shared the machine), so more than 8
+  helps little. Tests whose assertions are
+  real-time windows are `RUN_SERIAL` (listed in
+  [ROS test domains and parallel runs](#ros-test-domains-and-parallel-runs)), and
+  a test that fails in the parallel run is rerun once, alone.
 - `--build-only` updates the workspace without testing; `test-sim.sh
   --incremental` uses it.
 - If [ccache](https://ccache.dev/) is installed (`sudo apt install ccache`),
@@ -321,8 +335,6 @@ Differences from the clean gates, and why they do not replace them:
 - `--packages-*` skips the tests of packages you did not select.
 - `test-sim.sh --incremental` uses an install built with `BUILD_TESTING=ON`;
   the clean simulation gate builds with `BUILD_TESTING=OFF`.
-- Parallel ctest runs ROS tests side by side on the same localhost domain,
-  which the gate does not.
 
 ### Measured times
 
@@ -338,6 +350,25 @@ Same machine and commit, each run passing:
 | `--incremental --packages-above uamc_perception --ctest-jobs 4`, all perception sources touched | 0:38 |
 | Clean `test-sim.sh quick` (gate) | 4:18 |
 | `test-sim.sh quick --incremental`, workspace current | 1:26 |
+
+`testspeed`, tests only (the clean gate at `6904df2`; times from the same
+machine, with two other test runs sharing it):
+
+| Run | Test phase | `uamc_bringup` tests |
+| --- | --- | --- |
+| Clean gate before (serial, `ac0454a`) | 9:31 | 8:06 |
+| Clean gate now (8 at a time, sweep and other timing tests `RUN_SERIAL`) | 5:35 | 4:52 |
+| Incremental, 8 at a time, nothing serial (diagnostic run) | 2:15 | 1:23 |
+
+Slowest tests before: `test_actuator_sweep` 200 s, `test_actuator_sweep_cli`
+54 s, `ekf_synthetic_test` 40 s, `effective_session_test` 33 s,
+`test_sensor_bridge_node` 29 s, `camera_tools_test` 22 s, `track_paint_test`
+19 s, `view_launch_test` 17 s, `test_vehicle_link` 15 s, `car_probe_test` 15 s.
+After (one entry per shard): `ekf_synthetic_test` 40 s, the longest
+`test_actuator_sweep` shard 26 s, `camera_tools_test` shard 23 s, `track_paint_test`
+shard 20 s, `test_actuator_sweep_cli` shard 18 s, `view_launch_test` 17 s,
+`course_world_test` 16 s, `car_probe_test` 16 s. The serial sweep shards (14,
+about 200 s together) are what keeps the clean gate at 5:35.
 
 A typical edit gated by `test-ros.sh` then `test-sim.sh quick` drops from
 about 8:40 to about 2:00.
@@ -415,47 +446,65 @@ testing only, not building), and then the sim and replay checks that match. A
 new topic must also be added to the recorder list and the replay check in the
 same ticket.
 
-## Pinned ROS test domains
+## ROS test domains and parallel runs
 
-Tests that start ROS nodes pin a localhost `ROS_DOMAIN_ID` in their
-`CMakeLists.txt` so that parallel ctest runs do not meet. Pick a free one for a
-new test and add it here. `97` is replay only, never a test. `test-sim.sh`
-and `test-replay.sh --live` pick an unused domain from `108` upward unless
-`--domain` is given.
+`./scripts/test-ros.sh` runs 8 ctest entries at a time in each package, and
+colcon tests packages side by side, so a test must never depend on being
+alone.
 
-| Domain | Test |
-| --- | --- |
-| 78 | Default of the smoke scripts and of `replay_smoke.py`'s live graph when run alone |
-| 80 | `uamc_operator` `view_launch_test` |
-| 81 | `uamc_mission` `basic_mission_bypass_test` |
-| 82 | `uamc_localization` `course_matcher_node_test` |
-| 83 | `uamc_bringup` `mission_authority_contract_test` |
-| 84 | `uamc_bringup` `test_sensor_bridge_node` |
-| 85 | `uamc_bringup` `test_scan_watchdog` |
-| 86 | `uamc_bringup` `ekf_synthetic_test` |
-| 87 | `uamc_bringup` `costmap_synthetic_test` |
-| 88 | `uamc_bringup` `test_sim_odom_relay` |
-| 89 | `uamc_tracking_nav2` `nav2_host_test`, `nav2_host_process_test` |
-| 90 | `uamc_mission` `mission_nav2_host_test` |
-| 91 | The Pi container (`car_probe`, `pi-setup.sh`), not a test |
-| 92 | `uamc_bringup` `trackers_config_test` |
-| 93 | `uamc_mission` `bypass_tracking_test` |
-| 94 | `uamc_bringup` `test_vehicle_link` |
-| 95 | `uamc_perception` `lane_perception_node_test` |
-| 96 | `uamc_bringup` `camera_scripts_test` |
-| 97 | Isolated replay only |
-
-Check before adding: `grep -rn ROS_DOMAIN_ID ros2_ws/src --include=CMakeLists.txt`.
+- **Every test that starts ROS nodes runs on its own ROS domain.** Register it
+  with `ament_add_ros_isolated_gtest` / `ament_add_ros_isolated_pytest_test`
+  (ament_cmake_ros; add `<test_depend>ament_cmake_ros</test_depend>`), which
+  picks a free `ROS_DOMAIN_ID` for each run by claiming a TCP port, the
+  mechanism rclcpp's own tests use. Do not pin a domain number in CMake: a
+  pinned number is shared with every other checkout and run on the machine
+  (`ekf_synthetic_test` on a pinned domain once saw twice its odometry rate
+  because another checkout ran the same test). A test that creates its own
+  context reads `ROS_DOMAIN_ID` first, as `test_domain_id()` in
+  `test_terminal_continuity.cpp` does, or `os.environ.get('ROS_DOMAIN_ID')` in
+  Python, and uses its old number only when started by hand.
+- **Domains for other things:** `97` is isolated replay, `91` the Pi
+  container, `78` the default of the smoke scripts; `test-sim.sh` and
+  `test-replay.sh --live` pick an unused one from `108` upward. The isolated
+  runner hands out `1` upward, so a run of fewer than about 90 isolated tests at
+  once never reaches the numbers above.
+- **Shard long test binaries.** `ros2_ws/src/cmake/uamc_sharded_gtest.cmake`
+  (`uamc_add_sharded_gtest`, `uamc_add_sharded_pytest`) registers one binary or
+  file as N ctest entries `NAME_shard0..N-1` through GoogleTest's
+  `GTEST_TOTAL_SHARDS` / `GTEST_SHARD_INDEX`, or a small pytest plugin with the
+  same idea. Every case runs exactly once, a new case needs no list, and
+  `ctest -j` runs the slices side by side.
+- **`RUN_SERIAL` marks tests whose assertions are real-time windows**, so ctest
+  runs each alone within its package (`SERIAL` in the sharding helpers, or
+  `set_tests_properties`): `test_actuator_sweep` shards (neutral within 450 ms
+  of a stall, the 3 s arming neutral), `test_terminal_continuity` shards
+  (dwell and freshness windows), `mission_nav2_host_test` shards (180-310 ms
+  stale-lane windows), `mission_authority_contract_test` (freshness windows)
+  and `ekf_synthetic_test` (a filter paced by the real clock). RUN_SERIAL is
+  per ctest run, that is per package; colcon still tests other packages at the
+  same time.
+- **Retry.** After the parallel run, `test-ros.sh` runs the tests that failed
+  once more, one at a time (`ctest --rerun-failed`). A test that passes counts
+  as passed but is printed as `==> Passed on serial retry: ...` and appended to
+  `log/test-result.txt`; one that fails again fails the run.
 
 ## Timing tests that can fail under load
 
-Three tests wait on wall-clock windows and each failed once on a busy machine
-while passing alone: `PacedRun.QEndsTheRunCleanlyAtAPause` (actuator sweep; its
-prompt wait is now 60 s), `mission_nav2_host_test` `DoesNotHoldOnAStaleLane`
-(180 ms and 230 ms windows against a 310 ms lane limit) and
-`mission_authority_contract_test` `test_sustained_basic_bypass_past_freshness_window`.
-Rerun a failing one alone before treating it as a regression. `replay_smoke.py`
-once lost an early landmark message; it now waits for every recorded topic.
+Some tests wait on wall-clock windows and each has failed once on a busy
+machine while passing alone: `PacedRun.QEndsTheRunCleanlyAtAPause` (actuator
+sweep; its prompt wait is now 60 s), `mission_nav2_host_test`
+`DoesNotHoldOnAStaleLane` (180 ms and 230 ms windows against a 310 ms lane
+limit), `mission_authority_contract_test`
+`test_sustained_basic_bypass_past_freshness_window` and `ekf_synthetic_test`.
+They are `RUN_SERIAL` together with the other real-time suites (see
+[ROS test domains and parallel runs](#ros-test-domains-and-parallel-runs)), so
+the gate does not run another test of the same package beside them, and the
+retry after the parallel run runs a failed test alone. A test that needed the
+retry is listed under `==> Passed on serial retry:`: a repeat means a real
+timing problem, not noise. `RUN_SERIAL` does not stop other packages' tests
+(or other checkouts' runs) from loading the machine, and no run under artificial
+CPU load was recorded for `testspeed`. `replay_smoke.py` once lost an
+early landmark message; it now waits for every recorded topic.
 
 ## `./scripts/test-firmware.sh`
 

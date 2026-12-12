@@ -204,7 +204,7 @@ Run it: `detect_image --param model.param --bin model.bin --classes coco_classes
 
 `detection_core_test` (letterbox geometry and padding, decode on synthetic tensors for each
 stride, thresholds and shape refusals, class-wise NMS, mapping back, class-list parsing, the
-full detector over a fixture backend); `detector_node_test` (domain 79: idle with no model,
+full detector over a fixture backend); `detector_node_test` (isolated ROS domain: idle with no model,
 failing or throwing loaders, an unreadable class list, header and stamp copying, class names
 and pixel boxes, latest-frame-only, rate pacing, zero stamps, wrong tensor shape);
 `ncnn_backend_test` (NCNN builds only: a weightless network shows channel order, RGB swap, mean

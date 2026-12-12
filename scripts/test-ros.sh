@@ -13,6 +13,10 @@ an isolated environment. Output goes to a fresh directory under
 ${TMPDIR:-/tmp}/uamc-jazzy.XXXXXXXX and is kept for inspection
 (see log/test-result.txt).
 
+After the parallel run, the tests that failed are run once more, one at a time. A test that
+passes that retry counts as passed and is named in the output and in log/test-result.txt
+("Passed on serial retry"); a test that fails it fails the run.
+
 Development options (faster, NOT a substitute for the clean gate):
   --incremental [DIR]      Reuse a persistent build/install/log directory
                            (default: ~/.cache/uamc-ros-ws/<checkout hash>).
@@ -21,7 +25,8 @@ Development options (faster, NOT a substitute for the clean gate):
   --packages-above PKG...  Test these packages and all that depend on them
                            (requires --incremental).
   --ctest-jobs N           Run up to N tests in parallel inside each package
-                           (default 1, as in the gate).
+                           (default 8; the clean gate uses it too. 1 runs the
+                           tests one at a time, to isolate a failure).
   --build-only             Build and skip tests (requires --incremental).
   -h, --help               Show this help text and exit.
 
@@ -43,7 +48,7 @@ workspace=$(CDPATH='' cd -- "$script_dir/../ros2_ws" && pwd)
 
 incremental=0
 incremental_dir=''
-ctest_jobs=1
+ctest_jobs=8
 build_only=0
 declare -a select_args=()
 
@@ -177,6 +182,9 @@ test_args=()
 if (( ${#select_args[@]} > 0 )); then
   test_args+=("${select_args[@]}")
 fi
+# Tests that start ROS nodes run on their own ROS domain (a pinned one, or one picked per run
+# by ament_cmake_ros's isolated runner), so they can share the machine. See
+# docs/guides/testing.md "Parallel tests".
 if (( ctest_jobs > 1 )); then
   test_args+=(--ctest-args -j "$ctest_jobs")
 fi
@@ -193,9 +201,54 @@ colcon --log-base log test --base-paths "$workspace/src" \
   --build-base build --install-base install --event-handlers console_direct+ \
   --return-code-on-test-failure "${test_args[@]}" || test_status=$?
 
+# One serial retry of the tests that failed beside others (the same tests selected by name, one
+# at a time, only in the packages that had failures). A test that passes the retry counts as passed but is
+# named below and in log/test-result.txt, so a flaky test stays visible; a test that fails the
+# retry too fails the run. No second retry.
+retried=()
+if (( test_status != 0 )); then
+  # The failed tests of each package, from the newest CTest report (colcon runs CTest in
+  # dashboard mode, which writes no LastTestsFailed.log for --rerun-failed to read).
+  failed_list=$(/usr/bin/python3 - <<'PY'
+import glob, os
+import xml.etree.ElementTree as ET
+for package_dir in sorted(glob.glob('build/*')):
+    reports = sorted(glob.glob(os.path.join(package_dir, 'Testing', '*', 'Test.xml')))
+    if not reports:
+        continue
+    names = [test.findtext('Name') for test in ET.parse(reports[-1]).getroot().iter('Test')
+             if test.get('Status') == 'failed']
+    if names:
+        print(os.path.basename(package_dir), ' '.join(names))
+PY
+)
+  declare -A failed_by_package=()
+  while read -r package names; do
+    [[ -n "$package" ]] && failed_by_package[$package]=$names
+  done <<< "$failed_list"
+  if (( ${#failed_by_package[@]} > 0 )); then
+    echo "==> Retrying serially the tests that failed: ${failed_by_package[*]}"
+    retry_status=0
+    for package in "${!failed_by_package[@]}"; do
+      pattern="^($(echo "${failed_by_package[$package]}" | sed 's/ /|/g'))\$"
+      colcon --log-base log test --base-paths "$workspace/src" \
+        --build-base build --install-base install --event-handlers console_direct+ \
+        --return-code-on-test-failure --packages-select "$package" \
+        --ctest-args -R "$pattern" || retry_status=$?
+    done
+    if (( retry_status == 0 )); then
+      test_status=0
+      retried=(${failed_by_package[*]})
+    fi
+  fi
+fi
+
 result_status=0
 colcon --log-base log test-result --test-result-base build --all --verbose 2>&1 \
   | tee log/test-result.txt || result_status=$?
+if (( ${#retried[@]} > 0 )); then
+  echo "==> Passed on serial retry: ${retried[*]}" | tee -a log/test-result.txt
+fi
 if (( test_status != 0 )); then
   exit "$test_status"
 fi

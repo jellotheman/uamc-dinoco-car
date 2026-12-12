@@ -24,6 +24,7 @@
   <depend>uamc_interfaces</depend>
   <depend>uamc_task</depend>
   <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_ros</test_depend>
   <test_depend>ament_cmake_pytest</test_depend>
   <test_depend>python3-opencv</test_depend>
   <test_depend>python3-numpy</test_depend>

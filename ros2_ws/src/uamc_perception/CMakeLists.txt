@@ -166,22 +166,23 @@ if(BUILD_TESTING)
   endforeach()
   ament_add_gtest(evaluation_core_test test/test_evaluation_core.cpp)
   target_link_libraries(evaluation_core_test evaluation_core)
-  ament_add_gtest(observation_node_test test/test_observation_node.cpp
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=80 TIMEOUT 120)
+  find_package(ament_cmake_ros REQUIRED)
+  ament_add_ros_isolated_gtest(observation_node_test test/test_observation_node.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST TIMEOUT 120)
   target_link_libraries(observation_node_test observation_component)
   ament_add_gtest(detection_core_test test/test_detection_core.cpp)
   target_link_libraries(detection_core_test detection_core)
-  ament_add_gtest(detector_node_test test/test_detector_node.cpp
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=79 TIMEOUT 120)
+  ament_add_ros_isolated_gtest(detector_node_test test/test_detector_node.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST TIMEOUT 120)
   target_link_libraries(detector_node_test detector_node)
   if(ncnn_FOUND)
     ament_add_gtest(ncnn_backend_test test/test_ncnn_backend.cpp)
     target_link_libraries(ncnn_backend_test ncnn_backend)
   endif()
   find_package(ament_cmake_pytest REQUIRED)
-  # Runs the installed lane_perception against rendered images; the ROS domain is pinned.
-  ament_add_pytest_test(lane_perception_node_test test/test_lane_perception_node.py
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=95
+  # Runs the installed lane_perception against rendered images on an isolated ROS domain.
+  ament_add_ros_isolated_pytest_test(lane_perception_node_test test/test_lane_perception_node.py
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     TIMEOUT 120)
 endif()
 

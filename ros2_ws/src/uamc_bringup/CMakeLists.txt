@@ -162,13 +162,19 @@ if(BUILD_TESTING)
   find_package(tf2_msgs REQUIRED)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_cmake_pytest REQUIRED)
+  find_package(ament_cmake_ros REQUIRED)
+  # uamc_add_sharded_gtest: one test binary split into ctest entries (see the file's header).
+  include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/uamc_sharded_gtest.cmake)
   ament_add_gtest(test_physical_adapter test/test_physical_adapter.cpp)
   if(TARGET test_physical_adapter)
     target_compile_features(test_physical_adapter PRIVATE cxx_std_17)
     target_compile_options(test_physical_adapter PRIVATE -Wall -Wextra)
     target_link_libraries(test_physical_adapter physical_adapter_lib util)
   endif()
-  ament_add_gtest(test_actuator_sweep test/test_actuator_sweep.cpp TIMEOUT 300)
+  # SERIAL: the cases assert real-time windows (neutral within 450 ms of a stall, 10 Hz resend,
+  # the 3 s arming neutral), which a busy machine can stretch.
+  uamc_add_sharded_gtest(test_actuator_sweep SHARDS 14 SERIAL TIMEOUT 300
+    SOURCES test/test_actuator_sweep.cpp)
   if(TARGET test_actuator_sweep)
     target_compile_features(test_actuator_sweep PRIVATE cxx_std_17)
     target_compile_options(test_actuator_sweep PRIVATE -Wall -Wextra)
@@ -176,7 +182,8 @@ if(BUILD_TESTING)
       ACTUATOR_SWEEP_PROFILE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/physical_vehicle.yaml")
     target_link_libraries(test_actuator_sweep actuator_sweep_lib util)
   endif()
-  ament_add_gtest(test_actuator_sweep_cli test/test_actuator_sweep_cli.cpp TIMEOUT 300)
+  uamc_add_sharded_gtest(test_actuator_sweep_cli SHARDS 4 TIMEOUT 300
+    SOURCES test/test_actuator_sweep_cli.cpp)
   if(TARGET test_actuator_sweep_cli)
     target_compile_features(test_actuator_sweep_cli PRIVATE cxx_std_17)
     target_compile_options(test_actuator_sweep_cli PRIVATE -Wall -Wextra)
@@ -212,9 +219,9 @@ if(BUILD_TESTING)
     target_compile_options(test_sensor_bridge_core PRIVATE -Wall -Wextra)
     target_link_libraries(test_sensor_bridge_core sensor_bridge_lib)
   endif()
-  ament_add_gtest(test_sensor_bridge_node test/test_sensor_bridge_node.cpp
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=84
-    TIMEOUT 120)
+  uamc_add_sharded_gtest(test_sensor_bridge_node SHARDS 4 ISOLATED TIMEOUT 120
+    SOURCES test/test_sensor_bridge_node.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   if(TARGET test_sensor_bridge_node)
     target_compile_features(test_sensor_bridge_node PRIVATE cxx_std_17)
     target_compile_options(test_sensor_bridge_node PRIVATE -Wall -Wextra)
@@ -226,16 +233,16 @@ if(BUILD_TESTING)
     target_compile_options(test_motion_feedback PRIVATE -Wall -Wextra)
     target_link_libraries(test_motion_feedback vehicle_link_lib)
   endif()
-  ament_add_gtest(test_vehicle_link test/test_vehicle_link.cpp
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=94
-    TIMEOUT 180)
+  uamc_add_sharded_gtest(test_vehicle_link SHARDS 3 ISOLATED TIMEOUT 180
+    SOURCES test/test_vehicle_link.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   if(TARGET test_vehicle_link)
     target_compile_features(test_vehicle_link PRIVATE cxx_std_17)
     target_compile_options(test_vehicle_link PRIVATE -Wall -Wextra)
     target_link_libraries(test_vehicle_link vehicle_link_lib util)
   endif()
-  ament_add_gtest(test_scan_watchdog test/test_scan_watchdog.cpp
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=85
+  ament_add_ros_isolated_gtest(test_scan_watchdog test/test_scan_watchdog.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     TIMEOUT 60)
   if(TARGET test_scan_watchdog)
     target_compile_features(test_scan_watchdog PRIVATE cxx_std_17)
@@ -248,8 +255,8 @@ if(BUILD_TESTING)
     target_compile_options(test_odom_rebaser PRIVATE -Wall -Wextra)
     target_link_libraries(test_odom_rebaser sim_odom_relay_lib)
   endif()
-  ament_add_gtest(test_sim_odom_relay test/test_sim_odom_relay.cpp
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=88
+  ament_add_ros_isolated_gtest(test_sim_odom_relay test/test_sim_odom_relay.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     TIMEOUT 60)
   if(TARGET test_sim_odom_relay)
     target_compile_features(test_sim_odom_relay PRIVATE cxx_std_17)
@@ -266,18 +273,17 @@ if(BUILD_TESTING)
     TIMEOUT 600)
   ament_add_pytest_test(camera_calibration_test test/test_camera_calibration.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
-  ament_add_pytest_test(camera_tools_test test/test_camera_tools.py
-    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/test
-    TIMEOUT 300)
-  # car_probe against synthetic publishers (ROS domain 91) and the Pi shell scripts.
-  ament_add_pytest_test(car_probe_test test/test_car_probe.py
+  uamc_add_sharded_pytest(camera_tools_test test/test_camera_tools.py SHARDS 3 TIMEOUT 300
+    PYTHONPATH_DIRS ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/test)
+  # car_probe against synthetic publishers (an isolated ROS domain) and the Pi shell scripts.
+  ament_add_ros_isolated_pytest_test(car_probe_test test/test_car_probe.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR} TIMEOUT 180)
   ament_add_pytest_test(pi_scripts_test test/test_pi_scripts.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   # Runs the three scripts; camera_capture talks to a test publisher, so the domain is pinned.
-  ament_add_pytest_test(camera_scripts_test test/test_camera_scripts.py
+  ament_add_ros_isolated_pytest_test(camera_scripts_test test/test_camera_scripts.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/test
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=96
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     TIMEOUT 300)
   ament_add_pytest_test(physical_sensors_launch_test test/test_physical_sensors_launch.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim)
@@ -285,18 +291,18 @@ if(BUILD_TESTING)
   ament_add_pytest_test(physical_practice_launch_test test/test_physical_practice_launch.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/test:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim
     TIMEOUT 300)
-  ament_add_pytest_test(ekf_synthetic_test test/test_ekf_synthetic.py
+  ament_add_ros_isolated_pytest_test(ekf_synthetic_test test/test_ekf_synthetic.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=86
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     TIMEOUT 240)
-  ament_add_pytest_test(costmap_synthetic_test test/test_costmap_synthetic.py
+  ament_add_ros_isolated_pytest_test(costmap_synthetic_test test/test_costmap_synthetic.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=87
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     TIMEOUT 240)
-  # Runs the Nav2 host on trackers.yaml; the ROS domain is pinned (checked by the test).
-  ament_add_pytest_test(trackers_config_test test/test_trackers_config.py
+  # Runs the Nav2 host on trackers.yaml on an isolated ROS domain (checked by the test).
+  ament_add_ros_isolated_pytest_test(trackers_config_test test/test_trackers_config.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=92
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     TIMEOUT 120)
   ament_add_pytest_test(route_reference_config_test test/test_route_reference_config.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
@@ -315,12 +321,17 @@ if(BUILD_TESTING)
   ament_add_pytest_test(scorer_core_test test/test_scorer_core.py)
   ament_add_pytest_test(scorer_regression_test test/test_scorer_regression.py)
   ament_add_pytest_test(tracker_benchmark_test test/test_tracker_benchmark.py)
-  ament_add_pytest_test(effective_session_test test/test_effective_session.py
-    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
+  uamc_add_sharded_pytest(effective_session_test test/test_effective_session.py SHARDS 4
+    PYTHONPATH_DIRS ${CMAKE_CURRENT_SOURCE_DIR})
   ament_add_pytest_test(replay_launch_test test/test_replay_launch.py)
-  ament_add_pytest_test(mission_authority_contract_test test/test_mission_authority_contract.py
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=83
+  ament_add_ros_isolated_pytest_test(mission_authority_contract_test test/test_mission_authority_contract.py
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     TIMEOUT 60)
+  # RUN_SERIAL: wall-clock windows (freshness, stale-lane limits) and a filter paced by real
+  # time (its odometry rate and covariance growth are checked against the clock). Not run
+  # beside other tests of this package, whatever -j says.
+  set_tests_properties(mission_authority_contract_test ekf_synthetic_test
+    PROPERTIES RUN_SERIAL TRUE)
 endif()
 
 ament_package()

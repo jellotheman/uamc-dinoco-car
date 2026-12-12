@@ -23,7 +23,11 @@ target_link_libraries(motion_authority authority_runtime)
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(rosgraph_msgs REQUIRED)
-  ament_add_gtest(test_terminal_continuity test/test_terminal_continuity.cpp)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/uamc_sharded_gtest.cmake)
+  # SERIAL: dwell and freshness windows are measured against the real clock.
+  uamc_add_sharded_gtest(test_terminal_continuity SHARDS 3 ISOLATED SERIAL
+    SOURCES test/test_terminal_continuity.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   ament_target_dependencies(test_terminal_continuity rosgraph_msgs)
   target_link_libraries(test_terminal_continuity authority_runtime)
   ament_add_gtest(test_authority_rules test/test_authority_rules.cpp)

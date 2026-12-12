@@ -38,18 +38,18 @@ install(TARGETS tracker_probe DESTINATION lib/${PROJECT_NAME})
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_cmake_pytest REQUIRED)
-  # The ROS domain is pinned here and checked by test_host_process.py.
-  ament_add_gtest(nav2_host_test test/test_host.cpp
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=89
+  # An isolated test domain per run (the process test below pins its own, 89, checked by
+  # test_host_process.py).
+  find_package(ament_cmake_ros REQUIRED)
+  ament_add_ros_isolated_gtest(nav2_host_test test/test_host.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     TIMEOUT 240)
   target_link_libraries(nav2_host_test nav2_controller_tracker uamc_tracking::tracker_loader)
   target_compile_definitions(nav2_host_test PRIVATE
     UAMC_TEST_PARAMS="${CMAKE_CURRENT_SOURCE_DIR}/test/rpp_params.yaml")
-  ament_add_pytest_test(nav2_host_process_test test/test_host_process.py
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=89
+  ament_add_ros_isolated_pytest_test(nav2_host_process_test test/test_host_process.py
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     TIMEOUT 240)
-  # Both run on domain 89 and publish odom -> base_link: never side by side.
-  set_tests_properties(nav2_host_test nav2_host_process_test PROPERTIES RESOURCE_LOCK ros_domain_89)
 endif()
 
 ament_export_include_directories(include)

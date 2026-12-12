@@ -2,7 +2,7 @@
 // pure pursuit gives exactly the steering the bypass has always had, and the Nav2 host (RPP,
 // 0.35 m lookahead) gives a steering of the same sign and about the same size on the same
 // geometry. The bypass instance is a tracker of its own, apart from the lane's. CMake pins the
-// ROS domain (93) and localhost-only discovery; the host's nodes use the default context.
+// isolated ROS domain (picked per run) and localhost-only discovery; the host's nodes use the default context.
 #include <algorithm>
 #include <atomic>
 #include <chrono>

@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <chrono>
 #include <cstdint>
 #include <future>
@@ -33,6 +34,18 @@
 #include "uamc_interfaces/srv/cancel_run.hpp"
 #include "uamc_interfaces/srv/fault_run.hpp"
 #include "uamc_interfaces/srv/stop_authority.hpp"
+
+namespace
+{
+// The ROS domain this test's context uses: the one the test runner gave this process (the
+// isolated runner picks a free one per run, so that parallel tests never meet), or `fallback`
+// when the binary is started by hand.
+int test_domain_id(int fallback)
+{
+  const char * text = std::getenv("ROS_DOMAIN_ID");
+  return (text != nullptr && *text != '\0') ? std::atoi(text) : fallback;
+}
+}  // namespace
 
 namespace
 {
@@ -108,7 +121,7 @@ protected:
   {
     context_ = std::make_shared<rclcpp::Context>();
     rclcpp::InitOptions init;
-    init.set_domain_id(76);
+    init.set_domain_id(test_domain_id(76));
     context_->init(0, nullptr, init);
     auto options = rclcpp::NodeOptions().context(context_);
     node_ = std::make_shared<rclcpp::Node>("terminal_continuity_fixture", options);
@@ -911,7 +924,7 @@ TEST(TypedAuthorityService, StopIsAvailableForCurrentDisarmedSession)
 {
   auto context = std::make_shared<rclcpp::Context>();
   rclcpp::InitOptions init;
-  init.set_domain_id(77);
+  init.set_domain_id(test_domain_id(77));
   context->init(0, nullptr, init);
   auto options = rclcpp::NodeOptions().context(context).parameter_overrides(
     {{"session_id", "typed_session"}, {"max_steering", 0.5}, {"footprint_front", 0.30}});
