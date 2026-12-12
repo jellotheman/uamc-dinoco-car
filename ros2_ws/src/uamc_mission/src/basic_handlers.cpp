@@ -49,9 +49,9 @@ Proposal BasicHandler::wait(
   return proposal;
 }
 
-double BasicHandler::phase_travel(const BasicEvidence & evidence) const
+double BasicHandler::phase_travel(const HandlerInput & input) const
 {
-  return evidence.progress_m - phase_start_m_;
+  return input.along_track_m - phase_start_m_;
 }
 
 bool BasicHandler::missing_feature(std::optional<double> distance, double travel, double limit)
@@ -63,38 +63,46 @@ bool BasicHandler::missing_feature(std::optional<double> distance, double travel
   return observed_feature_ || travel >= limit;
 }
 
-void BasicHandler::leave_conflict(const BasicEvidence & evidence, double distance, double length)
+void BasicHandler::leave_conflict(const HandlerInput & input, double distance, double length)
 {
-  const double progress = evidence.progress_m;
+  const double progress = input.along_track_m;
   run_.prior_conflict_exit_m = progress + distance + length + run_.limits.footprint_rear_m;
   run_.prior_conflict_visibility_m = progress + std::max(0.0, distance - 0.48);
   run_.prior_conflict_denied_flag = false;
   done_ = true;
 }
 
-// --- Stop sign ---------------------------------------------------------------------------
+// --- Stop line ---------------------------------------------------------------------------
 
-const char * StopSignHandler::id() const {return uamc::task::handler_kind::StopSign;}
+const char * StopLineHandler::id() const {return uamc::task::handler_kind::StopLine;}
 
-Proposal StopSignHandler::propose(const HandlerInput & input, const BasicEvidence & evidence)
+Proposal StopLineHandler::propose(const HandlerInput & input, const BasicEvidence & evidence)
 {
   awaiting_release_ = false;
   const auto kind = HandlerKind::Constraint;
   const auto & limits = run_.limits;
-  const double travel = phase_travel(evidence);
+  const double travel = phase_travel(input);
+  // Where the line is: the one decider (camera line, or the route's expectation of it).
+  const auto line_m = target(input, evidence).distance_m;
+  // A sign the camera confirmed is only a cross-check on the overlay's rule, with a course.
+  if (expected_ && !evidence.confirmed_sign_type.empty() &&
+    check_sign(evidence.confirmed_sign_type, expected_->rule) == SignCheck::Mismatch)
+  {
+    return wait(kind, basic_phase_name(phase_), "sign_mismatch",
+      "A confirmed sign disagrees with the course's rule for this stop line");
+  }
   switch (phase_) {
     case BasicPhase::ApproachStop:
-      if (missing_feature(evidence.stop_line_m, travel, limits.stop_search_limit_m)) {
+      if (missing_feature(line_m, travel, limits.stop_search_limit_m)) {
         return fault(kind, "Expected stop line was not observed on its approach");
       }
-      if (!evidence.stop_line_m || *evidence.stop_line_m > limits.stop_marker_target_m) {
+      if (!line_m || *line_m > limits.stop_marker_target_m) {
         return drive(
-          kind,
-          run_.approach_speed(evidence.stop_line_m.value_or(1.0), limits.stop_marker_target_m),
+          kind, run_.approach_speed(line_m.value_or(1.0), limits.stop_marker_target_m),
           basic_phase_name(phase_), "approach_stop",
           "Seeking the painted stop line and approaching at a bounded speed");
       }
-      enter(BasicPhase::StopIntersection, evidence.progress_m);
+      enter(BasicPhase::StopIntersection, input.along_track_m);
       [[fallthrough]];
 
     case BasicPhase::StopIntersection: {
@@ -102,9 +110,7 @@ Proposal StopSignHandler::propose(const HandlerInput & input, const BasicEvidenc
         if (!evidence.regional_scan_current) {
           return fault(kind, "Required intersection clearance observation lost");
         }
-        if (!finite_value(evidence.stop_line_m) ||
-          *evidence.stop_line_m < limits.footprint_front_m + BUMPER_MARGIN_M)
-        {
+        if (!finite_value(line_m) || *line_m < limits.footprint_front_m + BUMPER_MARGIN_M) {
           return fault(kind, "Stop line lost or outside the lawful stop position");
         }
         if (!limits.intersection_allowed) {
@@ -125,13 +131,13 @@ Proposal StopSignHandler::propose(const HandlerInput & input, const BasicEvidenc
   return fault(kind, "Invalid Basic course phase");
 }
 
-Settlement StopSignHandler::settle(
-  const HandlerInput &, const BasicEvidence & evidence, const TaskDecision & outcome)
+Settlement StopLineHandler::settle(
+  const HandlerInput & input, const BasicEvidence & evidence, const TaskDecision & outcome)
 {
   if (!std::exchange(awaiting_release_, false) || outcome.state != TaskState::Travel) {
     return {};
   }
-  leave_conflict(evidence, *evidence.stop_line_m, run_.limits.intersection_length_m);
+  leave_conflict(input, *target(input, evidence).distance_m, run_.limits.intersection_length_m);
   return {Narrative{"enter_intersection", "Stop dwell, right of way and clearance confirmed"}, nullptr};
 }
 
@@ -144,8 +150,8 @@ Proposal CrosswalkHandler::propose(const HandlerInput & input, const BasicEviden
   awaiting_release_ = false;
   const auto kind = HandlerKind::Constraint;
   const auto & limits = run_.limits;
-  const double travel = phase_travel(evidence);
-  const double progress = evidence.progress_m;
+  const double travel = phase_travel(input);
+  const double progress = input.along_track_m;
   switch (phase_) {
     case BasicPhase::ApproachCrosswalk:
       if (run_.prior_conflict_denied(evidence.stop_line_m, evidence.intersection, progress)) {
@@ -190,12 +196,12 @@ Proposal CrosswalkHandler::propose(const HandlerInput & input, const BasicEviden
 }
 
 Settlement CrosswalkHandler::settle(
-  const HandlerInput &, const BasicEvidence & evidence, const TaskDecision & outcome)
+  const HandlerInput & input, const BasicEvidence & evidence, const TaskDecision & outcome)
 {
   if (!std::exchange(awaiting_release_, false) || outcome.state != TaskState::Travel) {
     return {};
   }
-  leave_conflict(evidence, *evidence.crosswalk_m, run_.limits.crosswalk_length_m);
+  leave_conflict(input, *evidence.crosswalk_m, run_.limits.crosswalk_length_m);
   return {Narrative{"enter_crosswalk", "Crosswalk standstill and clearance confirmed"}, nullptr};
 }
 
@@ -208,8 +214,8 @@ Proposal BypassHandler::propose(const HandlerInput & input, const BasicEvidence 
   awaiting_departure_ = false;
   const auto kind = HandlerKind::Maneuver;
   const auto & limits = run_.limits;
-  const double travel = phase_travel(evidence);
-  const double progress = evidence.progress_m;
+  const double travel = phase_travel(input);
+  const double progress = input.along_track_m;
   const double cruise = limits.cruise_speed_mps;
   // The lane steers every phase of the maneuver except the bypass itself.
   const auto lane_drive = [&](double speed, const char * activity, const char * reason) {
@@ -306,7 +312,7 @@ Proposal BypassHandler::propose(const HandlerInput & input, const BasicEvidence 
 }
 
 Settlement BypassHandler::settle(
-  const HandlerInput &, const BasicEvidence & evidence, const TaskDecision & outcome)
+  const HandlerInput & input, const BasicEvidence & evidence, const TaskDecision & outcome)
 {
   if (!std::exchange(awaiting_departure_, false)) {
     return {};
@@ -315,7 +321,7 @@ Settlement BypassHandler::settle(
     return {};
   }
   bypass_length_m_ = *evidence.bypass_length_m;
-  enter(BasicPhase::Bypass, evidence.progress_m);
+  enter(BasicPhase::Bypass, input.along_track_m);
   return {Narrative{"bypass", "Permitted bypass departure and return observed clear"}, nullptr};
 }
 
@@ -323,11 +329,11 @@ Settlement BypassHandler::settle(
 
 const char * FinishMarkerHandler::id() const {return uamc::task::handler_kind::FinishMarker;}
 
-Proposal FinishMarkerHandler::propose(const HandlerInput &, const BasicEvidence & evidence)
+Proposal FinishMarkerHandler::propose(const HandlerInput & input, const BasicEvidence & evidence)
 {
   const auto kind = HandlerKind::Constraint;
   const auto & limits = run_.limits;
-  const double travel = phase_travel(evidence);
+  const double travel = phase_travel(input);
   switch (phase_) {
     case BasicPhase::ApproachFinish:
       if (missing_feature(evidence.finish_marker_m, travel, limits.finish_search_limit_m)) {
@@ -338,7 +344,7 @@ Proposal FinishMarkerHandler::propose(const HandlerInput &, const BasicEvidence 
           kind, run_.approach_speed(evidence.finish_marker_m.value_or(1.0), limits.stop_marker_target_m),
           basic_phase_name(phase_), "approach_finish", "Approaching the declared finish marker");
       }
-      enter(BasicPhase::StopAtFinish, evidence.progress_m);
+      enter(BasicPhase::StopAtFinish, input.along_track_m);
       [[fallthrough]];
 
     case BasicPhase::StopAtFinish: {
@@ -380,7 +386,7 @@ std::unique_ptr<BasicHandler> make_basic_handler(
   std::string_view kind, BasicRunState & run, double start_m)
 {
   namespace kinds = uamc::task::handler_kind;
-  if (kind == kinds::StopSign) {return std::make_unique<StopSignHandler>(run, start_m);}
+  if (kind == kinds::StopLine) {return std::make_unique<StopLineHandler>(run, start_m);}
   if (kind == kinds::Crosswalk) {return std::make_unique<CrosswalkHandler>(run, start_m);}
   if (kind == kinds::Bypass) {return std::make_unique<BypassHandler>(run, start_m);}
   if (kind == kinds::FinishMarker) {return std::make_unique<FinishMarkerHandler>(run, start_m);}

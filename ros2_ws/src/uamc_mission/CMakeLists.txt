@@ -27,6 +27,7 @@ add_library(practice_driving STATIC
   src/qualification_policy.cpp
   src/reference_adapter.cpp
   src/route_driver.cpp
+  src/stop_target.cpp
   src/task_policy.cpp
   src/terminal_driver.cpp)
 target_compile_features(practice_driving PUBLIC cxx_std_17)
@@ -57,6 +58,9 @@ if(BUILD_TESTING)
   target_link_libraries(qualification_policy_test practice_driving)
   ament_add_gtest(arbiter_test test/test_arbiter.cpp)
   target_link_libraries(arbiter_test practice_driving)
+  ament_add_gtest(stop_target_test test/test_stop_target.cpp)
+  target_link_libraries(stop_target_test practice_driving)
+  target_compile_definitions(stop_target_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
   ament_add_gtest(basic_handlers_test test/test_basic_handlers.cpp)
   target_link_libraries(basic_handlers_test practice_driving)
   ament_add_gtest(obstacle_stop_handler_test test/test_obstacle_stop_handler.cpp)

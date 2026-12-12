@@ -93,7 +93,7 @@ public:
     }
     namespace kinds = uamc::task::handler_kind;
     const bool qualification_rules = task_->has_handler(kinds::ObstacleStop);
-    const bool course_rules = task_->has_handler(kinds::StopSign) || task_->has_handler(kinds::Bypass);
+    const bool course_rules = task_->has_handler(kinds::StopLine) || task_->has_handler(kinds::Bypass);
     if (qualification_rules == course_rules) {
       throw std::invalid_argument("Practice task handlers match neither course policy");
     }

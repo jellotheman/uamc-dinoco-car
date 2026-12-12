@@ -10,7 +10,7 @@ namespace
 using uamc::task::handler_kind::Bypass;
 using uamc::task::handler_kind::Crosswalk;
 using uamc::task::handler_kind::FinishMarker;
-using uamc::task::handler_kind::StopSign;
+using uamc::task::handler_kind::StopLine;
 
 constexpr std::int64_t T0 = 5'000'000'000;  // injected time, not a clock
 
@@ -24,9 +24,11 @@ BasicEvidence evidence_at(double progress)
   return evidence;
 }
 
-HandlerInput at(std::int64_t now, std::optional<std::int64_t> hold = std::nullopt)
+// What the Basic policy hands a handler: no route, so the along-track position is the odometry.
+HandlerInput at(
+  std::int64_t now, const BasicEvidence & evidence, std::optional<std::int64_t> hold = std::nullopt)
 {
-  return {now, hold, std::nullopt};
+  return {now, hold, std::nullopt, along_track(std::nullopt, evidence.progress_m)};
 }
 
 TaskDecision travel()
@@ -56,7 +58,7 @@ TEST(BasicHandlerFactory, EachHandlerStartsInItsOwnPhaseAtTheGivenProgress)
 {
   BasicRunState run({});
   const std::vector<std::pair<const char *, BasicPhase>> first = {
-    {StopSign, BasicPhase::ApproachStop}, {Crosswalk, BasicPhase::ApproachCrosswalk},
+    {StopLine, BasicPhase::ApproachStop}, {Crosswalk, BasicPhase::ApproachCrosswalk},
     {Bypass, BasicPhase::ApproachObstruction}, {FinishMarker, BasicPhase::ApproachFinish}};
   for (const auto & [kind, phase] : first) {
     const auto handler = make_basic_handler(kind, run, 1.5);
@@ -70,20 +72,20 @@ TEST(BasicHandlerFactory, OnlyTheBypassIsAManeuver)
 {
   BasicRunState run({});
   EXPECT_EQ(make_basic_handler(Bypass, run, 0.0)->kind(), HandlerKind::Maneuver);
-  for (const auto kind : {StopSign, Crosswalk, FinishMarker}) {
+  for (const auto kind : {StopLine, Crosswalk, FinishMarker}) {
     EXPECT_EQ(make_basic_handler(kind, run, 0.0)->kind(), HandlerKind::Constraint) << kind;
   }
 }
 
 // --- Stop sign -----------------------------------------------------------------------------
 
-TEST(StopSignHandler, ApproachesAtABoundedSpeedWhileTheLineIsFar)
+TEST(StopLineHandler, ApproachesAtABoundedSpeedWhileTheLineIsFar)
 {
   BasicRunState run({});
-  StopSignHandler handler(run, 0.0);
+  StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.0);
   evidence.stop_line_m = 0.84;
-  const auto proposal = handler.propose(at(T0), evidence);
+  const auto proposal = handler.propose(at(T0, evidence), evidence);
   EXPECT_EQ(proposal.hold, HoldDirective::ReleaseWhenStopped);
   ASSERT_TRUE(proposal.speed_cap_mps);
   EXPECT_NEAR(*proposal.speed_cap_mps, 0.16, 1e-12);
@@ -92,41 +94,41 @@ TEST(StopSignHandler, ApproachesAtABoundedSpeedWhileTheLineIsFar)
   EXPECT_EQ(handler.phase(), BasicPhase::ApproachStop);
 }
 
-TEST(StopSignHandler, AnExpectedLineNeverSeenWithinTheSearchDistanceIsAFault)
+TEST(StopLineHandler, AnExpectedLineNeverSeenWithinTheSearchDistanceIsAFault)
 {
   BasicRunState run({});
-  StopSignHandler handler(run, 0.0);
+  StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.70);
-  const auto proposal = handler.propose(at(T0), evidence);
+  const auto proposal = handler.propose(at(T0, evidence), evidence);
   ASSERT_NE(proposal.fault, nullptr);
   EXPECT_STREQ(proposal.fault, "Expected stop line was not observed on its approach");
   EXPECT_EQ(proposal.hold, HoldDirective::RequiredEvidenceLost);
 }
 
-TEST(StopSignHandler, ReachingTheLineStopsAndWaitsForClearanceAfterTheHoldBegan)
+TEST(StopLineHandler, ReachingTheLineStopsAndWaitsForClearanceAfterTheHoldBegan)
 {
   BasicRunState run({});
-  StopSignHandler handler(run, 0.0);
+  StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.6);
   evidence.stop_line_m = 0.54;
   evidence.intersection = CourseCondition::Clear;
   evidence.intersection_stamp_ns = T0 - 1;
   // No hold yet: the clearance cannot be fresher than a hold that has not begun.
-  auto proposal = handler.propose(at(T0), evidence);
+  auto proposal = handler.propose(at(T0, evidence), evidence);
   EXPECT_EQ(handler.phase(), BasicPhase::StopIntersection);
   EXPECT_EQ(proposal.hold, HoldDirective::Wait);
   EXPECT_STREQ(proposal.narrative.reason, "Waiting for fresh intersection clearance");
   // A hold began at T0, but the clearance predates it.
-  proposal = handler.propose(at(T0 + 100), evidence), evidence.intersection_stamp_ns = T0 - 1;
-  proposal = handler.propose(at(T0 + 100, T0), evidence);
+  proposal = handler.propose(at(T0 + 100, evidence), evidence), evidence.intersection_stamp_ns = T0 - 1;
+  proposal = handler.propose(at(T0 + 100, evidence, T0), evidence);
   EXPECT_EQ(proposal.hold, HoldDirective::Wait);
   // Clearance observed after the hold began releases, once the engine reports Travel.
   evidence.intersection_stamp_ns = T0 + 50;
-  proposal = handler.propose(at(T0 + 200, T0), evidence);
+  proposal = handler.propose(at(T0 + 200, evidence, T0), evidence);
   EXPECT_EQ(proposal.hold, HoldDirective::ReleaseWhenStopped);
   EXPECT_FALSE(handler.done());
   EXPECT_STREQ(proposal.narrative.activity, "stop_intersection");
-  const auto settlement = handler.settle(at(T0 + 200, T0), evidence, travel());
+  const auto settlement = handler.settle(at(T0 + 200, evidence, T0), evidence, travel());
   ASSERT_TRUE(settlement.narrative);
   EXPECT_STREQ(settlement.narrative->activity, "enter_intersection");
   EXPECT_TRUE(handler.done());  // the crosswalk handler takes over; this one owns no more phases
@@ -134,48 +136,48 @@ TEST(StopSignHandler, ReachingTheLineStopsAndWaitsForClearanceAfterTheHoldBegan)
   EXPECT_NEAR(run.prior_conflict_exit_m, 0.6 + 0.54 + 0.40 + 0.10, 1e-12);
 }
 
-TEST(StopSignHandler, AHeldReleaseDoesNotMoveOn)
+TEST(StopLineHandler, AHeldReleaseDoesNotMoveOn)
 {
   BasicRunState run({});
-  StopSignHandler handler(run, 0.0);
+  StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.6);
   evidence.stop_line_m = 0.54;
   evidence.intersection = CourseCondition::Clear;
   evidence.intersection_stamp_ns = T0 + 50;
-  handler.propose(at(T0 + 200, T0), evidence);
-  EXPECT_FALSE(handler.settle(at(T0 + 200, T0), evidence, holding()).narrative);
+  handler.propose(at(T0 + 200, evidence, T0), evidence);
+  EXPECT_FALSE(handler.settle(at(T0 + 200, evidence, T0), evidence, holding()).narrative);
   EXPECT_EQ(handler.phase(), BasicPhase::StopIntersection);
   EXPECT_FALSE(handler.done());
 }
 
-TEST(StopSignHandler, WithoutRightOfWayItWaitsWhateverTheClearance)
+TEST(StopLineHandler, WithoutRightOfWayItWaitsWhateverTheClearance)
 {
   BasicLimits limits;
   limits.intersection_allowed = false;
   BasicRunState run(limits);
-  StopSignHandler handler(run, 0.0);
+  StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.6);
   evidence.stop_line_m = 0.54;
   evidence.intersection = CourseCondition::Clear;
   evidence.intersection_stamp_ns = T0 + 50;
-  const auto proposal = handler.propose(at(T0 + 200, T0), evidence);
+  const auto proposal = handler.propose(at(T0 + 200, evidence, T0), evidence);
   EXPECT_EQ(proposal.hold, HoldDirective::Wait);
   EXPECT_STREQ(proposal.narrative.reason, "Waiting for intersection right of way");
 }
 
-TEST(StopSignHandler, LosingTheLineOrTheRegionalScanWhileStoppedFaults)
+TEST(StopLineHandler, LosingTheLineOrTheRegionalScanWhileStoppedFaults)
 {
   BasicRunState run({});
-  StopSignHandler handler(run, 0.0);
+  StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.6);
   evidence.stop_line_m = 0.54;
-  handler.propose(at(T0), evidence);  // enters STOP_INTERSECTION
+  handler.propose(at(T0, evidence), evidence);  // enters STOP_INTERSECTION
   evidence.stop_line_m.reset();
-  EXPECT_STREQ(handler.propose(at(T0 + 1), evidence).fault,
+  EXPECT_STREQ(handler.propose(at(T0 + 1, evidence), evidence).fault,
     "Stop line lost or outside the lawful stop position");
   evidence.stop_line_m = 0.54;
   evidence.regional_scan_current = false;
-  EXPECT_STREQ(handler.propose(at(T0 + 2), evidence).fault,
+  EXPECT_STREQ(handler.propose(at(T0 + 2, evidence), evidence).fault,
     "Required intersection clearance observation lost");
 }
 
@@ -198,7 +200,7 @@ TEST(CrosswalkHandler, WaitsIfTheIntersectionClearanceIsLostBeforeEntry)
   auto evidence = evidence_at(0.9);
   evidence.stop_line_m = 0.30;
   evidence.intersection = CourseCondition::Blocked;
-  const auto proposal = handler.propose(at(T0), evidence);
+  const auto proposal = handler.propose(at(T0, evidence), evidence);
   EXPECT_EQ(proposal.hold, HoldDirective::Wait);
   EXPECT_STREQ(proposal.narrative.activity, "enter_intersection");
   EXPECT_EQ(handler.phase(), BasicPhase::ApproachCrosswalk);
@@ -212,16 +214,16 @@ TEST(CrosswalkHandler, YieldsOutsideABlockedCrosswalkThenReleasesAfterTheHold)
   evidence.crosswalk_m = 0.54;
   evidence.crosswalk = CourseCondition::Blocked;
   evidence.crosswalk_stamp_ns = T0;
-  auto proposal = handler.propose(at(T0, T0), evidence);
+  auto proposal = handler.propose(at(T0, evidence, T0), evidence);
   EXPECT_EQ(handler.phase(), BasicPhase::YieldCrosswalk);
   EXPECT_EQ(proposal.hold, HoldDirective::Wait);
   EXPECT_STREQ(proposal.narrative.reason, "Waiting outside occupied crosswalk");
 
   evidence.crosswalk = CourseCondition::Clear;
   evidence.crosswalk_stamp_ns = T0 + 10;
-  proposal = handler.propose(at(T0 + 20, T0), evidence);
+  proposal = handler.propose(at(T0 + 20, evidence, T0), evidence);
   EXPECT_EQ(proposal.hold, HoldDirective::ReleaseWhenStopped);
-  const auto settlement = handler.settle(at(T0 + 20, T0), evidence, travel());
+  const auto settlement = handler.settle(at(T0 + 20, evidence, T0), evidence, travel());
   ASSERT_TRUE(settlement.narrative);
   EXPECT_STREQ(settlement.narrative->activity, "enter_crosswalk");
   EXPECT_TRUE(handler.done());
@@ -233,7 +235,7 @@ TEST(CrosswalkHandler, ABumperStillInsideTheIntersectionIsNotALawfulYieldPositio
   CrosswalkHandler handler(run, 0.6);
   auto evidence = evidence_at(0.9);  // before the prior conflict's exit
   evidence.crosswalk_m = 0.54;
-  const auto proposal = handler.propose(at(T0), evidence);
+  const auto proposal = handler.propose(at(T0, evidence), evidence);
   EXPECT_STREQ(proposal.fault, "Crosswalk lost or outside the lawful yield position");
 }
 
@@ -261,8 +263,8 @@ struct BypassRun
   void depart()
   {
     const auto evidence = bypass_ready(2.8);
-    handler.propose(at(T0 + 20, T0), evidence);
-    handler.settle(at(T0 + 20, T0), evidence, travel());
+    handler.propose(at(T0 + 20, evidence, T0), evidence);
+    handler.settle(at(T0 + 20, evidence, T0), evidence, travel());
   }
 };
 
@@ -272,13 +274,13 @@ TEST(BypassHandler, OwnsThePathOnlyWhenItDrivesTheBypassReference)
   auto & handler = bypass.handler;
   auto evidence = bypass_ready(2.8);
   evidence.bypass = CourseCondition::Uncertain;
-  auto proposal = handler.propose(at(T0 + 20, T0), evidence);
+  auto proposal = handler.propose(at(T0 + 20, evidence, T0), evidence);
   EXPECT_EQ(handler.phase(), BasicPhase::WaitBypass);
   EXPECT_EQ(proposal.hold, HoldDirective::Wait);
   EXPECT_FALSE(proposal.owns_path);
 
   evidence.bypass = CourseCondition::Clear;
-  proposal = handler.propose(at(T0 + 20, T0), evidence);
+  proposal = handler.propose(at(T0 + 20, evidence, T0), evidence);
   EXPECT_EQ(proposal.hold, HoldDirective::ReleaseWhenStopped);
   EXPECT_TRUE(proposal.owns_path);
   EXPECT_EQ(proposal.kind, HandlerKind::Maneuver);
@@ -291,7 +293,7 @@ TEST(BypassHandler, ADepartureNeedsAClearanceNewerThanTheHold)
   BypassRun bypass;
   auto evidence = bypass_ready(2.8);
   evidence.bypass_stamp_ns = T0 - 1;
-  const auto proposal = bypass.handler.propose(at(T0 + 20, T0), evidence);
+  const auto proposal = bypass.handler.propose(at(T0 + 20, evidence, T0), evidence);
   EXPECT_EQ(proposal.hold, HoldDirective::Wait);
   EXPECT_STREQ(proposal.narrative.reason, "Waiting for observed-clear bypass and return");
 }
@@ -302,7 +304,8 @@ TEST(BypassHandler, ATaskThatProhibitsTheBypassOnlyWaits)
   limits.bypass_allowed = false;
   BasicRunState run(limits);
   BypassHandler handler(run, 2.8);
-  const auto proposal = handler.propose(at(T0 + 20, T0), bypass_ready(2.8));
+  const auto ready = bypass_ready(2.8);
+  const auto proposal = handler.propose(at(T0 + 20, ready, T0), ready);
   EXPECT_EQ(proposal.hold, HoldDirective::Wait);
   EXPECT_STREQ(proposal.narrative.reason, "Task prohibits bypass");
 }
@@ -312,12 +315,12 @@ TEST(BypassHandler, DepartureBeginsOnlyWhenTheEngineReleases)
   BypassRun bypass;
   auto & handler = bypass.handler;
   auto evidence = bypass_ready(2.8);
-  handler.propose(at(T0 + 20, T0), evidence);
-  EXPECT_FALSE(handler.settle(at(T0 + 20, T0), evidence, holding()).narrative);
+  handler.propose(at(T0 + 20, evidence, T0), evidence);
+  EXPECT_FALSE(handler.settle(at(T0 + 20, evidence, T0), evidence, holding()).narrative);
   EXPECT_EQ(handler.phase(), BasicPhase::WaitBypass);
 
-  handler.propose(at(T0 + 30, T0), evidence);
-  const auto settlement = handler.settle(at(T0 + 30, T0), evidence, travel());
+  handler.propose(at(T0 + 30, evidence, T0), evidence);
+  const auto settlement = handler.settle(at(T0 + 30, evidence, T0), evidence, travel());
   ASSERT_TRUE(settlement.narrative);
   EXPECT_STREQ(settlement.narrative->activity, "bypass");
   EXPECT_EQ(handler.phase(), BasicPhase::Bypass);
@@ -330,17 +333,17 @@ TEST(BypassHandler, TracksTheReferenceThenReturnsToTheLaneAndHandsOnToTheFinish)
   auto & handler = bypass.handler;
   bypass.depart();
   auto evidence = bypass_ready(3.5);
-  auto proposal = handler.propose(at(T0), evidence);
+  auto proposal = handler.propose(at(T0, evidence), evidence);
   EXPECT_TRUE(proposal.owns_path);
   EXPECT_EQ(handler.phase(), BasicPhase::Bypass);
 
   // The bypass steering is lost mid-maneuver.
   evidence.bypass_steering_rad.reset();
-  EXPECT_STREQ(handler.propose(at(T0 + 1), evidence).fault, "Required bypass tracking evidence lost");
+  EXPECT_STREQ(handler.propose(at(T0 + 1, evidence), evidence).fault, "Required bypass tracking evidence lost");
 
   // The reference is driven out: the lane steers the return.
   evidence = bypass_ready(5.4);
-  proposal = handler.propose(at(T0 + 100), evidence);
+  proposal = handler.propose(at(T0 + 100, evidence), evidence);
   EXPECT_FALSE(proposal.owns_path);
   EXPECT_EQ(handler.phase(), BasicPhase::VerifyLaneReturn);
   EXPECT_DOUBLE_EQ(*proposal.speed_cap_mps, 0.06);
@@ -348,13 +351,13 @@ TEST(BypassHandler, TracksTheReferenceThenReturnsToTheLaneAndHandsOnToTheFinish)
   // A lane fit that is aligned but older than the return start does not verify it.
   evidence.lane_aligned = true;
   evidence.lane_stamp_ns = T0 + 100;
-  proposal = handler.propose(at(T0 + 110), evidence);
+  proposal = handler.propose(at(T0 + 110, evidence), evidence);
   EXPECT_STREQ(proposal.narrative.activity, "verify_lane_return");
   EXPECT_EQ(handler.phase(), BasicPhase::VerifyLaneReturn);
   EXPECT_FALSE(handler.done());
 
   evidence.lane_stamp_ns = T0 + 120;
-  proposal = handler.propose(at(T0 + 130), evidence);
+  proposal = handler.propose(at(T0 + 130, evidence), evidence);
   EXPECT_STREQ(proposal.narrative.activity, "lane_returned");
   EXPECT_STREQ(proposal.phase.c_str(), "APPROACH_FINISH");
   EXPECT_TRUE(handler.done());  // the finish marker handler takes over
@@ -364,10 +367,11 @@ TEST(BypassHandler, AReturnThatCannotBeVerifiedWithinTheTravelLimitFaults)
 {
   BypassRun bypass;
   bypass.depart();
-  bypass.handler.propose(at(T0), bypass_ready(5.4));  // the reference is driven out
+  const auto ready = bypass_ready(5.4);
+  bypass.handler.propose(at(T0, ready), ready);  // the reference is driven out
   ASSERT_EQ(bypass.handler.phase(), BasicPhase::VerifyLaneReturn);
   auto evidence = evidence_at(5.4 + 0.20);
-  EXPECT_STREQ(bypass.handler.propose(at(T0 + 1), evidence).fault, "Lane return could not be verified");
+  EXPECT_STREQ(bypass.handler.propose(at(T0 + 1, evidence), evidence).fault, "Lane return could not be verified");
 }
 
 // --- Finish marker -------------------------------------------------------------------------
@@ -378,22 +382,22 @@ TEST(FinishMarkerHandler, FinishesOnlyInsideTheDeclaredWindow)
   FinishMarkerHandler handler(run, 6.0);
   auto evidence = evidence_at(6.1);
   evidence.finish_marker_m = 0.90;
-  auto proposal = handler.propose(at(T0), evidence);
+  auto proposal = handler.propose(at(T0, evidence), evidence);
   EXPECT_STREQ(proposal.narrative.activity, "approach_finish");
 
   evidence.finish_marker_m = 0.50;  // inside 0.44..0.62
-  proposal = handler.propose(at(T0 + 1), evidence);
+  proposal = handler.propose(at(T0 + 1, evidence), evidence);
   EXPECT_EQ(handler.phase(), BasicPhase::StopAtFinish);
   EXPECT_EQ(proposal.hold, HoldDirective::FinishWhenStopped);
-  auto settlement = handler.settle(at(T0 + 1), evidence, {TaskState::Finish, 0.0, 0.0, false, std::nullopt});
+  auto settlement = handler.settle(at(T0 + 1, evidence), evidence, {TaskState::Finish, 0.0, 0.0, false, std::nullopt});
   ASSERT_TRUE(settlement.narrative);
   EXPECT_STREQ(settlement.narrative->reason, "Basic course finish marker confirmed at measured standstill");
 
   evidence.finish_marker_m = 0.30;  // outside the window
-  proposal = handler.propose(at(T0 + 2), evidence);
+  proposal = handler.propose(at(T0 + 2, evidence), evidence);
   EXPECT_EQ(proposal.hold, HoldDirective::FaultWhenStopped);
   settlement = handler.settle(
-    at(T0 + 2), evidence, {TaskState::Fault, 0.0, 0.0, false, TaskFault::StopCriteriaUnmet});
+    at(T0 + 2, evidence), evidence, {TaskState::Fault, 0.0, 0.0, false, TaskFault::StopCriteriaUnmet});
   EXPECT_STREQ(settlement.fault, "Measured standstill is outside the declared finish range");
 }
 
@@ -403,10 +407,98 @@ TEST(FinishMarkerHandler, ALostMarkerDuringTheStandstillFaults)
   FinishMarkerHandler handler(run, 6.0);
   auto evidence = evidence_at(6.1);
   evidence.finish_marker_m = 0.50;
-  handler.propose(at(T0), evidence);  // enters STOP_AT_FINISH
+  handler.propose(at(T0, evidence), evidence);  // enters STOP_AT_FINISH
   evidence.finish_marker_m.reset();
-  const auto proposal = handler.propose(at(T0 + 1), evidence);
+  const auto proposal = handler.propose(at(T0 + 1, evidence), evidence);
   EXPECT_STREQ(proposal.fault, "Declared finish marker lost during finish standstill");
+}
+
+// --- One stop position, one along-track number (T8f-b) -------------------------------------------
+
+// A handler on a course: the overlay's stop line is expected 5.0 m along the route.
+HandlerInput on_route_at(double route_s, std::int64_t now = T0, std::uint8_t status = 2)
+{
+  HandlerInput input{now, std::nullopt, RouteCursor{7, route_s, route_s, status}};
+  input.along_track_m = along_track(input.route, 123.0);  // the odometry figure must be ignored
+  return input;
+}
+
+TEST(AlongTrack, IsTheRoutePositionWhenThereIsARouteAndTheOdometryWhenThereIsNot)
+{
+  EXPECT_DOUBLE_EQ(along_track(std::nullopt, 2.5), 2.5);
+  EXPECT_DOUBLE_EQ(along_track(RouteCursor{1, 0.3, 9.0, 2}, 2.5), 9.0);
+}
+
+TEST(StopLineHandler, OnACourseTheRouteGivesTheLineWhenTheCameraSeesNone)
+{
+  BasicRunState run({});
+  StopLineHandler handler(run, 3.0, ExpectedStop{uamc_course::StopRule::Stop, 5.0});
+  auto evidence = evidence_at(0.0);
+  evidence.stop_line_m.reset();
+  // 1.4 m before the line by the route: the approach continues with no camera line.
+  auto proposal = handler.propose(on_route_at(3.6), evidence);
+  EXPECT_EQ(handler.phase(), BasicPhase::ApproachStop);
+  EXPECT_EQ(proposal.fault, nullptr);
+  EXPECT_STREQ(proposal.narrative.activity, "approach_stop");
+  // Within the stop distance (0.54 m less the 0.15 m margin, so 0.39 m by the route): the
+  // route alone stops the car.
+  proposal = handler.propose(on_route_at(4.62), evidence);
+  EXPECT_EQ(handler.phase(), BasicPhase::StopIntersection);
+  EXPECT_EQ(proposal.fault, nullptr);
+}
+
+TEST(StopLineHandler, ACameraLineAwayFromTheExpectedPlaceDoesNotMoveTheStop)
+{
+  BasicRunState run({});
+  StopLineHandler handler(run, 3.0, ExpectedStop{uamc_course::StopRule::Stop, 5.0});
+  auto evidence = evidence_at(0.0);
+  evidence.stop_line_m = 0.30;  // a mark 0.30 m ahead while the route says 1.4 m
+  const auto proposal = handler.propose(on_route_at(3.6), evidence);
+  EXPECT_EQ(handler.phase(), BasicPhase::ApproachStop);
+  ASSERT_TRUE(proposal.speed_cap_mps);
+  EXPECT_STREQ(proposal.narrative.activity, "approach_stop");
+}
+
+TEST(StopLineHandler, ASignThatDisagreesWithTheCourseRuleHoldsAndNeverMovesTheStop)
+{
+  BasicRunState run({});
+  StopLineHandler handler(run, 3.0, ExpectedStop{uamc_course::StopRule::Yield, 5.0});
+  auto evidence = evidence_at(0.0);
+  evidence.stop_line_m = 1.30;
+  evidence.confirmed_sign_type = "stop";
+  auto proposal = handler.propose(on_route_at(3.7), evidence);
+  EXPECT_EQ(proposal.hold, HoldDirective::Wait);
+  EXPECT_STREQ(proposal.narrative.activity, "sign_mismatch");
+  EXPECT_EQ(handler.phase(), BasicPhase::ApproachStop);
+  // The same sign, no longer disagreeing (or none): the approach goes on exactly as without it.
+  evidence.confirmed_sign_type = "roundabout";
+  proposal = handler.propose(on_route_at(3.7), evidence);
+  EXPECT_EQ(proposal.hold, HoldDirective::ReleaseWhenStopped);
+  evidence.confirmed_sign_type.clear();
+  const auto without = handler.propose(on_route_at(3.7), evidence);
+  EXPECT_DOUBLE_EQ(*proposal.speed_cap_mps, *without.speed_cap_mps);
+}
+
+TEST(StopLineHandler, WithoutACourseASignIsNotChecked)
+{
+  BasicRunState run({});
+  StopLineHandler handler(run, 0.0);
+  auto evidence = evidence_at(0.0);
+  evidence.stop_line_m = 0.84;
+  evidence.confirmed_sign_type = "stop";
+  EXPECT_EQ(handler.propose(at(T0, evidence), evidence).hold, HoldDirective::ReleaseWhenStopped);
+}
+
+TEST(BasicHandlers, TheyReadTheAlongTrackPositionNotTheOdometry)
+{
+  // The crosswalk handler's search distance is travel along the track: a route position that
+  // advanced 1.3 m since the start exhausts the 1.24 m search though the odometry says 0.
+  BasicRunState run({});
+  CrosswalkHandler handler(run, 10.0);
+  auto evidence = evidence_at(0.0);
+  const auto proposal = handler.propose(on_route_at(11.3), evidence);
+  ASSERT_NE(proposal.fault, nullptr);
+  EXPECT_STREQ(proposal.fault, "Expected crosswalk was not observed on its approach");
 }
 }  // namespace
 }  // namespace uamc

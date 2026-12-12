@@ -92,6 +92,22 @@ public:
   std::optional<std::int64_t> clearance_stamp_override;
 };
 
+// The policy hands every handler one along-track position (T8f-b): the route's when the evidence
+// has a route cursor, the odometry's when it has not. The odometry figure is not consulted then.
+TEST(BasicPolicy, HandlersGetTheRoutePositionWhenThereIsARouteAndTheOdometryWhenThereIsNot)
+{
+  BasicRun run;
+  run.evidence.progress_m = 0.0;
+  EXPECT_EQ(run.tick(0.16).task.state, TaskState::Travel);
+  // The odometry says 0.75 m of travel and no line has been seen: the search limit (0.70 m) is
+  // spent. With a route cursor at 0.1 m, the odometry is ignored and the search goes on.
+  run.evidence.progress_m = 0.75;
+  run.evidence.route = RouteCursor{1, 0.1, 0.1, 2};
+  EXPECT_NE(run.tick(0.16).phase, BasicPhase::Fault);
+  run.evidence.route.reset();
+  EXPECT_EQ(run.tick(0.16).phase, BasicPhase::Fault);
+}
+
 TEST(BasicPolicy, StopDwellCannotReplaceRightOfWayOrConflictClearance)
 {
   BasicRun allowed;
@@ -290,10 +306,10 @@ TEST(BasicPolicy, RecordsTheLiveHandlersProposalAndTheArbitration)
   run.evidence.stop_line_m = 0.84;
   const auto approach = run.tick(0.16);
   ASSERT_EQ(approach.arbiter.proposals.size(), 1u);
-  EXPECT_EQ(approach.arbiter.proposals[0].handler, "stop_sign");
-  EXPECT_STREQ(approach.handler, "stop_sign");
+  EXPECT_EQ(approach.arbiter.proposals[0].handler, "stop_line");
+  EXPECT_STREQ(approach.handler, "stop_line");
   EXPECT_TRUE(approach.arbiter.speed_capped);
-  EXPECT_EQ(approach.arbiter.cap_owner, "stop_sign");
+  EXPECT_EQ(approach.arbiter.cap_owner, "stop_line");
   EXPECT_TRUE(approach.arbiter.path_owner.empty());
 
   run.park_at_obstruction();
@@ -323,7 +339,7 @@ TEST(BasicPolicy, TheHandlerOfAPhaseIsStableSoAnEpochNeverChangesHandler)
 
 TEST(BasicPolicy, AHandlerKindThatDoesNotExistIsRefusedUpFront)
 {
-  EXPECT_THROW(BasicPolicy({}, {"stop_sign", "signal"}), std::invalid_argument);
+  EXPECT_THROW(BasicPolicy({}, {"stop_line", "signal"}), std::invalid_argument);
   EXPECT_THROW(BasicPolicy({}, {}), std::invalid_argument);
 }
 
@@ -334,7 +350,7 @@ TEST(BasicPolicy, TheListOrderIsTheCourseSequenceAndEachHandlerStartsInItsOwnFir
 {
   BasicRun run;
   run.evidence.stop_line_m = 0.84;
-  EXPECT_STREQ(run.tick(0.16).handler, "stop_sign");
+  EXPECT_STREQ(run.tick(0.16).handler, "stop_line");
   run.park_at_crosswalk();
   EXPECT_STREQ(run.tick().handler, "crosswalk");
   run.evidence.crosswalk = CourseCondition::Clear;
@@ -352,7 +368,7 @@ TEST(BasicPolicy, AListThatStartsWithALaterHandlerStartsInThatHandlersFirstPhase
 
 TEST(BasicPolicy, AListThatEndsBeforeTheFinishFaultsInsteadOfDriving)
 {
-  BasicRun run({}, {"stop_sign"});
+  BasicRun run({}, {"stop_line"});
   run.park_at_stop_line();
   run.evidence.intersection = CourseCondition::Clear;
   const auto handed_on = run.dwell();

@@ -62,7 +62,7 @@ const std::vector<TaskDefinition> & task_definitions()
       basic.title = "Basic";
       basic.reference_sources = {Source::LaneTracker};
       basic.handlers = {
-        handler_kind::StopSign, handler_kind::Crosswalk, handler_kind::Bypass,
+        handler_kind::StopLine, handler_kind::Crosswalk, handler_kind::Bypass,
         handler_kind::FinishMarker};
       basic.practice_title = "Basic Heat practice";
       basic.setup_summary = "Autonomous Basic Heat";

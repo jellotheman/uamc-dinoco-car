@@ -10,6 +10,10 @@
 
 namespace uamc
 {
+static_assert(
+  RouteCursor{0, 0.0, 0.0, uamc_interfaces::msg::RouteProgress::LOCALISED}.localised(),
+  "RouteCursor::localised() must follow RouteProgress::LOCALISED");
+
 // Turns the course matcher's `RouteProgress` into the cursor the handlers read
 // (`HandlerInput::route`). Mission does not estimate position: it takes the matcher's route
 // position (`route_s_m`), its edge and distance along it, and its status. No cursor while the matcher has no position (uninitialised, or lost after

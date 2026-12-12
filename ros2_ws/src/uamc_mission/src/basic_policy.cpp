@@ -121,7 +121,8 @@ BasicDecision BasicPolicy::run_tick(
     now_ns, {arbiter.hold, arbiter.speed_mps, arbiter.steering_rad}, evidence.motion);
 
   if (handlers_live) {
-    const HandlerInput input{now_ns, hold_before, std::nullopt};
+    const HandlerInput input{now_ns, hold_before, evidence.route,
+      along_track(evidence.route, evidence.progress_m)};
     const auto settlements = stack_.settle(input, evidence, outcome, arbiter.proposals);
     if (const auto * reason = apply_settlements(settlements, arbiter)) {
       mark_fault(reason);
@@ -129,7 +130,7 @@ BasicDecision BasicPolicy::run_tick(
     // The sequence: a handler that has handed on is replaced by the next of the task's list,
     // starting where the last one stopped.
     stack_.prune();
-    if (!fault_reason_ && stack_.empty() && !activate_next(evidence.progress_m)) {
+    if (!fault_reason_ && stack_.empty() && !activate_next(input.along_track_m)) {
       mark_fault("The Basic handler list ended before the finish");
     }
   }
@@ -144,9 +145,10 @@ BasicDecision BasicPolicy::step(std::int64_t now_ns, const BasicEvidence & evide
   if (fault_reason_) {
     return fault(now_ns, evidence, fault_reason_);
   }
+  const double position = along_track(evidence.route, evidence.progress_m);
   if (!evidence.motion || !std::isfinite(evidence.motion->speed_mps) ||
-    evidence.motion->speed_mps < 0.0 || !std::isfinite(evidence.progress_m) ||
-    evidence.progress_m < live().phase_start_m())
+    evidence.motion->speed_mps < 0.0 || !std::isfinite(position) ||
+    position < live().phase_start_m())
   {
     return fault(now_ns, evidence, "Required motion feedback lost");
   }
@@ -157,7 +159,7 @@ BasicDecision BasicPolicy::step(std::int64_t now_ns, const BasicEvidence & evide
     return fault(now_ns, evidence, "Required course scan evidence lost");
   }
 
-  const HandlerInput input{now_ns, task_.hold_started_ns(), std::nullopt};
+  const HandlerInput input{now_ns, task_.hold_started_ns(), evidence.route, position};
   return run_tick(now_ns, evidence, stack_.propose(input, evidence), true);
 }
 }  // namespace uamc

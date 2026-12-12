@@ -44,7 +44,18 @@ struct HandlerInput
   std::optional<std::int64_t> hold_started_ns;
   // The route cursor when the run has a route (fed by the route tracker, T5).
   std::optional<RouteCursor> route;
+  // Where the run is along its track, metres: the one position handlers read. It is the route
+  // position `route_s_m` when there is a route cursor, otherwise the rear-axle odometry progress
+  // (`along_track`). Handlers never choose between the two, and read nothing else for "how far".
+  // Tasks whose handlers track no progress (Qualification) leave it at 0.
+  double along_track_m{0.0};
 };
+
+// The one place the along-track position is chosen: the route's when the run has a route.
+inline double along_track(const std::optional<RouteCursor> & route, double odometry_progress_m)
+{
+  return route ? route->route_s_m : odometry_progress_m;
+}
 
 struct Proposal
 {

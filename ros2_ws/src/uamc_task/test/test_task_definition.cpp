@@ -84,7 +84,7 @@ TEST(TaskDefinition, HandlerListsNameTheRulesEachTaskRuns)
     (std::vector<std::string>{handler_kind::ObstacleStop}));
   const auto * basic = find_task("basic_heat");
   EXPECT_EQ(basic->handlers, (std::vector<std::string>{
-    handler_kind::StopSign, handler_kind::Crosswalk, handler_kind::Bypass,
+    handler_kind::StopLine, handler_kind::Crosswalk, handler_kind::Bypass,
     handler_kind::FinishMarker}));
   EXPECT_TRUE(basic->has_handler(handler_kind::Bypass));
   EXPECT_FALSE(find_task("obstacle_stop")->has_handler(handler_kind::Bypass));

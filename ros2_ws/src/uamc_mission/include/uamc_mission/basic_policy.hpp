@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "uamc_mission/arbiter.hpp"
+#include "uamc_mission/route_cursor.hpp"
 #include "uamc_mission/rule_handler.hpp"
 #include "uamc_mission/task_policy.hpp"
 
@@ -55,7 +56,14 @@ struct BasicLimits
 struct BasicEvidence
 {
   std::optional<MeasuredMotion> motion;
+  // The rear axle's travel by odometry. Handlers do not read it: the policy turns it, with the
+  // route cursor, into `HandlerInput::along_track_m`.
   double progress_m{};
+  // The route cursor when the run has one (none in Basic and Qualification today).
+  std::optional<RouteCursor> route;
+  // The type of a sign the camera confirmed at this approach ("stop", "yield", ...); empty when
+  // none. A cross-check on the course's stop rule, never a position (no producer yet: T9).
+  std::string confirmed_sign_type;
   std::optional<double> lane_steering_rad;
   bool features_current{};
   bool scan_current{};
@@ -116,7 +124,7 @@ struct BasicRunState
 };
 
 // Construct once per admitted Basic run with the validated practice limits and the handler kind
-// IDs of the task definition, in activation order (stop sign, crosswalk, bypass, finish marker).
+// IDs of the task definition, in activation order (stop line, crosswalk, bypass, finish marker).
 // Each handler is a small state machine over its own phases; the policy activates the next one
 // when the live one is done (the one place the course's sequence lives), the arbiter combines the
 // live handlers' proposals and the hold engine applies the result.
