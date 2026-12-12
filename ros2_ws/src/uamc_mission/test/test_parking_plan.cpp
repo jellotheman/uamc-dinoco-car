@@ -267,4 +267,29 @@ TEST(ParkingPlan, AForwardTrackerSeesTheCorrectionAheadUnmirrored)
   const auto backward = mirror_reverse_reference(plan->poses, plan->poses.front(), 0);
   EXPECT_LT(backward.points.back().x, -0.1);
 }
+
+TEST(ParkingPlan, APaddedReferenceRunsPastTheEndAlongTheFinalHeadingAndKeepsTheRemainingLength)
+{
+  const auto plan = plan_reverse_two_arc(
+    on_road(0.10 + 0.72 + 0.15), kBay, kCar, kRadius, kSpacing, 0.10, 0.2);
+  ASSERT_TRUE(plan);
+  const auto car = plan->poses.back();
+  const auto plain = mirror_reverse_reference(plan->poses, plan->poses.front(), 0);
+  const auto padded = mirror_reverse_reference(plan->poses, plan->poses.front(), 0, true, 0.30);
+  EXPECT_DOUBLE_EQ(padded.remaining_m, plain.remaining_m);
+  ASSERT_GT(padded.points.size(), plain.points.size());
+  const auto last = plain.points.back();
+  const auto tip = padded.points.back();
+  EXPECT_GE(std::hypot(tip.x - last.x, tip.y - last.y), 0.30 - 1e-9);
+  // Along the final heading: seen from the car at the end, the reverse path continues straight back.
+  const auto from_end = mirror_reverse_reference(plan->poses, car, plan->poses.size() - 1, true, 0.30);
+  ASSERT_GT(from_end.points.size(), 2u);
+  EXPECT_NEAR(from_end.points.back().y, 0.0, 1e-9);
+  EXPECT_GE(from_end.points.back().x, 0.30 - 1e-9);
+  EXPECT_LT(from_end.remaining_m, 1e-9);
+  // A forward move pads forward.
+  const auto forward = mirror_reverse_reference(plan->poses, car, plan->poses.size() - 1, false, 0.30);
+  EXPECT_GE(forward.points.back().x, 0.30 - 1e-9);
+  EXPECT_NEAR(forward.points.back().y, 0.0, 1e-9);
+}
 }  // namespace uamc

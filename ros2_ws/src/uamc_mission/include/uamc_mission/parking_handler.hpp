@@ -104,7 +104,8 @@ public:
   int corrections() const {return corrections_;}
   // The reference the tracker follows while reversing or correcting (mirrored in x for a move
   // driven backward), for the car's pose now; empty otherwise.
-  std::optional<MirroredReference> reverse_reference(const AxlePose & car) const;
+  // `pad_m` extends it beyond the plan's end (see `mirror_reverse_reference`).
+  std::optional<MirroredReference> reverse_reference(const AxlePose & car, double pad_m = 0.0) const;
 
 private:
   Proposal approach(const HandlerInput & input, const RouteEvidence & evidence);

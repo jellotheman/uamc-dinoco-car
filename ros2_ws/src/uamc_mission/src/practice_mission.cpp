@@ -379,6 +379,7 @@ private:
     auto config = tracking_config_;
     config.name = "parking";
     config.lookahead_m = declare_parameter("parking_lookahead_m", 0.25);
+    parking_lookahead_m_ = config.lookahead_m;
     config.parameters_file.clear();
     parking_tracker_ = load_tracker("uamc_tracking/PurePursuitTracker", config);
   }
@@ -749,7 +750,7 @@ private:
   // see parking_plan.hpp) and the steering it gives. Empty steering with the reason otherwise.
   TrackResult parking_reference(const ParkingHandler & parking, const AxlePose & car, std::int64_t now_ns)
   {
-    const auto reference = parking.reverse_reference(car);
+    const auto reference = parking.reverse_reference(car, parking_lookahead_m_);
     if (!reference || reference->points.size() < 2) {
       return {std::nullopt, CannotTrack{TrackFailure::NoReference, "no bay path ahead"}};
     }
@@ -1094,6 +1095,8 @@ private:
   std::optional<ParkingRoute> parking_binding_;
   ParkingConfig parking_config_;
   std::shared_ptr<Tracker> parking_tracker_;
+  // The reference is padded past the plan's end by this much (the tracker's lookahead).
+  double parking_lookahead_m_{0.0};
   std::uint64_t parking_path_id_{0};
   std::string route_id_;
   double footprint_front_m_{0.0};

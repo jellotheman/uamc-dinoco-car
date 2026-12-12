@@ -44,9 +44,9 @@ own (`RouteFinishHandler` ends the run). Evidence comes from the truth observer 
 the time the car must decide. Positioning: it stops past the bay at a start point computed from the bay
 (`parking_route`), and at measured standstill plans the manoeuvre from the stopped pose
 (`parking_plan.hpp`: a straight back, two arcs of radius 0.60 m, a 0.10 m tail). Reversing: it owns the
-path, with `Proposal::reverse`, at 0.10 m/s; mission steers by mirroring the plan in x for a separate
+path, with `Proposal::reverse`, at 0.06 m/s (`ParkingConfig::reverse_mps`); mission steers by mirroring the plan in x (padded straight past the plan's end along its final heading by the tracker's lookahead, so the end is not steered at as a point) for a separate
 short-lookahead pure pursuit (`parking` tracker; the tracker interface is unchanged and still refuses
-reverse), and publishes a negative request speed. Settling: the pose is judged against the finish criteria, which the parking task definition owns
+reverse), and publishes a negative request speed. Forward entry is not built: an `either` bay is reversed into and a forward-only bay is refused (deferred, per D7/Q7 default). Once the bay is seen free it is remembered; the forward camera cannot see it again from the reversing point (a rear re-check, e.g. LiDAR on the car, is open). Settling: the pose is judged against the finish criteria, which the parking task definition owns
 (`uamc_task`, `FinishRule::bay_min_clearance_m` and `bay_max_heading_rad`: at least 1 cm from every
 footprint corner to a line, heading within 8 degrees, then measured standstill; the offline scorer reads
 the same numbers from `tasks.json`). They were relaxed from 2 cm and 5 degrees and are provisional until

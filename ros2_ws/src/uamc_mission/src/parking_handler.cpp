@@ -198,9 +198,10 @@ Proposal ParkingHandler::settle(const HandlerInput & input, const RouteEvidence 
   return reverse(input, evidence);
 }
 
-std::optional<MirroredReference> ParkingHandler::reverse_reference(const AxlePose & car) const
+std::optional<MirroredReference> ParkingHandler::reverse_reference(
+  const AxlePose & car, double pad_m) const
 {
   if (phase_ != ParkingPhase::Reversing && phase_ != ParkingPhase::Correcting) {return std::nullopt;}
-  return mirror_reverse_reference(plan_, car, index_, backward_);
+  return mirror_reverse_reference(plan_, car, index_, backward_, pad_m);
 }
 }  // namespace uamc

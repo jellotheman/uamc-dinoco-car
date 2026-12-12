@@ -109,7 +109,9 @@ double swept_clearance_to_box(
 // pure pursuit with mirrored points commands the steering the car needs in reverse (the steering
 // angle is the same circle either way). Empty when the car is at the end of the path.
 // `nearest` returns the index used so a caller can keep it monotone. For a path the car drives
-// FORWARD (`backward` false) the points are the ordinary body-frame ones.
+// FORWARD (`backward` false) the points are the ordinary body-frame ones. `pad_m` appends points
+// straight beyond the plan's end along its final heading, for a tracker whose lookahead is longer
+// than what is left; `remaining_m` is still the plan's own.
 struct MirroredReference
 {
   std::vector<BodyPoint> points;
@@ -119,7 +121,7 @@ struct MirroredReference
 };
 MirroredReference mirror_reverse_reference(
   const std::vector<AxlePose> & poses, const AxlePose & car, std::size_t from_index,
-  bool backward = true);
+  bool backward = true, double pad_m = 0.0);
 }  // namespace uamc
 
 #endif  // UAMC_MISSION__PARKING_PLAN_HPP_

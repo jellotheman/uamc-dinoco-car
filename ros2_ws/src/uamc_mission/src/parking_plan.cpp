@@ -324,8 +324,14 @@ double swept_clearance_to_box(
   return best;
 }
 
+namespace
+{
+constexpr double kPadStepM = 0.02;
+}  // namespace
+
 MirroredReference mirror_reverse_reference(
-  const std::vector<AxlePose> & poses, const AxlePose & car, std::size_t from_index, bool backward)
+  const std::vector<AxlePose> & poses, const AxlePose & car, std::size_t from_index, bool backward,
+  double pad_m)
 {
   MirroredReference result;
   if (poses.empty()) {return result;}
@@ -352,6 +358,20 @@ MirroredReference mirror_reverse_reference(
     result.points.push_back({(backward ? -1.0 : 1.0) * (c * dx + s * dy), -s * dx + c * dy});
     if (i > nearest) {
       result.remaining_m += std::hypot(poses[i].x - poses[i - 1].x, poses[i].y - poses[i - 1].y);
+    }
+  }
+  // A tracker looks ahead further than the plan's last point: continue the reference straight
+  // along the final heading (in the direction of travel) so it never steers at the end point.
+  // `remaining_m` stays the real plan's.
+  if (pad_m > 0.0 && !result.points.empty()) {
+    const auto & end = poses.back();
+    const double direction = backward ? -1.0 : 1.0;
+    const int steps = static_cast<int>(std::ceil(pad_m / kPadStepM));
+    for (int k = 1; k <= steps; ++k) {
+      const double along = direction * std::min(pad_m, k * kPadStepM);
+      const double dx = end.x + along * std::cos(end.yaw) - car.x;
+      const double dy = end.y + along * std::sin(end.yaw) - car.y;
+      result.points.push_back({(backward ? -1.0 : 1.0) * (c * dx + s * dy), -s * dx + c * dy});
     }
   }
   return result;
