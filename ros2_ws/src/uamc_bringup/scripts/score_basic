@@ -436,6 +436,22 @@ def stale_assessment(rows, received, settings, trace):
                key=lambda m: stamp_ns(m.request_stamp))
 
 
+def stale_expiry(reason, decoded, received, settings, trace, limits):
+    """When the input the mission faulted on went stale, from the reason it gave. Which freshness check
+    fires first is a race, so each reason it may give is attributed to the producer that was paused."""
+    reason = reason.lower()
+    if 'request-bound scan assessment' in reason:
+        assessment = stale_assessment(decoded['/perception/stopping'], received, settings, trace)
+        latest = stamp_s(assessment)
+        last_request = stamp_ns(assessment.request_stamp) / 1e9
+        return min(last_request + limits['command_timeout_s'], latest + limits['sensor_timeout_s'])
+    if 'course scan evidence' in reason or 'crossing occupancy observation' in reason:
+        latest = max(stamp_s(m) for m in decoded[OCCUPANCY]
+                     if m.valid and stamp_s(m) <= trace['perception_suspended_s'])
+        return latest + limits['sensor_timeout_s']
+    raise ValueError(f'Fault cannot be attributed to the paused stopping perception: {reason}')
+
+
 def motion_proof(decoded, received, settings, trace, measurement):
     case = trace['case']
     run = trace['run_id']
@@ -546,18 +562,7 @@ def motion_proof(decoded, received, settings, trace, measurement):
                 trace['bypass_permit_s'] = authorized_after(b_end, trace['result_s'])
 
     if case == 'stale':
-        reason = trace['reason'].lower()
-        if 'request-bound scan assessment' in reason:
-            assessment = stale_assessment(decoded['/perception/stopping'], received, settings, trace)
-            latest = stamp_s(assessment)
-            last_request = stamp_ns(assessment.request_stamp) / 1e9
-            expired = min(last_request + limits['command_timeout_s'], latest + limits['sensor_timeout_s'])
-        elif 'course scan evidence' in reason:
-            latest = max(stamp_s(m) for m in decoded[OCCUPANCY]
-                         if m.valid and stamp_s(m) <= trace['perception_suspended_s'])
-            expired = latest + limits['sensor_timeout_s']
-        else:
-            raise ValueError(f'Fault cannot be attributed to the paused stopping perception: {trace["reason"]}')
+        expired = stale_expiry(trace['reason'], decoded, received, settings, trace, limits)
         if not (trace['perception_suspended_s'] < expired <= trace['result_s']
                 <= trace['perception_resumed_s'] < trace['observation_restored_s']):
             raise ValueError('Recorded source expiry and observed recovery do not bracket the result')

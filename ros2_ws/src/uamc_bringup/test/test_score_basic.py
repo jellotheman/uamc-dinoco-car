@@ -305,6 +305,23 @@ def test_stale_assessment_uses_latest_request_received_by_result():
     assert selected is rows[1]
 
 
+def test_stale_expiry_attributes_the_crossing_occupancy_fault_to_the_last_zone_before_the_pause():
+    scorer = load_scorer()
+    def zone(seconds, valid=True):
+        sec = int(seconds)
+        return SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(sec=sec, nanosec=round((seconds % 1) * 1e9))),
+                               valid=valid)
+    zones = [zone(14.7), zone(14.85), zone(14.89, valid=False), zone(14.95), zone(15.2)]
+    trace = {"perception_suspended_s": 14.9}
+    limits = {"sensor_timeout_s": 0.35}
+    expiry = scorer["stale_expiry"]
+    for reason in ("Required crossing occupancy observation lost", "required course scan evidence stale"):
+        assert abs(expiry(reason, {"crossing_check": zones, "/perception/stopping": []}, {}, {}, trace, limits)
+                   - 15.2) < 1e-9
+    with raises(ValueError, match="cannot be attributed"):
+        expiry("something else", {"crossing_check": zones}, {}, {}, trace, limits)
+
+
 def hold_recording(release_s=2.0, rogue_s=None):
     """Synthetic same-run recording of a stop_intersection hold released at release_s.
 
