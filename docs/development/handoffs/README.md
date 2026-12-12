@@ -23,6 +23,8 @@ state, permissions, and next actions refer to its own date.
 | 2026-12-10 | [A6-phys Phase A](2026-12-10-a6-phys-phase-a.md) | Car-free A6-phys work done on `A6-phys` (not pushed): DRIVE firmware, `vehicle_link`, camera, actuator sweep, physical launch, review fixes and gates; the car steps next |
 | 2026-12-10 | [A6-phys Phase B, part 1](2026-12-10-a6-phys-phase-b-part-01.md) | T7 done and the `usb_cam` timestamp fix; T8 blocked on a flat drive battery; T9 board not detectable when hand-drawn |
 | 2026-12-11 | [Increment 3, stages S and A](2026-12-11-increment-03-stages-s-a.md) | Stages S and A done in simulation on `increment-3` at `f22c8a0` (not pushed; S3 waits for the Pi): tickets with commits, final gate, open items, ownership seams, and the stage B go-ahead as the next action |
+| 2026-12-12 | [Increment 3, stage B remaining](2026-12-12-increment-03-stage-b-remaining.md) | Stage B merged on `increment-3` at `67fca6c` (not pushed); last gate partial; remaining: stale attribution fix, shutdown crash, finish gates, T8 training run, stage B close; context ingestion and the user's working preferences for a new harness |
+| 2026-12-12 | [Increment 3, stage C](2026-12-12-increment-03-stage-c.md) | Start of T9–T12: what to build on (course, mission, zones, sim, scorer owners), how to check, known flakes, and what can run in parallel with the stage B leftovers |
 
 The rewrite-planning note was recovered from the original write in the
 **Rewrite planning** chat after its Temp file was unavailable. The Increment 1
