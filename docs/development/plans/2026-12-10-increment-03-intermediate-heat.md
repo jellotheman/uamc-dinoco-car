@@ -2,7 +2,8 @@
 
 **Status (2026-12-11): stages S and A are done in simulation and replay, on
 `increment-3` at `f22c8a0` (not pushed); Increment 3 is partial.** S3 waits for a
-powered Pi. Stages B (T7, T8), C (T9–T12) and D (C1–C5) are not started and
+powered Pi. Stage B (T7, T8) is built and gated in sim (2026-12-12; the detector's hold-out
+table is pending); stages C (T9–T12) and D (C1–C5) are not started and
 wait for a later go-ahead. Nothing here is physical evidence. The
 [handoff](../handoffs/2026-12-11-increment-03-stages-s-a.md) has the checkpoint,
 gate table and open items. The user gave the go-ahead on 2026-12-10 for stages
@@ -18,7 +19,7 @@ S and A only. Decisions are on the
 | --- | --- | --- |
 | S: spikes | S1, S2 | Done (`dee1962`, `2f70ae1`). S3 waits for the Pi. |
 | A: foundations | T3a, T1, T3b, T4, T2, T6, T5, O1 | Done in sim; reviewed in two halves (`9858c06`, `9cf7a81`) and fixed (R1 `d4f7f93`, R2 `f22c8a0`). Final gate on `f22c8a0`: see the handoff. |
-| B: perception | T7, T8 | Not started. |
+| B: perception | T7, T8 | Built and gated in sim on `increment-3` (clean gate 2039 tests, 0 failures); T7 waits for the old-recordings replay (S12), T8 for the trained detector's hold-out table. See the [stage B close](../../wiki/2026-12-10-increment-03-decisions.md#implementation-log). |
 | C: capabilities | T9–T12 | Not started. |
 | D: car checks | C1–C5 | Not started; need the car. |
 

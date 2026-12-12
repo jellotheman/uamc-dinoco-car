@@ -117,6 +117,9 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
   records the per-class, per-distance table for the oracle boxes and the COCO smoke model on a
   generated hold-out, with the plain statement that the plan's sign targets are not met and no model
   trained on our classes exists yet (simulation only).
+- [2026-12-12 Increment 3 redundancy audit](2026-12-12-increment-03-redundancy-audit.md)
+  records the read-only stage B audit of second copies of one idea (scene JSON against the course model,
+  duplicated lists and helpers) that T8f a-d then acted on. A snapshot at `35e5137`, not current code.
 - [2026-12-10 Increment 3 codebase survey](2026-12-10-increment-03-codebase-survey.md)
   maps the runtime graph, mission, authority, perception, tracking, interfaces
   and sim at `96c4f69`, and where Increments 3–5 attach or will meet resistance.
