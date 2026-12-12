@@ -149,7 +149,7 @@ def test_kernel_script_is_valid_python_and_embeds_the_one_recipe_verbatim():
     ast.parse(script)
     for module in (dataset_check, ncnn_focus_patch, detector_recipe):
         assert Path(module.__file__).read_text() in script
-    assert '"epochs": 5' in script and '"batch_size": 16' in script
+    assert "'epochs': 5" in script and "'batch_size': 16" in script
     assert 'ultralytics' not in script.lower().replace('# generated', '')
 
 
@@ -356,7 +356,7 @@ def test_pipeline_commands_in_order_with_the_decisions_that_matter(tmp_path, fak
     pnnx = next(c for c in fake.commands if c[0].endswith('pnnx'))
     assert 'inputshape=[1,3,320,416]' in pnnx and 'fp16=0' in pnnx
     pips = [c for c in fake.commands if 'pip' in c and 'install' in c]
-    assert 'numpy==1.26.4' in pips[0] and '-r' not in pips[0]
+    assert '-r' not in pips[0] and ('numpy==1.26.4' in pips[0] or 'numpy>=2.1' in pips[0])
     names = zipfile.ZipFile(archive).namelist()
     assert sorted(names) == sorted(detector_recipe.PACKAGE_FILES)
     assert 'YoloV5Focus' in zipfile.ZipFile(archive).read('model.param').decode()
@@ -407,3 +407,19 @@ def test_class_list_follows_the_detectors_rule_comments_and_blank_lines_skipped(
     assert detector_recipe.class_list(path) == ['stop', 'parking', 'traffic_light']
     real = Path(__file__).resolve().parents[2] / 'uamc_perception' / 'config' / 'uamc_classes.txt'
     assert detector_recipe.class_list(real) == CLASSES
+
+
+def test_the_kernel_script_runs_as_a_module_and_its_settings_are_python_values():
+    script = kaggle_train.kernel_script_source(kaggle_train.run_settings(2, 32))
+    namespace = {'__name__': 'kernel_under_test'}
+    exec(compile(script, 'train.py', 'exec'), namespace)          # a JSON 'true' here broke the first real run
+    assert namespace['SETTINGS']['pretrained'] is True and namespace['SETTINGS']['epochs'] == 2
+    assert callable(namespace['kernel_main'])
+
+
+def test_package_pins_follow_the_python_the_runtime_has():
+    old = detector_recipe.pip_packages((3, 12, 3))
+    new = detector_recipe.pip_packages((3, 13, 5))
+    assert 'numpy==1.26.4' in old and 'scikit-image==0.24.0' in old and 'onnx==1.17.0' in old
+    assert 'numpy>=2.1' in new and not any(p.startswith(('numpy==', 'scikit-image==')) for p in new)
+    assert 'pnnx==20261020' in old and 'pnnx==20261020' in new

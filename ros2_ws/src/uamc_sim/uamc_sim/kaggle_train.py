@@ -173,7 +173,7 @@ def kernel_script_source(settings):
     for module in (dataset_check, ncnn_focus_patch, detector_recipe):
         parts.append(f'\n# ---- uamc_sim/{module.__name__.split(".")[-1]}.py, embedded verbatim ----\n')
         parts.append(inspect.getsource(module))
-    parts.append(KERNEL_MAIN.format(settings=json.dumps(settings, sort_keys=True)))
+    parts.append(KERNEL_MAIN.format(settings=repr(dict(sorted(settings.items())))))
     return ''.join(parts)
 
 

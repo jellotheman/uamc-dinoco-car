@@ -36,7 +36,7 @@ repository.
    these steps.
 
 Free-tier quota is about 30 GPU hours a week on a T4 (Kaggle's figure changes; check your account page).
-Run time and quota use of a full run (80 epochs, a few thousand frames) have not been measured yet (no Kaggle account was available when this was written); the first real run should be a `--smoke` one.
+Measured: a `--smoke` run (2 epochs, 144 frames) takes about 3 minutes in the kernel (install, train, export, about 3 minutes wall including Kaggle's start) and well under 0.1 GPU hour; the three attempts it took to get it working cost about 11 minutes of session time in total. A full run's time is not measured yet. Kaggle's image runs Python 3.13, so the recipe's package pins depend on the Python version.
 
 ## Steps, Kaggle (one command after the setup)
 

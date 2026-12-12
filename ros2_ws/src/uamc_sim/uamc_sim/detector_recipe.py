@@ -30,11 +30,25 @@ EPOCHS = 80
 BATCH_SIZE = 32
 EXP_NAME = 'uamc_yolox_nano'
 # YOLOX's own requirements.txt is not used: it lists the non-headless OpenCV unpinned, which needs
-# NumPy 2, while YOLOX 0.3.0 predates NumPy 2 (`np.float` and friends); pip then backtracks through many
-# OpenCV wheels for minutes. These pins resolve at once (torch and torchvision come with the runtime).
-PIP_PACKAGES = ('numpy==1.26.4', 'opencv-python-headless==4.10.0.84', 'scikit-image==0.24.0', 'onnx==1.17.0',
-                'pnnx==20261020', 'loguru', 'tqdm', 'Pillow', 'thop', 'ninja', 'tabulate', 'psutil',
-                'pycocotools', 'tensorboard')
+# NumPy 2, so pip backtracks through many OpenCV wheels for minutes when NumPy is held at 1. These
+# resolve at once. Python 3.12 (this PC's WSL) is pinned to NumPy 1.26 and matching wheels. Kaggle's image
+# runs Python 3.13, where NumPy 1.26 and scikit-image 0.24 have no wheels (the first real run failed
+# building scikit-image): there NumPy 2 is used, which YOLOX 0.3.0 works with (only its unused VOC
+# evaluator touches a removed NumPy alias). torch and torchvision come with the runtime.
+COMMON_PACKAGES = ('onnx', 'pnnx==20261020', 'loguru', 'tqdm', 'Pillow', 'thop', 'ninja', 'tabulate', 'psutil',
+                   'pycocotools', 'tensorboard')
+PINNED_FOR_PYTHON_312 = ('numpy==1.26.4', 'opencv-python-headless==4.10.0.84', 'scikit-image==0.24.0',
+                         'onnx==1.17.0')
+FOR_PYTHON_313_UP = ('numpy>=2.1', 'opencv-python-headless', 'scikit-image')
+
+
+def pip_packages(version_info=None):
+    version = tuple(version_info or sys.version_info)[:2]
+    if version >= (3, 13):
+        return FOR_PYTHON_313_UP + COMMON_PACKAGES
+    return PINNED_FOR_PYTHON_312 + tuple(p for p in COMMON_PACKAGES if p != 'onnx')
+
+
 PACKAGE_NAME = 'uamc_detector_ncnn'
 PACKAGE_FILES = ('model.param', 'model.bin', 'uamc_classes.txt', 'detector_params.yaml', 'recipe.json')
 
@@ -156,7 +170,7 @@ def setup_yolox(workdir, run=run, tag=YOLOX_TAG, pretrained=True):
     if not os.path.isdir(os.path.join(yolox_dir, 'yolox')):
         run(['git', 'clone', '--depth', '1', '--branch', tag, YOLOX_REPO, yolox_dir])
     pip = [sys.executable, '-m', 'pip', 'install', '-q']
-    run(pip + list(PIP_PACKAGES))
+    run(pip + list(pip_packages()))
     run(pip + ['-e', yolox_dir, '--no-build-isolation', '--no-deps'])
     checkpoint = None
     if pretrained:
