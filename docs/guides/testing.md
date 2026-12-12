@@ -242,6 +242,19 @@ progress. This applies to delegated agents too.
 - **Stop the ROS daemon for your domain afterwards** and leave no background
   processes.
 
+## Physical-car tests
+
+Tests of code that only the Raspberry Pi runs on the car carry the CTest label `car`: the ESP32
+adapter (`test_physical_adapter`), sensor decoding and bridge, vehicle link, motion feedback,
+the A6-phys actuator sweep and its CLI and fit loader, and the car probe. Their waits are the
+car's real safety timings (for example, the sweep must send neutral within 450 ms of a stalled
+encoder stream, and the motor controller must see 3 s of neutral when arming), so they are
+the slowest tests. The sim and replay never run this code.
+
+`./scripts/test-ros.sh` skips them by default, in the clean gate too. Run them with
+`--with-car` when you change that code, the firmware protocol or the actuator calibration
+format, and before any physical trial. The list lives in `uamc_bringup/CMakeLists.txt`.
+
 ## Fast development loop (opt-in)
 
 Use these options while iterating on a change. They give faster feedback but

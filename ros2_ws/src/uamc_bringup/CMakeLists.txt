@@ -171,9 +171,10 @@ if(BUILD_TESTING)
     target_compile_options(test_physical_adapter PRIVATE -Wall -Wextra)
     target_link_libraries(test_physical_adapter physical_adapter_lib util)
   endif()
-  # SERIAL: the cases assert real-time windows (neutral within 450 ms of a stall, 10 Hz resend,
-  # the 3 s arming neutral), which a busy machine can stretch.
-  uamc_add_sharded_gtest(test_actuator_sweep SHARDS 14 SERIAL TIMEOUT 300
+  # Not SERIAL: the cases assert real-time windows (neutral within 450 ms of a stall, 10 Hz
+  # resend, the 3 s arming neutral) that a busy machine can stretch, but they passed in every
+  # parallel run (testspeed r3, j12, j16, r4), and test-ros.sh retries a failed shard alone.
+  uamc_add_sharded_gtest(test_actuator_sweep SHARDS 14 TIMEOUT 300
     SOURCES test/test_actuator_sweep.cpp)
   if(TARGET test_actuator_sweep)
     target_compile_features(test_actuator_sweep PRIVATE cxx_std_17)
@@ -332,6 +333,18 @@ if(BUILD_TESTING)
   # beside other tests of this package, whatever -j says.
   set_tests_properties(mission_authority_contract_test ekf_synthetic_test
     PROPERTIES RUN_SERIAL TRUE)
+
+  # Physical-car tests (A6-phys): the ESP32 adapter, sensor decoding and bridge, vehicle link,
+  # motion feedback, actuator sweep and the car probe -- code only the Raspberry Pi runs. Their
+  # waits are the car's real safety timings, so they are slow. Labelled `car`: test-ros.sh skips
+  # them unless --with-car (run when this code or the firmware protocol changes, and before a
+  # physical trial).
+  get_property(uamc_bringup_tests DIRECTORY PROPERTY TESTS)
+  foreach(uamc_test IN LISTS uamc_bringup_tests)
+    if(uamc_test MATCHES "^(test_physical_adapter|test_actuator_sweep|test_actuator_sweep_cli|test_actuator_fit_loader|test_sensor_decoder|test_sensor_bridge_core|test_sensor_bridge_node|test_motion_feedback|test_vehicle_link|car_probe_test)(_shard[0-9]+)?$")
+      set_property(TEST ${uamc_test} APPEND PROPERTY LABELS car)
+    endif()
+  endforeach()
 endif()
 
 ament_package()

@@ -6,6 +6,7 @@ usage() {
 Usage: ./scripts/test-ros.sh [--help]
        ./scripts/test-ros.sh --incremental [DIR] [--packages-select PKG...|--packages-above PKG...]
                              [--ctest-jobs N] [--build-only]
+       Any mode also takes --with-car.
 
 Without options (the authoritative gate, also run by CI): a clean ROS 2 Jazzy
 build of all workspace packages and every registered gtest and pytest suite in
@@ -16,6 +17,12 @@ ${TMPDIR:-/tmp}/uamc-jazzy.XXXXXXXX and is kept for inspection
 After the parallel run, the tests that failed are run once more, one at a time. A test that
 passes that retry counts as passed and is named in the output and in log/test-result.txt
 ("Passed on serial retry"); a test that fails it fails the run.
+
+Physical-car tests (CTest label `car`: the ESP32 adapter, sensor bridge, vehicle link,
+actuator sweep and car probe, the code only the Raspberry Pi runs) are skipped by default,
+in every mode. Run them with --with-car when that code or the firmware protocol changes, and
+before any physical trial (docs/guides/testing.md "Physical-car tests").
+  --with-car               Also run the tests labelled `car`.
 
 Development options (faster, NOT a substitute for the clean gate):
   --incremental [DIR]      Reuse a persistent build/install/log directory
@@ -50,6 +57,7 @@ incremental=0
 incremental_dir=''
 ctest_jobs=8
 build_only=0
+with_car=0
 declare -a select_args=()
 
 while (( $# > 0 )); do
@@ -92,6 +100,10 @@ while (( $# > 0 )); do
       ;;
     --build-only)
       build_only=1
+      shift
+      ;;
+    --with-car)
+      with_car=1
       shift
       ;;
     *)
@@ -143,7 +155,7 @@ fi
 
 # Do not inherit sourced overlays, colcon defaults or user package registries.
 exec /usr/bin/env -i HOME="$run_dir" PATH=/usr/bin:/bin LANG=C.UTF-8 \
-  ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST MAKEFLAGS=-j"$build_jobs" \
+  ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST MAKEFLAGS=-j"$build_jobs" UAMC_WITH_CAR="$with_car" \
   "${env_extra[@]}" \
   /bin/bash -s -- "$workspace" "$run_dir" "$incremental" "$ctest_jobs" "$build_only" \
   "${select_args[@]}" <<'BASH'
@@ -185,8 +197,18 @@ fi
 # Tests that start ROS nodes run on their own ROS domain (a pinned one, or one picked per run
 # by ament_cmake_ros's isolated runner), so they can share the machine. See
 # docs/guides/testing.md "Parallel tests".
+ctest_args=()
 if (( ctest_jobs > 1 )); then
-  test_args+=(--ctest-args -j "$ctest_jobs")
+  ctest_args+=(-j "$ctest_jobs")
+fi
+if [[ "$UAMC_WITH_CAR" == 1 ]]; then
+  echo '==> Physical-car tests (label car): included'
+else
+  echo '==> Physical-car tests (label car): skipped (--with-car runs them)'
+  ctest_args+=(-LE car)
+fi
+if (( ${#ctest_args[@]} > 0 )); then
+  test_args+=(--ctest-args "${ctest_args[@]}")
 fi
 
 # A reused build tree keeps result files from earlier runs; report only this run.

@@ -41,6 +41,11 @@ changed; report results and explain any checks that could not run.
   `./scripts/test-ros.sh` and `./scripts/test-replay.sh`.
 - **Firmware (`ros2_ws/src/uamc_firmware/`) changes:** Run
   `./scripts/test-firmware.sh`.
+- **Physical-car code (ESP32 adapter, sensor bridge, vehicle link, actuator
+  sweep, car probe) or firmware protocol changes, and before a physical
+  trial:** Run `./scripts/test-ros.sh --with-car`. These tests are skipped
+  by default (see the
+  [testing guide](docs/guides/testing.md#physical-car-tests)).
 - **Offline scorers (`score_basic`, `score_practice`) or archived `.msg`
   schema changes ONLY:** Run `./scripts/test-ros.sh` and
   `./scripts/test-scorer-compat.sh` (see the
