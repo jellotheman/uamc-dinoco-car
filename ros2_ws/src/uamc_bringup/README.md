@@ -185,10 +185,14 @@ and one result format. Geometry exists only there; the scorers import it.
 
 **Result format.** A scorer writes checks and metrics into a `Ledger` under an event ID. An
 event is one thing the run is judged on: a stop line, crosswalk, bypass zone, finish band,
-signal or bay. In a course session the ID is the overlay ID; the fixed Qualification and Basic
-scenes have no overlay, so their events carry the scene's own names (`stop_line`, `crosswalk`,
-`bypass_zone`, `finish_band`, `course_containment`; `lane_containment`, `obstacle_clearance`,
-`finish_stop`; both also have `run`). `Ledger.verdict()` is `{"pass", "events": {id: {"kind",
+signal or bay. In a course session the ID is the overlay ID. Qualification and Basic are scored by
+registered evaluators too (`basic_events.py`, `practice_events.py`, T8f-d): the Basic stop line,
+crosswalk and finish line are keyed by the overlay ID of the practice course's item
+(`basic_stop_line`, `basic_crosswalk`, `basic_finish`), an archived recording by the older names
+(`stop_line`, `crosswalk`, `finish_band`, via `legacy_scene`); the events that are no overlay item keep
+their names (`bypass_zone`, `course_containment`; `lane_containment`, `obstacle_clearance`,
+`finish_stop`; both also have `run`). Evaluator kinds: `run`, `stop_line`, `crosswalk`, `bypass_zone`,
+`finish_band`, `course` (Basic); `practice_run`, `practice_lane`, `practice_obstacle`, `practice_finish`. `Ledger.verdict()` is `{"pass", "events": {id: {"kind",
 "pass", "checks", "metrics"}}}`: an event passes when all its checks pass and the run passes when
 every event does. `score_basic` and `score_practice` still print their original reports
 (`pass`, `geometry_pass`, `checks`, `metrics`; the archived scorer comparison pins them), which

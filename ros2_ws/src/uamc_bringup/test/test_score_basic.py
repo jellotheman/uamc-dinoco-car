@@ -64,6 +64,12 @@ def course(request):
         return scorer['evaluate_basic'](settings, m, samples, trace)
 
     score.ledger = ledger
+    # The events of the three marks are keyed by the overlay IDs of a derived scene, by the fixed names
+    # an archived scene had.
+    score.names = (
+        {'stop_line': 'stop_line', 'crosswalk': 'crosswalk', 'finish': 'finish_band'}
+        if request.param == 'archived' else
+        {'stop_line': 'basic_stop_line', 'crosswalk': 'basic_crosswalk', 'finish': 'basic_finish'})
     score.report = lambda: scorer['basic_report'](settings, samples, trace, ledger())
     return samples, trace, score
 
@@ -79,19 +85,23 @@ def test_events_group_the_checks_the_report_carries_and_agree_with_its_verdict(c
     _, _, score = course
     report, verdict = score.report(), score.ledger().verdict()
     assert verdict['pass'] is report['pass'] is True
-    assert set(verdict['events']) == {
-        'run', 'stop_line', 'crosswalk', 'bypass_zone', 'finish_band', 'course_containment'}
+    names = score.names
+    assert list(verdict['events']) == [
+        'run', names['stop_line'], names['crosswalk'], 'bypass_zone', names['finish'], 'course_containment']
+    assert [event['kind'] for event in verdict['events'].values()] == [
+        'run', 'stop_line', 'crosswalk', 'bypass_zone', 'finish_band', 'course']
     grouped = {name: value for event in verdict['events'].values() for name, value in event['checks'].items()}
     assert grouped == report['checks']
-    assert 'intersection_hold_standstill' in verdict['events']['stop_line']['checks']
-    assert 'finish_axle_in_zone' in verdict['events']['finish_band']['checks']
+    assert 'intersection_hold_standstill' in verdict['events'][names['stop_line']]['checks']
+    assert 'finish_axle_in_zone' in verdict['events'][names['finish']]['checks']
 
 
 def test_a_failed_event_fails_only_its_own_verdict(course):
     _, trace, score = course
     events = score.ledger(trace={**trace, 'actor_removal_confirmed_s': 16.0}).verdict()['events']
-    assert not events['crosswalk']['pass']
-    assert events['stop_line']['pass'] and events['finish_band']['pass']
+    names = score.names
+    assert not events[names['crosswalk']]['pass']
+    assert events[names['stop_line']]['pass'] and events[names['finish']]['pass']
 
 
 def test_crosswalk_entry_before_gazebo_confirmation_is_rejected(course):
@@ -342,3 +352,21 @@ def test_crossing_checks_read_zones_by_the_scene_ids_and_archives_as_recorded():
     receipts = {archived: [3.0]}
     scorer['crossing_checks'](decoded, receipts, settings)
     assert decoded[occupancy] == [old] and receipts[occupancy] == [3.0]
+
+
+def test_the_basic_and_qualification_verdicts_are_registered_scorer_core_evaluators():
+    from uamc_bringup import basic_events, practice_events, scorer_core
+    assert {'run', 'stop_line', 'crosswalk', 'bypass_zone', 'finish_band', 'course',
+            'practice_run', 'practice_lane', 'practice_obstacle', 'practice_finish'} <= set(scorer_core.EVALUATORS)
+    assert basic_events.basic_events and practice_events.practice_events
+
+
+def test_basic_events_follow_the_overlay_items_of_a_derived_scene_and_the_fixed_names_of_an_archive():
+    from uamc_bringup.basic_events import basic_events
+    sim = Path(__file__).resolve().parents[2] / 'uamc_sim'
+    archived = json.loads((sim / 'test/data/legacy_basic_scene.json').read_text())
+    for scene, ids in ((archived, ['stop_line', 'crosswalk', 'finish_band']),
+                       (practice_scene('basic', sim), ['basic_stop_line', 'basic_crosswalk', 'basic_finish'])):
+        events = basic_events({'scene': scene, 'obstacle': 'in_path'})
+        assert [e['id'] for e in events] == ['run', ids[0], ids[1], 'bypass_zone', ids[2], 'course_containment']
+        assert abs(events[1]['x_m'] - 1.15) < 1e-9

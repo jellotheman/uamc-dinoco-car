@@ -5,8 +5,10 @@ session) are thin task configurations over this module. Each one reads a recordi
 `open_recording`, measures it with the geometry here, and writes what it finds into a `Ledger`
 under stable event IDs. An event is one thing the run is judged on: a stop line, a crosswalk, a
 bypass zone, a finish band, a signal, a bay. In a course session the event ID is the overlay ID
-of that item; in the older fixed scenes it is the scene's own name for it (`stop_line`,
-`crosswalk`, ...). The ledger gives every event a verdict and the run a verdict (`Ledger.verdict`),
+of that item; so it is in a Qualification or Basic session since T8f-d step 5 (the Basic stop line,
+crosswalk and finish line; `basic_events`, `practice_events`). The events that are no overlay item
+(`run`, `bypass_zone`, `course_containment`, `lane_containment`, ...) and an archived recording's
+marks (`legacy_scene`) keep fixed names (`stop_line`, `crosswalk`, ...). The ledger gives every event a verdict and the run a verdict (`Ledger.verdict`),
 the one result format every scorer shares.
 
 To score a new kind of event, write an evaluator with `@evaluator("kind")` and list events of

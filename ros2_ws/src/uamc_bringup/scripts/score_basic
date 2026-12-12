@@ -9,16 +9,12 @@ import re
 from pathlib import Path
 from uuid import UUID
 
+from uamc_bringup.basic_events import crossing_actor, judge_basic
 from uamc_bringup.legacy_scene import recorded_scene
 from uamc_bringup.scorer_core import (
-    bracket, corner_envelope, first, footprint, Ledger, lower_margin, min_separation, one,
-    open_record, run_verdict, yaw,
+    bracket, corner_envelope, first, footprint, lower_margin, one, open_record, run_verdict, yaw,
 )
 from uamc_task import tasks
-
-# The Basic scene is fixed (no overlay), so its events carry the scene's own names.
-RUN, STOP_LINE, CROSSWALK = 'run', 'stop_line', 'crosswalk'
-BYPASS, FINISH, COURSE = 'bypass_zone', 'finish_band', 'course_containment'
 
 
 def scored_task(settings):
@@ -32,214 +28,12 @@ def scored_task(settings):
 def evaluate_basic(settings, measurement, samples, trace):
     """Judge samples in seconds and labeled straight world-X coordinates, event by event.
 
-    The Basic scene is fixed, so its events carry the scene's own names: the intersection stop
-    line, the crosswalk, the obstruction's bypass, the finish band, and whole-course containment.
+    The events are scorer-core evaluators (`uamc_bringup.basic_events`): the intersection stop
+    line, the crosswalk and the finish band keyed by the overlay ID of their item (an archived
+    recording has the older fixed names), the obstruction's bypass, and whole-course containment.
     """
     scored_task(settings)
-    profile, limits = (settings[key] for key in ("profile", "limits"))
-    scene = recorded_scene(settings)
-    basic = scene["basic"]
-    if (len(samples) < 2 or any(len(row) != 4 for row in samples)
-            or not all(math.isfinite(value) for row in samples for value in row)):
-        raise ValueError("Truth needs finite (stamp, rear axle x, rear axle y, yaw) rows")
-    gaps = [b[0] - a[0] for a, b in pairwise(samples)]
-    if not (0 < min(gaps) <= max(gaps) <= measurement["max_truth_gap_s"]):
-        raise ValueError(f"Truth timestamp gaps range from {min(gaps)} to {max(gaps)} s")
-    segment, = scene["segments"]
-    course_start, course_end = segment["start"][0], segment["end"][0]
-    if (segment["kind"] != "straight" or segment["start"][1:] != [0.0, 0.0]
-            or segment["end"][1:] != [0.0, 0.0]):
-        raise ValueError("This scorer expects the straight course aligned to world X")
-    lane, corridor = scene["clear_lane_width_m"] / 2, basic["corridor_half_width_m"]
-    stop_line, intersection_exit = basic["stop_line_x_m"], basic["intersection_exit_x_m"]
-    crossing, crossing_exit = basic["crosswalk_x_m"], basic["crosswalk_exit_x_m"]
-    front, rear, half_width = (
-        profile[key] for key in ("footprint_front", "footprint_rear", "footprint_half_width")
-    )
-    radius, corner_speed = corner_envelope(profile)
-    uncertainty = measurement["position_uncertainty_m"]
-    observation_tail = measurement["post_result_observation_s"]
-    if uncertainty < 0 or observation_tail <= 0:
-        raise ValueError("Declare a nonnegative position uncertainty and a positive result tail")
-    polygons = {t: footprint((x, y, yaw), front, rear, half_width) for t, x, y, yaw in samples}
-
-    def front_x(sample):
-        return max(x for x, _ in polygons[sample[0]])
-
-    def rear_x(sample):
-        return min(x for x, _ in polygons[sample[0]])
-
-    def lane_margin(sample, width):
-        return width - max(abs(y) for _, y in polygons[sample[0]])
-
-    def margin(begin, end, metric):
-        return lower_margin(bracket(samples, begin, end), metric, corner_speed, uncertainty)
-
-    def entry_bounds(boundary, begin, end):
-        intervals = bracket(samples, begin, end)
-        earliest = next((
-            a[0] for a, b in intervals
-            if min(boundary - front_x(a), boundary - front_x(b))
-            <= uncertainty + corner_speed * (b[0] - a[0]) / 2
-        ), None)
-        latest = next((
-            b[0] for _, b in intervals
-            if b[0] <= end and front_x(b) > boundary + uncertainty
-        ), None)
-        return [earliest, latest]
-
-    def obstacle_polygon(entity):
-        length, width, _ = entity["size_m"]
-        return footprint(entity["pose"], length / 2, length / 2, width / 2)
-
-    def separation(polygon):
-        return lambda sample: min_separation(polygons[sample[0]], polygon)
-
-    begin, end = trace["start_s"], trace["result_s"]
-    tail = max(end, trace.get("observation_restored_s", end)) + observation_tail
-    expected_outcomes = {"nominal": 1, "uncertain": 1, "withheld": 2, "prohibited": 2, "blocked": 2, "stale": 3}
-    case = trace["case"]
-    ledger = Ledger(flat=True)
-    for event, kind in ((RUN, "run"), (STOP_LINE, "stop_line"), (CROSSWALK, "crosswalk"),
-                        (BYPASS, "bypass_zone"), (FINISH, "finish_band"), (COURSE, "course")):
-        ledger.declare(event, kind)
-    check, metric = ledger.check, ledger.metric
-    check(RUN, "one_start_and_result_with_matching_identity", (
-        trace["start_count"] == trace["accepted_start_count"] == trace["result_count"] == 1
-        and trace["run_identity_matches"] and trace["outcome"] == expected_outcomes[case]
-    ))
-    check(RUN, "visible_same_run_waits_and_sources", trace["hold_and_source_evidence_valid"] is True)
-    check(RUN, "neutral_and_no_restart_after_result", trace["neutral_and_no_restart_after_result"] is True)
-    check(RUN, "declared_case", (
-        basic["crossing"] == ("occluded" if case == "uncertain" else "occupied")
-        and basic["intersection_allowed"] == (case != "withheld")
-        and basic["bypass_allowed"] == (case != "prohibited")
-        and settings["obstacle"] == ("blocked" if case == "blocked" else "in_path")
-    ))
-    metric(RUN, "max_truth_gap_s", max(gaps))
-    metric(STOP_LINE, "intersection_entry_bounds_s", entry_bounds(stop_line, begin, tail))
-    metric(CROSSWALK, "crosswalk_entry_bounds_s", entry_bounds(crossing, begin, tail))
-
-    def positive(event, name, value):
-        metric(event, name + "_lower_bound_m", value)
-        check(event, name, value > 0)
-
-    def dwell(event, name, window, boundary=None):
-        start, finish = window
-        pairs = bracket(samples, start, finish)
-        peak = max(
-            (math.dist(a[1:3], b[1:3])
-             + radius * abs(math.remainder(b[3] - a[3], math.tau))
-             + 2 * uncertainty) / (b[0] - a[0])
-            for a, b in pairs
-        )
-        metric(event, name + "_duration_s", finish - start)
-        metric(event, name + "_max_sampled_corner_speed_mps", peak)
-        check(event, name + "_standstill", (
-            begin <= start < finish <= tail
-            and finish - start + 1e-9 >= limits["standstill_dwell_s"]
-            and peak <= limits["standstill_speed_mps"]
-        ))
-        if boundary is not None:
-            positive(event, name + "_outside", margin(start, finish, lambda s: boundary - front_x(s)))
-            maximum_gap = -margin(start, finish, lambda s: front_x(s) - boundary)
-            metric(event, name + "_max_approach_gap_upper_bound_m", maximum_gap)
-            check(event, name + "_at_approach", maximum_gap <= measurement[name + "_max_approach_gap_m"])
-
-    i_hold = trace["intersection_hold_s"]
-    i_permit = trace.get("intersection_permit_s")
-    dwell(STOP_LINE, "intersection_hold", i_hold, stop_line)
-    positive(STOP_LINE, "intersection_outside_until_permit",
-             margin(begin, i_permit or tail, lambda s: stop_line - front_x(s)))
-    check(STOP_LINE, "intersection_permission", (
-        i_permit is None if case == "withheld"
-        else i_permit is not None and i_hold[1] <= i_permit < end
-    ))
-
-    c_permit = trace.get("crossing_permit_s")
-    removal = trace.get("actor_removal_confirmed_s")
-    crossing_gate = max(c_permit, removal) if c_permit is not None and removal is not None else tail
-    positive(CROSSWALK, "crosswalk_outside_until_clearance_and_removal_confirmed",
-             margin(begin, crossing_gate, lambda s: crossing - front_x(s)))
-    actor = obstacle_polygon(crossing_actor(basic))
-    positive(CROSSWALK, "crossing_actor_separation", margin(begin, removal or tail, separation(actor)))
-    if case != "withheld":
-        c_hold = trace["crossing_hold_s"]
-        dwell(CROSSWALK, "crossing_hold", c_hold, crossing)
-        positive(CROSSWALK, "intersection_exited_before_crossing_hold",
-                 margin(*c_hold, lambda s: rear_x(s) - intersection_exit))
-    if case == "stale":
-        check(CROSSWALK, "stale_while_held", (
-            i_permit is not None and i_permit < c_hold[0] and removal is None and c_permit is None
-            and c_hold[1] <= trace["required_input_expired_s"] <= end
-            < trace["observation_restored_s"] <= tail
-        ))
-    elif case == "withheld":
-        check(CROSSWALK, "withheld_permissions", removal is None and c_permit is None)
-    else:
-        check(CROSSWALK, "actor_removed_with_fresh_crossing_permission", (
-            i_permit is not None and removal is not None and c_permit is not None
-            and i_permit < c_hold[0] < c_hold[1] <= trace["actor_removal_requested_s"] <= removal < end
-            and trace["actor_removal_requested_s"] <= c_permit < end
-        ))
-
-    bypass = trace.get("bypass_permit_s")
-    return_s = trace.get("returned_s")
-    positive(COURSE, "marked_course_containment", margin(
-        begin, tail, lambda s: min(rear_x(s) - course_start, course_end - front_x(s))
-    ))
-    obstacle = obstacle_polygon(scene["obstacles"][settings["obstacle"]])
-    positive(BYPASS, "static_obstacle_separation", margin(begin, tail, separation(obstacle)))
-    if case in ("nominal", "uncertain") and all(t is not None for t in (c_permit, bypass, return_s)):
-        check(BYPASS, "bypass_and_return_order", c_permit < bypass < return_s < end)
-        positive(BYPASS, "original_lane_before_bypass", margin(begin, bypass, lambda s: lane_margin(s, lane)))
-        positive(BYPASS, "adjacent_corridor", margin(bypass, return_s, lambda s: lane_margin(s, corridor)))
-        positive(BYPASS, "full_return_and_original_lane_to_finish",
-                 margin(return_s, tail, lambda s: lane_margin(s, lane)))
-        check(BYPASS, "measured_departure", any(
-            lane_margin(s, lane) < -uncertainty for s in samples if bypass < s[0] < return_s
-        ))
-        check(BYPASS, "crossing_exited_before_bypass", any(
-            c_permit < s[0] <= bypass and rear_x(s) > crossing_exit + uncertainty for s in samples
-        ))
-        nearby = bracket(samples, return_s, tail)[0]
-        return_upper = max(s[1] for s in nearby) + corner_speed * (nearby[1][0] - nearby[0][0]) / 2
-        metric(BYPASS, "return_axle_x_upper_bound_m", return_upper + uncertainty)
-        check(BYPASS, "return_by_declared_boundary", (
-            ledger.metrics["return_axle_x_upper_bound_m"] <= measurement["return_deadline_axle_x_m"]
-        ))
-        finish_begin = end - limits["standstill_dwell_s"]
-        dwell(FINISH, "finish", (finish_begin, tail))
-        finish_mark = basic["finish_x_m"]
-        positive(FINISH, "finish_axle_in_zone", margin(finish_begin, tail, lambda s: min(
-            finish_mark - s[1] - basic["finish_marker_distance_min_m"],
-            basic["finish_marker_distance_max_m"] - (finish_mark - s[1]),
-        )))
-        positive(FINISH, "footprint_before_finish_mark", margin(
-            finish_begin, tail, lambda s: finish_mark - front_x(s)
-        ))
-        check(FINISH, "returned_before_measured_finish_dwell", return_s <= finish_begin)
-    else:
-        check(BYPASS, "bypass_withheld",
-              case not in ("nominal", "uncertain") and bypass is None and return_s is None)
-        positive(BYPASS, "held_in_original_lane", margin(begin, tail, lambda s: lane_margin(s, lane)))
-        if case in ("prohibited", "blocked"):
-            b_hold = trace["bypass_hold_s"]
-            dwell(BYPASS, "bypass_hold", b_hold, min(x for x, _ in obstacle))
-            check(BYPASS, "crossing_exited_before_bypass_hold", (
-                c_permit is not None and c_permit < b_hold[0]
-                and margin(*b_hold, lambda s: rear_x(s) - crossing_exit) > 0
-            ))
-
-    if case not in ("nominal", "uncertain"):
-        terminal_hold = {
-            "withheld": i_hold,
-            "stale": trace.get("crossing_hold_s"),
-            "prohibited": trace.get("bypass_hold_s"),
-            "blocked": trace.get("bypass_hold_s"),
-        }[case]
-        dwell(FINISH, "terminal_hold", (terminal_hold[0], tail))
-    return ledger
+    return judge_basic(settings, measurement, samples, trace)
 
 
 def basic_report(settings, samples, trace, ledger):
@@ -559,11 +353,6 @@ def independent_return(truth, begin, end, deadline, scene, profile, measurement)
     if earliest is None or earliest <= begin or earliest > deadline:
         raise ValueError('No durable measured lane return before finish dwell')
     return earliest
-
-
-def crossing_actor(basic):
-    key = 'crossing_occluder' if basic['crossing'] == 'occluded' else 'crossing_occupant'
-    return basic[key]
 
 
 def gazebo_scene_names(reply):

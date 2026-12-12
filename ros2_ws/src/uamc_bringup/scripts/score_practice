@@ -9,14 +9,15 @@ from pathlib import Path
 import sys
 
 from uamc_bringup.legacy_scene import recorded_scene
+from uamc_bringup.practice_events import PracticeMeasurement, judge_practice
 from uamc_bringup.scorer_core import (
     Ledger, NotScorable, corner_envelope, course_position, footprint, lane_margin_at, min_separation,
     open_record, run_verdict, stamp, timing_margin, yaw,
 )
 
-# Events of a Qualification run. The fixed practice scene has no overlay, so these name the parts
-# of the scene the run is judged on.
-RUN, LANE, OBSTACLE, FINISH = 'run', 'lane_containment', 'obstacle_clearance', 'finish_stop'
+# The events of a Qualification run (the run, lane containment, obstacle clearance and the finish
+# stop) are scorer-core evaluators in `uamc_bringup.practice_events`; the practice course has no
+# overlay item to key them by.
 
 
 def score(directory):
@@ -88,20 +89,14 @@ def score(directory):
         'course_progress_m': max(progress),
         'authorized_neutral_after_result': bool(post_result) and all(item.command.drive.speed == 0.0 for item in post_result),
     })
-    ledger.check(RUN, 'truth_sampled_densely', (
-        all(gap > 0 for gap in gaps) and max_gap <= 0.10 and final_gap <= 0.10))
-    ledger.check(LANE, 'lane_margin_positive', lane_margin > 0)
-    ledger.check(LANE, 'course_progress_past_last_segment',
-                 max(progress) > sum(segment['length_m'] for segment in scene['segments'][:-1]))
-    ledger.check(OBSTACLE, 'obstacle_clearance_positive', min_clearance > 0)
-    ledger.check(FINISH, 'finish_not_nearer_than_band',
-                 limits['stop_near_m'] <= clearances[-1] - final_uncertainty)
-    ledger.check(FINISH, 'finish_not_farther_than_band',
-                 clearances[-1] + final_uncertainty <= limits['stop_far_m'])
-    ledger.check(FINISH, 'independent_standstill', (
-        bool(independent_dwell) and stamp(independent_dwell[0][0].header) <= dwell_start
-        and independent_max <= limits['standstill_speed_mps']))
-    ledger.check(FINISH, 'authorized_neutral_after_result', report['authorized_neutral_after_result'])
+    measurement = PracticeMeasurement(
+        gaps=gaps, final_gap=final_gap, lane_margin=lane_margin, course_progress_m=max(progress),
+        min_clearance=min_clearance, finish_clearance=clearances[-1],
+        final_uncertainty=final_uncertainty, independent_dwell=independent_dwell,
+        dwell_start_stamp=stamp(independent_dwell[0][0].header) if independent_dwell else None,
+        dwell_start=dwell_start, independent_max=independent_max,
+        authorized_neutral=report['authorized_neutral_after_result'])
+    ledger = judge_practice(scene, settings, measurement)
     report['geometry_pass'] = ledger.passed
     return report, ledger
 
