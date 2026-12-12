@@ -9,22 +9,22 @@
 #include <QPainterPath>
 #include <QTransform>
 
+#include "uamc_interfaces/msg/signal_state.hpp"
+
 namespace uamc
 {
 namespace
 {
+using uamc_interfaces::msg::SignalState;
+
 constexpr double PI = 3.14159265358979323846;
-// uamc_interfaces/SignalState values; the view only needs the colours.
-constexpr uint8_t SIGNAL_RED = 1;
-constexpr uint8_t SIGNAL_YELLOW = 2;
-constexpr uint8_t SIGNAL_GREEN = 3;
 
 QColor lamp_colour(uint8_t state)
 {
   switch (state) {
-    case SIGNAL_RED: return QColor("#d93636");
-    case SIGNAL_YELLOW: return QColor("#f2b01e");
-    case SIGNAL_GREEN: return QColor("#2fa84f");
+    case SignalState::RED: return QColor("#d93636");
+    case SignalState::YELLOW: return QColor("#f2b01e");
+    case SignalState::GREEN: return QColor("#2fa84f");
     default: return QColor("#8a949b");
   }
 }
