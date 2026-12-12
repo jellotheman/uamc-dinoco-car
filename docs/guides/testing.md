@@ -312,8 +312,9 @@ minimums or real-time properties the test exists to check.
 - `--ctest-jobs N` runs up to N tests at a time inside each package (colcon
   also tests packages side by side). The default is 8, for the clean gate too;
   `--ctest-jobs 1` runs them one at a time, to isolate a failure. Measured on
-  the clean tree: 8, 12 and 16 gave 126 s, 98 s and 91 s of build plus test with
-  nothing marked serial, so more than 8 helps little. Tests whose assertions are
+  the clean tree: 8, 12 and 16 gave 143 s, 98 s and 91 s of incremental build plus
+  test with nothing marked serial (other runs shared the machine), so more than 8
+  helps little. Tests whose assertions are
   real-time windows are `RUN_SERIAL` (listed in
   [ROS test domains and parallel runs](#ros-test-domains-and-parallel-runs)), and
   a test that fails in the parallel run is rerun once, alone.
@@ -465,8 +466,8 @@ alone.
 - **Domains for other things:** `97` is isolated replay, `91` the Pi
   container, `78` the default of the smoke scripts; `test-sim.sh` and
   `test-replay.sh --live` pick an unused one from `108` upward. The isolated
-  runner uses `1`-`100` and avoids `97` only by luck of its sequence, so do not
-  run more than a few dozen isolated tests at once.
+  runner hands out `1` upward, so a run of fewer than about 90 isolated tests at
+  once never reaches the numbers above.
 - **Shard long test binaries.** `ros2_ws/src/cmake/uamc_sharded_gtest.cmake`
   (`uamc_add_sharded_gtest`, `uamc_add_sharded_pytest`) registers one binary or
   file as N ctest entries `NAME_shard0..N-1` through GoogleTest's
@@ -501,8 +502,8 @@ the gate does not run another test of the same package beside them, and the
 retry after the parallel run runs a failed test alone. A test that needed the
 retry is listed under `==> Passed on serial retry:`: a repeat means a real
 timing problem, not noise. `RUN_SERIAL` does not stop other packages' tests
-from loading the machine; none of these has failed under `stress-ng`-style
-load in the runs recorded for `testspeed`. `replay_smoke.py` once lost an
+(or other checkouts' runs) from loading the machine, and no run under artificial
+CPU load was recorded for `testspeed`. `replay_smoke.py` once lost an
 early landmark message; it now waits for every recorded topic.
 
 ## `./scripts/test-firmware.sh`
