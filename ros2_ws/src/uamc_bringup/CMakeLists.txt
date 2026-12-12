@@ -162,13 +162,16 @@ if(BUILD_TESTING)
   find_package(tf2_msgs REQUIRED)
   find_package(ament_cmake_gtest REQUIRED)
   find_package(ament_cmake_pytest REQUIRED)
+  # uamc_add_sharded_gtest: one test binary split into ctest entries (see the file's header).
+  include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/uamc_sharded_gtest.cmake)
   ament_add_gtest(test_physical_adapter test/test_physical_adapter.cpp)
   if(TARGET test_physical_adapter)
     target_compile_features(test_physical_adapter PRIVATE cxx_std_17)
     target_compile_options(test_physical_adapter PRIVATE -Wall -Wextra)
     target_link_libraries(test_physical_adapter physical_adapter_lib util)
   endif()
-  ament_add_gtest(test_actuator_sweep test/test_actuator_sweep.cpp TIMEOUT 300)
+  uamc_add_sharded_gtest(test_actuator_sweep SHARDS 8 TIMEOUT 300
+    SOURCES test/test_actuator_sweep.cpp)
   if(TARGET test_actuator_sweep)
     target_compile_features(test_actuator_sweep PRIVATE cxx_std_17)
     target_compile_options(test_actuator_sweep PRIVATE -Wall -Wextra)
@@ -176,7 +179,8 @@ if(BUILD_TESTING)
       ACTUATOR_SWEEP_PROFILE_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/physical_vehicle.yaml")
     target_link_libraries(test_actuator_sweep actuator_sweep_lib util)
   endif()
-  ament_add_gtest(test_actuator_sweep_cli test/test_actuator_sweep_cli.cpp TIMEOUT 300)
+  uamc_add_sharded_gtest(test_actuator_sweep_cli SHARDS 4 TIMEOUT 300
+    SOURCES test/test_actuator_sweep_cli.cpp)
   if(TARGET test_actuator_sweep_cli)
     target_compile_features(test_actuator_sweep_cli PRIVATE cxx_std_17)
     target_compile_options(test_actuator_sweep_cli PRIVATE -Wall -Wextra)
@@ -212,9 +216,9 @@ if(BUILD_TESTING)
     target_compile_options(test_sensor_bridge_core PRIVATE -Wall -Wextra)
     target_link_libraries(test_sensor_bridge_core sensor_bridge_lib)
   endif()
-  ament_add_gtest(test_sensor_bridge_node test/test_sensor_bridge_node.cpp
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=84
-    TIMEOUT 120)
+  uamc_add_sharded_gtest(test_sensor_bridge_node SHARDS 4 ISOLATED TIMEOUT 120
+    SOURCES test/test_sensor_bridge_node.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   if(TARGET test_sensor_bridge_node)
     target_compile_features(test_sensor_bridge_node PRIVATE cxx_std_17)
     target_compile_options(test_sensor_bridge_node PRIVATE -Wall -Wextra)
@@ -226,9 +230,9 @@ if(BUILD_TESTING)
     target_compile_options(test_motion_feedback PRIVATE -Wall -Wextra)
     target_link_libraries(test_motion_feedback vehicle_link_lib)
   endif()
-  ament_add_gtest(test_vehicle_link test/test_vehicle_link.cpp
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=94
-    TIMEOUT 180)
+  uamc_add_sharded_gtest(test_vehicle_link SHARDS 3 ISOLATED TIMEOUT 180
+    SOURCES test/test_vehicle_link.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   if(TARGET test_vehicle_link)
     target_compile_features(test_vehicle_link PRIVATE cxx_std_17)
     target_compile_options(test_vehicle_link PRIVATE -Wall -Wextra)
