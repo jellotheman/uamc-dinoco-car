@@ -51,8 +51,8 @@ struct Crosswalk
 {
   std::string id;
   EdgeId edge = 0;
-  double offset_m = 0.0;
-  double length_m = 0.0;  ///< extent along the edge
+  double offset_m = 0.0;  ///< the near edge (in the travel direction); must lie on the edge
+  double length_m = 0.0;  ///< extent along the travel direction; may run on past the edge's end
 };
 
 struct Sign

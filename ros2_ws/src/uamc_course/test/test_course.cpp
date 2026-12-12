@@ -394,7 +394,7 @@ TEST(Overlay, PracticeSectionLoadsAndResolves)
 {
   const auto course = practice_course();
   EXPECT_EQ(course->course_id(), "practice-intermediate-section");
-  EXPECT_EQ(course->revision(), "r1");
+  EXPECT_EQ(course->revision(), "r2");
   EXPECT_EQ(course->traffic_side(), TrafficSide::KeepLeft);
   EXPECT_EQ(course->overlay_sha256().size(), 64U);
   const Overlay & overlay = course->overlay();
@@ -431,18 +431,18 @@ TEST(Overlay, LandmarksAreOnTheLaneCentreFacingTheDirectionOfTravel)
 {
   const auto course = practice_course();
   // Stop lines, crosswalks, signs and bays, in that order.
-  EXPECT_EQ(course->landmarks().size(), 3U + 1U + 4U + 2U);
+  EXPECT_EQ(course->landmarks().size(), 3U + 3U + 9U + 2U);
   const Landmark * line = course->find_landmark("sl_junction_south");
   ASSERT_NE(line, nullptr);
   EXPECT_EQ(line->kind, LandmarkKind::StopLine);
   EXPECT_EQ(line->edge, 1069);
-  EXPECT_DOUBLE_EQ(line->offset_m, 0.12);
+  EXPECT_DOUBLE_EQ(line->offset_m, 0.26);
   const Edge * edge = course->find_edge(1069);
   const Node * from = course->find_node(edge->from);
   const Node * to = course->find_node(edge->to);
   const double length = std::hypot(to->x - from->x, to->y - from->y);
-  EXPECT_NEAR(line->x, from->x + (to->x - from->x) / length * 0.12, 1e-12);
-  EXPECT_NEAR(line->y, from->y + (to->y - from->y) / length * 0.12, 1e-12);
+  EXPECT_NEAR(line->x, from->x + (to->x - from->x) / length * 0.26, 1e-12);
+  EXPECT_NEAR(line->y, from->y + (to->y - from->y) / length * 0.26, 1e-12);
   EXPECT_NEAR(line->yaw_rad, std::atan2(to->y - from->y, to->x - from->x), 1e-12);
   EXPECT_EQ(course->find_landmark("cw_junction_south")->kind, LandmarkKind::Crosswalk);
   EXPECT_EQ(course->find_landmark("sign_parking_bays")->kind, LandmarkKind::Sign);
@@ -451,10 +451,10 @@ TEST(Overlay, LandmarksAreOnTheLaneCentreFacingTheDirectionOfTravel)
   const Landmark * bay = course->find_landmark("bay_s2");
   ASSERT_NE(bay, nullptr);
   EXPECT_EQ(bay->kind, LandmarkKind::ParkingBay);
-  EXPECT_DOUBLE_EQ(bay->x, 9.45);
+  EXPECT_DOUBLE_EQ(bay->x, 10.19);
   EXPECT_DOUBLE_EQ(bay->yaw_rad, 3.1416);
   EXPECT_GT(bay->offset_m, 0.0);
-  EXPECT_LT(bay->offset_m, course->find_edge(1257)->length_m);
+  EXPECT_LT(bay->offset_m, course->find_edge(1259)->length_m);
 }
 
 TEST(Overlay, TheJunctionAndTheRoundaboutAreFoundInTheGraph)
@@ -578,6 +578,21 @@ TEST(OverlayValidation, UnresolvedReferencesAreAllListed)
   EXPECT_TRUE(has_code(issues, "overlay.unknown_ref"));
   EXPECT_TRUE(has_code(issues, "overlay.discontinuous_movement"));
   EXPECT_GE(issues.size(), 8U);
+}
+
+TEST(OverlayValidation, ACrosswalkStartsOnItsEdgeAndMayRunOnPastItsEnd)
+{
+  // Painted crosswalks are 0.35 m long and straddle graph nodes (T8g): only the near edge, in the
+  // direction of travel, must lie on the edge. Edge 1073 is 0.80 m long.
+  auto overlay = minimal_overlay(TrafficSide::KeepRight);
+  overlay.crosswalks.push_back({"runs_on", 1073, 0.70, 0.35});
+  EXPECT_TRUE(issues_of_build(real_graph(), overlay).empty());
+  overlay.crosswalks.push_back({"starts_past", 1073, 0.85, 0.35});
+  overlay.crosswalks.push_back({"no_length", 1073, 0.10, 0.0});
+  const auto issues = issues_of_build(real_graph(), overlay);
+  EXPECT_EQ(issues.size(), 2U);
+  EXPECT_TRUE(has_code(issues, "overlay.offset_range"));
+  EXPECT_TRUE(has_code(issues, "overlay.value"));
 }
 
 TEST(OverlayValidation, GraphPinMismatchIsReported)
