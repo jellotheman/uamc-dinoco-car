@@ -303,3 +303,37 @@ def test_hold_still_rejects_a_non_hold_intent_inside_the_window():
     scorer = load_scorer()
     with raises(ValueError, match='Unproven healthy same-run hold during stop_intersection'):
         scorer['motion_proof'](*hold_recording(release_s=2.0, rogue_s=1.52))
+
+
+def test_crossing_checks_read_zones_by_the_scene_ids_and_archives_as_recorded():
+    scorer = run_path(str(Path(__file__).resolve().parents[1] / 'scripts/score_basic'))
+    occupancy, zones, archived = scorer['OCCUPANCY'], scorer['ZONES'], scorer['ARCHIVED_OCCUPANCY']
+    settings = {'scene': {'basic': {'conflict_zones': {'intersection': 'i', 'crosswalk': 'c'}}}}
+
+    def stamp(sec):
+        return SimpleNamespace(sec=sec, nanosec=0)
+
+    def observation(valid, inputs, *zones_seen):
+        return SimpleNamespace(
+            header=SimpleNamespace(stamp=stamp(9), frame_id='base_link'),
+            meta=SimpleNamespace(valid=valid, reason='r',
+                                 inputs=[SimpleNamespace(stamp=stamp(s)) for s in inputs]),
+            zones=[SimpleNamespace(zone_id=zone_id, occupancy=value) for zone_id, value in zones_seen])
+
+    decoded = {zones: [observation(True, (7, 9), ('c', 2), ('other', 1)), observation(True, (9,))],
+               archived: []}
+    receipts = {zones: [1.0, 2.0]}
+    scorer['crossing_checks'](decoded, receipts, settings)
+    seen, one_input = decoded[occupancy]
+    assert receipts[occupancy] == [1.0, 2.0]
+    assert seen.valid and seen.camera_stamp.sec == 7 and seen.header.stamp.sec == 9
+    assert seen.crosswalk_observed and seen.crosswalk_coverage == seen.OCCUPIED
+    assert not seen.intersection_observed and seen.intersection_coverage == seen.UNKNOWN
+    # The check is made from one image and one scan; anything else is not a valid check.
+    assert not one_input.valid
+
+    old = SimpleNamespace(valid=True)
+    decoded = {zones: [], archived: [old]}
+    receipts = {archived: [3.0]}
+    scorer['crossing_checks'](decoded, receipts, settings)
+    assert decoded[occupancy] == [old] and receipts[occupancy] == [3.0]

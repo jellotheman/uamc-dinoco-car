@@ -264,8 +264,9 @@ def verify(args, settings, replay, executor, commands, recomputed, results, cloc
     for name, count in (course_recorded or {}).items():
         assert course_replayed[name], f'Replay did not carry the recorded {name} ({count} messages)'
     # Who produced each replayed observation, still as recorded. The truth observer is the only
-    # producer of its topics, with one exception: /perception/landmarks may also carry the lane
-    # node's camera events (T7, a white-marked Basic session). So each message's source must be
+    # producer of its topics, with two exceptions: /perception/landmarks may also carry the lane
+    # node's camera events (T7, a white-marked Basic session), and in a Basic session
+    # /perception/zones is the LiDAR conflict-area check's (T8f-c). So each message's source must be
     # one a producer of that topic can state, agree with its source id, and truth needs a session
     # that records a truth observer.
     truth_session = 'truth_observer' in settings
@@ -281,12 +282,20 @@ def verify(args, settings, replay, executor, commands, recomputed, results, cloc
         if name == '/perception/objects':
             assert camera_session, '/perception/objects in a session that records no observation node'
             producers = {ObservationMeta.SOURCE_CAMERA: 'observation_node'}
+        if name == '/perception/zones' and 'basic' in settings['scene']:
+            # A Basic session's conflict-area check (T8f-c): the LiDAR region check, never truth.
+            producers = {ObservationMeta.SOURCE_LIDAR: 'stopping_assessment'}
         for item in course_replayed[name]:
             assert item.meta.source in producers, (name, item.meta.source)
             if name != '/sim/signal_truth':  # the light scheduler's own source id
                 assert item.meta.source_id == producers[item.meta.source], (name, item.meta.source_id)
             assert truth_session or item.meta.source != ObservationMeta.SOURCE_TRUTH, (
                 f'{name}: truth observations in a session that records no truth observer')
+            if item.meta.source == ObservationMeta.SOURCE_LIDAR:
+                # One camera image then one scan; only the scene's two conflict areas.
+                assert item.header.frame_id == 'base_link' and len(item.meta.inputs) == 2, name
+                ids = set(settings['scene']['basic']['conflict_zones'].values())
+                assert {zone.zone_id for zone in item.zones} <= ids, name
             if item.meta.source == ObservationMeta.SOURCE_CAMERA and name == '/perception/landmarks':
                 assert item.kind != item.KIND_UNKNOWN and item.ahead_valid, name
             if item.meta.source == ObservationMeta.SOURCE_CAMERA and name != '/perception/landmarks':

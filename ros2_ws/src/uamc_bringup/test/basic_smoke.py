@@ -206,7 +206,7 @@ def trial(probe, scenario, launch_log, destination, trace):
                 os.kill(perception, signal.SIGCONT)
                 trace['perception_resumed_s'] = probe.sim_time()
             probe.await_condition(
-                lambda: probe.occupancy and probe.occupancy.valid
+                lambda: probe.occupancy and probe.occupancy.meta.valid
                 and seconds(probe.occupancy.header.stamp) > trace['perception_resumed_s'],
                 10, 'Reacquired original-stamped occupancy',
             )
