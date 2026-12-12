@@ -131,7 +131,7 @@ TEST(ExpectedStop, ComesFromTheOverlayLineAndItsPlaceOnTheRoute)
   const auto junction = expected_stop_ahead(*course, *path, "sl_junction_south", 0.0);
   ASSERT_TRUE(junction);
   EXPECT_EQ(junction->rule, uamc_course::StopRule::Signal);
-  EXPECT_NEAR(junction->route_s_m, 1.27, 0.05);  // the start is about 1.3 m before the line
+  EXPECT_NEAR(junction->route_s_m, 1.41, 0.05);  // the start is about 1.4 m before the line (overlay r2, T8g)
   const auto ring = expected_stop_ahead(*course, *path, "sl_ring_318", 0.0);
   ASSERT_TRUE(ring);
   EXPECT_EQ(ring->rule, uamc_course::StopRule::Yield);
