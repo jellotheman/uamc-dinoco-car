@@ -95,8 +95,11 @@ double nearest_pass(const std::vector<double> & passes, double s);
 
 struct ReferenceConfig
 {
-  /// Provisional (facts table): the car's minimum turning radius. A corner that
-  /// cannot be rounded to at least this radius is refused.
+  /// The car's minimum turning radius (physical_vehicle.yaml `vehicle.min_turn_radius_m`, through
+  /// config/reference.yaml). A corner that cannot be rounded to at least this radius is refused.
+  /// The value here is a convenience for geometry tests of `build_reference`; every route a node
+  /// or tool plans (`plan_route_reference`, `snapshot_to_json`, `build_course_route`) takes the
+  /// configured one explicitly, so a launch that forgets it fails instead of using this.
   double min_radius_m = 0.411;
   double spacing_m = 0.05;  ///< resample spacing along the path
 };
@@ -141,11 +144,11 @@ ReferenceOutcome build_reference(
 /// edges from the node of the overlay start `start_id`, through the `via` nodes in order, to the
 /// node `to` (every active closure is blocked), then `build_reference`. Throws
 /// std::runtime_error naming the planner's or the builder's refusal. `edges`, if given, receives
-/// the planned edge IDs. The truth observer and the course matcher both call this, so they share
-/// one route and one arc-length parameterisation.
+/// the planned edge IDs. `config` is required: the same radius and spacing for every node is what
+/// keeps one arc-length parameterisation (see `build_course_route`, which every node uses).
 std::shared_ptr<const ArcLengthPath> plan_route_reference(
   const CourseSnapshot & course, const std::string & start_id, const std::vector<NodeId> & via,
-  const NodeId & to, std::vector<EdgeId> * edges = nullptr, const ReferenceConfig & config = {});
+  const NodeId & to, const ReferenceConfig & config, std::vector<EdgeId> * edges = nullptr);
 
 /// Every movement of the graph: each pair of directed edges where the second
 /// leaves the node the first enters (U-turns included).

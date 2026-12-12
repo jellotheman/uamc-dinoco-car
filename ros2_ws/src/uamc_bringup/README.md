@@ -104,8 +104,9 @@ compare as they always did.
 
 Basic recordings keep the selected task, scenario and permissions in the
 session settings. The `parameters` field records the effective common node
-parameters. The recorder also requires the course features, crossing occupancy
-and Basic mission progress topics.
+parameters. The recorder also requires the course features, the conflict-area zones
+(`/perception/zones`; `/perception/crossing_occupancy` before T8f-c) and Basic mission
+progress topics.
 
 ## Course session (sim only)
 
@@ -124,8 +125,12 @@ refuses it. `truth_seed`, `truth_dropout`, `truth_latency_s` and the sigma argum
 set the observer's stated noise (blank keeps the defaults in the uamc_sim README).
 The launch also writes `course_view.json` beside `session.json` (named by the session's
 `course_view` entry): the section of the exported course snapshot, the world index and the
-planned route (`course_export --route-start/--route-via/--route-to`, the same planning the truth
-observer and the matcher use). The [operator view](../uamc_operator/README.md#course-sessions-courseintermediate)
+planned route (`course_export --route-start/--route-via/--route-to --min-radius`, the same planning the truth
+observer and the matcher use). Every route node is given the same seven route parameters by
+`uamc_sim.course_route.route_parameters` (the practice launch's `course_binding`, the localize
+check and the simulator launch all call it); the radius is `uamc_course/config/reference.yaml`'s.
+Topic groups the launches and the scorer share (course topics, Basic diagnostics) are defined once in
+`uamc_bringup/topics.py`; the detector and observation names are in `uamc_sim.truth_config`. The [operator view](../uamc_operator/README.md#course-sessions-courseintermediate)
 draws the course, the route, the car from `/sim/truth` and from the matcher, the task and the
 signals from it, live and in replay (the replay launch hands it the same session directory).
 `headless:=true` omits the view.
@@ -302,6 +307,7 @@ consistent (A6-phys D9, hand-measured full-lock radii of the rear-axle middle, 0
 | Steering limit | `vehicle.max_steering_rad` (symmetric, from the wider right lock) | 0.514 rad = atan(0.232 / 0.410) = 0.51493, rounded down |
 | Minimum turning radius | `vehicle.min_turn_radius_m` | 0.411 m = 0.232 / tan(0.514) = 0.41089, rounded up |
 | RPP regulation radius | `config/trackers.yaml` entry `rpp_car`, `regulated_linear_scaling_min_radius` | 0.411 m |
+| Route reference radius | `uamc_course/config/reference.yaml` `min_radius_m`, passed to every route node as `route_min_radius_m` (no node has a default; `test_route_reference_config.py` pins it to `vehicle.min_turn_radius_m`) | 0.411 m |
 
 The hand-measured radii (0.341 m, 0.410 m) stay in the profile as measurements. The limit and
 the radius follow from them by one rounding rule (`uamc_bringup/steering_limits.py`): the limit is
@@ -967,7 +973,7 @@ or duplicate keys, wrong types, non-finite numbers and empty or placeholder
 | `profile_revision` | Recorded in the snapshot. |
 | `mounts.imu_link`, `mounts.laser_link`, `mounts.camera_link` | `xyz`, `rpy` of `base_link` to the frame, plus provenance. IMU rpy 0, 0, -pi/2 is measured; IMU xyz (0.150, 0, 0.083) is a rough hand measurement. LiDAR xyz is the inspection estimate; its yaw (pi) is provisional and unverified until the T4 box test. Camera xyz (0.235, 0, 0.163) is the inspection hand estimate; its pitch 0.30 rad is the simulator's assumption and PROVISIONAL until the [camera mount tool](#camera-calibration-tools) replaces it. `camera_link` is body-aligned (x forward, z up, positive pitch nose down). |
 | `camera` | `usb_cam` settings: `device` (a plain `/dev/videoN`, never a `/dev/v4l/by-id` link: `usb_cam` resolves that to `/video0`), `width` 640, `height` 480, `pixel_format` (`mjpeg2rgb`), `framerate` (30.0, a request above the camera's real 14 fps), `frame_id` (`camera_optical_frame`), `camera_name` (must match the calibration file) and `calibration_file` (camera_info YAML, absolute or relative to the profile file; written by `camera_intrinsics`). The loader checks only the path's form, so the sensors-only launch needs no camera; `physical_profile.load_camera_calibration(profile, profile_path)` reads the file and refuses a missing, malformed or mismatched one (image size, camera name), and the launch that starts the camera must call it first. |
-| `perception` | `lane_perception` parameters on the car: `rear_axle_height` (0.042), `lane_min_brightness` (145, chosen), `paint_center_spacing_m` (0.37). |
+| `perception` | `lane_perception` parameters on the car: `rear_axle_height` (0.042), `lane_min_brightness` (145, chosen), `paint_center_spacing_m` (0.37), `course_mark_paint` (`white`: the real track's paint; the lane node has no default paint, so the car states it. Passed to the lane node in `practice_parameters`; read once the car's Basic run turns `observe_course_marks` on, T12). |
 | `vehicle` | Steering geometry for the physical launch (T6): `wheelbase_m` (0.232), the hand-measured full-lock radii of the rear-axle middle `turning_radius_left_m` (0.341) and `turning_radius_right_m` (0.410), `max_steering_rad` (0.514: atan(`wheelbase_m` / the wider radius) = 0.51493 rounded down) and `min_turn_radius_m` (0.411: `wheelbase_m` / tan(`max_steering_rad`) rounded up; the loader enforces both roundings exactly), with provenance. The limit is symmetric and set by the wider right lock (A6-phys D9). The physical launch passes `wheelbase_m` as `wheelbase` and `max_steering_rad` as `max_steering` to mission, authority, the stopping assessment and the adapter; it changes no simulator value. The A2 calibration must span the same range: see [Physical limits and the calibration caps](#physical-limits-and-the-calibration-caps). |
 | `actuator` | `calibration_file` (the A2 actuator calibration YAML, relative to the profile file; written by `actuator_fit`, committed after the T10 measurement) and `max_speed_mps` (0.24, chosen: the speed cap the physical launch hands to `vehicle_link` and `motion_authority`), plus provenance. Used by the physical practice launch only. |
 | `wheel` | `forward_sign` (-1), `m_per_count` (1.4551e-5) and the chosen `speed_sigma_mps`, `speed_relative_sigma` and `lateral_sigma_mps` (0.05, the `vy = 0` measurement). |

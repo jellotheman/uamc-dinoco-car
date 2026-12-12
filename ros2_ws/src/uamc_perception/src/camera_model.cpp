@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <opencv2/calib3d.hpp>
+
 namespace uamc
 {
 namespace
@@ -51,4 +53,49 @@ CameraCalibrationResult read_camera_calibration(const sensor_msgs::msg::CameraIn
   }
   return {CameraCalibration{k[0], k[4], k[2], k[5], info.d}, ""};
 }
+std::optional<std::pair<double, double>> project_to_pixel(
+  const CameraCalibration & model, double x, double y, double z)
+{
+  if (!(z > 0.01)) {
+    return std::nullopt;
+  }
+  const double nx = x / z;
+  const double ny = y / z;
+  if (model.distortion.empty()) {
+    return std::make_pair(model.fx * nx + model.cx, model.fy * ny + model.cy);
+  }
+  const auto & d = model.distortion;
+  const auto at = [&d](size_t i) {return i < d.size() ? d[i] : 0.0;};
+  const double r2 = nx * nx + ny * ny;
+  const double r4 = r2 * r2;
+  const double r6 = r4 * r2;
+  const double radial = (1.0 + at(0) * r2 + at(1) * r4 + at(4) * r6) /
+    (1.0 + at(5) * r2 + at(6) * r4 + at(7) * r6);
+  const double dx = nx * radial + 2.0 * at(2) * nx * ny + at(3) * (r2 + 2.0 * nx * nx);
+  const double dy = ny * radial + at(2) * (r2 + 2.0 * ny * ny) + 2.0 * at(3) * nx * ny;
+  return std::make_pair(model.fx * dx + model.cx, model.fy * dy + model.cy);
+}
+
+bool pixel_ray(const CameraCalibration & model, double u, double v, double & x, double & y)
+{
+  if (!(model.fx > 0.0) || !(model.fy > 0.0) || !std::isfinite(u) || !std::isfinite(v)) {
+    return false;
+  }
+  if (model.distortion.empty()) {
+    x = (u - model.cx) / model.fx;
+    y = (v - model.cy) / model.fy;
+    return true;
+  }
+  const cv::Matx33d k(model.fx, 0, model.cx, 0, model.fy, model.cy, 0, 0, 1);
+  std::vector<cv::Point2d> in{{u, v}};
+  std::vector<cv::Point2d> out;
+  cv::undistortPoints(in, out, k, model.distortion);
+  if (out.empty() || !std::isfinite(out[0].x) || !std::isfinite(out[0].y)) {
+    return false;
+  }
+  x = out[0].x;
+  y = out[0].y;
+  return true;
+}
+
 }  // namespace uamc

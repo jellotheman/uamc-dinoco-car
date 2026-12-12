@@ -218,7 +218,9 @@ protected:
     init.set_domain_id(79);
     context_->init(0, nullptr, init);
     auto options = rclcpp::NodeOptions().context(context_).parameter_overrides(
-      {{"session_id", "mission_run_session"}, {"sensor_timeout_s", 0.15},
+      {{"session_id", "mission_run_session"},
+        {"wheelbase", 0.232}, {"max_steering", 0.5}, {"footprint_front", 0.30}, {"footprint_rear", 0.10},
+        {"footprint_half_width", 0.125}, {"sensor_timeout_s", 0.15},
         {"standstill_dwell_s", 0.20}});
     mission_ = uamc::make_practice_mission(options);
     sim_node_ = std::make_shared<rclcpp::Node>("authority_sim", options);

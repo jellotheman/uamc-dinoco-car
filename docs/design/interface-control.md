@@ -512,7 +512,20 @@ crosswalk (and the finish, with no landmark ID), when its `publish_landmarks`
 parameter is true: the white-marked Basic variant sets it, and a course session
 leaves it off so the matcher is fed by one publisher. The real detectors publish
 the other topics later, one source at a time, and consumers must not branch on
-the source. The lamp truth the observer reads is `/sim/signal_truth`
+the source.
+
+One "is the conflict area clear?" message (T8f-c, audit finding 6): `ZoneObservation` on
+`/perception/zones`, one `ZoneState` per area the source observed (an area it did not observe is
+absent), with the one unknown/clear/occupied definition (`uamc_assessment::Coverage`, which
+the `ZoneState`, `TaskState.COVERAGE_*` and `StoppingAssessmentV2` constants pin). Its producers:
+the truth observer (course sessions) and the LiDAR region check in `stopping_assessment` (Basic:
+the intersection and crosswalk areas, anchored on the camera's stop line and crosswalk marks, under
+the zone IDs the Basic scene names in `basic.conflict_zones`; `meta.source = lidar`,
+`meta.inputs` = camera image, then scan). Mission's Basic adapter pairs the image with its
+course-feature sample. The two never run together (a course scene runs Qualification only, and
+the launch refuses Basic on a course scene). `CrossingOccupancy` on
+`/perception/crossing_occupancy` is archived: recordings made before T8f-c carry it, and
+`score_basic` and replay still read it. The lamp truth the observer reads is `/sim/signal_truth`
 (`SignalObservation`, from the light scheduler). Details and defaults:
 [uamc_sim README](../../ros2_ws/src/uamc_sim/README.md#truth-observer-sim-only).
 

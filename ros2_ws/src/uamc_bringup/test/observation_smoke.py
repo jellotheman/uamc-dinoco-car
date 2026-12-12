@@ -44,6 +44,7 @@ import tf2_ros
 from uamc_interfaces.msg import (ObjectObservation, ObservationMeta, SignalObservation,
                                  SignalState, SignObservation)
 from uamc_bringup.observation_session import discard_oracle_recording
+from uamc_bringup.scorer_core import yaw as yaw_of
 from uamc_sim import course_world
 from uamc_sim.dataset_labels import CameraView, label_frame
 from uamc_sim.gz_pose import GzPose
@@ -57,10 +58,6 @@ LIGHT_DWELL_S = 24.0  # a whole schedule (22 s) per distance
 SETTLE_S = 1.5
 # The COCO smoke model names its stop sign `stop_sign`: compared with our `stop` here, only here.
 COCO_SIGN_NAMES = {'stop_sign': 'stop'}
-
-
-def yaw_of(q):
-    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
 
 
 class Probe(Node):

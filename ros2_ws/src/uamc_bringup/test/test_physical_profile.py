@@ -37,7 +37,8 @@ def test_shipped_profile_carries_measured_values(raw):
     assert 'by-id' in camera['provenance']
     perception = profile['perception']
     assert {key: value for key, value in perception.items() if key != 'provenance'} == {
-        'rear_axle_height': 0.042, 'lane_min_brightness': 145, 'paint_center_spacing_m': 0.37}
+        'rear_axle_height': 0.042, 'lane_min_brightness': 145, 'paint_center_spacing_m': 0.37,
+        'course_mark_paint': 'white'}
     assert type(perception['lane_min_brightness']) is int
     # A6-phys D9: literals from the A4 hand measurements (0.341 m left, 0.410 m right lock radius
     # of the rear-axle middle), not copied from the YAML. The limit is atan(0.232 / 0.410) =
@@ -475,6 +476,8 @@ def test_rejects_non_finite_in_yaml_text():
     (lambda r: r['perception'].update(lane_min_brightness=256), 'perception.lane_min_brightness'),
     (lambda r: r['perception'].update(lane_min_brightness=145.5), 'perception.lane_min_brightness'),
     (lambda r: r['perception'].update(paint_center_spacing_m=0.0), 'paint_center_spacing_m'),
+    (lambda r: r['perception'].update(course_mark_paint='magenta'), 'course_mark_paint'),
+    (lambda r: r['perception'].pop('course_mark_paint'), 'course_mark_paint'),
     (lambda r: r['perception'].update(paint_center_spacing_m=2.0), 'paint_center_spacing_m'),
     (lambda r: r['mounts']['camera_link'].update(xyz=[0.235, 0.0]), 'camera_link.xyz'),
     (lambda r: r['mounts']['camera_link'].update(rpy=[0.0, float('nan'), 0.0]),

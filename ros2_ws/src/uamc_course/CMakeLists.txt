@@ -14,6 +14,7 @@ add_library(uamc_course SHARED
   src/snapshot.cpp
   src/route.cpp
   src/reference.cpp
+  src/course_route.cpp
   src/snapshot_json.cpp)
 target_compile_features(uamc_course PUBLIC cxx_std_17)
 target_include_directories(uamc_course PUBLIC
@@ -33,6 +34,10 @@ if(BUILD_TESTING)
   target_link_libraries(course_test uamc_course)
   ament_add_gtest(reference_test test/test_reference.cpp)
   target_link_libraries(reference_test uamc_course)
+  ament_add_gtest(course_route_test test/test_course_route.cpp)
+  target_link_libraries(course_route_test uamc_course)
+  target_compile_definitions(course_route_test PRIVATE
+    UAMC_COURSE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
   ament_add_gtest(snapshot_json_test test/test_snapshot_json.cpp)
   target_link_libraries(snapshot_json_test uamc_course)
   target_compile_definitions(snapshot_json_test PRIVATE
@@ -47,6 +52,7 @@ install(DIRECTORY include/ DESTINATION include)
 install(TARGETS course_export RUNTIME DESTINATION lib/${PROJECT_NAME})
 # The sim scenes read the real graph and the team practice overlay at launch.
 install(DIRECTORY test/data/ DESTINATION share/${PROJECT_NAME}/data)
+install(DIRECTORY config/ DESTINATION share/${PROJECT_NAME}/config)
 install(TARGETS uamc_course EXPORT export_uamc_course
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib

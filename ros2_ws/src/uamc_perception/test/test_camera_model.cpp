@@ -1,3 +1,4 @@
+#include <array>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -213,4 +214,37 @@ TEST(CameraCalibration, RejectsBadIntrinsics)
   EXPECT_FALSE(read_camera_calibration(sensor_msgs::msg::CameraInfo()).calibration);
 }
 }  // namespace
+// T8f-a: one lens model. The forward projection (lane projection) and the back-projection
+// (observation range, offline evaluation) are inverses of each other, with and without distortion.
+TEST(CameraModel, ProjectionAndTheRayOfAPixelAreInverses)
+{
+  for (const std::vector<double> & distortion : {std::vector<double>{},
+      std::vector<double>{-0.30, 0.12, 0.001, -0.002, -0.02}})
+  {
+    const CameraCalibration model{300.0, 310.0, 320.0, 240.0, distortion};
+    for (const auto & point : {std::array<double, 3>{0.2, -0.1, 1.0}, {-0.4, 0.3, 0.8},
+        {0.0, 0.0, 2.0}})
+    {
+      const auto pixel = project_to_pixel(model, point[0], point[1], point[2]);
+      ASSERT_TRUE(pixel.has_value());
+      double x = 0.0;
+      double y = 0.0;
+      ASSERT_TRUE(pixel_ray(model, pixel->first, pixel->second, x, y));
+      EXPECT_NEAR(x, point[0] / point[2], 1e-5);
+      EXPECT_NEAR(y, point[1] / point[2], 1e-5);
+    }
+  }
+}
+
+TEST(CameraModel, APointBehindTheLensHasNoPixelAndABadCalibrationNoRay)
+{
+  const CameraCalibration model{300.0, 310.0, 320.0, 240.0, {}};
+  EXPECT_FALSE(project_to_pixel(model, 0.1, 0.1, 0.0).has_value());
+  EXPECT_FALSE(project_to_pixel(model, 0.1, 0.1, -1.0).has_value());
+  double x = 0.0;
+  double y = 0.0;
+  EXPECT_FALSE(pixel_ray(CameraCalibration{0.0, 310.0, 320.0, 240.0, {}}, 1.0, 1.0, x, y));
+  EXPECT_FALSE(pixel_ray(model, std::nan(""), 1.0, x, y));
+}
+
 }  // namespace uamc

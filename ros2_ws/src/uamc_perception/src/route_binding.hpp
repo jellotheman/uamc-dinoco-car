@@ -19,7 +19,7 @@ namespace uamc
 class RouteBinding
 {
 public:
-  /// Declares `graph_file`, `overlay_file`, `route_start_id`, `route_via`, `route_to` and
+  /// Declares the route parameters (`uamc_course::declare_route_setup`) and
   /// `route_progress_max_age_s` on `node`; with a graph and an overlay builds the binder and
   /// subscribes to /localization/route_progress.
   explicit RouteBinding(rclcpp::Node & node);

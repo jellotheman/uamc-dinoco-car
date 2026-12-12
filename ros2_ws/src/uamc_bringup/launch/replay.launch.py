@@ -17,6 +17,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
 
+from uamc_bringup import topics as topic_groups
 from uamc_bringup.archive import PAIRS, validate_topics
 from uamc_bringup.effective_session import recorded_lane_parameters
 from uamc_sim import truth_config
@@ -41,7 +42,7 @@ PHYSICAL_TOPICS = (
 
 # A course session (sim only, Increment 3) also records the lamp truth and the truth observer's
 # observations; they are replayed when the recording has them.
-COURSE_TOPICS = ('/sim/signal_truth', *truth_config.TOPICS, *truth_config.LOCALIZATION_TOPICS)
+COURSE_TOPICS = topic_groups.COURSE_TOPICS
 
 # The opt-in 2-D detector (T8a, `detector:=true`) records its Detection2DArray; replayed when present.
 DETECTOR_TOPICS = truth_config.DETECTOR_TOPICS
@@ -56,9 +57,7 @@ VERSIONED_VIEW_TOPICS = (
 
 # /mission/basic_state is the archived Basic state (before /mission/task_state); only older
 # recordings carry it.
-BASIC_DIAGNOSTICS = (
-    '/perception/course_features', '/perception/crossing_occupancy', '/mission/basic_state',
-)
+BASIC_DIAGNOSTICS = topic_groups.ARCHIVED_BASIC_DIAGNOSTICS
 
 
 def capture_end_reason(directory):

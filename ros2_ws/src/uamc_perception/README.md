@@ -13,8 +13,13 @@ course mark. Use its observed flags before using the corresponding geometry.
 ### White stop lines and crosswalks (T7, D6)
 
 Lane perception's `course_mark_paint` parameter selects the paint of the stop line
-and the crosswalk: `colour` (default) is the rehearsal paint above, `white` is the
-competition paint. Both fill the same `CourseMarkings` (`observe_course_markings`, one
+and the crosswalk: `colour` is the rehearsal paint above, `white` is the
+competition paint. It has **no default** (T8f-a): the colour detector sees nothing on white
+paint, so a launch that sets `observe_course_marks` must say which paint it means. The
+simulator takes it from the Basic scene's `marks` (still `colour`; the white default comes at
+T12), the car from its profile (`perception.course_mark_paint`, `white`), and the replay of an
+older recording falls back to `colour` (those recordings predate the white paint). The node
+refuses to start with marks on and no paint. Both fill the same `CourseMarkings` (`observe_course_markings`, one
 output struct and one `/perception/course_features` message); the paint is a second
 implementation behind it, chosen per run, so Qualification, the old Basic and old
 recordings are unchanged. Sim and replay evidence only, until C3 captures real paint.
@@ -63,7 +68,8 @@ leaves its stripes readable. Consecutive wide rows form a band 2 to 10 cm deep.
 the truth observer already feeds the matcher; the white Basic variant turns it on. A
 mark is bound to an overlay landmark ID by `LandmarkBinder` (built from the
 `uamc_course` snapshot and the planned route) when `graph_file`, `overlay_file`,
-`route_start_id`, `route_via` and `route_to` are given and the matcher's
+`route_start_id`, `route_via`, `route_to` and `route_min_radius_m` (the route setup every node
+takes, see [uamc_course](../uamc_course/README.md#one-route-setup)) are given and the matcher's
 `/localization/route_progress` is fresh: the landmark of that kind nearest to
 `route_s + ahead_m` within 0.75 m. Basic has no course, so its events carry an empty
 landmark ID ("could not be associated", which the matcher ignores). Wiring a course
@@ -376,3 +382,17 @@ to their own inputs. See the [interface control document](../../../docs/design/i
 `stopping_assessment` answers a `/drive/request` whose `source` is a reference source
 the `task` parameter's definition ([`uamc_task`](../uamc_task/README.md)) declares,
 not only `lane_tracker`.
+
+## Conflict-area check (Basic)
+
+With `observe_course_marks`, `stopping_assessment` pairs each course-feature image with a scan
+(within `course_pair_max_skew_s`) and checks the LiDAR region beyond each mark the camera saw:
+the intersection beyond the stop line (`course_intersection_length_m` deep) and the crosswalk
+(`course_crosswalk_length_m`), both `course_conflict_region_width_m` wide. It publishes the result
+as `ZoneObservation` on `/perception/zones` (T8f-c, the one conflict-area message): one
+`ZoneState` per observed area, under the IDs `course_intersection_zone_id` and
+`course_crosswalk_zone_id` (required, no default; the Basic scene's `conflict_zones` names them),
+`meta.source = lidar`, `meta.inputs` = the image, then the scan. Before T8f-c it published
+`CrossingOccupancy` on `/perception/crossing_occupancy`; old recordings keep it.
+These numbers, and `max_speed`, have no defaults here: the session's Basic scene is their one
+source (T8f-c).

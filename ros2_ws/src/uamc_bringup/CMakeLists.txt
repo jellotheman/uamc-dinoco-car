@@ -298,6 +298,10 @@ if(BUILD_TESTING)
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=92
     TIMEOUT 120)
+  ament_add_pytest_test(route_reference_config_test test/test_route_reference_config.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
+  ament_add_pytest_test(topics_test test/test_topics.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}:${CMAKE_CURRENT_SOURCE_DIR}/../uamc_sim)
   ament_add_pytest_test(sensor_decoder_fixture_test test/test_sensor_decoder_fixture.py)
   ament_add_pytest_test(archive_test test/test_archive.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})

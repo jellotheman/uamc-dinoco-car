@@ -24,6 +24,7 @@ from ament_index_python.packages import get_package_prefix, get_package_share_pa
 from rclpy.serialization import deserialize_message
 from rosbag2_py import ConverterOptions, SequentialReader, StorageOptions
 from rosidl_runtime_py.utilities import get_message
+from uamc_bringup import topics as topic_groups
 from uamc_bringup.archive import decoded_fields, validate_topics
 from uamc_interfaces.msg import RouteProgress
 
@@ -171,11 +172,7 @@ class NotScorable(ValueError):
 
 # Topics read when the session is a course session (`scene.course`): the signal truth, the
 # truth observer's observations, and the mission's task state and per-tick decision record.
-COURSE_TOPICS = (
-    '/sim/signal_truth', '/perception/landmarks', '/perception/signs', '/perception/signals',
-    '/perception/bays', '/perception/zones', '/sim/route_truth', '/localization/route_progress',
-    '/mission/task_state', '/mission/decision_record',
-)
+COURSE_TOPICS = topic_groups.SCORER_COURSE_TOPICS
 RUN_TOPICS = ('/sim/truth', '/mission/result', '/mission/status', '/drive/authorized', '/feedback/motion')
 
 

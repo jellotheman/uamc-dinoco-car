@@ -2,7 +2,8 @@
 
 #include <algorithm>
 #include <limits>
-#include <stdexcept>
+#include <string_view>
+#include <utility>
 
 #include "uamc_task/task_definition.hpp"
 
@@ -65,38 +66,26 @@ std::unique_ptr<RuleHandler<QualificationEvidence>> make_qualification_handler(
 
 QualificationPolicy::QualificationPolicy(
   DriveLimits limits, const std::vector<std::string> & handler_kinds)
-: limits_(limits), task_(limits.standstill_speed_mps, limits.standstill_dwell_s)
+: runner_("Qualification", handler_kinds,
+    [limits](std::string_view kind, double) {return make_qualification_handler(kind, limits);},
+    limits.cruise_speed_mps, limits.standstill_speed_mps, limits.standstill_dwell_s)
 {
-  if (handler_kinds.empty()) {
-    throw std::invalid_argument("The Qualification task has no rule handlers");
-  }
-  for (const auto & kind : handler_kinds) {
-    auto handler = make_qualification_handler(kind, limits);
-    if (!handler) {
-      throw std::invalid_argument("Unknown Qualification rule handler kind: " + kind);
-    }
-    stack_.add(std::move(handler));
-  }
 }
 
 void QualificationPolicy::observe_motion(std::optional<MeasuredMotion> motion, bool continuous)
 {
-  task_.observe_motion(motion, continuous);
+  runner_.observe_motion(motion, continuous);
 }
 
 TaskDecision QualificationPolicy::step(
   std::int64_t now_ns, const std::optional<StopAssessment> & assessment,
   const std::optional<MeasuredMotion> & fresh_motion)
 {
-  const QualificationEvidence evidence{assessment, fresh_motion};
-  const HandlerInput input{now_ns, task_.hold_started_ns(), std::nullopt};
-  arbiter_ = arbitrate(stack_.propose(input, evidence), limits_.cruise_speed_mps, 0.0);
-  if (arbiter_.restart_standstill) {
-    task_.observe_motion(std::nullopt, false);
-  }
-  const auto outcome = task_.step(
-    now_ns, {arbiter_.hold, arbiter_.speed_mps, arbiter_.steering_rad}, fresh_motion);
-  apply_settlements(stack_.settle(input, evidence, outcome, arbiter_.proposals), arbiter_);
-  return outcome;
+  // Qualification's handler tracks no progress (no route, along-track 0) and freezes the
+  // assessment's steering itself, so the lane steering is not the arbiter's to give.
+  auto tick = runner_.tick(
+    now_ns, std::nullopt, 0.0, QualificationEvidence{assessment, fresh_motion}, fresh_motion, 0.0);
+  arbiter_ = std::move(tick.arbiter);
+  return tick.outcome;
 }
 }  // namespace uamc

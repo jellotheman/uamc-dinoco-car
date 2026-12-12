@@ -52,15 +52,6 @@ struct TaskDirective
   double steering_rad;
 };
 
-enum class CourseCondition {Clear, Blocked, Uncertain};
-
-struct ContinuingEvidence
-{
-  CourseCondition condition;
-  bool rule_permits_motion;
-  bool required_observations_current;
-};
-
 class TaskPolicy
 {
 public:
@@ -76,13 +67,6 @@ public:
   TaskDecision step(
     std::int64_t now_ns, TaskDirective directive,
     const std::optional<MeasuredMotion> & fresh_motion);
-
-  // Live uncertainty about right of way keeps a healthy hold. Expired or
-  // invalid observations and motion feedback end a continuing task.
-  TaskDecision step_continuing(
-    std::int64_t now_ns, ContinuingEvidence evidence,
-    const std::optional<MeasuredMotion> & fresh_motion,
-    double travel_speed_mps, double steering_rad);
 
 private:
   struct Hold

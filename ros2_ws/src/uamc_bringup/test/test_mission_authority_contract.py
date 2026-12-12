@@ -29,14 +29,17 @@ from uamc_interfaces.msg import (
     BackendStatus,
     BasicStateV2,
     CourseFeatures,
-    CrossingOccupancy,
     DriveRequestV2,
     LaneObservation,
     MissionStatusV2,
     MotionFeedback,
+    ObservationMeta,
     RecorderStatus,
+    SourceRef,
     StoppingAssessmentV2,
     TaskState,
+    ZoneObservation,
+    ZoneState,
 )
 from uamc_interfaces.srv import ArmAuthority, StopAuthority
 import yaml
@@ -96,6 +99,11 @@ def load_basic_parameters(session_id: str) -> dict:
     params = effective.parameters(session_id=session_id)
     params['task'] = effective.task
     return params
+
+
+# The session's IDs of the intersection and crosswalk conflict areas (the Basic scene names them).
+CONFLICT_ZONE_IDS = tuple(
+    load_basic_parameters('ids')[f'course_{area}_zone_id'] for area in ('intersection', 'crosswalk'))
 
 
 def stop_process(proc: subprocess.Popen) -> None:
@@ -159,6 +167,22 @@ def running_nodes(tmp_path: Path):
         mission_log.close()
 
 
+def conflict_zones(stamp, intersection, crosswalk):
+    """The LiDAR check of the two Basic conflict areas as /perception/zones carries it: the
+    session's zone IDs, an area present only when observed, inputs (camera image, scan)."""
+    zones = ZoneObservation()
+    zones.header.stamp = stamp
+    zones.header.frame_id = 'base_link'
+    zones.meta.source = ObservationMeta.SOURCE_LIDAR
+    zones.meta.inputs = [SourceRef(stamp=stamp), SourceRef(stamp=stamp)]
+    zones.meta.valid = True
+    for zone_id, (observed, occupancy) in zip(CONFLICT_ZONE_IDS, (intersection, crosswalk)):
+        if observed:
+            zones.zones.append(ZoneState(
+                zone_id=zone_id, occupancy=occupancy, confidence=1.0, coverage=1.0))
+    return zones
+
+
 class ContractHarness:
     def __init__(self, context: rclpy.Context, session_id: str, backend_id: str, recorder_path: str):
         self.context = context
@@ -184,9 +208,9 @@ class ContractHarness:
         self.crosswalk_observed = False
         self.crosswalk_distance_m = 0.50
         self.intersection_observed = True
-        self.intersection_coverage = CrossingOccupancy.CLEAR
+        self.intersection_coverage = ZoneState.CLEAR
         self.crosswalk_occ_observed = False
-        self.crosswalk_coverage = CrossingOccupancy.CLEAR
+        self.crosswalk_coverage = ZoneState.CLEAR
         self.unbound_coverage = StoppingAssessmentV2.CLEAR
         self.unbound_contact_m = 0.85
         self.freeze_course_and_scan = False
@@ -208,8 +232,7 @@ class ContractHarness:
         self.motion_pub = self.node.create_publisher(MotionFeedback, '/feedback/motion', 10)
         self.lane_pub = self.node.create_publisher(LaneObservation, '/perception/lane', 10)
         self.course_pub = self.node.create_publisher(CourseFeatures, '/perception/course_features', 10)
-        self.occupancy_pub = self.node.create_publisher(
-            CrossingOccupancy, '/perception/crossing_occupancy', 10)
+        self.occupancy_pub = self.node.create_publisher(ZoneObservation, '/perception/zones', 10)
         self.stopping_pub = self.node.create_publisher(StoppingAssessmentV2, '/perception/stopping', 10)
         self.scan_pub = self.node.create_publisher(LaserScan, '/scan', qos_profile_sensor_data)
 
@@ -355,16 +378,8 @@ class ContractHarness:
                 self.last_scan_stamp = stamp
 
             if (int_obs or cw_occ_obs) and time_to_ns(occ_stamp) < self.sim_ns:
-                occ = CrossingOccupancy()
-                occ.header.stamp = occ_stamp
-                occ.header.frame_id = 'base_link'
-                occ.camera_stamp = occ_stamp
-                occ.valid = True
-                occ.intersection_observed = int_obs
-                occ.intersection_coverage = int_cov
-                occ.crosswalk_observed = cw_occ_obs
-                occ.crosswalk_coverage = cw_cov
-                self.occupancy_pub.publish(occ)
+                self.occupancy_pub.publish(conflict_zones(
+                    occ_stamp, (int_obs, int_cov), (cw_occ_obs, cw_cov)))
 
             unbound = StoppingAssessmentV2()
             unbound.header.stamp = stamp
@@ -505,7 +520,7 @@ class ContractHarness:
             self.crosswalk_observed = True
             self.crosswalk_distance_m = 0.50
             self.crosswalk_occ_observed = True
-            self.crosswalk_coverage = CrossingOccupancy.CLEAR
+            self.crosswalk_coverage = ZoneState.CLEAR
         self.wait_until(
             lambda: (
                 self.basic_state is not None

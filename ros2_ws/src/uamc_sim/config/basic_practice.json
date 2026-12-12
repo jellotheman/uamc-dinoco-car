@@ -33,6 +33,7 @@
     "finish_marker_distance_min_m": 0.44,
     "finish_marker_distance_max_m": 0.62,
     "conflict_region_width_m": 0.35,
+    "conflict_zones": {"intersection": "basic_intersection", "crosswalk": "basic_crosswalk"},
     "mark_width_m": 0.28,
     "mark_length_m": 0.06,
     "pair_max_skew_s": 0.10,

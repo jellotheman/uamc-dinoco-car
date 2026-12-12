@@ -1,5 +1,7 @@
 #include "course_observations.hpp"
 
+#include "camera_model.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -97,21 +99,6 @@ CourseMark fit_edge(
   }
   const double center = (points.front().y + points.back().y) / 2.0;
   return {true, mean.x + slope * (center - mean.y), center, yaw};
-}
-
-// OpenCV's distortion model on normalized image coordinates (the same model cv::projectPoints
-// applies): radial k1 k2 k3 over a rational k4 k5 k6, and tangential p1 p2.
-std::pair<double, double> distort(const std::vector<double> & d, double x, double y)
-{
-  const auto at = [&d](size_t i) {return i < d.size() ? d[i] : 0.0;};
-  const double r2 = x * x + y * y;
-  const double r4 = r2 * r2;
-  const double r6 = r4 * r2;
-  const double radial = (1.0 + at(0) * r2 + at(1) * r4 + at(4) * r6) /
-    (1.0 + at(5) * r2 + at(6) * r4 + at(7) * r6);
-  return {
-    x * radial + 2.0 * at(2) * x * y + at(3) * (r2 + 2.0 * x * x),
-    y * radial + at(2) * (r2 + 2.0 * y * y) + 2.0 * at(3) * x * y};
 }
 
 // White paint (D6). The ground is sampled on the same 1 cm grid as the colour scan, further out.
@@ -477,19 +464,13 @@ std::optional<cv::Point> GroundProjection::pixel(
   const cv::Mat & image, double forward, double left) const
 {
   const auto camera = camera_from_body * tf2::Vector3(forward, left, -rear_axle_height_m);
-  if (!(camera.z() > 0.01)) {
+  const auto pixel_position = project_to_pixel(
+    CameraCalibration{fx, fy, cx, cy, distortion}, camera.x(), camera.y(), camera.z());
+  if (!pixel_position) {
     return std::nullopt;
   }
-  double col;
-  double row;
-  if (distortion.empty()) {
-    col = fx * camera.x() / camera.z() + cx;
-    row = fy * camera.y() / camera.z() + cy;
-  } else {
-    const auto distorted = distort(distortion, camera.x() / camera.z(), camera.y() / camera.z());
-    col = fx * distorted.first + cx;
-    row = fy * distorted.second + cy;
-  }
+  const double col = pixel_position->first;
+  const double row = pixel_position->second;
   // Bound the unrounded projection before converting to integral pixel coordinates.
   if (!(col > -0.5 && col < image.cols - 0.5 && row > -0.5 && row < image.rows - 0.5)) {
     return std::nullopt;

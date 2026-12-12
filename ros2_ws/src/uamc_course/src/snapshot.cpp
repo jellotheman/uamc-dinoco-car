@@ -1,7 +1,9 @@
 #include "uamc_course/snapshot.hpp"
 
 #include <cmath>
+#include <exception>
 #include <map>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -23,6 +25,30 @@ const char * to_string(LandmarkKind kind)
 
 namespace
 {
+
+// A zone rule's `speed_mps`: the whole text must be a positive finite number.
+std::optional<double> parse_speed(const std::string & text)
+{
+  try {
+    std::size_t used = 0;
+    const double value = std::stod(text, &used);
+    if (used == text.size() && std::isfinite(value) && value > 0.0) {return value;}
+  } catch (const std::exception &) {
+  }
+  return std::nullopt;
+}
+
+// Even-odd rule.
+bool inside(const std::vector<Point2> & polygon, double x, double y)
+{
+  bool in = false;
+  for (std::size_t i = 0, j = polygon.size() - 1; i < polygon.size(); j = i++) {
+    const Point2 & a = polygon[i];
+    const Point2 & b = polygon[j];
+    if ((a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) {in = !in;}
+  }
+  return in;
+}
 
 // Least-squares circle through the points (Kasa fit): the centre, then the mean distance to it.
 RoundaboutGeometry fit_circle(const std::string & id, const std::vector<std::pair<double, double>> & points)
@@ -183,6 +209,62 @@ std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Ove
     check_edge(s.edge, what);
     check_offset(s.edge, s.offset_m, 0.0, what);
   }
+
+  // One rule per approach: the stop line's `kind` is the encoding. A signal, a stop or yield sign
+  // and a roundabout entry that speak of the same approach must agree with it (T8f-b).
+  std::map<std::string, const StopLine *> line_by_id;
+  for (const auto & line : overlay.stop_lines) {line_by_id[line.id] = &line;}
+  std::set<std::string> signalled_lines;
+  for (const auto & signal : overlay.signals) {
+    const auto it = line_by_id.find(signal.stop_line);
+    if (it == line_by_id.end()) {continue;}  // reported above as an unknown reference
+    signalled_lines.insert(signal.stop_line);
+    if (it->second->kind != "signal") {
+      problem("overlay.rule_conflict", "signal '" + signal.id + "' controls stop line '" +
+        signal.stop_line + "', whose kind is '" + it->second->kind + "', not 'signal'");
+    }
+  }
+  for (const auto & line : overlay.stop_lines) {
+    if (line.kind == "signal" && !signalled_lines.count(line.id)) {
+      problem("overlay.rule_conflict", "stop line '" + line.id +
+        "' has kind 'signal' but no signal controls it");
+    }
+  }
+  for (const auto & sign : overlay.signs) {
+    const std::string what = "sign '" + sign.id + "'";
+    const bool rule_sign = sign.type == "stop" || sign.type == "yield";
+    if (!rule_sign) {
+      if (!sign.stop_line.empty()) {
+        problem("overlay.rule_conflict", what + " of type '" + sign.type +
+          "' names stop line '" + sign.stop_line + "'; only stop and yield signs do");
+      }
+      continue;
+    }
+    if (sign.stop_line.empty()) {
+      problem("overlay.rule_conflict", what + " is a " + sign.type + " sign and must name its stop_line");
+      continue;
+    }
+    const auto it = line_by_id.find(sign.stop_line);
+    if (it == line_by_id.end()) {
+      problem("overlay.unknown_ref", what + " refers to stop line '" + sign.stop_line +
+        "', which is not defined");
+    } else if (it->second->kind != sign.type) {
+      problem("overlay.rule_conflict", what + " is a " + sign.type + " sign but stop line '" +
+        sign.stop_line + "' says '" + it->second->kind + "'");
+    }
+  }
+  {
+    std::set<EdgeId> entries;
+    for (const auto & r : overlay.roundabouts) {
+      for (const auto & p : r.entries) {entries.insert(p.edge);}
+    }
+    for (const auto & line : overlay.stop_lines) {
+      if (entries.count(line.edge) && line.kind != "yield") {
+        problem("overlay.rule_conflict", "stop line '" + line.id + "' is on roundabout entry edge " +
+          std::to_string(line.edge) + " and says '" + line.kind + "'; a roundabout entry yields");
+      }
+    }
+  }
   for (const auto & b : overlay.parking_bays) {
     const std::string what = "parking bay '" + b.id + "'";
     check_edge(b.edge, what);
@@ -221,13 +303,22 @@ std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Ove
     if (z.rules.empty()) {problem("overlay.value", what + " has no rules");}
     for (const auto & rule : z.rules) {
       if (rule.type.empty()) {problem("overlay.value", what + " has a rule with an empty type");}
-    }
-  }
-  for (const auto & h : overlay.speed_hints) {
-    const std::string what = "speed hint '" + h.id + "'";
-    check_edges(h.edges, what);
-    if (!(h.speed_mps > 0.0) || !std::isfinite(h.speed_mps)) {
-      problem("overlay.value", what + " needs a positive finite speed_mps");
+      // A closure has one encoding: `closures`, which the planner reads. A zone rule that says
+      // "closed" would be ignored, so it is refused.
+      const auto penalty = rule.params.find("penalty");
+      if (penalty != rule.params.end() && penalty->second == "closed") {
+        problem("overlay.value", what + " rule '" + rule.type + "' says penalty: closed; "
+          "a closed road is an entry of `closures` (the planner does not read zone rules)");
+      }
+      if (rule.type == "speed_limit") {
+        const auto speed = rule.params.find("speed_mps");
+        if (speed == rule.params.end()) {
+          problem("overlay.value", what + " speed_limit rule needs a speed_mps parameter");
+        } else if (!parse_speed(speed->second)) {
+          problem("overlay.value", what + " speed_limit rule: speed_mps '" + speed->second +
+            "' is not a positive finite number");
+        }
+      }
     }
   }
   for (const auto & c : overlay.closures) {check_edges(c.edges, "closure '" + c.id + "'");}
@@ -260,6 +351,39 @@ std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Ove
       pose.yaw_rad = std::atan2(next.y - node.y, next.x - node.x);
     }
     starts.push_back(std::move(pose));
+  }
+
+  // Zones cover edges once, here: the listed edges plus, for a polygon, the edges whose midpoint
+  // is inside it. A speed limit is then one number per edge (the lowest rule covering it), and a
+  // speed_limit zone that covers no edge is an error, never a silently missing limit.
+  for (const auto & z : overlay.zones) {
+    std::set<EdgeId> covered(z.edges.begin(), z.edges.end());
+    if (z.polygon.size() >= 3) {
+      for (const auto & edge : graph.edges) {
+        const auto from = snapshot->node_index_.find(edge.from);
+        const auto to = snapshot->node_index_.find(edge.to);
+        if (from == snapshot->node_index_.end() || to == snapshot->node_index_.end()) {continue;}
+        const Node & a = graph.nodes[from->second];
+        const Node & b = graph.nodes[to->second];
+        if (inside(z.polygon, 0.5 * (a.x + b.x), 0.5 * (a.y + b.y))) {covered.insert(edge.id);}
+      }
+    }
+    snapshot->zone_edges_[z.id] = std::vector<EdgeId>(covered.begin(), covered.end());
+    for (const auto & rule : z.rules) {
+      if (rule.type != "speed_limit") {continue;}
+      const auto speed = rule.params.find("speed_mps");
+      const auto value = speed == rule.params.end() ? std::nullopt : parse_speed(speed->second);
+      if (!value) {continue;}  // already reported
+      if (covered.empty()) {
+        problem("overlay.value", "zone '" + z.id + "' has a speed_limit rule but covers no edge");
+      }
+      for (const EdgeId id : covered) {
+        const auto it = snapshot->speed_limits_.find(id);
+        if (it == snapshot->speed_limits_.end() || *value < it->second) {
+          snapshot->speed_limits_[id] = *value;
+        }
+      }
+    }
   }
 
   if (!issues.empty()) {throw CourseError(std::move(issues));}
@@ -373,6 +497,13 @@ std::optional<std::size_t> CourseSnapshot::node_index(const NodeId & id) const
 const std::vector<std::size_t> & CourseSnapshot::out_edges(std::size_t node_index) const
 {
   return out_edges_.at(node_index);
+}
+
+const std::vector<EdgeId> & CourseSnapshot::zone_edges(const std::string & zone_id) const
+{
+  static const std::vector<EdgeId> none;
+  const auto it = zone_edges_.find(zone_id);
+  return it == zone_edges_.end() ? none : it->second;
 }
 
 std::vector<EdgeId> CourseSnapshot::active_closed_edges() const

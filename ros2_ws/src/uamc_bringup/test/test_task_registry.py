@@ -29,4 +29,4 @@ def test_the_registry_file_names_the_handlers_of_each_task():
     path = Path(get_package_share_directory('uamc_task')) / 'tasks.json'
     entries = {entry['id']: entry for entry in json.loads(path.read_text())['tasks']}
     assert entries['obstacle_stop']['handlers'] == ['obstacle_stop']
-    assert entries['basic_heat']['handlers'] == ['stop_sign', 'crosswalk', 'bypass', 'finish_marker']
+    assert entries['basic_heat']['handlers'] == ['stop_line', 'crosswalk', 'bypass', 'finish_marker']

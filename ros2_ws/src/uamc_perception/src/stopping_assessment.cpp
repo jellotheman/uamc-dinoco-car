@@ -5,6 +5,8 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
@@ -14,7 +16,7 @@
 #include "tf2_ros/transform_listener.hpp"
 #include "uamc_assessment/assessment.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
-#include "uamc_interfaces/msg/crossing_occupancy.hpp"
+#include "uamc_interfaces/msg/zone_observation.hpp"
 #include "uamc_interfaces/msg/drive_request_v2.hpp"
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
 #include "uamc_perception/sample.hpp"
@@ -29,16 +31,18 @@ namespace
 using LaserScan = sensor_msgs::msg::LaserScan;
 using Request = uamc_interfaces::msg::DriveRequestV2;
 using Features = uamc_interfaces::msg::CourseFeatures;
-using Occupancy = uamc_interfaces::msg::CrossingOccupancy;
+using Zones = uamc_interfaces::msg::ZoneObservation;
+using Zone = uamc_interfaces::msg::ZoneState;
+using Meta = uamc_interfaces::msg::ObservationMeta;
 using Assessment = uamc_interfaces::msg::StoppingAssessmentV2;
 using uamc_assessment::Coverage;
 
 static_assert(static_cast<int>(Coverage::Unknown) == Assessment::UNKNOWN);
 static_assert(static_cast<int>(Coverage::Clear) == Assessment::CLEAR);
 static_assert(static_cast<int>(Coverage::Occupied) == Assessment::OCCUPIED);
-static_assert(static_cast<int>(Coverage::Unknown) == Occupancy::UNKNOWN);
-static_assert(static_cast<int>(Coverage::Clear) == Occupancy::CLEAR);
-static_assert(static_cast<int>(Coverage::Occupied) == Occupancy::OCCUPIED);
+static_assert(static_cast<int>(Coverage::Unknown) == Zone::UNKNOWN);
+static_assert(static_cast<int>(Coverage::Clear) == Zone::CLEAR);
+static_assert(static_cast<int>(Coverage::Occupied) == Zone::OCCUPIED);
 }  // namespace
 
 class StoppingAssessment : public rclcpp::Node
@@ -54,14 +58,14 @@ public:
     if (!task_) {
       throw std::invalid_argument("Unknown practice task");
     }
-    wheelbase_ = declare_parameter("wheelbase", 0.232);
+    wheelbase_ = declare_parameter<double>("wheelbase");
     footprint_ = {
-      declare_parameter("footprint_front", 0.3),
-      declare_parameter("footprint_rear", 0.1),
-      declare_parameter("footprint_half_width", 0.125)
+      declare_parameter<double>("footprint_front"),
+      declare_parameter<double>("footprint_rear"),
+      declare_parameter<double>("footprint_half_width")
     };
     horizon_ = declare_parameter("assessment_horizon_m", 0.85);
-    max_steering_ = declare_parameter("max_steering", 0.5);
+    max_steering_ = declare_parameter<double>("max_steering");
     sensor_timeout_ = declare_parameter("sensor_timeout_s", 0.35);
     command_timeout_ = declare_parameter("command_timeout_s", 0.2);
     const double positive_limits[] = {
@@ -76,20 +80,27 @@ public:
     }
 
     if (declare_parameter("observe_course_marks", false)) {
-      max_speed_ = declare_parameter("max_speed", 0.24);
-      pair_skew_s_ = declare_parameter("course_pair_max_skew_s", 0.10);
-      intersection_length_ = declare_parameter("course_intersection_length_m", 0.40);
-      crossing_length_ = declare_parameter("course_crosswalk_length_m", 0.27);
-      region_width_ = declare_parameter("course_conflict_region_width_m", 0.35);
+      max_speed_ = declare_parameter<double>("max_speed");
+      pair_skew_s_ = declare_parameter<double>("course_pair_max_skew_s");
+      intersection_length_ = declare_parameter<double>("course_intersection_length_m");
+      crossing_length_ = declare_parameter<double>("course_crosswalk_length_m");
+      region_width_ = declare_parameter<double>("course_conflict_region_width_m");
+      // The IDs the two conflict areas are published under (the session's Basic scene names them;
+      // mission reads the same IDs). No defaults here or above (T8f-c): the session's Basic scene
+      // is the one source of these numbers.
+      intersection_zone_ = declare_parameter<std::string>("course_intersection_zone_id");
+      crosswalk_zone_ = declare_parameter<std::string>("course_crosswalk_zone_id");
       if (!(max_speed_ > 0.0 && max_speed_ <= 0.24 &&
         pair_skew_s_ > 0.0 && pair_skew_s_ <= 0.10 && pair_skew_s_ <= sensor_timeout_ &&
         intersection_length_ > 0.0 && intersection_length_ <= 1.0 &&
         crossing_length_ > 0.0 && crossing_length_ <= 1.0 &&
-        region_width_ > 0.0 && region_width_ <= 1.0))
+        region_width_ > 0.0 && region_width_ <= 1.0 &&
+        !intersection_zone_.empty() && !crosswalk_zone_.empty() &&
+        intersection_zone_ != crosswalk_zone_))
       {
         throw std::invalid_argument("Invalid Basic observation geometry or source skew");
       }
-      occupancy_ = create_publisher<Occupancy>("/perception/crossing_occupancy", 5);
+      zones_ = create_publisher<Zones>("/perception/zones", 5);
       features_ = create_subscription<Features>(
         "/perception/course_features", rclcpp::QoS(5), [this](Features::ConstSharedPtr features) {
           feature_sample_.update(features, features->header.stamp);
@@ -106,7 +117,7 @@ public:
         }
         // A straight, unbound assessment remains available for readiness and Reset.
         publish(*scan, nullptr);
-        if (occupancy_) {
+        if (zones_) {
           publish_crossing();
         }
       });
@@ -156,17 +167,24 @@ private:
 
     const auto & scan = **scan_.value;
     const auto & camera = **feature_sample_.value;
-    Occupancy result;
+    // One LiDAR region check per conflict area whose camera mark is in view, anchored on that
+    // mark; an area whose mark is not in view is not in the message (not observed).
+    Zones result;
     result.header = scan.header;
     result.header.frame_id = "base_link";
-    result.camera_stamp = camera.header.stamp;
-    result.reason = camera.reason;
+    result.meta.source = Meta::SOURCE_LIDAR;
+    result.meta.source_id = "stopping_assessment";
+    // The pair the check was made from, in the documented order: the camera image, then the scan.
+    result.meta.inputs.resize(2);
+    result.meta.inputs[0].stamp = camera.header.stamp;
+    result.meta.inputs[1].stamp = scan.header.stamp;
+    result.meta.reason = camera.reason;
     if (camera.valid && camera.header.frame_id == "base_link") {
       try {
         const auto transform = scan_transform(scan);
         const uamc_assessment::Scan scan_values{
           scan.angle_min, scan.angle_increment, scan.range_min, scan.range_max, scan.ranges};
-        const double skew_s = std::abs(stamp_ns(result.camera_stamp) - stamp_ns(scan_.stamp)) * 1e-9;
+        const double skew_s = std::abs(stamp_ns(camera.header.stamp) - stamp_ns(scan_.stamp)) * 1e-9;
         const double translation = max_speed_ * skew_s;
         const double rotation = translation * std::tan(max_steering_) / wheelbase_;
         const CourseMark stop{
@@ -179,17 +197,27 @@ private:
           scan_values, transform, stop, intersection_length_, region_width_, translation, rotation);
         const auto crosswalk = observe_course_region(
           scan_values, transform, crossing, crossing_length_, region_width_, translation, rotation);
-        result.valid = true;
-        result.intersection_observed = stop.observed;
-        result.intersection_coverage = static_cast<uint8_t>(intersection.coverage);
-        result.crosswalk_observed = crossing.observed;
-        result.crosswalk_coverage = static_cast<uint8_t>(crosswalk.coverage);
-        result.reason = "Intersection: " + intersection.reason + "; crosswalk: " + crosswalk.reason;
+        result.meta.valid = true;
+        for (const auto & [id, mark, region] : {
+            std::tuple{&intersection_zone_, &stop, &intersection},
+            std::tuple{&crosswalk_zone_, &crossing, &crosswalk}})
+        {
+          if (mark->observed) {
+            Zone zone;
+            zone.zone_id = *id;
+            zone.occupancy = static_cast<std::uint8_t>(region->coverage);
+            zone.confidence = 1.0F;
+            // The check either saw the whole region (clear or occupied) or could not (unknown).
+            zone.coverage = region->coverage == Coverage::Unknown ? 0.0F : 1.0F;
+            result.zones.push_back(std::move(zone));
+          }
+        }
+        result.meta.reason = "Intersection: " + intersection.reason + "; crosswalk: " + crosswalk.reason;
       } catch (const tf2::TransformException &) {
-        result.reason = "Scan transform unavailable at acquisition time";
+        result.meta.reason = "Scan transform unavailable at acquisition time";
       }
     }
-    occupancy_->publish(result);
+    zones_->publish(result);
     published_scan_ns_ = stamp_ns(scan_.stamp);
   }
 
@@ -242,7 +270,9 @@ private:
   Sample<LaserScan::ConstSharedPtr> scan_;
   Sample<Features::ConstSharedPtr> feature_sample_;
   rclcpp::Subscription<Features>::SharedPtr features_;
-  rclcpp::Publisher<Occupancy>::SharedPtr occupancy_;
+  rclcpp::Publisher<Zones>::SharedPtr zones_;
+  std::string intersection_zone_;
+  std::string crosswalk_zone_;
   rclcpp::Subscription<LaserScan>::SharedPtr scans_;
   rclcpp::Subscription<Request>::SharedPtr requests_;
   rclcpp::Publisher<Assessment>::SharedPtr assessments_;

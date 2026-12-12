@@ -42,7 +42,7 @@ from uamc_sim import course_world
 from uamc_sim.gz_pose import GzPose
 
 LIGHT = 'tl_junction'
-SIGN = 'sign_stop_342'
+SIGN = 'sign_roundabout_342'
 RECORDED = ('/clock', '/sim/truth', '/sim/signal_truth', '/perception/signs', '/perception/signals',
             '/perception/bays', '/perception/zones', '/perception/landmarks', '/sim/route_truth')
 
@@ -332,7 +332,7 @@ def main():
             move_car(partition, *view_of(index['signs'][SIGN], 1.0))
             time.sleep(1.0)
             PilImage.fromarray(probe.fresh_frame(after_frames=4)).save(
-                evidence / 'frame_stop_sign.png')
+                evidence / 'frame_ring_entry_sign.png')
 
             # The connected route (T6b): set the car along it from the declared start, in 4 cm
             # steps, and let the truth observer report what it passes.

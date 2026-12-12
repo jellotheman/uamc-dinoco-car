@@ -34,7 +34,7 @@ def test_intermediate_scene_is_drawn_and_avoids_refused_nodes(snapshot, tmp_path
         SIM / 'worlds/practice_base.sdf', out, snapshot, MANIFEST, SIM / 'textures')
     world = ET.parse(out).getroot().find('world')
     names = {m.attrib['name'] for m in world.findall('model')}
-    assert {'course_markings', 'signal_tl_junction', 'sign_sign_stop_342',
+    assert {'course_markings', 'signal_tl_junction', 'sign_sign_roundabout_342',
             'sign_sign_roundabout_343'} <= names
     assert set(index['parking_bays']) == {'bay_s1', 'bay_s2'}
     assert set(index['stop_lines']) == {'sl_junction_south', 'sl_ring_342', 'sl_ring_318'}

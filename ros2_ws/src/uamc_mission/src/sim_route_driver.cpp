@@ -14,9 +14,7 @@
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "uamc_assessment/angle.hpp"
-#include "uamc_course/graph.hpp"
-#include "uamc_course/overlay.hpp"
-#include "uamc_course/reference.hpp"
+#include "uamc_course/course_route.hpp"
 #include "uamc_mission/route_driver.hpp"
 #include "uamc_sim_guard/session_guard.hpp"
 #include "uamc_tracking/tracker.hpp"
@@ -36,16 +34,16 @@ public:
       };
     uamc_sim_guard::require_simulation(
       "sim route driver", text("session_file"), get_parameter("use_sim_time").as_bool());
-    const auto course = uamc_course::CourseSnapshot::build(
-      uamc_course::load_graphml_file(text("graph_file")), uamc_course::load_overlay_file(text("overlay_file")));
-    const auto path = uamc_course::plan_route_reference(
-      *course, text("route_start_id"), declare_parameter("route_via", std::vector<std::string>{}),
-      text("route_to"));
+    const auto setup = uamc_course::declare_route_setup(*this);
+    if (!setup) {
+      throw std::runtime_error("sim route driver: graph_file and overlay_file are required");
+    }
+    const auto path = uamc_course::build_course_route(*setup).path;
     uamc::TrackerConfig tracker;
     tracker.name = "route";
-    tracker.wheelbase_m = declare_parameter("wheelbase", 0.232);
+    tracker.wheelbase_m = declare_parameter<double>("wheelbase");
     tracker.lookahead_m = declare_parameter("lookahead_m", 0.50);
-    tracker.max_steering_rad = declare_parameter("max_steering", 0.50);
+    tracker.max_steering_rad = declare_parameter<double>("max_steering");
     tracker.max_reference_age_s = declare_parameter("max_reference_age_s", 0.5);
     tracker.parameters_file = text("tracker_parameters_file");
     wheelbase_ = tracker.wheelbase_m;
@@ -99,7 +97,7 @@ private:
   }
 
   std::unique_ptr<uamc::RouteDriver> driver_;
-  double wheelbase_{0.232};
+  double wheelbase_{};
   double start_delay_{3.0};
   bool finished_{false};
   std::optional<rclcpp::Time> first_;

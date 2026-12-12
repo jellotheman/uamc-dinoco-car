@@ -46,3 +46,21 @@ def test_truth_reference_topics_never_overlap_the_topics_consumers_read():
         'signs_topic': '/sim/truth_signs', 'signals_topic': '/sim/truth_signals'}
     assert not set(truth_config.TRUTH_REFERENCE_TOPICS) & set(truth_config.TOPICS)
     assert set(truth_config.OBSERVATION_TOPICS) == {'/perception/objects'}
+
+
+def test_truth_landmarks_leave_the_camera_topic_when_the_camera_publishes_landmarks():
+    # T8f-a: /perception/landmarks has one source. The matcher reads that topic and must never get
+    # perfect truth events and camera events at once.
+    assert truth_config.truth_landmark_parameters(False) == {
+        'landmarks_topic': '/perception/landmarks', 'camera_landmarks': False}
+    assert truth_config.truth_landmark_parameters(True) == {
+        'landmarks_topic': '/sim/truth_landmarks', 'camera_landmarks': True}
+    assert truth_config.TRUTH_LANDMARKS_TOPIC in truth_config.REPLAYED_OBSERVATION_TOPICS
+    assert truth_config.TRUTH_LANDMARKS_TOPIC not in truth_config.TOPICS
+
+
+def test_both_sources_on_one_landmark_topic_is_refused():
+    with pytest.raises(ValueError, match='both publish /perception/landmarks'):
+        truth_config.check_landmark_topics('/perception/landmarks', True)
+    truth_config.check_landmark_topics('/perception/landmarks', False)
+    truth_config.check_landmark_topics('/sim/truth_landmarks', True)

@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 #include "uamc_mission/basic_handlers.hpp"
@@ -51,113 +52,53 @@ FinishStatus finish_status(
 }
 
 BasicPolicy::BasicPolicy(BasicLimits limits, std::vector<std::string> handler_kinds)
-: run_(limits), task_(limits.standstill_speed_mps, limits.standstill_dwell_s),
-  script_(std::move(handler_kinds))
+: run_(limits),
+  runner_("Basic", std::move(handler_kinds),
+    [this](std::string_view kind, double start_m) -> std::unique_ptr<RuleHandler<BasicEvidence>> {
+      return make_basic_handler(kind, run_, start_m);
+    },
+    limits.cruise_speed_mps, limits.standstill_speed_mps, limits.standstill_dwell_s)
 {
-  if (script_.empty()) {
-    throw std::invalid_argument("The Basic course has no rule handlers");
-  }
-  for (const auto & kind : script_) {
-    if (!make_basic_handler(kind, run_, 0.0)) {
-      throw std::invalid_argument("Unknown Basic rule handler kind: " + kind);
-    }
-  }
-  activate_next(0.0);
-}
-
-bool BasicPolicy::activate_next(double start_m)
-{
-  if (next_handler_ >= script_.size()) {
-    return false;
-  }
-  stack_.add(make_basic_handler(script_[next_handler_++], run_, start_m));
-  return true;
 }
 
 const BasicHandler & BasicPolicy::live() const
 {
-  return static_cast<const BasicHandler &>(stack_.at(0));
+  return static_cast<const BasicHandler &>(runner_.live());
 }
 
 void BasicPolicy::observe_motion(std::optional<MeasuredMotion> motion, bool continuous)
 {
-  task_.observe_motion(motion, continuous);
+  runner_.observe_motion(motion, continuous);
 }
 
-void BasicPolicy::mark_fault(const char * reason)
+const char * BasicPolicy::lost_evidence(const BasicEvidence & evidence, double position) const
 {
-  fault_reason_ = fault_reason_ ? fault_reason_ : reason;
-}
-
-BasicDecision BasicPolicy::fault(
-  std::int64_t now_ns, const BasicEvidence & evidence, const char * reason)
-{
-  return run_tick(now_ns, evidence, {Proposal::faulted("run", HandlerKind::Constraint, reason)}, false);
-}
-
-BasicDecision BasicPolicy::run_tick(
-  std::int64_t now_ns, const BasicEvidence & evidence, std::vector<Proposal> proposals,
-  bool handlers_live)
-{
-  const auto hold_before = task_.hold_started_ns();
-  // A fault is final for the run: the first one latches the phase and the reason.
-  for (const auto & proposal : proposals) {
-    if (proposal.fault) {
-      mark_fault(proposal.fault);
-      break;
-    }
+  if (!evidence.motion || !std::isfinite(evidence.motion->speed_mps) ||
+    evidence.motion->speed_mps < 0.0 || !std::isfinite(position) ||
+    position < live().phase_start_m())
+  {
+    return "Required motion feedback lost";
   }
-  const double lane_steering =
-    finite_value(evidence.lane_steering_rad) ? *evidence.lane_steering_rad : 0.0;
-  auto arbiter = arbitrate(std::move(proposals), run_.limits.cruise_speed_mps, lane_steering);
-  if (!arbiter.error.empty() && !fault_reason_) {
-    mark_fault("Conflicting rule handler path ownership");
+  if (!evidence.features_current || !finite_value(evidence.lane_steering_rad)) {
+    return "Required camera course or lane evidence lost";
   }
-  if (arbiter.restart_standstill) {
-    task_.observe_motion(std::nullopt, false);
+  if (!evidence.scan_current) {
+    return "Required course scan evidence lost";
   }
-
-  const auto outcome = task_.step(
-    now_ns, {arbiter.hold, arbiter.speed_mps, arbiter.steering_rad}, evidence.motion);
-
-  if (handlers_live) {
-    const HandlerInput input{now_ns, hold_before, std::nullopt};
-    const auto settlements = stack_.settle(input, evidence, outcome, arbiter.proposals);
-    if (const auto * reason = apply_settlements(settlements, arbiter)) {
-      mark_fault(reason);
-    }
-    // The sequence: a handler that has handed on is replaced by the next of the task's list,
-    // starting where the last one stopped.
-    stack_.prune();
-    if (!fault_reason_ && stack_.empty() && !activate_next(evidence.progress_m)) {
-      mark_fault("The Basic handler list ended before the finish");
-    }
-  }
-  const bool faulted = fault_reason_ != nullptr;
-  return {
-    outcome, faulted ? BasicPhase::Fault : live().phase(), arbiter.narrative.activity,
-    arbiter.narrative.reason, faulted ? "run" : live().id(), std::move(arbiter)};
+  return nullptr;
 }
 
 BasicDecision BasicPolicy::step(std::int64_t now_ns, const BasicEvidence & evidence)
 {
-  if (fault_reason_) {
-    return fault(now_ns, evidence, fault_reason_);
-  }
-  if (!evidence.motion || !std::isfinite(evidence.motion->speed_mps) ||
-    evidence.motion->speed_mps < 0.0 || !std::isfinite(evidence.progress_m) ||
-    evidence.progress_m < live().phase_start_m())
-  {
-    return fault(now_ns, evidence, "Required motion feedback lost");
-  }
-  if (!evidence.features_current || !finite_value(evidence.lane_steering_rad)) {
-    return fault(now_ns, evidence, "Required camera course or lane evidence lost");
-  }
-  if (!evidence.scan_current) {
-    return fault(now_ns, evidence, "Required course scan evidence lost");
-  }
-
-  const HandlerInput input{now_ns, task_.hold_started_ns(), std::nullopt};
-  return run_tick(now_ns, evidence, stack_.propose(input, evidence), true);
+  const double position = along_track(evidence.route, evidence.progress_m);
+  const char * lost = runner_.fault_reason() ? nullptr : lost_evidence(evidence, position);
+  const double lane_steering =
+    finite_value(evidence.lane_steering_rad) ? *evidence.lane_steering_rad : 0.0;
+  auto tick = runner_.tick(
+    now_ns, evidence.route, position, evidence, evidence.motion, lane_steering, lost);
+  const bool faulted = tick.fault_reason != nullptr;
+  return {
+    tick.outcome, faulted ? BasicPhase::Fault : live().phase(), tick.arbiter.narrative.activity,
+    tick.arbiter.narrative.reason, faulted ? "run" : live().id(), std::move(tick.arbiter)};
 }
 }  // namespace uamc

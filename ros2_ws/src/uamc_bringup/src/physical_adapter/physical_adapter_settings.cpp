@@ -15,7 +15,7 @@ PhysicalAdapterSettings declare_adapter_settings(
   core_config.session_id = node.declare_parameter<std::string>("session_id", "");
   core_config.backend_session_id = node.declare_parameter<std::string>("backend_session_id", "");
   core_config.max_speed = node.declare_parameter<double>("max_speed", 0.24);
-  core_config.max_steering = node.declare_parameter<double>("max_steering", 0.50);
+  core_config.max_steering = node.declare_parameter<double>("max_steering");
 
   const int64_t command_timeout_ms = node.declare_parameter<int64_t>("command_timeout_ms", 150);
   const int64_t max_source_age_ms = node.declare_parameter<int64_t>("max_source_age_ms", 150);

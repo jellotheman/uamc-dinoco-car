@@ -37,7 +37,7 @@ set_target_properties(frame_voter PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(course_observations STATIC src/course_observations.cpp)
 target_include_directories(course_observations PUBLIC src)
 ament_target_dependencies(course_observations tf2)
-target_link_libraries(course_observations frame_voter sample uamc_assessment::uamc_assessment ${OpenCV_LIBS})
+target_link_libraries(course_observations frame_voter sample camera_model uamc_assessment::uamc_assessment ${OpenCV_LIBS})
 
 # Seen marks to T3a landmark events (source camera), and binding a mark to an overlay landmark ID.
 add_library(landmark_events STATIC src/landmark_events.cpp)
@@ -58,6 +58,7 @@ add_library(camera_model STATIC src/camera_model.cpp)
 target_include_directories(camera_model PUBLIC src)
 target_compile_features(camera_model PUBLIC cxx_std_17)
 ament_target_dependencies(camera_model sensor_msgs)
+target_link_libraries(camera_model ${OpenCV_LIBS})
 
 # 2-D detection (T8a): preprocess, YOLOX decode, NMS and the backend seam, with no NCNN or ROS.
 add_library(detection_core STATIC src/detection_core.cpp src/yolox_detector.cpp)

@@ -18,10 +18,10 @@ namespace uamc
 // crosswalk, bypass, later signal, roundabout, parking, speed zone). It owns its own phase and
 // state, reports `done()` when its rule is over, and never writes another handler's state. Each
 // tick it is stepped with the current time and its task's evidence and answers with a Proposal.
-// The order handlers run in is the task definition's handler list, and the policy that owns the
-// stack activates the next one when a handler is done. Handlers never
-// command anything: the arbiter combines the proposals, and the hold engine and motion
-// authority still decide what the car does. A handler bug can make the car stop sooner but
+// The order handlers run in is the task definition's handler list, and the `TaskRunner`
+// (task_runner.hpp) activates the next one when a handler is done. Handlers never command
+// anything: the arbiter combines the proposals, and the hold engine and motion authority still
+// decide what the car does. A handler bug can make the car stop sooner but
 // cannot grant motion.
 //
 //   Constraint  can only slow or hold.
@@ -44,7 +44,18 @@ struct HandlerInput
   std::optional<std::int64_t> hold_started_ns;
   // The route cursor when the run has a route (fed by the route tracker, T5).
   std::optional<RouteCursor> route;
+  // Where the run is along its track, metres: the one position handlers read. It is the route
+  // position `route_s_m` when there is a route cursor, otherwise the rear-axle odometry progress
+  // (`along_track`). Handlers never choose between the two, and read nothing else for "how far".
+  // Tasks whose handlers track no progress (Qualification) leave it at 0.
+  double along_track_m{0.0};
 };
+
+// The one place the along-track position is chosen: the route's when the run has a route.
+inline double along_track(const std::optional<RouteCursor> & route, double odometry_progress_m)
+{
+  return route ? route->route_s_m : odometry_progress_m;
+}
 
 struct Proposal
 {
@@ -108,7 +119,7 @@ public:
   {
     return {};
   }
-  // Finished: remove it from the stack. The policy then activates the next handler of the task.
+  // Finished: remove it from the stack. The `TaskRunner` then activates the next handler of the task.
   virtual bool done() const = 0;
 };
 

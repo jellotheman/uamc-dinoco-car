@@ -19,6 +19,10 @@ struct RouteCursor
   double s_m{0.0};
   double route_s_m{0.0};
   std::uint8_t status{0};
+
+  // The matcher is LOCALISED (`RouteProgress::LOCALISED`; checked against the message in
+  // route_progress_cursor.hpp): the only status a handler may take a position from.
+  constexpr bool localised() const {return status == 2;}
 };
 }  // namespace uamc
 

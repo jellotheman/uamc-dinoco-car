@@ -31,7 +31,9 @@ from uamc_bringup.observation_session import require_detector_model
 from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_parameters
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
+from uamc_bringup import topics as topic_groups
 from uamc_sim import truth_config
+from uamc_sim.course_route import route_parameters
 from uamc_sim.course_world import course_view_for, load_manifest, start_pose
 from uamc_sim.domain import live_domain
 from uamc_task import tasks
@@ -48,7 +50,7 @@ RECORD_TOPICS = (
 )
 # A course session also records the observations the truth observer publishes (what the real
 # detectors will publish later) and the lamp truth; replay carries them (replay.launch.py).
-COURSE_TOPICS = ('/sim/signal_truth', *truth_config.TOPICS, *truth_config.LOCALIZATION_TOPICS)
+COURSE_TOPICS = topic_groups.COURSE_TOPICS
 # The 2-D detector (T8a) is opt-in (`detector:=true`); with a model it publishes these, without one
 # it publishes nothing, so they are optional and recorded only when the detector is on.
 DETECTOR_TOPICS = truth_config.DETECTOR_TOPICS
@@ -56,15 +58,14 @@ DETECTOR_TOPICS = truth_config.DETECTOR_TOPICS
 # observations, and in a course session the truth observer's signs and signals move to reference
 # topics. Recorded only then, so optional.
 CAMERA_OBSERVATION_TOPICS = truth_config.CAMERA_OBSERVATION_TOPICS
-BASIC_DIAGNOSTICS = (
-    '/perception/course_features', '/perception/crossing_occupancy',
-)
+BASIC_DIAGNOSTICS = topic_groups.BASIC_DIAGNOSTICS
 # /odometry/filtered is recorded for the tracker benchmark (odom against truth), not required.
 # /sim/signal_truth only exists in a course scene (sim light scheduler); the Qualification and Basic scenes never publish it.
 # The truth observer's topics exist only in a course session (the sim-only truth observer, D11).
 OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf', '/odometry/filtered', '/sim/signal_truth',
                           *truth_config.TOPICS, *truth_config.LOCALIZATION_TOPICS, *DETECTOR_TOPICS,
-                          *CAMERA_OBSERVATION_TOPICS, *truth_config.TRUTH_REFERENCE_TOPICS)
+                          *CAMERA_OBSERVATION_TOPICS, *truth_config.TRUTH_REFERENCE_TOPICS,
+                          truth_config.TRUTH_LANDMARKS_TOPIC)
 RECORD_SERVICES = (
     '/authority/arm', '/authority/reset', '/authority/stop', '/authority/register_run',
     '/authority/cancel_run', '/authority/complete_run', '/authority/fault_run',
@@ -260,14 +261,9 @@ def course_binding(effective, sim_share):
     """The course, route and graph files a node needs to name landmarks (the matcher, the observation
     node): one place builds them from the effective session's declared course."""
     declared = effective.scene['course']
-    course_data = get_package_share_path('uamc_course') / 'data'
-    manifest = load_manifest(declared['name'], sim_share)
-    return {
-        'graph_file': str(course_data / manifest['course']['graph']),
-        'overlay_file': str(course_data / manifest['course']['overlay']),
-        'route_start_id': declared['start']['start'],
-        'route_via': declared['route']['via'], 'route_to': declared['route']['to'],
-    }
+    return route_parameters(
+        load_manifest(declared['name'], sim_share),
+        route=(declared['start']['start'], declared['route']['via'], declared['route']['to']))
 
 
 def assemble(context):
@@ -352,6 +348,11 @@ def assemble(context):
         if value('camera') == 'false':
             raise ValueError('detector:=true needs the camera')
         record_topics = (*record_topics, *DETECTOR_TOPICS)
+    # The lane node's camera landmarks (white Basic marks) and the truth observer's (a course
+    # session) must not share a topic: the truth observer's go to the reference topic when both run.
+    camera_landmarks = effective.camera_landmarks
+    if course and camera_landmarks:
+        record_topics = (*record_topics, truth_config.TRUTH_LANDMARKS_TOPIC)
     if observation:
         if not detector:
             raise ValueError('observation:=true reads the detector: it needs detector:=true')
@@ -428,6 +429,8 @@ def assemble(context):
                     'and /perception/objects from the 2-D detector. In a course session the truth '
                     "observer's signs and signals are on the reference topics instead.",
         }
+    if camera_landmarks:
+        settings['camera_landmarks'] = True
     settings_path.write_text(json.dumps(settings, indent=2) + '\n')
     # Mission is told the trackers from the snapshot just written. The Nav2 host reads its
     # ROS parameters from a file kept with the evidence.
@@ -482,7 +485,10 @@ def assemble(context):
             'start_yaw_rad': float(effective.scene['spawn']['yaw']),
             'required_topics': [
                 topic for topic in record_topics
-                if topic not in OPTIONAL_RECORD_TOPICS and topic != value('omit_record_topic')
+                # A Basic session needs its diagnostics, /perception/zones included (optional in
+                # a course session, where only the truth observer publishes it).
+                if (topic not in OPTIONAL_RECORD_TOPICS or (basic and topic in BASIC_DIAGNOSTICS))
+                and topic != value('omit_record_topic')
             ] + ([value('omit_record_topic')] if value('omit_record_topic') else []),
         }],
     )

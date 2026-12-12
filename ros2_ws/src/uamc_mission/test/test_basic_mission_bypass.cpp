@@ -27,7 +27,8 @@
 #include "uamc_interfaces/msg/basic_state_v2.hpp"
 #include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
-#include "uamc_interfaces/msg/crossing_occupancy.hpp"
+#include "uamc_interfaces/msg/zone_observation.hpp"
+#include "basic_test_parameters.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
 #include "uamc_interfaces/msg/motion_feedback.hpp"
 #include "uamc_interfaces/msg/run_identity.hpp"
@@ -49,7 +50,8 @@ using Assessment = uamc_interfaces::msg::StoppingAssessmentV2;
 using Phase = uamc_interfaces::msg::BasicStateV2;
 using BasicState = uamc_interfaces::msg::TaskState;
 using CourseFeatures = uamc_interfaces::msg::CourseFeatures;
-using CrossingOccupancy = uamc_interfaces::msg::CrossingOccupancy;
+using ZoneObservation = uamc_interfaces::msg::ZoneObservation;
+using ZoneState = uamc_interfaces::msg::ZoneState;
 using Lane = uamc_interfaces::msg::LaneObservation;
 using Motion = uamc_interfaces::msg::MotionFeedback;
 using Scan = sensor_msgs::msg::LaserScan;
@@ -213,13 +215,17 @@ protected:
 
   void SetUp() override
   {
-    auto mission_options = rclcpp::NodeOptions().parameter_overrides({
+    auto mission_parameters = uamc::test::basic_session_parameters();
+    mission_parameters.insert(mission_parameters.end(), {
       {"session_id", "basic_bypass_session"},
+      {"wheelbase", 0.232}, {"max_steering", 0.5}, {"footprint_front", 0.30}, {"footprint_rear", 0.10},
+      {"footprint_half_width", 0.125},
       {"task", "basic_heat"},
       {"sensor_timeout_s", sensor_timeout_s()},
       {"standstill_dwell_s", standstill_dwell_s()},
       {"use_sim_time", true}
     });
+    auto mission_options = rclcpp::NodeOptions().parameter_overrides(mission_parameters);
     mission_ = uamc::make_practice_mission(mission_options);
 
     auto sim_options = rclcpp::NodeOptions().parameter_overrides({
@@ -233,7 +239,7 @@ protected:
       "/tf_static", rclcpp::QoS(1).transient_local().reliable());
     lane_ = sim_node_->create_publisher<Lane>("/perception/lane", 5);
     course_ = sim_node_->create_publisher<CourseFeatures>("/perception/course_features", 5);
-    occupancy_ = sim_node_->create_publisher<CrossingOccupancy>("/perception/crossing_occupancy", 5);
+    occupancy_ = sim_node_->create_publisher<ZoneObservation>("/perception/zones", 5);
     scan_ = sim_node_->create_publisher<Scan>("/scan", rclcpp::SensorDataQoS());
     assessment_ = sim_node_->create_publisher<Assessment>("/perception/stopping", 10);
     motion_ = sim_node_->create_publisher<Motion>("/feedback/motion", 10);
@@ -379,16 +385,27 @@ protected:
     std::int64_t ns, std::int64_t camera_ns,
     bool intersection = false, bool crosswalk = false)
   {
-    CrossingOccupancy occupancy;
-    occupancy.header.stamp = make_stamp(ns);
-    occupancy.header.frame_id = "base_link";
-    occupancy.camera_stamp = make_stamp(camera_ns);
-    occupancy.valid = true;
-    occupancy.intersection_observed = intersection;
-    occupancy.intersection_coverage = CrossingOccupancy::CLEAR;
-    occupancy.crosswalk_observed = crosswalk;
-    occupancy.crosswalk_coverage = CrossingOccupancy::CLEAR;
-    occupancy_->publish(occupancy);
+    ZoneObservation zones;
+    zones.header.stamp = make_stamp(ns);
+    zones.header.frame_id = "base_link";
+    zones.meta.source = uamc_interfaces::msg::ObservationMeta::SOURCE_LIDAR;
+    zones.meta.inputs.resize(2);
+    zones.meta.inputs[0].stamp = make_stamp(camera_ns);
+    zones.meta.inputs[1].stamp = make_stamp(ns);
+    zones.meta.valid = true;
+    for (const auto & [observed, id] : {std::pair{intersection, "test_intersection"},
+        std::pair{crosswalk, "test_crosswalk"}})
+    {
+      if (observed) {
+        ZoneState zone;
+        zone.zone_id = id;
+        zone.occupancy = ZoneState::CLEAR;
+        zone.confidence = 1.0F;
+        zone.coverage = 1.0F;
+        zones.zones.push_back(zone);
+      }
+    }
+    occupancy_->publish(zones);
   }
 
   void publish_scan(std::int64_t ns, double post_center_y)
@@ -589,7 +606,7 @@ protected:
   rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr tf_static_;
   rclcpp::Publisher<Lane>::SharedPtr lane_;
   rclcpp::Publisher<CourseFeatures>::SharedPtr course_;
-  rclcpp::Publisher<CrossingOccupancy>::SharedPtr occupancy_;
+  rclcpp::Publisher<ZoneObservation>::SharedPtr occupancy_;
   rclcpp::Publisher<Scan>::SharedPtr scan_;
   rclcpp::Publisher<Assessment>::SharedPtr assessment_;
   rclcpp::Publisher<Motion>::SharedPtr motion_;

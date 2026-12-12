@@ -47,7 +47,7 @@ struct FinishRule
 namespace handler_kind
 {
 inline constexpr const char * ObstacleStop = "obstacle_stop";  // Qualification stop and finish
-inline constexpr const char * StopSign = "stop_sign";          // Basic stop line and intersection
+inline constexpr const char * StopLine = "stop_line";          // Stop at a stop line, then the intersection right of way
 inline constexpr const char * Crosswalk = "crosswalk";         // Basic crosswalk yield
 inline constexpr const char * Bypass = "bypass";               // Basic obstruction bypass (maneuver)
 inline constexpr const char * FinishMarker = "finish_marker";  // Basic stop at the finish marker

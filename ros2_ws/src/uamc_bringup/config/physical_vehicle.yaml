@@ -316,6 +316,9 @@ perception:
   rear_axle_height: 0.042
   lane_min_brightness: 145
   paint_center_spacing_m: 0.37
+  # The real track's stop lines and crosswalks are white (the organiser's page). The lane node has
+  # no default paint, so a launch that turns course marks on says which; the car says white.
+  course_mark_paint: white
   provenance: >-
     rear_axle_height 0.042 m: the rear hub centre was 42 mm above the floor under the car's
     weight (docs/reference/dinoco-vehicle-inspection.md); the floor is at z = -0.042 in base_link. paint_center_spacing_m 0.37: 35 cm clear

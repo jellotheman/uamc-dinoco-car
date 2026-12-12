@@ -309,6 +309,8 @@ def practice_parameters(profile, limits, session_id):
         'rear_axle_height': perception['rear_axle_height'],
         'lane_min_brightness': perception['lane_min_brightness'],
         'paint_center_spacing_m': perception['paint_center_spacing_m'],
+        # Read by the lane node once it observes course marks (the car's Basic run, T12).
+        'course_mark_paint': perception['course_mark_paint'],
         'footprint_front': footprint['front'], 'footprint_rear': footprint['rear'],
         # The assessment takes one half width; the profile's two sides are 0.1025 m each.
         'footprint_half_width': max(footprint['left'], footprint['right']),

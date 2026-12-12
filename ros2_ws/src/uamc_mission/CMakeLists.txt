@@ -27,6 +27,7 @@ add_library(practice_driving STATIC
   src/qualification_policy.cpp
   src/reference_adapter.cpp
   src/route_driver.cpp
+  src/stop_target.cpp
   src/task_policy.cpp
   src/terminal_driver.cpp)
 target_compile_features(practice_driving PUBLIC cxx_std_17)
@@ -57,6 +58,9 @@ if(BUILD_TESTING)
   target_link_libraries(qualification_policy_test practice_driving)
   ament_add_gtest(arbiter_test test/test_arbiter.cpp)
   target_link_libraries(arbiter_test practice_driving)
+  ament_add_gtest(stop_target_test test/test_stop_target.cpp)
+  target_link_libraries(stop_target_test practice_driving)
+  target_compile_definitions(stop_target_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
   ament_add_gtest(basic_handlers_test test/test_basic_handlers.cpp)
   target_link_libraries(basic_handlers_test practice_driving)
   ament_add_gtest(obstacle_stop_handler_test test/test_obstacle_stop_handler.cpp)
@@ -74,6 +78,8 @@ if(BUILD_TESTING)
   target_include_directories(steering_hold_test PRIVATE include)
   ament_add_gtest(task_policy_test test/test_task_policy.cpp)
   target_link_libraries(task_policy_test practice_driving)
+  ament_add_gtest(task_runner_test test/test_task_runner.cpp)
+  target_link_libraries(task_runner_test practice_driving)
   ament_add_gtest(terminal_driver_test test/test_terminal_driver.cpp)
   target_link_libraries(terminal_driver_test practice_driving)
   ament_add_gtest(route_progress_cursor_test test/test_route_progress_cursor.cpp)

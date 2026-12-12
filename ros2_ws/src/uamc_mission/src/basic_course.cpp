@@ -46,6 +46,10 @@ static_assert(static_cast<int>(BasicPhase::Fault) == Archived::FAULT);
 static_assert(static_cast<int>(Coverage::Unknown) == StateMsg::COVERAGE_UNKNOWN);
 static_assert(static_cast<int>(Coverage::Clear) == StateMsg::COVERAGE_CLEAR);
 static_assert(static_cast<int>(Coverage::Occupied) == StateMsg::COVERAGE_OCCUPIED);
+using ZoneMsg = uamc_interfaces::msg::ZoneState;
+static_assert(static_cast<int>(Coverage::Unknown) == ZoneMsg::UNKNOWN);
+static_assert(static_cast<int>(Coverage::Clear) == ZoneMsg::CLEAR);
+static_assert(static_cast<int>(Coverage::Occupied) == ZoneMsg::OCCUPIED);
 
 bool nearby_stamps(const Time & left, const Time & right, double max_skew)
 {
@@ -104,18 +108,13 @@ std::optional<LaneAlignment> fit_straight_lane(const Poses & poses)
   return LaneAlignment{intercept, std::atan(slope)};
 }
 
-CourseCondition condition(std::uint8_t coverage)
+// The zone of that ID in the observation, or null when the check did not observe it.
+const uamc_interfaces::msg::ZoneState * find_zone(
+  const uamc_interfaces::msg::ZoneObservation & zones, const std::string & id)
 {
-  using Occupancy = uamc_interfaces::msg::CrossingOccupancy;
-  if (coverage == Occupancy::CLEAR) {
-    return CourseCondition::Clear;
-  }
-  return coverage == Occupancy::OCCUPIED ? CourseCondition::Blocked : CourseCondition::Uncertain;
-}
-
-CourseCondition condition(Coverage coverage)
-{
-  return condition(static_cast<std::uint8_t>(coverage));
+  const auto found = std::find_if(zones.zones.begin(), zones.zones.end(),
+    [&](const auto & zone) {return zone.zone_id == id;});
+  return found == zones.zones.end() ? nullptr : &*found;
 }
 }  // namespace
 
@@ -128,40 +127,46 @@ BasicCourse::BasicCourse(
   bypass_tracking_(std::move(bypass_tracking)), logger_(node.get_logger()),
   sensor_timeout_(sensor_timeout), transforms_(node.get_clock()), listener_(transforms_)
 {
-  const auto parameter = [&](const char * name, double value) {
-      return node.declare_parameter(name, value);
+  // Every Basic number is a session parameter with NO default (T8f-c, audit finding 1): the
+  // session's Basic scene is the one source, and a launch that leaves one out fails here instead
+  // of running on a copy of the scene's value.
+  const auto parameter = [&](const std::string & name) {
+      return node.declare_parameter<double>(name);
     };
   limits_.cruise_speed_mps = drive_limits.cruise_speed_mps;
   limits_.standstill_speed_mps = drive_limits.standstill_speed_mps;
   limits_.standstill_dwell_s = drive_limits.standstill_dwell_s;
-  limits_.stop_marker_target_m = parameter("basic_stop_marker_distance_m", 0.54);
-  limits_.finish_marker_near_m = parameter("basic_finish_marker_distance_min_m", 0.44);
-  limits_.finish_marker_far_m = parameter("basic_finish_marker_distance_max_m", 0.62);
-  limits_.bypass_hold_distance_m = parameter("basic_bypass_hold_distance_m", 0.50);
-  limits_.stop_search_limit_m = parameter("basic_stop_search_limit_m", 0.70);
-  limits_.crosswalk_search_limit_m = parameter("basic_crosswalk_search_limit_m", 1.24);
-  limits_.obstruction_search_limit_m = parameter("basic_obstruction_search_limit_m", 1.18);
-  limits_.finish_search_limit_m = parameter("basic_finish_search_limit_m", 0.25);
-  limits_.intersection_length_m = parameter("course_intersection_length_m", 0.40);
-  limits_.crosswalk_length_m = parameter("course_crosswalk_length_m", 0.27);
-  limits_.intersection_allowed = node.declare_parameter("basic_intersection_allowed", true);
-  limits_.bypass_allowed = node.declare_parameter("basic_bypass_allowed", true);
+  limits_.stop_marker_target_m = parameter("basic_stop_marker_distance_m");
+  // The finish band under the names the task definition gives it (motion authority reads the same).
+  limits_.finish_marker_near_m = parameter(task.finish.near_param);
+  limits_.finish_marker_far_m = parameter(task.finish.far_param);
+  limits_.bypass_hold_distance_m = parameter("basic_bypass_hold_distance_m");
+  limits_.stop_search_limit_m = parameter("basic_stop_search_limit_m");
+  limits_.crosswalk_search_limit_m = parameter("basic_crosswalk_search_limit_m");
+  limits_.obstruction_search_limit_m = parameter("basic_obstruction_search_limit_m");
+  limits_.finish_search_limit_m = parameter("basic_finish_search_limit_m");
+  limits_.intersection_length_m = parameter("course_intersection_length_m");
+  limits_.crosswalk_length_m = parameter("course_crosswalk_length_m");
+  limits_.intersection_allowed = node.declare_parameter<bool>("basic_intersection_allowed");
+  limits_.bypass_allowed = node.declare_parameter<bool>("basic_bypass_allowed");
   footprint_ = {
-    parameter("footprint_front", 0.30), parameter("footprint_rear", 0.10),
-    parameter("footprint_half_width", 0.125)
+    node.declare_parameter<double>("footprint_front"), node.declare_parameter<double>("footprint_rear"),
+    node.declare_parameter<double>("footprint_half_width")
   };
   limits_.footprint_front_m = footprint_.front;
   limits_.footprint_rear_m = footprint_.rear;
   geometry_ = {
-    parameter("basic_bypass_offset_m", 0.10), parameter("basic_bypass_length_m", 2.55),
-    parameter("basic_bypass_shift_out_end_m", 0.83), parameter("basic_bypass_return_start_m", 1.52),
+    parameter("basic_bypass_offset_m"), parameter("basic_bypass_length_m"),
+    parameter("basic_bypass_shift_out_end_m"), parameter("basic_bypass_return_start_m"),
     course.bypass_side()
   };
-  const double corridor = parameter("basic_corridor_half_width_m", 0.325);
+  const double corridor = parameter("basic_corridor_half_width_m");
   // The selected Basic course has two 20 mm paint strips. The center spacing
   // parameter is also used by lane perception to associate the pair.
-  paint_clear_half_width_m_ = (parameter("paint_center_spacing_m", 0.37) - 0.020) / 2.0;
-  pair_skew_s_ = parameter("course_pair_max_skew_s", 0.10);
+  paint_clear_half_width_m_ = (parameter("paint_center_spacing_m") - 0.020) / 2.0;
+  pair_skew_s_ = parameter("course_pair_max_skew_s");
+  intersection_zone_ = node.declare_parameter<std::string>("course_intersection_zone_id");
+  crosswalk_zone_ = node.declare_parameter<std::string>("course_crosswalk_zone_id");
   const double positive[] = {
     limits_.finish_marker_near_m, limits_.finish_marker_far_m, limits_.bypass_hold_distance_m,
     limits_.stop_search_limit_m, limits_.crosswalk_search_limit_m, limits_.obstruction_search_limit_m,
@@ -176,6 +181,7 @@ BasicCourse::BasicCourse(
     !(paint_clear_half_width_m_ > footprint_.half_width + RETURN_CLEARANCE_M) ||
     !(corridor > geometry_.offset_m + footprint_.half_width) ||
     !(pair_skew_s_ > 0.0 && pair_skew_s_ <= std::min(sensor_timeout_, 0.10)) ||
+    intersection_zone_.empty() || crosswalk_zone_.empty() || intersection_zone_ == crosswalk_zone_ ||
     !BypassReference::make(
       {0.0, 0.0}, std::tan(tracking_.max_steering_rad) / tracking_.wheelbase_m, geometry_))
   {
@@ -192,9 +198,9 @@ BasicCourse::BasicCourse(
         }
       }
     });
-  occupancy_sub_ = node.create_subscription<Occupancy>("/perception/crossing_occupancy", 5,
-    [this](Occupancy::ConstSharedPtr message) {
-      occupancy_.update(message, message->header.stamp);
+  zones_sub_ = node.create_subscription<Zones>("/perception/zones", 5,
+    [this](Zones::ConstSharedPtr message) {
+      zones_.update(message, message->header.stamp);
     });
   scan_sub_ = node.create_subscription<Scan>("/scan", rclcpp::SensorDataQoS(),
     [this](Scan::ConstSharedPtr message) {
@@ -280,32 +286,41 @@ void BasicCourse::publish_idle(const rclcpp::Time & time, const Status & status)
 
 bool BasicCourse::collect_occupancy(std::int64_t now_ns, BasicEvidence & evidence) const
 {
-  if (!occupancy_.current(now_ns, sensor_timeout_)) {
+  if (!zones_.current(now_ns, sensor_timeout_)) {
     return false;
   }
-  const auto & occupied = **occupancy_.value;
-  if (!occupied.valid || occupied.header.frame_id != "base_link" ||
-    !current_stamp(occupied.camera_stamp, now_ns, sensor_timeout_) ||
-    !nearby_stamps(occupied.camera_stamp, occupancy_.stamp, pair_skew_s_) ||
+  const auto & observed = **zones_.value;
+  // The LiDAR region check is made from one camera image and one scan (`meta.inputs`, in that
+  // order); the image is the course-feature sample its regions are anchored on.
+  if (!observed.meta.valid || observed.header.frame_id != "base_link" ||
+    observed.meta.inputs.size() != 2)
+  {
+    return false;
+  }
+  const auto & camera_stamp = observed.meta.inputs[0].stamp;
+  if (!current_stamp(camera_stamp, now_ns, sensor_timeout_) ||
+    !nearby_stamps(camera_stamp, zones_.stamp, pair_skew_s_) ||
     !current_stamp(scan_.stamp, now_ns, sensor_timeout_) ||
-    stamp_ns(occupancy_.stamp) > stamp_ns(scan_.stamp))
+    stamp_ns(zones_.stamp) > stamp_ns(scan_.stamp))
   {
     return false;
   }
   const auto paired = std::find_if(course_history_.crbegin(), course_history_.crend(),
-    [&](const auto & feature) {return feature->header.stamp == occupied.camera_stamp;});
+    [&](const auto & feature) {return feature->header.stamp == camera_stamp;});
   if (paired == course_history_.crend() || !(*paired)->valid ||
     (*paired)->header.frame_id != "base_link")
   {
     return false;
   }
-  if (evidence.stop_line_m && (*paired)->stop_line_observed && occupied.intersection_observed) {
-    evidence.intersection = condition(occupied.intersection_coverage);
-    evidence.intersection_stamp_ns = stamp_ns(occupancy_.stamp);
+  const auto * intersection = find_zone(observed, intersection_zone_);
+  if (evidence.stop_line_m && (*paired)->stop_line_observed && intersection) {
+    evidence.intersection = static_cast<Coverage>(intersection->occupancy);
+    evidence.intersection_stamp_ns = stamp_ns(zones_.stamp);
   }
-  if (evidence.crosswalk_m && (*paired)->crosswalk_observed && occupied.crosswalk_observed) {
-    evidence.crosswalk = condition(occupied.crosswalk_coverage);
-    evidence.crosswalk_stamp_ns = stamp_ns(occupancy_.stamp);
+  const auto * crosswalk = find_zone(observed, crosswalk_zone_);
+  if (evidence.crosswalk_m && (*paired)->crosswalk_observed && crosswalk) {
+    evidence.crosswalk = static_cast<Coverage>(crosswalk->occupancy);
+    evidence.crosswalk_stamp_ns = stamp_ns(zones_.stamp);
   }
   return true;
 }
@@ -474,7 +489,7 @@ void BasicCourse::assess_departure(
     evidence.scan_current = false;
     return;
   }
-  evidence.bypass = condition(candidate_->coverage);
+  evidence.bypass = candidate_->coverage;
   evidence.bypass_stamp_ns = stamp_ns(candidate_->scan_stamp);
   evidence.bypass_length_m = candidate_->reference.path().back().progress_m;
   const auto points = candidate_->reference.tracking_points(0.0, candidate_->checked_alignment);
@@ -586,8 +601,8 @@ void BasicCourse::publish_state(
     (decision.phase == BasicPhase::ApproachObstruction && last_decision_ &&
     last_decision_->phase == BasicPhase::YieldCrosswalk)) && evidence.crosswalk_stamp_ns > 0;
   if (near_intersection || near_crosswalk) {
-    camera_stamp = (*occupancy_.value)->camera_stamp;
-    scan_stamp = occupancy_.stamp;
+    camera_stamp = (*zones_.value)->meta.inputs[0].stamp;
+    scan_stamp = zones_.stamp;
   }
 
   if (decision.phase == BasicPhase::WaitBypass || decision.phase == BasicPhase::Bypass)

@@ -6,6 +6,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -213,8 +214,16 @@ TEST(ReferencePath, IllegalEmptyAndBadConfigAreNamedRefusals)
 TEST(ReferencePath, AttributesFollowTheSourceEdge)
 {
   Overlay overlay = overlay_for(TrafficSide::KeepRight);
-  overlay.speed_hints.push_back({"slow", {2, 3}, 0.5});
-  overlay.speed_hints.push_back({"slower", {3}, 0.3});
+  for (const auto & [id, edges, speed] : std::vector<std::tuple<std::string, std::vector<EdgeId>, std::string>>{
+      {"slow", {2, 3}, "0.5"}, {"slower", {3}, "0.3"}})
+  {
+    Zone limit;
+    limit.id = id;
+    limit.kind = "speed";
+    limit.edges = edges;
+    limit.rules.push_back({"speed_limit", {{"speed_mps", speed}}});
+    overlay.zones.push_back(limit);
+  }
   Zone zone;
   zone.id = "zone";
   zone.kind = "speed";
@@ -357,8 +366,9 @@ TEST(ReferencePath, KeepLeftPracticeOverlayCarriesSpeedHintsOnTheRoundabout)
     load_graphml_file(data_path("Competition_track_graph.graphml")),
     load_overlay_file(data_path("practice_intermediate_section_overlay.yaml")));
   // Plan along the ring edges the overlay hints (1362 ... 1372 are the ring).
-  const auto& hints = course->overlay().speed_hints.at(0);
-  const auto out = build_reference(*course, {hints.edges.begin(), hints.edges.begin() + 1});
+  const auto & ring = course->zone_edges("z_ring_speed");
+  ASSERT_FALSE(ring.empty());
+  const auto out = build_reference(*course, {ring.front()});
   ASSERT_TRUE(out.ok());
   for (const auto & p : out.path->points()) {
     ASSERT_TRUE(p.speed_hint_mps);

@@ -77,6 +77,18 @@ def test_invalid_basic_geometry_is_rejected_at_settings_load(inputs, key, value)
         load(**inputs)
 
 
+def test_conflict_zone_ids_reach_perception_and_mission_and_must_differ(inputs):
+    parameters = load(**inputs).parameters(session_id='zones')
+    assert parameters['course_intersection_zone_id'] == 'basic_intersection'
+    assert parameters['course_crosswalk_zone_id'] == 'basic_crosswalk'
+    inputs['basic_scene']['basic']['conflict_zones']['crosswalk'] = 'basic_intersection'
+    with pytest.raises(ValueError, match='conflict_zones'):
+        load(**inputs)
+    del inputs['basic_scene']['basic']['conflict_zones']
+    with pytest.raises(ValueError, match='conflict_zones'):
+        load(**inputs)
+
+
 def test_task_selection_does_not_change_legacy_parameters(inputs):
     inputs['overrides'].pop('task')
     effective = load(**inputs)

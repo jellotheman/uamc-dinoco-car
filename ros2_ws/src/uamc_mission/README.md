@@ -44,10 +44,19 @@ that runs in simulation is the code that runs on the car.
   handler's rule is over and it can be removed. A *constraint* handler can only slow or hold;
   a *maneuver* handler can also own the path. `HandlerStack` keeps the live handlers in
   activation order.
+- **One task runner** (`task_runner.hpp`, T8f-c). `TaskRunner<Evidence>` is the one tick loop
+  every task runs: the live handlers propose, the arbiter combines, a requested standstill
+  restart resets the dwell, the hold engine decides, the handlers settle, and finished handlers
+  are replaced by the next kind of the task's list where the last one stopped. A fault is final
+  for the run: the first one (a handler's, refused path ownership, an exhausted list, or evidence
+  the task adapter found lost) latches and every later tick is a `run` fault with that reason.
+  `QualificationPolicy` and `BasicPolicy` only shape their task's evidence (and Basic's
+  lost-evidence checks and phase); the route tasks (T9 onward) add an evidence type and a
+  factory, not a loop. `TaskPolicy::step_continuing` is gone (it had no caller).
 - **Task handler lists** come from the task definition (`uamc_task`, `handlers`, by kind ID).
-  Each policy builds its stack from that list through its own factory (`make_basic_handler`,
-  `make_qualification_handler`; an unknown kind is refused when the policy is made).
-  Qualification: `obstacle_stop`. Basic, in order: `stop_sign` (APPROACH_STOP,
+  The runner builds them through the task's factory (`make_basic_handler`,
+  `make_qualification_handler`; an unknown kind is refused when the runner is made).
+  Qualification: `obstacle_stop`. Basic, in order: `stop_line` (APPROACH_STOP,
   STOP_INTERSECTION), `crosswalk` (APPROACH_CROSSWALK, YIELD_CROSSWALK), `bypass`
   (APPROACH_OBSTRUCTION, WAIT_BYPASS, BYPASS, VERIFY_LANE_RETURN; the only maneuver),
   `finish_marker` (APPROACH_FINISH, STOP_AT_FINISH). Basic runs one handler at a time because
@@ -55,7 +64,7 @@ that runs in simulation is the code that runs on the car.
   roundabout come in T9-T11).
 - **One handler style (the contract for a new handler).** A handler owns its own phase and
   state and starts in its own first phase. It never writes another handler's state, and the
-  order handlers run in is **not** in the handlers: `BasicPolicy` (`activate_next`) starts
+  order handlers run in is **not** in the handlers: the `TaskRunner` starts
   the next kind of the definition's list, at the progress the last one stopped, as soon as
   the live one reports `done()`. What one handler must leave for the next (Basic: where the
   conflict area it just left ends) goes through the small shared `BasicRunState`, not a
@@ -64,12 +73,12 @@ that runs in simulation is the code that runs on the car.
   ```cpp
   // before: handlers shared one phase enum; "done" meant "the phase is no longer mine"
   class BasicHandler { bool done() const override {return !owns(run_.phase);} };
-  void StopSignHandler::settle(...) { ...; run_.enter(BasicPhase::ApproachCrosswalk, p); }
+  void StopLineHandler::settle(...) { ...; run_.enter(BasicPhase::ApproachCrosswalk, p); }
 
-  // after: a handler owns its phase and says when it is over; the policy sequences the list
+  // after: a handler owns its phase and says when it is over; the runner sequences the list
   class BasicHandler { BasicPhase phase_; bool done_; void hand_on() {done_ = true;} };
-  void StopSignHandler::settle(...) { ...; leave_conflict(evidence, d, len); /* done_ = true */ }
-  // BasicPolicy::run_tick: stack_.prune(); if (stack_.empty()) activate_next(progress);
+  void StopLineHandler::settle(...) { ...; leave_conflict(evidence, d, len); /* done_ = true */ }
+  // TaskRunner::tick: stack_.prune(); if (stack_.empty()) activate_next(along_track_m);
   ```
   The tick's phase and handler are the live handler's (`BasicDecision`), so a `TaskState`
   epoch never changes handler. Qualification's single handler never finishes.
@@ -85,6 +94,24 @@ that runs in simulation is the code that runs on the car.
   Steering handed to the hold engine is the hold owner's, else the path owner's, else the
   narrator's, else the lane's. The narrator (whose activity and reason the tick shows) is
   the hold owner, else the cap owner, else the path owner.
+- **One stop position, one along-track number (T8f-b).** The overlay decides the stop RULE (a stop
+  line's `kind`; `uamc_course` refuses a signal, sign or roundabout entry that contradicts it); mission
+  decides the stop POSITION in one place, `decide_stop_target` (`stop_target.hpp`). `StopLineHandler`
+  (kind ID `stop_line`, formerly `StopSignHandler` / `stop_sign`: it never read a sign) asks it where the
+  line is. The answer is the camera's stop line, when there is no course expectation (Basic, which is
+  unchanged) or the camera sees it within `camera_agreement_m` (0.30 m) of where the route says it is;
+  otherwise the overlay line's place on the route (`expected_stop_ahead`, through `ArcLengthPath`) minus
+  the car's `route_s_m`, plus `route_margin_m` (0.15 m, so the car stops short); the route is used only
+  while the matcher is LOCALISED. A sign the camera confirms (`BasicEvidence::confirmed_sign_type`) is a
+  cross-check only: with a course, a stop or yield sign that disagrees with the line's rule holds the car
+  with the reason "A confirmed sign disagrees with the course's rule for this stop line", which the
+  decision record carries; it never changes the distance. The matcher still uses camera lines as snaps
+  (its jump gate). Provisional, sim values: both distances; nothing here is calibrated on the car.
+  Handlers also read one position, `HandlerInput::along_track_m`: the route `s` when the evidence has a
+  route cursor, otherwise the odometry progress (`along_track`, the one place that chooses). Not wired to
+  a running node yet: the Basic adapter supplies no route cursor and no confirmed sign, and the
+  Crosswalk handler still reads the stop line's camera distance only to know the intersection mark is in
+  view. T9 supplies the expected stop and the sign.
 - **Route cursor hook** (`route_cursor.hpp`). `RouteCursor` (edge ID, distance along it, `route_s_m` along the whole route so the two passes of an edge differ, and the matcher's status) is
   the one input a route-following handler reads (`HandlerInput::route`). `route_cursor_from_progress` (`route_progress_cursor.hpp`) turns the course matcher's
   `RouteProgress` into it (no cursor while uninitialised or lost); no handler is handed it until T9. `sim_route_driver` (a test driver) refuses to start outside a Simulation session through the shared [sim guard](../uamc_sim_guard/README.md); it stays here because it uses the practice driving library, and goes at T9. Mission does not estimate
@@ -215,6 +242,21 @@ bypass keeps the last steering for the sensor timeout (`SteeringHold`); a
 persistent failure is still lost evidence. Qualification loads no bypass
 tracker. This simulation setting does not validate other geometry or physical
 operation.
+
+The intersection and crosswalk right of way come from `/perception/zones` (`ZoneObservation`,
+T8f-c): the zones named by `course_intersection_zone_id` and `course_crosswalk_zone_id` (required
+for Basic, no default; the session's Basic scene names them), paired with the course-feature image
+in `meta.inputs[0]`. An absent zone is an area not observed. Clear, occupied and unknown are the
+one `uamc_assessment::Coverage` (mission's own `CourseCondition` is gone).
+
+Every Basic number (`basic_*`, `course_intersection_length_m`, `course_crosswalk_length_m`,
+`course_pair_max_skew_s`, `paint_center_spacing_m`, the two permissions) is a required session
+parameter with no code default, and `BasicLimits` has no default values (T8f-c, audit finding 1):
+the session's Basic scene (`uamc_sim/config/basic_practice.json`, through the effective session)
+is their one source, and a launch that leaves one out fails when the node starts. The finish band
+is read under the parameter names the task definition gives it (`TaskDefinition::finish`), the
+same names motion authority reads. Tests take their numbers from `test/basic_test_session.hpp`
+and `test/basic_test_parameters.hpp`.
 
 The first bypass state preserves the checked lane image and scan for departure
 proof. Later bypass states reference independently current course-feature and

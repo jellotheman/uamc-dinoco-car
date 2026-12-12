@@ -14,7 +14,7 @@ import rclpy
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rosgraph_msgs.msg import Clock
 from uamc_interfaces.action import DrivePractice
-from uamc_interfaces.msg import CrossingOccupancy
+from uamc_interfaces.msg import ZoneObservation, ZoneState
 
 from practice_smoke import PracticeProbe, child_pid, stop_from_other_client
 
@@ -43,7 +43,7 @@ class BasicProbe(PracticeProbe):
         self.occupancy = None
         self.create_subscription(Clock, '/clock', lambda m: self.observe('clock', m.clock),
                                  QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
-        self.create_subscription(CrossingOccupancy, '/perception/crossing_occupancy',
+        self.create_subscription(ZoneObservation, '/perception/zones',
                                  lambda m: self.observe('occupancy', m), 10)
 
     def start_async(self, arm_id, session_id=None):
@@ -134,18 +134,19 @@ def confirm_removal(probe, settings, evidence, trace):
     })
 
 
-def hold_crossing(probe, dwell, trace):
+def hold_crossing(probe, dwell, trace, crosswalk_zone):
     uncertain = trace['case'] == 'uncertain'
     reason = 'fresh clearance' if uncertain else 'occupied'
-    coverage = CrossingOccupancy.UNKNOWN if uncertain else CrossingOccupancy.OCCUPIED
+    coverage = ZoneState.UNKNOWN if uncertain else ZoneState.OCCUPIED
 
     def current():
-        occupancy = probe.occupancy
+        zones = probe.occupancy
+        crosswalk = next((z for z in zones.zones if z.zone_id == crosswalk_zone), None) \
+            if zones is not None else None
         return (
-            probe.held('yield_crosswalk', (reason,)) and occupancy is not None
-            and occupancy.valid and occupancy.crosswalk_observed
-            and occupancy.crosswalk_coverage == coverage
-            and 0 <= probe.sim_time() - seconds(occupancy.header.stamp) <= probe.sensor_timeout
+            probe.held('yield_crosswalk', (reason,)) and crosswalk is not None
+            and zones.meta.valid and crosswalk.occupancy == coverage
+            and 0 <= probe.sim_time() - seconds(zones.header.stamp) <= probe.sensor_timeout
         )
 
     probe.await_condition(current, 55, f'Crossing hold with {reason}')
@@ -192,7 +193,8 @@ def trial(probe, scenario, launch_log, destination, trace):
         trace['operator_stop_requested_s'] = probe.sim_time()
         stop_from_other_client(probe)
     else:
-        hold_crossing(probe, dwell + 0.10, trace)
+        hold_crossing(probe, dwell + 0.10, trace,
+                      settings['scene']['basic']['conflict_zones']['crosswalk'])
         if scenario == 'stale':
             perception = child_pid(launch_log, 'stopping_assessment')
             trace['perception_suspended_s'] = probe.sim_time()
@@ -204,7 +206,7 @@ def trial(probe, scenario, launch_log, destination, trace):
                 os.kill(perception, signal.SIGCONT)
                 trace['perception_resumed_s'] = probe.sim_time()
             probe.await_condition(
-                lambda: probe.occupancy and probe.occupancy.valid
+                lambda: probe.occupancy and probe.occupancy.meta.valid
                 and seconds(probe.occupancy.header.stamp) > trace['perception_resumed_s'],
                 10, 'Reacquired original-stamped occupancy',
             )

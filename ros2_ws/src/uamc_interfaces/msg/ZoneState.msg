@@ -1,5 +1,5 @@
-# Occupancy of one named zone (ring yield zone, junction exit, crossing).
-# Values match the existing Basic coverage constants.
+# Occupancy of one named conflict area (see ZoneObservation). The values are the one
+# unknown/clear/occupied definition (uamc_assessment::Coverage; mission pins them).
 uint8 UNKNOWN=0
 uint8 CLEAR=1
 uint8 OCCUPIED=2

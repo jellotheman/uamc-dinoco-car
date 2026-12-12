@@ -113,7 +113,9 @@ protected:
     auto options = rclcpp::NodeOptions().context(context_);
     node_ = std::make_shared<rclcpp::Node>("terminal_continuity_fixture", options);
     options.parameter_overrides({
-      {"session_id", "test_session"}, {"standstill_dwell_s", standstill_dwell()},
+      {"session_id", "test_session"},
+      {"wheelbase", 0.232}, {"max_steering", 0.5}, {"footprint_front", 0.30}, {"footprint_rear", 0.10},
+      {"footprint_half_width", 0.125}, {"standstill_dwell_s", standstill_dwell()},
       {"command_timeout_s", command_timeout()},
       {"sensor_timeout_s", sensor_timeout()}, {"use_sim_time", use_sim_clock()},
       {"task", basic_task() ? "basic_heat" : "obstacle_stop"}
@@ -911,7 +913,8 @@ TEST(TypedAuthorityService, StopIsAvailableForCurrentDisarmedSession)
   rclcpp::InitOptions init;
   init.set_domain_id(77);
   context->init(0, nullptr, init);
-  auto options = rclcpp::NodeOptions().context(context).parameter_overrides({{"session_id", "typed_session"}});
+  auto options = rclcpp::NodeOptions().context(context).parameter_overrides(
+    {{"session_id", "typed_session"}, {"max_steering", 0.5}, {"footprint_front", 0.30}});
   auto authority = uamc::make_motion_authority(options);
   auto client_node = std::make_shared<rclcpp::Node>("typed_stop_fixture", options);
   auto client = client_node->create_client<uamc_interfaces::srv::StopAuthority>("/authority/stop");

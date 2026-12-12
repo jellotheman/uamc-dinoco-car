@@ -41,7 +41,7 @@ TEST(RouteDriver, DrivesTheWholeRouteWithinAFewCentimetresWithAnOffsetOdometryFr
   const auto course = uamc_course::CourseSnapshot::build(
     uamc_course::load_graphml_file(kData + "/Competition_track_graph.graphml"),
     uamc_course::load_overlay_file(kData + "/practice_intermediate_section_overlay.yaml"));
-  const auto path = uamc_course::plan_route_reference(*course, "start_route", {"318", "333"}, "227");
+  const auto path = uamc_course::plan_route_reference(*course, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{});
   uamc::TrackerConfig config;
   config.name = "route";
   config.wheelbase_m = kWheelbase;

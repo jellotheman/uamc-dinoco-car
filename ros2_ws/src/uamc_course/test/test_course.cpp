@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -405,7 +407,7 @@ TEST(Overlay, PracticeSectionLoadsAndResolves)
   EXPECT_EQ(overlay.roundabouts[0].entries.size(), 3U);
   EXPECT_EQ(overlay.parking_bays.size(), 2U);
   EXPECT_EQ(overlay.parking_bays[1].entry, "reverse");
-  ASSERT_EQ(overlay.zones.size(), 3U);
+  ASSERT_EQ(overlay.zones.size(), 4U);
   EXPECT_EQ(overlay.zones[1].kind, "bus_lane");
   EXPECT_EQ(overlay.zones[1].rules.at(0).params.at("allowed"), "bus_only");
   EXPECT_EQ(overlay.zones[2].polygon.size(), 4U);
@@ -513,6 +515,166 @@ TEST(OverlayValidation, ClosuresFeedThePlanner)
   EXPECT_EQ(course->active_closed_edges(), (std::vector<EdgeId>{3}));
 }
 
+// A speed limit and a closure each have one encoding (T8f-a): a zone `speed_limit` rule and a
+// `closures` entry. A malformed or empty speed zone is an error, never a missing limit.
+std::shared_ptr<const CourseSnapshot> square_course(const std::string & zones)
+{
+  const auto xml = tiny_graphml(
+    {{"A", {0, 0}}, {"B", {1, 0}}, {"C", {1, 1}}, {"D", {5, 5}}},
+    {{"A", "B", "1"}, {"B", "C", "2"}, {"C", "D", "3"}});
+  return CourseSnapshot::build(parse_graphml(xml, "d"), overlay_from(zones));
+}
+
+TEST(OverlayValidation, APolygonOnlySpeedZoneLimitsTheEdgesInsideIt)
+{
+  // Edge 1's midpoint (0.5, 0) and edge 2's (1, 0.5) are inside; edge 3's (3, 3) is not.
+  const auto course = square_course(
+    "zones:\n  - id: z\n    kind: speed\n    polygon: [[-0.2, -0.2], [1.2, -0.2], [1.2, 1.2], [-0.2, 1.2]]\n"
+    "    rules:\n      - {type: speed_limit, params: {speed_mps: \"0.3\"}}\n");
+  EXPECT_EQ(course->zone_edges("z"), (std::vector<EdgeId>{1, 2}));
+  EXPECT_EQ(course->speed_limits(), (std::map<EdgeId, double>{{1, 0.3}, {2, 0.3}}));
+}
+
+TEST(OverlayValidation, OverlappingSpeedZonesKeepTheLowestLimit)
+{
+  const auto course = square_course(
+    "zones:\n  - {id: a, kind: speed, edges: [1, 2], rules: [{type: speed_limit, params: {speed_mps: \"0.5\"}}]}\n"
+    "  - {id: b, kind: speed, edges: [2], rules: [{type: speed_limit, params: {speed_mps: \"0.2\"}}]}\n");
+  EXPECT_EQ(course->speed_limits(), (std::map<EdgeId, double>{{1, 0.5}, {2, 0.2}}));
+}
+
+TEST(OverlayValidation, AMalformedOrEmptySpeedZoneIsRefused)
+{
+  for (const std::string speed : {"fast", "0", "-1", "0.3m", "nan", ""}) {
+    try {
+      square_course(
+        "zones:\n  - {id: z, kind: speed, edges: [1], rules: [{type: speed_limit, params: {speed_mps: \"" +
+        speed + "\"}}]}\n");
+      FAIL() << "speed_mps '" << speed << "' was accepted";
+    } catch (const CourseError & error) {
+      EXPECT_TRUE(error.has_code("overlay.value")) << speed;
+    }
+  }
+  EXPECT_THROW(
+    square_course("zones:\n  - {id: z, kind: speed, edges: [1], rules: [{type: speed_limit}]}\n"),
+    CourseError);
+  // A polygon that contains no edge midpoint gives no limit, which is an error.
+  EXPECT_THROW(
+    square_course(
+      "zones:\n  - id: z\n    kind: speed\n    polygon: [[10, 10], [11, 10], [11, 11]]\n"
+      "    rules:\n      - {type: speed_limit, params: {speed_mps: \"0.3\"}}\n"),
+    CourseError);
+}
+
+TEST(OverlayValidation, TheOldSpeedHintsListAndAClosedZoneRuleAreRefused)
+{
+  EXPECT_THROW(
+    square_course("speed_hints:\n  - {id: sh, edges: [1], speed_mps: 0.5}\n"), CourseError);
+  try {
+    square_course(
+      "zones:\n  - {id: z, kind: bus_lane, edges: [1], rules: [{type: lane_use, params: {penalty: closed}}]}\n");
+    FAIL();
+  } catch (const CourseError & error) {
+    EXPECT_TRUE(error.has_code("overlay.value"));
+  }
+}
+
+// A stop line's rule has one encoding: its `kind` (stop, yield or signal). Everything else that
+// speaks about the rule must agree with it, and a contradiction is a build error (T8f-b).
+std::vector<Issue> rule_issues(const std::string & body)
+{
+  const auto xml = tiny_graphml(
+    {{"A", {0, 0}}, {"B", {1, 0}}, {"C", {1, 1}}, {"D", {5, 5}}},
+    {{"A", "B", "1"}, {"B", "C", "2"}, {"C", "D", "3"}});
+  return issues_of_build(parse_graphml(xml, "d"), overlay_from(body));
+}
+
+const char * const LINES =
+  "stop_lines:\n  - {id: sl_stop, edge: 1, offset_m: 0.5, kind: stop}\n"
+  "  - {id: sl_yield, edge: 2, offset_m: 0.5, kind: yield}\n"
+  "  - {id: sl_signal, edge: 3, offset_m: 0.5, kind: signal}\n";
+
+TEST(OverlayRules, AgreeingEncodingsBuild)
+{
+  EXPECT_TRUE(rule_issues(
+      std::string(LINES) +
+      "signals:\n  - {id: tl, stop_line: sl_signal, movements: [{id: m, from_edge: 1, to_edge: 2}]}\n"
+      "signs:\n  - {id: sg_stop, type: stop, stop_line: sl_stop, edge: 1, offset_m: 0.6}\n"
+      "  - {id: sg_yield, type: yield, stop_line: sl_yield, edge: 2, offset_m: 0.6}\n"
+      "  - {id: sg_round, type: roundabout, edge: 2, offset_m: 0.1}\n").empty());
+}
+
+TEST(OverlayRules, ASignalMayOnlyControlASignalLine)
+{
+  EXPECT_TRUE(has_code(
+      rule_issues(
+        std::string(LINES) +
+        "signals:\n  - {id: tl, stop_line: sl_stop, movements: [{id: m, from_edge: 1, to_edge: 2}]}\n"
+        "  - {id: tl2, stop_line: sl_signal, movements: [{id: m2, from_edge: 1, to_edge: 2}]}\n"),
+      "overlay.rule_conflict"));
+}
+
+TEST(OverlayRules, EverySignalLineNeedsASignal)
+{
+  EXPECT_TRUE(has_code(rule_issues(LINES), "overlay.rule_conflict"));
+}
+
+TEST(OverlayRules, AStopOrYieldSignNamesALineOfItsOwnKind)
+{
+  const auto signal = std::string(
+    "signals:\n  - {id: tl, stop_line: sl_signal, movements: [{id: m, from_edge: 1, to_edge: 2}]}\n");
+  // A stop sign on a yield line: the entry would say yield and stop at once.
+  EXPECT_TRUE(has_code(
+      rule_issues(
+        std::string(LINES) + signal +
+        "signs:\n  - {id: s, type: stop, stop_line: sl_yield, edge: 2, offset_m: 0.6}\n"),
+      "overlay.rule_conflict"));
+  EXPECT_TRUE(has_code(
+      rule_issues(
+        std::string(LINES) + signal +
+        "signs:\n  - {id: s, type: yield, stop_line: sl_stop, edge: 1, offset_m: 0.6}\n"),
+      "overlay.rule_conflict"));
+  // A stop sign that names no line, or an unknown one.
+  EXPECT_TRUE(has_code(
+      rule_issues(
+        std::string(LINES) + signal + "signs:\n  - {id: s, type: stop, edge: 1, offset_m: 0.6}\n"),
+      "overlay.rule_conflict"));
+  EXPECT_TRUE(has_code(
+      rule_issues(
+        std::string(LINES) + signal +
+        "signs:\n  - {id: s, type: stop, stop_line: nowhere, edge: 1, offset_m: 0.6}\n"),
+      "overlay.unknown_ref"));
+  // Only a rule sign names a line.
+  EXPECT_TRUE(has_code(
+      rule_issues(
+        std::string(LINES) + signal +
+        "signs:\n  - {id: s, type: parking, stop_line: sl_stop, edge: 1, offset_m: 0.6}\n"),
+      "overlay.rule_conflict"));
+}
+
+TEST(OverlayRules, ARoundaboutEntryOnlyYields)
+{
+  const std::string ring =
+    "roundabouts:\n  - {id: rb, ring_edges: [3], entries: [{id: en, edge: 1}, {id: en2, edge: 2}]}\n";
+  const std::string signal =
+    "signals:\n  - {id: tl, stop_line: sl_signal, movements: [{id: m, from_edge: 1, to_edge: 2}]}\n";
+  // sl_stop sits on entry edge 1, sl_yield on entry edge 2: only the stop line conflicts.
+  const auto issues = rule_issues(std::string(LINES) + signal + ring);
+  EXPECT_TRUE(has_code(issues, "overlay.rule_conflict"));
+  EXPECT_EQ(issues.size(), 1U);
+}
+
+TEST(OverlayRules, ThePracticeOverlayHasOneRulePerApproach)
+{
+  const auto course = practice_course();
+  // The ring entry from node 342 yields: its line, its roundabout entry and the ring zone agree,
+  // and no stop sign contradicts them.
+  EXPECT_EQ(course->find_landmark("sl_ring_342")->kind, LandmarkKind::StopLine);
+  for (const auto & sign : course->overlay().signs) {
+    EXPECT_NE(sign.type, "stop") << sign.id;
+  }
+}
+
 TEST(OverlayValidation, AcceptsEmptyAndRejectsMalformedYaml)
 {
   EXPECT_NO_THROW(overlay_from(""));
@@ -601,6 +763,18 @@ TEST(OverlayValidation, ZoneNeedsGeometryAndRules)
 {
   const auto overlay = overlay_from("zones:\n  - {id: z, kind: fog}\n");
   EXPECT_TRUE(has_code(issues_of_build(real_graph(), overlay), "overlay.value"));
+}
+
+// T8f-a: the one parse of an edge ID carried as text in ROS messages.
+TEST(EdgeIdText, ParsesWholeNumbersInRangeAndNothingElse)
+{
+  EXPECT_EQ(parse_edge_id("1069"), std::optional<EdgeId>(1069));
+  EXPECT_EQ(parse_edge_id("0"), std::optional<EdgeId>(0));
+  EXPECT_EQ(parse_edge_id("65535"), std::optional<EdgeId>(65535));
+  for (const std::string bad : {"", "65536", "-1", "12a", " 12", "1.5", "edge"}) {
+    EXPECT_FALSE(parse_edge_id(bad)) << bad;
+  }
+  EXPECT_EQ(edge_id_text(1069), "1069");
 }
 
 }  // namespace

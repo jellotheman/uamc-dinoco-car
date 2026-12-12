@@ -56,7 +56,7 @@ struct Rectangle
     overlay.starts.push_back({"start", "N0", 0.0, 0.0, 0.0});
     overlay.stop_lines.push_back({"sl_1", 1, 4.0, "stop"});
     overlay.crosswalks.push_back({"cw_3", 3, 4.0, 0.3});
-    overlay.signs.push_back({"sign_2", "stop", 2, 3.0});
+    overlay.signs.push_back({"sign_2", "stop", 2, 3.0, "sl_1"});
     overlay.signs.push_back({"sign_3", "roundabout", 3, 5.0});
     overlay.stop_lines.push_back({"sl_sig", 3, 2.0, "signal"});
     overlay.signals.push_back({"tl_3", "sl_sig", {{"tl_3_to_4", 3, 4}}});

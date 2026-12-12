@@ -6,13 +6,16 @@
 #include <string>
 
 #include "uamc_course/error.hpp"
+#include "uamc_course/reference.hpp"
 #include "uamc_course/snapshot_json.hpp"
 
 int main(int argc, char ** argv)
 {
   std::string graph, overlay, out;
   uamc_course::PlannedRoute route;
+  uamc_course::ReferenceConfig reference;
   bool has_route = false;
+  bool has_radius = false;
   for (int i = 1; i < argc; ++i) {
     const std::string arg = argv[i];
     const bool has_value = i + 1 < argc;
@@ -32,9 +35,14 @@ int main(int argc, char ** argv)
       }
     } else if (arg == "--route-to" && has_value) {
       route.to = argv[++i];
+    } else if (arg == "--min-radius" && has_value) {
+      reference.min_radius_m = std::stod(argv[++i]);
+      has_radius = true;
+    } else if (arg == "--spacing" && has_value) {
+      reference.spacing_m = std::stod(argv[++i]);
     } else {
       std::cerr << "usage: course_export --graph FILE.graphml --overlay FILE.yaml [--out FILE.json]\n"
-        "  [--route-start START_ID --route-via NODE,NODE --route-to NODE]\n";
+        "  [--route-start START_ID --route-via NODE,NODE --route-to NODE --min-radius METRES [--spacing METRES]]\n";
       return 2;
     }
   }
@@ -49,7 +57,11 @@ int main(int argc, char ** argv)
       std::cerr << "course_export: --route-start and --route-to go together\n";
       return 2;
     }
-    const std::string json = has_route ? uamc_course::snapshot_to_json(*course, route) :
+    if (has_route && !has_radius) {
+      std::cerr << "course_export: a route needs --min-radius (the car's minimum turning radius)\n";
+      return 2;
+    }
+    const std::string json = has_route ? uamc_course::snapshot_to_json(*course, route, reference) :
       uamc_course::snapshot_to_json(*course);
     if (out.empty()) {
       std::cout << json;

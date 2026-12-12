@@ -5,7 +5,7 @@ The Basic observation bindings use two separate recorded streams.
 | Topic | Message | Time and validity |
 | --- | --- | --- |
 | `/perception/course_features` | `CourseFeatures` | Header identifies the original color image. A valid ground view reports explicit observed flags for the stop, crosswalk and finish edges. Distances are forward from the rear axle in the acquisition-time body frame. |
-| `/perception/crossing_occupancy` | `CrossingOccupancy` | Header identifies the original scan and `camera_stamp` identifies its paired input. A valid pair may report an unobserved region or Unknown coverage. Only observed Clear coverage resolves the region; consumers also check both original sources for freshness. |
+| `/perception/zones` | `ZoneObservation` | Header identifies the original scan; `meta.inputs` holds the paired camera image, then the scan. One `ZoneState` per conflict area whose mark the camera saw (the session's `course_intersection_zone_id`, `course_crosswalk_zone_id`); an area not observed is absent. Coverage may be Unknown. Only observed Clear resolves the area; consumers also check both original sources for freshness. Before T8f-c this was `CrossingOccupancy` on `/perception/crossing_occupancy` (archived, still read for old recordings). |
 
 
 See the [interface control document](../../../docs/design/interface-control.md)
@@ -55,7 +55,7 @@ fields hold the stable string IDs of the course overlay. See the
 | `SignalObservation` (`SignalState`) | Red, yellow, green or unknown per controlled movement. |
 | `SignObservation` (`SignInstance`) | Voted signs with class, matched landmark and optional range. |
 | `BayObservation` (`BayState`) | Free, occupied or unknown per bay, with optional relative pose. |
-| `ZoneObservation` (`ZoneState`) | Clear, occupied or unknown per zone (ring yield, junction exit). |
+| `ZoneObservation` (`ZoneState`) | Clear, occupied or unknown per conflict area: an overlay zone (ring yield, junction exit), a crosswalk, or the Basic intersection and crosswalk (the one conflict-area message, T8f-c). |
 | `ObjectObservation` (`ObjectInstance`) | Car, pedestrian or obstacle with pose and optional velocity. |
 | `DecisionRecord` (`HandlerProposal`) | One record per tick: every handler's proposal and the chosen cap, hold and path owner. |
 
