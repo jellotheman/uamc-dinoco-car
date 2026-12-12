@@ -38,9 +38,10 @@ if(BUILD_TESTING)
   target_link_libraries(route_localizer_test route_localizer)
   target_compile_definitions(route_localizer_test PRIVATE
     UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
-  # ROS domain 82 is this package's (see the testing guide's domain table).
-  ament_add_gtest(course_matcher_node_test test/test_course_matcher_node.cpp
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=82 TIMEOUT 120)
+  # Each run gets its own ROS domain from the isolated runner.
+  find_package(ament_cmake_ros REQUIRED)
+  ament_add_ros_isolated_gtest(course_matcher_node_test test/test_course_matcher_node.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST TIMEOUT 120)
   target_link_libraries(course_matcher_node_test course_matcher_node)
   ament_target_dependencies(course_matcher_node_test tf2_msgs)
   target_compile_definitions(course_matcher_node_test PRIVATE

@@ -22,6 +22,7 @@
   <depend>yaml-cpp</depend>
   <depend>uamc_tracking</depend>
   <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_ros</test_depend>
   <!-- The mission+host test loads the Nav2 host by class name. -->
   <test_depend>uamc_tracking_nav2</test_depend>
   <export><build_type>ament_cmake</build_type></export>

@@ -25,7 +25,9 @@ from uamc_bringup.tracker_params import (
 )
 
 BRINGUP = Path(__file__).resolve().parents[1]
-DOMAIN = '92'
+# The test's own ROS domain: the one ament_cmake_ros's isolated runner picked for this run
+# (so parallel tests never meet), or 92 when the file is run by hand.
+DOMAIN = os.environ.get('ROS_DOMAIN_ID') or '92'
 TRACKERS = BRINGUP / 'config/trackers.yaml'
 
 # The plan's table, as values the file must hold. `lookahead_dist` is not here: it comes from the
@@ -145,11 +147,13 @@ def forced_environment(base):
     return env
 
 
-def test_cmake_registers_the_same_domain():
+def test_cmake_registers_the_test_on_an_isolated_domain():
+    # The domain comes from the isolated runner, not from a number pinned in CMake: a pinned
+    # one is shared by every checkout and run on the machine that pins the same number.
     registration = re.search(
-        r'ament_add_pytest_test\(trackers_config_test.*?ROS_DOMAIN_ID=(\d+)',
+        r'ament_add_ros_isolated_pytest_test\(trackers_config_test[^)]*\)',
         (BRINGUP / 'CMakeLists.txt').read_text(), re.DOTALL)
-    assert registration and registration.group(1) == DOMAIN
+    assert registration and 'ROS_DOMAIN_ID' not in registration.group(0)
 
 
 def test_the_host_ends_up_with_the_plan_table(rpp, tmp_path):

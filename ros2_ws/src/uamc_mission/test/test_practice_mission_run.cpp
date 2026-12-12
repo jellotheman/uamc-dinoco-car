@@ -1,6 +1,7 @@
 // Integration runs for the practice mission node against a simulated motion
 // authority: the ROS action status must agree with the run result that the
 // authority status confirms, whatever the order of cancellation and fault.
+#include <cstdlib>
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -29,6 +30,18 @@
 #include "uamc_interfaces/srv/fault_run.hpp"
 #include "uamc_interfaces/srv/register_run.hpp"
 #include "uamc_mission/practice_mission.hpp"
+
+namespace
+{
+// The ROS domain this test's context uses: the one the test runner gave this process (the
+// isolated runner picks a free one per run, so that parallel tests never meet), or `fallback`
+// when the binary is started by hand.
+int test_domain_id(int fallback)
+{
+  const char * text = std::getenv("ROS_DOMAIN_ID");
+  return (text != nullptr && *text != '\0') ? std::atoi(text) : fallback;
+}
+}  // namespace
 
 namespace
 {
@@ -215,7 +228,7 @@ protected:
   {
     context_ = std::make_shared<rclcpp::Context>();
     rclcpp::InitOptions init;
-    init.set_domain_id(79);
+    init.set_domain_id(test_domain_id(79));
     context_->init(0, nullptr, init);
     auto options = rclcpp::NodeOptions().context(context_).parameter_overrides(
       {{"session_id", "mission_run_session"},

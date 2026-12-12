@@ -16,6 +16,7 @@
   <depend>uamc_task</depend>
   <depend>qtbase5-dev</depend>
   <test_depend>ament_cmake_gtest</test_depend>
+  <test_depend>ament_cmake_ros</test_depend>
   <test_depend>ament_cmake_pytest</test_depend>
   <test_depend>ament_index_python</test_depend>
   <test_depend>python3-numpy</test_depend>

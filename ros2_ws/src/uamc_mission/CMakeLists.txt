@@ -84,23 +84,26 @@ if(BUILD_TESTING)
   target_link_libraries(terminal_driver_test practice_driving)
   ament_add_gtest(route_progress_cursor_test test/test_route_progress_cursor.cpp)
   target_link_libraries(route_progress_cursor_test practice_mission_node)
-  ament_add_gtest(practice_mission_node_test test/test_practice_mission_run.cpp
+  find_package(ament_cmake_ros REQUIRED)
+  ament_add_ros_isolated_gtest(practice_mission_node_test test/test_practice_mission_run.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   target_link_libraries(practice_mission_node_test practice_mission_node)
-  ament_add_gtest(basic_mission_bypass_test test/test_basic_mission_bypass.cpp
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=81)
+  ament_add_ros_isolated_gtest(basic_mission_bypass_test test/test_basic_mission_bypass.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   target_link_libraries(basic_mission_bypass_test practice_mission_node)
-  # Mission with the Nav2 host, loaded by class name; the ROS domain is pinned.
+  # Mission with the Nav2 host, loaded by class name; each run has an isolated ROS domain.
   find_package(uamc_tracking_nav2 REQUIRED)
   # The bypass's points through the adapter to pure pursuit and to the host, and two hosts side by side.
-  ament_add_gtest(bypass_tracking_test test/test_bypass_tracking.cpp
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=93
+  ament_add_ros_isolated_gtest(bypass_tracking_test test/test_bypass_tracking.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
     TIMEOUT 180)
   target_link_libraries(bypass_tracking_test practice_driving)
   ament_target_dependencies(bypass_tracking_test geometry_msgs rclcpp tf2_ros)
-  ament_add_gtest(mission_nav2_host_test test/test_mission_nav2_host.cpp
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=90
-    TIMEOUT 120)
+  include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/uamc_sharded_gtest.cmake)
+  # SERIAL: the stale-lane and hold cases race 180-310 ms real-time windows.
+  uamc_add_sharded_gtest(mission_nav2_host_test SHARDS 4 ISOLATED SERIAL TIMEOUT 120
+    SOURCES test/test_mission_nav2_host.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   target_link_libraries(mission_nav2_host_test practice_mission_node)
   ament_target_dependencies(mission_nav2_host_test diagnostic_msgs nav_msgs rclcpp rclcpp_action tf2_ros uamc_interfaces)
 endif()

@@ -26,7 +26,9 @@ import pytest
 
 PACKAGE = Path(__file__).resolve().parents[1]
 FIXTURE = PACKAGE / 'test/rpp_params.yaml'
-DOMAIN = '89'
+# The test's own ROS domain: the one ament_cmake_ros's isolated runner picked for this run
+# (so parallel tests never meet), or 89 when the file is run by hand.
+DOMAIN = os.environ.get('ROS_DOMAIN_ID') or '89'
 
 # The A6-sim plan, "RPP parameters in the sim": every value that differs from the Nav2 1.3.14
 # default (parameter_handler.cpp:36-110), plus the ones the plan pins to a stated value.
@@ -103,11 +105,13 @@ def test_forced_environment_overrides_a_hostile_one():
     assert env == {'ROS_DOMAIN_ID': DOMAIN, 'ROS_AUTOMATIC_DISCOVERY_RANGE': 'LOCALHOST'}
 
 
-def test_cmake_registers_the_same_domain():
+def test_cmake_registers_the_test_on_an_isolated_domain():
+    # The domain comes from the isolated runner, not from a number pinned in CMake: a pinned
+    # one is shared by every checkout and run on the machine that pins the same number.
     registration = re.search(
-        r'ament_add_pytest_test\(nav2_host_process_test.*?ROS_DOMAIN_ID=(\d+)',
+        r'ament_add_ros_isolated_pytest_test\(nav2_host_process_test[^)]*\)',
         (PACKAGE / 'CMakeLists.txt').read_text(), re.DOTALL)
-    assert registration and registration.group(1) == DOMAIN
+    assert registration and 'ROS_DOMAIN_ID' not in registration.group(0)
 
 
 def test_runs_100_cycles_and_exits_cleanly(probe):

@@ -1,5 +1,6 @@
 // Deterministic integration tests for Basic bypass departure through the
 // practice_mission_node seam with simulated ROS clock and sensor topics.
+#include <cstdlib>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -38,6 +39,17 @@
 #include "uamc_interfaces/srv/fault_run.hpp"
 #include "uamc_interfaces/srv/register_run.hpp"
 #include "uamc_mission/practice_mission.hpp"
+
+namespace
+{
+// The ROS domain of this test's context: the one the isolated test runner picked for this run, or
+// `fallback` when the binary is started by hand.
+int test_domain_id(int fallback)
+{
+  const char * text = std::getenv("ROS_DOMAIN_ID");
+  return (text != nullptr && *text != '\0') ? std::atoi(text) : fallback;
+}
+}  // namespace
 
 namespace
 {
@@ -199,7 +211,7 @@ protected:
   static void SetUpTestSuite()
   {
     rclcpp::InitOptions init;
-    init.set_domain_id(81);
+    init.set_domain_id(test_domain_id(81));
     rclcpp::init(0, nullptr, init);
   }
 

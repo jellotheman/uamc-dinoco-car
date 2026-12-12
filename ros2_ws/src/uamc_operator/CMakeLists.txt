@@ -46,11 +46,12 @@ if(BUILD_TESTING)
   ament_add_gtest(test_task_display test/test_task_display.cpp)
   target_compile_features(test_task_display PRIVATE cxx_std_17)
   target_link_libraries(test_task_display operator_core)
-  # Starts the installed view headless (Qt offscreen) against synthetic topics. ROS domain 80 is
-  # this package's (see the testing guide's domain table).
+  # Starts the installed view headless (Qt offscreen) against synthetic topics, on the ROS
+  # domain the isolated runner picks for the run.
   find_package(ament_cmake_pytest REQUIRED)
-  ament_add_pytest_test(view_launch_test test/test_view_launch.py
-    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=80 QT_QPA_PLATFORM=offscreen
+  find_package(ament_cmake_ros REQUIRED)
+  ament_add_ros_isolated_pytest_test(view_launch_test test/test_view_launch.py
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST QT_QPA_PLATFORM=offscreen
     TIMEOUT 180)
 endif()
 

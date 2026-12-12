@@ -219,8 +219,7 @@ def test_capture_saves_a_frame_on_each_enter(camera, tmp_path):
 
 
 def test_capture_without_a_camera_saves_nothing_and_says_so(tmp_path):
-    env = capture_environment()
-    env['ROS_DOMAIN_ID'] = '96'
+    env = capture_environment()  # a domain nobody publishes the camera on
     proc = subprocess.Popen(
         [sys.executable, str(SCRIPTS / 'camera_capture'), '--output', str(tmp_path / 'f'),
          '--every', '0.2'], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

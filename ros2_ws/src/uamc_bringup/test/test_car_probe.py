@@ -11,7 +11,8 @@ import time
 import pytest
 
 PROBE = Path(__file__).resolve().parents[1] / 'scripts/car_probe'
-DOMAIN = '91'
+# The ROS domain the isolated runner picked for this run (91, the car's, when run by hand).
+DOMAIN = os.environ.get('ROS_DOMAIN_ID') or '91'
 
 
 @pytest.fixture(scope='module')

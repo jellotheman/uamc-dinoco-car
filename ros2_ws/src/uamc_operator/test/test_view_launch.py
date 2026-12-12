@@ -22,6 +22,8 @@ from uamc_interfaces.msg import (
     SignalObservation, SignalState, TaskState)
 
 DATA = Path(__file__).resolve().parent / 'data'
+# The ROS domain the isolated runner picked for this run (80 when the file is run by hand).
+DOMAIN = os.environ.get('ROS_DOMAIN_ID') or '80'
 VIEW = Path(get_package_prefix('uamc_operator')) / 'lib/uamc_operator/practice_view'
 SCREENSHOTS = os.environ.get('UAMC_OPERATOR_SCREENSHOT_DIR')
 
@@ -124,13 +126,13 @@ def run_view(tmp_path, settings, name, publish=True, replay=False, with_map=True
     shutil.copy(DATA / 'course_view_intermediate.json', session.parent / 'course_view.json')
     png = (Path(SCREENSHOTS) if SCREENSHOTS else session.parent) / f'{name}.png'
     png.parent.mkdir(parents=True, exist_ok=True)
-    environment = {**os.environ, 'QT_QPA_PLATFORM': 'offscreen', 'ROS_DOMAIN_ID': '80',
+    environment = {**os.environ, 'QT_QPA_PLATFORM': 'offscreen', 'ROS_DOMAIN_ID': DOMAIN,
                    'ROS_AUTOMATIC_DISCOVERY_RANGE': 'LOCALHOST'}
     command = [str(VIEW), '--ros-args', '-p', f'settings_path:={session}',
                '-p', f'screenshot_path:={png}', '-p', 'screenshot_after_s:=3.0']
     if replay:
         command += ['-p', 'replay:=true']
-    os.environ.update(ROS_DOMAIN_ID='80', ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
+    os.environ.update(ROS_DOMAIN_ID=DOMAIN, ROS_AUTOMATIC_DISCOVERY_RANGE='LOCALHOST')
     rclpy.init()
     node = rclpy.create_node('operator_view_test')
     node.broadcaster = TransformBroadcaster(node)

@@ -51,7 +51,9 @@ from uamc_bringup.physical_profile import load_path
 
 BRINGUP = Path(__file__).resolve().parents[1]
 PROFILE = BRINGUP / 'config/physical_vehicle.yaml'
-DOMAIN = '86'
+# The test's own ROS domain: the one ament_cmake_ros's isolated runner picked for this run
+# (so parallel tests never meet), or 86 when the file is run by hand.
+DOMAIN = os.environ.get('ROS_DOMAIN_ID') or '86'
 
 IMU_HZ = 50.0
 WHEEL_HZ = 100.0
@@ -295,11 +297,13 @@ def test_domain_is_forced_whatever_the_caller_has_set(ros_context):
     assert ros_context.get_domain_id() == int(DOMAIN)
 
 
-def test_cmake_registers_the_same_domain():
+def test_cmake_registers_the_test_on_an_isolated_domain():
+    # The domain comes from the isolated runner, not from a number pinned in CMake: a pinned
+    # one is shared by every checkout and run on the machine that pins the same number.
     registration = re.search(
-        r'ament_add_pytest_test\(ekf_synthetic_test.*?ROS_DOMAIN_ID=(\d+)',
+        r'ament_add_ros_isolated_pytest_test\(ekf_synthetic_test[^)]*\)',
         (BRINGUP / 'CMakeLists.txt').read_text(), re.DOTALL)
-    assert registration and registration.group(1) == DOMAIN
+    assert registration and 'ROS_DOMAIN_ID' not in registration.group(0)
 
 
 class Recorder:
