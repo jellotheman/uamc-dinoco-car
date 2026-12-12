@@ -48,7 +48,7 @@ Contract: [IF-COURSE](../../../docs/design/interface-control.md#if-course).
 - **One arc-length parameterisation.** `ArcLengthPath` is the only definition of
   route `s`. Each `ReferencePoint` carries `s`, pose, signed curvature, the
   source edge ID, `dotted`, a speed hint (the lowest zone `speed_limit` rule
-  that covers the edge: see [speed limits and closures](#speed-limits-and-closures)) and a motion (`Forward`; `Reverse` is unused until T11). `project(x, y)`
+  that covers the edge: see [speed limits and closures](#speed-limits-and-closures)) and a motion (`Forward`; `Reverse` is unused by route tasks; only the sim-only parking maneuver reverses, planned in the bay frame). `project(x, y)`
   gives `(s, d, psi)` with `d` positive left, and an `s` window for routes that
   pass the same spot twice (T5's route cursor). `spans()`, `s_of_edge_offset`
   and `edge_offset_of_s` map between an (edge, offset) cursor and `s`.

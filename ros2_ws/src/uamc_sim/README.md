@@ -456,7 +456,7 @@ and puts the car at random poses with `set_pose`, as the T8b smoke does.
   session's ground or sky differs from the running one (about a minute each). `sessions.json` records each session's
   ground and sky and the source, licence and hash of every asset used. Ground and sky vary the background and the
   surface the sign sits against; they are not lighting.
-- **What it cannot give.** No pedestrian or second car until T11; no occlusion labels; renderer-only lighting;
+- **What it cannot give.** Static parked-car props in the bay neighbours (T11) but no pedestrian or moving car; no occlusion labels; renderer-only lighting;
   sky and ground pictures are not the venue (a C3 check).
 
 Tests: `test_dataset_labels.py`, `test_dataset_tools.py` (sessions, splits, effects, writer), `test_dataset_extras.py`, `test_backdrop.py` (asset cache, DDS, sky media), `test_sign_sheet.py`,

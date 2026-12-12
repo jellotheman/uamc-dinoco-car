@@ -51,7 +51,7 @@ the interface messages.
   detectable by one snap.
 - **Correction age.** `correction_stamp`, `correction_age_s` (odometry time since the last applied
   snap), `correction_size_m` and `correction_landmark_id`. `frozen` ignores corrections (parking
-  runs bay-relative, T11; nothing sets it yet).
+  runs bay-relative in mission (T11); nothing sets it yet).
 - **Correction smoothing (D3).** At an accepted snap `map` to `odom` does not step: the published
   transform blends from its current value to the new target over `correction_blend_m` (default
   0.4 m, D3 says 0.3 to 0.5 m) of **odometry travel**, not time, so a stopped car keeps the blend

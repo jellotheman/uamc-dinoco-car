@@ -293,8 +293,7 @@ with an oracle detector (boxes projected from the true poses, which measures vot
 light state alone) and with the configured model. The numbers are in the
 [decisions log](../../../docs/wiki/2026-12-10-increment-03-decisions.md#implementation-log). Only
 the COCO smoke model exists, so sign detection is partial, and nothing here is a detection
-accuracy: that is T8c's table and C3's real props. The sim has no pedestrian or second vehicle
-yet (T11), so the LiDAR object path is unit- and node-tested, not driven in the sim.
+accuracy: that is T8c's table and C3's real props. The sim has parked-car props (T11) but no pedestrian or moving vehicle, so the LiDAR object path is unit- and node-tested, not driven in the sim.
 
 **Tests:** `frame_voter_test`, `range_estimation_test`, `light_state_test`,
 `observation_pipeline_test` (synthetic frames, rendered housings, a LiDAR wall), `observation_node_test`

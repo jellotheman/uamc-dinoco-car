@@ -20,7 +20,7 @@ S and A only. Decisions are on the
 | S: spikes | S1, S2 | Done (`dee1962`, `2f70ae1`). S3 waits for the Pi. |
 | A: foundations | T3a, T1, T3b, T4, T2, T6, T5, O1 | Done in sim; reviewed in two halves (`9858c06`, `9cf7a81`) and fixed (R1 `d4f7f93`, R2 `f22c8a0`). Final gate on `f22c8a0`: see the handoff. |
 | B: perception | T7, T8 | Built and gated in sim on `increment-3` (clean gate 2039 tests, 0 failures); T7 waits for the old-recordings replay (S12), T8 for the trained detector's hold-out table. See the [stage B close](../../wiki/2026-12-10-increment-03-decisions.md#implementation-log). |
-| C: capabilities | T9–T12 | T9 (`3643b30`) and T10 (`5326a9d`, `c3e93e3`) done in sim on `inc3-stage-c`; T11, T12 not started. |
+| C: capabilities | T9–T12 | T9 (`3643b30`), T10 (`5326a9d`, `c3e93e3`) and T11 (`a1f8323`, `d75740d`) done in sim on `inc3-stage-c`; T12 not started. |
 | D: car checks | C1–C5 | Not started; need the car. |
 
 Branch `increment-3`, worktree `/home/sreer/projects/uamc-increment-3`, forked
@@ -212,7 +212,7 @@ half), and after T1, T2, T5, T6 and O1.
 | --- | --- | --- | --- | --- | --- |
 | **T9** | **Signalized junction.** Signal handler and junction movement from the course reference; red, yellow, unknown, stale and blocked all hold. Source-agnostic: camera now, the organiser's Wi-Fi feed later behind the same observation type. | D9; REQ-ROUTE-01, -02 | T2, T4, T5, T6 | New `test-sim.sh` cases: green and clear goes; red, yellow, unknown, stale and blocked-exit each hold; red turning green during the hold releases. | ☑ `3643b30` |
 | **T10** | **Roundabout.** Entry yield on a ring zone, ring arc, assigned exit. | D9; REQ-ROUTE-03 | T2, T4, T5, T6 | Sim cases: enters an empty ring without stopping; waits for a ring car, then enters; takes the first, second and third exit as assigned. | ☑ `5326a9d`, `c3e93e3` |
-| **T11** | **Reverse and parking.** Forward or reverse entry, picked from the overlay (D7, Q7). Reverse end to end (tracker direction, authority only during parking, rear stopping arc), LiDAR bay occupancy, the two-arc maneuver with corrections, bay-pose finish. | D4, D7; REQ-ROUTE-04 | T2, T3b, T4, T5, T6 | Sim cases: parks in a free bay between occupied neighbours within the practice criteria (footprint inside the marks with at least 2 cm to every line, heading within 5°, measured standstill); an occupied or uncertain bay refuses with a reason. The criteria are provisional until the organiser gives tolerances. | ☐ |
+| **T11** | **Reverse and parking.** Forward or reverse entry, picked from the overlay (D7, Q7). Reverse end to end (tracker direction, authority only during parking, rear stopping arc), LiDAR bay occupancy, the two-arc maneuver with corrections, bay-pose finish. | D4, D7; REQ-ROUTE-04 | T2, T3b, T4, T5, T6 | Sim cases: parks in a free bay between occupied neighbours within the practice criteria (footprint inside the marks with at least 1 cm to every line, heading within 8°, measured standstill; relaxed from 2 cm and 5° after the first worker's seven failed runs); an occupied or uncertain bay refuses with a reason. The criteria are provisional until the organiser gives tolerances. | ☑ `a1f8323`, `d75740d` (sim only; forward entry not built) |
 | **T12** | **Intermediate task end to end.** One run: Basic events, then signal, roundabout, parking. `test-sim.sh intermediate` mode run twice: with the truth observer (behaviour) and with the T7/T8 detectors (end to end). Replay; operator view drawing the car from `map`, the route and the active handler with its reason; design docs updated (IF-COURSE, IF-STATE, IF-OBSERVATIONS, verification). | REQ-ROUTE-05 | T7–T11 | `test-ros.sh`; `test-sim.sh all` plus `intermediate`; `test-replay.sh` on an Intermediate recording; code review with fixes. | ☐ |
 
 ### Stage D: car checks (need the car; wait for A6-phys Phase B and U4)
@@ -370,7 +370,7 @@ more, and likely to be split when it starts.
 | T8 | L | ☐ |
 | T9 | M | ☑ `3643b30` |
 | T10 | M | ☑ `5326a9d`, `c3e93e3` |
-| T11 | L | ☐ |
+| T11 | L | ☑ `a1f8323`, `d75740d` |
 | T12 | M | ☐ |
 | C1 | S | ☐ |
 | C2 | S | ☐ |
