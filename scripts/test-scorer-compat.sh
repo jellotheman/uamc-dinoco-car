@@ -108,13 +108,16 @@ elif ! python3 -c 'import uamc_bringup.archive, uamc_interfaces.msg' >/dev/null 
   set -u
   temp_ws=$(mktemp -d "${TMPDIR:-/tmp}/uamc-scorer-ws.XXXXXXXX")
   echo "==> Building clean ROS 2 workspace in $temp_ws"
-  if ! MAKEFLAGS=${MAKEFLAGS:--j2} colcon --log-base "$temp_ws/log" build \
+  # shellcheck source=lib/build.sh
+  source "$repo_root/scripts/lib/build.sh"
+  uamc_build_setup
+  if ! MAKEFLAGS=$UAMC_MAKEFLAGS colcon --log-base "$temp_ws/log" build \
       --base-paths "$repo_root/ros2_ws/src" \
       --build-base "$temp_ws/build" \
       --install-base "$temp_ws/install" \
       --executor sequential \
       --event-handlers console_direct+ \
-      --cmake-args -DBUILD_TESTING=OFF; then
+      --cmake-args -DBUILD_TESTING=OFF "${uamc_cmake_cache_args[@]}"; then
     echo "Clean workspace build failed; build logs kept at $temp_ws" >&2
     exit 1
   fi

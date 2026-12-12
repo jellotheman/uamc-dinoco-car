@@ -16,8 +16,7 @@ ${TMPDIR:-/tmp}/uamc-jazzy.XXXXXXXX and is kept for inspection
 Development options (faster, NOT a substitute for the clean gate):
   --incremental [DIR]      Reuse a persistent build/install/log directory
                            (default: ~/.cache/uamc-ros-ws/<checkout hash>).
-                           Every package is rebuilt incrementally; ccache is
-                           used when installed.
+                           Every package is rebuilt incrementally.
   --packages-select PKG... Test only these packages (requires --incremental).
   --packages-above PKG...  Test these packages and all that depend on them
                            (requires --incremental).
@@ -25,6 +24,17 @@ Development options (faster, NOT a substitute for the clean gate):
                            (default 1, as in the gate).
   --build-only             Build and skip tests (requires --incremental).
   -h, --help               Show this help text and exit.
+
+Environment:
+  UAMC_BUILD_JOBS=N        Compile jobs per package (default 4; each C++ job can
+                           take 1-1.5 GB, so keep N x 1.5 GB under WSL memory).
+
+Both modes compile through ccache when it is installed. The cache lives in
+${CCACHE_DIR:-~/.cache/ccache}, outside every checkout, and paths are hashed
+relative to the working directory, so repeated clean builds of one checkout
+(a fresh temporary directory each time) reuse it. Different worktrees have
+different paths and mostly miss. A cache hit gives the same object file as
+compiling, so the clean gate stays a clean build.
 EOF
 }
 
@@ -112,9 +122,6 @@ if (( incremental )); then
     echo "Another incremental run holds $run_dir/.lock." >&2
     exit 1
   fi
-  if command -v ccache >/dev/null 2>&1; then
-    env_extra+=("CCACHE_DIR=${CCACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/ccache}")
-  fi
   printf 'Incremental output: %s\n' "$run_dir"
 else
   run_dir=$(mktemp -d "${TMPDIR:-/tmp}/uamc-jazzy.XXXXXXXX")
@@ -122,9 +129,16 @@ else
   printf 'Verification output: %s\n' "$run_dir"
 fi
 
+build_jobs=${UAMC_BUILD_JOBS:-4}
+[[ "$build_jobs" =~ ^[1-9][0-9]*$ ]] || { echo 'UAMC_BUILD_JOBS must be a positive integer.' >&2; exit 2; }
+if command -v ccache >/dev/null 2>&1; then
+  env_extra+=("CCACHE_DIR=${CCACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/ccache}"
+    CCACHE_BASEDIR=/ CCACHE_NOHASHDIR=true)
+fi
+
 # Do not inherit sourced overlays, colcon defaults or user package registries.
 exec /usr/bin/env -i HOME="$run_dir" PATH=/usr/bin:/bin LANG=C.UTF-8 \
-  ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST MAKEFLAGS=-j2 \
+  ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST MAKEFLAGS=-j"$build_jobs" \
   "${env_extra[@]}" \
   /bin/bash -s -- "$workspace" "$run_dir" "$incremental" "$ctest_jobs" "$build_only" \
   "${select_args[@]}" <<'BASH'
@@ -148,6 +162,7 @@ if [[ -n "${CCACHE_DIR:-}" ]]; then
   cmake_args+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
 fi
 
+echo "==> Build: every workspace package ($MAKEFLAGS); one 'Finished <<<' line per package"
 # The build always covers the whole workspace so the install tree is never
 # stale; in incremental mode unchanged packages cost well under a second each.
 colcon --log-base log build --base-paths "$workspace/src" \
@@ -171,6 +186,7 @@ if (( incremental )); then
   rm -rf build/*/test_results
 fi
 
+echo '==> Test: one Finished line per package, then the summary'
 # Report available results even if colcon test itself fails.
 test_status=0
 colcon --log-base log test --base-paths "$workspace/src" \
