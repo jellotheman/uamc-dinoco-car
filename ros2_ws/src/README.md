@@ -80,9 +80,12 @@ the operating scenarios and acceptance criteria in the [design overview](../../d
 ## Increment 3 packages (partial)
 
 Increment 3 (Intermediate Heat) added four packages and extended several. It is
-**partial**: stages S and A are done in simulation and replay; perception (T7,
-T8), the junction, roundabout and parking capabilities (T9–T12) and the car
-checks are not started. None of it is physical evidence. See the
+**partial**: stages S, A and B are done in simulation and replay (stage B: white
+marks, the 2-D detector node, the camera observation node, the dataset generator and
+the Kaggle training script; the trained detector's hold-out table is pending, see
+[detector training](uamc_sim/training/README.md)); the junction, roundabout and
+parking capabilities (T9–T12) and the car checks are not built. None of it is
+physical evidence. See the
 [plan](../../docs/development/plans/2026-12-10-increment-03-intermediate-heat.md).
 
 | Package | Role | Sim only? |

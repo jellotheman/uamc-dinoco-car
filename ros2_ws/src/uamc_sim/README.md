@@ -186,7 +186,9 @@ from its neighbours, which the quad's texture coordinates skip, so the renderer'
 cannot bleed one edge's paint onto the opposite edge. The frame is one to one: course x is drawing x, course
 y runs up from the drawing's bottom edge, origin at its lower-left corner. Brightness was calibrated in
 Gazebo: the default floor renders like the old flat plane (about 86 grey), paint at about 218 (the old paint
-boxes rendered at 231; a texture cannot exceed 218 under these lights). The textures are written next to
+boxes rendered at 231; a texture cannot exceed 218 under these lights). A flat `far_ground` visual (a 200 x 200 m plane, 3 mm below the floor, in the
+ground's average colour, `course_world._far_ground`) carries the ground to the horizon so the floor's edge never shows
+in a camera frame (visual only; the ground's collision plane is unchanged). The textures are written next to
 the world (the session's temporary directory) at each launch, about 3 s. The overlay's stop lines,
 crosswalks and bays are logic objects only (index entries, no paint). Signs are the organiser's 3-D-printed
 pole and base ([`SignPole.STL`, `SignPole_Base.STL`](assets/organiser/README.md)) with the 6 cm textured face
@@ -412,7 +414,7 @@ and puts the car at random poses with `set_pose`, as the T8b smoke does.
   sign and signal head as the world writer drew it (the list the truth observer reads), the car's true pose
   from `/sim/truth` and the camera's own TF and intrinsics (`dataset_labels.py`, pure and unit-tested against
   hand-worked pinhole numbers). There is no second sign list. The one addition: every sign type the scene does not
-  place (the Intermediate overlay places `stop`, `roundabout`, `parking` and, since r2, `crosswalk`; the other five of the
+  place (the Intermediate overlay places `roundabout`, `parking` and `crosswalk` signs and no `stop` sign; the other six of the
   nine classes are the extras) is spawned as an extra sign 0.5 m further from the road than a real one (off the paint:
   `test_track_paint.py`), spread along the road so none hides
   another (`course_world.sign_model_sdf`, the same geometry function as the world writer), and labelled from the

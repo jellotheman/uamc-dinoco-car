@@ -71,24 +71,35 @@ needs Gazebo, is run by hand. Steps and the Colab notebook: [training README](..
 
 `./scripts/train.sh DATASET` (T8e) trains on Kaggle from the command line; its packaging, metadata, polling and
 unpacking are unit tests (`test_kaggle_train`, with the kaggle CLI faked) in `test-ros.sh`. The real upload and GPU run
-needs a Kaggle token and is run by hand (`--dry-run` shows the plan; `--smoke` is a 2-epoch trial). `./scripts/train.sh
+needs a Kaggle token and is run by hand (`--dry-run` shows the plan; `--smoke` is a 2-epoch trial); `--no-evaluate` stops after unpacking, and the evaluation needs an NCNN build, `UAMC_NCNN_PREFIX=$HOME/.local/opt/ncnn` here). `./scripts/train.sh
 export-check [--incremental]` runs the recipe's export half on an untrained model on the CPU (about 3 GB for a PyTorch
 virtualenv, first run only).
 
 ## Increment 3 status in these checks
 
-Increment 3 (Intermediate Heat) is **partial**: stages S and A (course model,
-behaviour layer, course matcher, course-driven sim, operator course view) are
-done in simulation and replay; stage B has T7 (white marks), T8a (the 2-D detector
-node, opt-in with `detector:=true`) and T8b (the camera observation node, opt-in with
-`observation:=true`) and T8c (the dataset generator, Colab notebook and offline evaluation, `scripts/dataset.sh`;
-no model trained on our classes exists yet); stages C (junction, roundabout,
-parking, end-to-end) and D (car checks) are not started. So the checks below
-cover the foundations only. There is no `test-sim.sh intermediate` mode yet (T12
-adds it), the `course` and `localize` modes run the Qualification task or a
-sim-only driver on the Intermediate scene, and nothing in them is physical
-evidence. See the [Increment 3 plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md)
-and the [stage A handoff](../development/handoffs/2026-12-11-increment-03-stages-s-a.md).
+Increment 3 (Intermediate Heat) is **partial**. Stages S, A and B are built and gated in
+simulation and replay on `increment-3` (not pushed). Stage B added:
+
+- T7 (white stop lines and crosswalks, `test-sim.sh basic --marks white`, `test-replay.sh --marks white`);
+- T8a and T8b (the 2-D detector node, `detector:=true`, and the camera observation node,
+  `observation:=true`; `test-sim.sh observe`);
+- T8c (dataset generator, offline evaluation, `scripts/dataset.sh`);
+- T8d (all nine organiser sign faces, sky and ground looks: `ground:=`, `sky:=`, `--grounds`, `--skies`);
+- T8e (Kaggle training, `scripts/train.sh`);
+- T8f (Qualification and Basic worlds, scenes and scorer verdicts now come from the course model;
+  `scene.py` is deleted);
+- T8g (the Intermediate floor painted from the organiser's `Track.svg`, plus a flat far-ground plane under it);
+- `test-sim.sh --cases` and the test speed-ups (ccache, `UAMC_BUILD_JOBS`, GPU rendering, parallel ctest with a
+  serial retry, car-labelled tests skipped unless `--with-car`; see [Running checks](#running-checks-people-and-agents)).
+
+Still open: the T8 training run on Kaggle is pending and no hold-out accuracy table is recorded
+(pending: T8 hold-out table); T7's old-recordings replay (S12); stage C (junction, roundabout, parking,
+end-to-end) and stage D (car checks) are not built. There is no `test-sim.sh intermediate` mode yet (T12 adds it).
+The `course` and `localize` modes run a sim-only driver on the Intermediate scene, `observe` runs the
+detector and observation node, and nothing in them is physical evidence. See the
+[Increment 3 plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md), the
+[stage B remaining handoff](../development/handoffs/2026-12-12-increment-03-stage-b-remaining.md) and the
+[stage B close](../wiki/2026-12-10-increment-03-decisions.md).
 
 ## `./scripts/test-sim.sh`
 

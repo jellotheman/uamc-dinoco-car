@@ -204,6 +204,13 @@ accepts a session whose task the registry says carries the Basic course marks, a
 result and the recorded Start against the session's own task ID. No task name appears in the
 scorers.
 
+**Basic stale case.** When `score_basic` judges the `stale` scenario it attributes the mission's fault
+reason to the producer that was paused. Which freshness check fires first is a race, so it accepts three
+reasons: a request-bound scan assessment, "course scan evidence" and "Required crossing occupancy observation
+lost" (`stale_expiry`, commit `d83ac09`). The 0.2 s receipt limit is unchanged, and a message stamped before the
+resume may arrive late by up to `sensor_timeout_s` (`resumed_backlog_late_s`, commit `1a8d2c1`). Unit tests are in
+`test_score_basic.py`.
+
 **Adding an event evaluator (a later ticket).** To score a new kind of event (a signal
 obeyed, a roundabout exit, a parked bay), write one function in `scorer_core.py` with
 `@evaluator("signal_obeyed")` taking `(event, recording, ledger)`; it reads what it needs from
@@ -1333,8 +1340,10 @@ sensors, and direct `/authority/stop` action/result agreement. Use the [testing 
 for live Gazebo simulation + scoring, `./scripts/test-replay.sh` for isolated
 replay) for end-to-end runtime verification, and run the
 [archived scorer regression](../../../docs/archive/scorer-regression.md)
-(`./scripts/test-scorer-compat.sh`) only when changing offline scorers or
-archived `.msg` schemas. The simulator launch assembly checks run through
+(`./scripts/test-scorer-compat.sh --archive-root DIR --baseline FILE`; the script refuses without both, or
+`UAMC_ARCHIVE_ROOT` and `UAMC_SCORER_BASELINE`) only when changing offline scorers or
+archived `.msg` schemas. The baseline was recaptured at `67fca6c` because `1a8d2c1` added the
+`resumed_backlog_late_s` limit to the reports; 13 of 13 archived cases match under the current scorers. The simulator launch assembly checks run through
 `effective_session_test`; `uamc_sim` has no separate CMake test registration.
 None of the smoke scripts is registered.
 

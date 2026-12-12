@@ -1,5 +1,9 @@
 # Increment 3, stage B: what remains
 
+> **Status after 2026-12-12 14:40:** tasks 1 to 3 and 5 are done (see the Stage B close entry in the
+> [decisions log](../../wiki/2026-12-10-increment-03-decisions.md)); task 4, the T8 training, is running on Kaggle and
+> its evaluation is pending.
+
 Written 2026-12-12 13:15 UTC. Everything below was true then. Check the
 current state (branches, worktrees, running processes, the state file) before
 acting on any of it.

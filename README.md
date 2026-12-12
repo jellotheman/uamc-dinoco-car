@@ -17,11 +17,17 @@ platform is ROS 2 Jazzy, C++17 and Gazebo Harmonic.
 - [Development handoffs](docs/development/handoffs/README.md) and the
   [wiki](docs/wiki/index.md) record earlier work and where to resume.
 
-**Status (2026-12-11):** Qualification and Basic Heat run in simulation and
-replay. Increment 3 (Intermediate Heat) is partial: stages S and A (course
-model, behaviour layer, route localization, course-driven sim, operator course
-view) are done in simulation on branch `increment-3`; white-mark and camera perception (stage B) is built in simulation as of
-2026-12-12, with the detector's accuracy still to be recorded; junction,
-roundabout and parking (stage C) and the car checks (stage D) are not started. Nothing is physical evidence. See the
-[Increment 3 plan](docs/development/plans/2026-12-10-increment-03-intermediate-heat.md)
-and the [latest handoff](docs/development/handoffs/2026-12-11-increment-03-stages-s-a.md).
+**Status (2026-12-12):** Qualification and Basic Heat run in simulation and
+replay. Increment 3 (Intermediate Heat) is partial, on branch `increment-3`
+(not pushed): stages S and A (course model, behaviour layer, route
+localization, course-driven sim, operator course view) and stage B (white
+marks, the 2-D detector node, the camera observation node, the dataset
+generator, Kaggle training and the offline evaluation) are built and gated in
+simulation. The detector's training run is pending on Kaggle and its hold-out
+accuracy table is not recorded yet (pending: T8 hold-out table). Junction,
+roundabout and parking (stage C) and the car checks (stage D) are not built.
+Nothing is physical evidence. See the
+[Increment 3 plan](docs/development/plans/2026-12-10-increment-03-intermediate-heat.md),
+the [stage B decisions log](docs/wiki/2026-12-10-increment-03-decisions.md) and
+the [stage B remaining](docs/development/handoffs/2026-12-12-increment-03-stage-b-remaining.md)
+and [stage C](docs/development/handoffs/2026-12-12-increment-03-stage-c.md) handoffs.

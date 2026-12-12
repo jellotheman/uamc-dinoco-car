@@ -39,7 +39,10 @@ Qualification and Basic sessions have no `course` scene entry and are not course
 window and layout are as before (the launch test checks that none of the new topics is subscribed
 there). Since T8f-d they are drawn the same way, though: the practice launch writes their
 `course_view.json` too (the practice course's lane, stop line, crossing and finish line from the
-snapshot; no route), and `course_view.cpp` has no lane-segment drawing of its own. The planned
+snapshot; no route), and `course_view.cpp` has no lane-segment drawing of its own.
+The Qualification and Basic courses are therefore drawn from the course model, not from scene
+geometry. The view takes its signal colours from the `SignalState` constants (`RED`, `YELLOW`,
+`GREEN`) in `uamc_interfaces`, not from a copy of their values. The planned
 obstacle is still drawn from the session's scene. A recording made before that, with no course
 view file, is drawn by `legacy_course_model` from the lane segments of its scene block (archives
 only, removed with `uamc_bringup.legacy_scene`).

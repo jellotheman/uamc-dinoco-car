@@ -83,6 +83,19 @@ dataset directory also runs one training step and one evaluation forward through
 It needs about 3 GB of disk (a CPU PyTorch virtualenv, first run only) and about 10 minutes the first time.
 What it cannot show: the GPU training itself, Kaggle's own environment.
 
+## The first full run (2026-12-12)
+
+- **Dataset `t8-full`** (`~/.local/share/uamc/datasets/t8-full`, not committed): 12 sessions of 150 frames (1800
+  frames: 8 train, 2 val and 2 hold-out sessions), `--grounds default,asphalt,slate --skies all --seed 1`, made
+  with `./scripts/dataset.sh generate`.
+- **Training:** `./scripts/train.sh` on Kaggle, started with `--no-evaluate`, so nothing was evaluated at
+  download. The run was queued and not finished when this was written.
+- **Evaluation, still to do:** it needs a build with NCNN (`UAMC_NCNN_PREFIX=$HOME/.local/opt/ncnn`, see the
+  [perception README](../../uamc_perception/README.md#ncnn)). Run `./scripts/dataset.sh evaluate DATASET --mode model
+  --split holdout --detector-params MODELS_DIR/detector_params.yaml --incremental` as in
+  [Using the files](#using-the-files). Its table is the T8 accuracy result and is not recorded anywhere yet
+  (pending: T8 hold-out table). The smoke run's table in the models directory (2 epochs) is not a result.
+
 ## Steps, Colab (manual)
 
 1. **Generate the dataset** as above, then `(cd ~/uamc-dataset && zip -rq ../uamc_dataset.zip .)`.
@@ -132,8 +145,8 @@ detections and shows what the range and light-state steps do on their own.
 ## What the dataset contains, and does not
 
 All nine sign faces have artwork (the organiser's sheet; seven are cut from it, `stop` and `parking` are the
-sim's own drawings) and the three-lamp head. The Intermediate scene places `stop`, `roundabout` and `parking`
-signs; the generator stands the other six types beside real signs. There is no pedestrian or second car (T11),
+sim's own drawings) and the three-lamp head. The Intermediate scene places `roundabout`, `parking` and `crosswalk`
+signs; the generator stands the other six types (`stop` among them) beside real signs. There is no pedestrian or second car (T11),
 so `pedestrian` and `obstacle_car` have no examples and are not learned: the dataset check lists them and the
 table shows them as absent. Add `--grounds asphalt,slate --skies all` to the generate command for backgrounds
 that vary per session (T8d: CC0 asphalt and slate textures, CC0 sky pictures, fetched once into `~/.cache/uamc`).

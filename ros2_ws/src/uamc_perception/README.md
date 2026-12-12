@@ -320,7 +320,12 @@ and no new decode:
 - **Output.** One row per object and per false positive (`results.tsv`); `uamc_sim.accuracy_table` turns it into
   the markdown table: recall and precision per class and distance band (0.5, 1.0, 1.5, 2.0 m of true range from
   the rear axle, within 0.25 m), range error of found objects, light-state accuracy (over found housings
-  and over all housings), and the plan's provisional hold-out targets stated as met or NOT MET.
+  and over all housings), and the plan's provisional hold-out targets stated as met or NOT MET. The sign
+  target (90 %) is the recall at 0.5 to 1.5 m per class. The light target (95 %) is today `accuracy_of_found`
+  (correct of the found housings) pooled over all distance bands, not only 0.5 to 1.5 m, and it does not count
+  a lamp the detector missed; the table also lists `accuracy_of_all` (correct of all labelled housings) beside
+  it, and the 2026-12-12 decision is to report both and say which was met (the verdict row in the code still
+  judges `accuracy_of_found` only).
 
 `./scripts/dataset.sh evaluate DATASET --mode oracle|model [--detector-params FILE]` runs both; the model's
 options are read from the same parameter file `object_detector` uses (`uamc_sim.eval_args`), so the model
@@ -331,7 +336,7 @@ with the observation node's own values: `--observation-params FILE` (default the
 (ROS parameters) and the evaluation alike, so the table judges the light reader and range that run.
 Matching is greedy in file order, not best IoU first, which matters only for overlapping objects of one
 class. The steps from a trained model to a table are in the
-[training README](../uamc_sim/training/README.md#steps). Tests: `evaluation_core_test` (the objects file,
+[training README](../uamc_sim/training/README.md#steps-kaggle-one-command-after-the-setup). Tests: `evaluation_core_test` (the objects file,
 bands, IoU, found sign range, the three lamp states through the light-state core, a missed sign, a box that is
 too loose, a confusion, one detection per object, the results columns).
 
@@ -340,8 +345,10 @@ too loose, a confusion, one detection per object, the results columns).
 known-size range error 2 cm short at 0.5 m to 8 cm short at 2.0 m; with the COCO smoke model parking,
 priority and roundabout signs 0 % (no such class), stop 37 % at 0.5-1.5 m, housing found 100 % at 1.0-2.0 m with
 light state 30 of 30. The plan's hold-out targets (every sign class 90 % at 0.5-1.5 m, light state 95 %) are
-**not met** for signs and cannot be before a model is trained on our classes (the Colab notebook, run by the
-user); the light-state figure is met only on idealised rendered lamps. No housing is fully in view at 0.5 m, so
+**not met** for signs with that model, which has no class of ours; the light-state figure is met only on
+idealised rendered lamps. A YOLOX-nano on our classes is being trained on Kaggle (`scripts/train.sh`, started
+2026-12-12, not finished when this was written); its hold-out table and the verdict against both targets are
+not recorded yet (pending: T8 hold-out table). No housing is fully in view at 0.5 m, so
 that band has no light-state samples.
 
 ## Camera model
