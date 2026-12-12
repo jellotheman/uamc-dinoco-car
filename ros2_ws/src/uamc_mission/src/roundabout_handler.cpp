@@ -47,7 +47,9 @@ Proposal RoundaboutHandler::propose(const HandlerInput & input, const RouteEvide
     (!clear && *target.distance_m <= stop_distance_m_)))
   {
     proposal.hold = HoldDirective::Wait;
-    proposal.narrative = {"waiting_ring", "Yielding to the ring"};
+    proposal.narrative = route_valid ?
+      Narrative{"waiting_ring", "Yielding to the ring"} :
+      Narrative{"waiting_route", "Waiting for route position"};
   } else {
     proposal.speed_cap_mps = cruise_mps_;
     proposal.narrative = {"approach_roundabout", "Entering the roundabout"};

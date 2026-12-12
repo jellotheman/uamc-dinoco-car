@@ -674,23 +674,9 @@ private:
         const auto reference = adapter_->adapt_course(*route_->path, cursor->route_s_m, 0.80,
           from_course, stamp_ns(route_progress_.stamp), now_ns);
         if (reference.path) {
-          auto state = body_state(now_ns);
-          if (tracker_->reference_frame() == ReferenceFrame::Odom && !odometry_) {
-            track_reason = "No odometry received";
-          } else if (tracker_->reference_frame() == ReferenceFrame::Odom) {
-            const auto & pose = odometry_->pose.pose;
-            state.x = pose.position.x;
-            state.y = pose.position.y;
-            state.yaw = yaw_of(pose.orientation);
-            state.speed_mps = odometry_->twist.twist.linear.x;
-            state.yaw_rate_rps = odometry_->twist.twist.angular.z;
-            state.odometry_trusted = current_stamp(odometry_->header.stamp, now_ns, timeout_);
-          }
-          if (tracker_->reference_frame() != ReferenceFrame::Odom || odometry_) {
-            const auto tracked = tracker_->track(*reference.path, drive_limits_.cruise_speed_mps, state);
-            if (tracked.steering) {steering = tracked.steering->steering_rad;}
-            else if (tracked.failure) {track_reason = tracked.failure->reason;}
-          }
+          const auto tracked = track_path(*tracker_, *reference.path, now_ns);
+          if (tracked.steering) {steering = tracked.steering->steering_rad;}
+          else if (tracked.failure) {track_reason = tracked.failure->reason;}
         } else if (reference.failure) {
           track_reason = reference.failure->reason;
         }
@@ -863,6 +849,13 @@ private:
     if (!adapted.path) {
       return {std::nullopt, adapted.failure};
     }
+    return track_path(tracker, *adapted.path, now_ns);
+  }
+
+  // Tracks an adapted path from the body state, or for an odom-frame tracker from the latest
+  // odometry (distrusted when the sensors behind it are): the one place the state is assembled.
+  TrackResult track_path(Tracker & tracker, const ReferencePath & path, std::int64_t now_ns)
+  {
     TrackerState state = body_state(now_ns);
     if (tracker.reference_frame() == ReferenceFrame::Odom) {
       if (!odometry_) {
@@ -879,14 +872,14 @@ private:
       // the required diagnostics are OK and recent (a no-op when none are configured).
       if (const auto distrust = sensor_distrust()) {
         state.odometry_trusted = false;
-        auto result = tracker.track(*adapted.path, drive_limits_.cruise_speed_mps, state);
+        auto result = tracker.track(path, drive_limits_.cruise_speed_mps, state);
         if (result.failure && result.failure->failure == TrackFailure::PoseUnavailable) {
           result.failure->reason += ": " + *distrust;
         }
         return result;
       }
     }
-    return tracker.track(*adapted.path, drive_limits_.cruise_speed_mps, state);
+    return tracker.track(path, drive_limits_.cruise_speed_mps, state);
   }
 
   std::optional<std::string> sensor_distrust() const

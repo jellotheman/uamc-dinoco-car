@@ -74,7 +74,9 @@ Proposal SignalHandler::propose(const HandlerInput & input, const RouteEvidence 
     (!permitted && *target.distance_m <= stop_distance_m_)))
   {
     proposal.hold = HoldDirective::Wait;
-    proposal.narrative = {"waiting_signal", "Waiting for signal and clear exit"};
+    proposal.narrative = route_valid ?
+      Narrative{"waiting_signal", "Waiting for signal and clear exit"} :
+      Narrative{"waiting_route", "Waiting for route position"};
   } else {
     proposal.speed_cap_mps = cruise_mps_;
     proposal.narrative = {"approach_signal", "Approaching the signal"};

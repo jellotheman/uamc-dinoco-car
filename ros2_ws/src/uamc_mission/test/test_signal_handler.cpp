@@ -78,7 +78,10 @@ TEST(SignalHandler, GreenAndCameraLineCannotReleaseWithoutALocalisedRoute)
   evidence.signal_stamp_ns = input.now_ns;
   evidence.exit = uamc_assessment::Coverage::Clear;
   evidence.exit_stamp_ns = input.now_ns;
-  EXPECT_EQ(handler.propose(input, evidence).hold, HoldDirective::Wait);
+  const auto proposal = handler.propose(input, evidence);
+  EXPECT_EQ(proposal.hold, HoldDirective::Wait);
+  // A startup wait for the route is not the hold at the signal.
+  EXPECT_STREQ(proposal.narrative.activity, "waiting_route");
 }
 TEST(SignalHandler, RedTurningGreenWaitsForMeasuredStandstillDwell)
 {

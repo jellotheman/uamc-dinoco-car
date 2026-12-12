@@ -100,7 +100,7 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
       route_id_ = declare_parameter("route_id", std::string("route"));
       route_finish_tolerance_m_ = declare_parameter("route_finish_tolerance_m", 0.20);
       if (!std::isfinite(route_finish_tolerance_m_) || route_finish_tolerance_m_ <= 0.0 ||
-        route_finish_tolerance_m_ > route_->path->length()) {
+        route_finish_tolerance_m_ >= route_->path->length()) {
         throw std::invalid_argument("Invalid route finish tolerance");
       }
       if (route_id_.empty()) {throw std::invalid_argument("Course route ID is empty");}

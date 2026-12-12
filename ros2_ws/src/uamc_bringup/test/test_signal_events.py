@@ -30,6 +30,16 @@ def test_signal_hold_uses_front_footprint_and_fails_crossing_the_line():
     assert not core.evaluate_events([event], crossed).verdict()['pass']
 
 
+def test_a_hold_far_short_of_the_line_fails():
+    event = {'id': 'line', 'kind': 'signal_junction', 'hold_start_s': 1.0,
+             'hold_end_s': 2.0, 'max_truth_gap_s': 0.6, 'position_uncertainty_m': 0.01}
+    # Front clearance 1.0 m: a startup wait, not a hold at the line (limit 0.72 m).
+    far = recording([truth(1.0, -0.3), truth(1.5, -0.3), truth(2.0, -0.3)])
+    assert not core.evaluate_events([event], far).verdict()['pass']
+    near = recording([truth(1.0, 0.2), truth(1.5, 0.2), truth(2.0, 0.2)])
+    assert core.evaluate_events([event], near).verdict()['pass']
+
+
 def test_green_case_requires_truth_footprint_to_cross_the_line():
     event = {'id': 'line', 'kind': 'signal_junction', 'cross_required': True}
     assert core.evaluate_events([event], recording([truth(1.0, 0.5), truth(2.0, 0.9)])).verdict()['pass']

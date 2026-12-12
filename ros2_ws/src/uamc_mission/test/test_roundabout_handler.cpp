@@ -66,7 +66,10 @@ TEST(RoundaboutHandler, WaitsForALocalisedRoute)
 {
   auto handler = make();
   HandlerInput input{kNow, std::nullopt, std::nullopt, 0.35};
-  EXPECT_EQ(handler.propose(input, ring(Coverage::Clear)).hold, HoldDirective::Wait);
+  const auto proposal = handler.propose(input, ring(Coverage::Clear));
+  EXPECT_EQ(proposal.hold, HoldDirective::Wait);
+  // A startup wait for the route is not the yield at the line.
+  EXPECT_STREQ(proposal.narrative.activity, "waiting_route");
 }
 
 TEST(RoundaboutHandler, ARingThatFillsBeforeTheLineHoldsAgain)

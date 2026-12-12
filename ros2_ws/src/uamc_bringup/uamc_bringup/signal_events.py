@@ -4,6 +4,11 @@ import math
 from uamc_bringup.scorer_core import bracket, corner_envelope, evaluator, footprint, lower_margin, stamp, yaw
 
 
+# The hold starts within the handler's stop distance (0.52 m) of the route-derived stop target,
+# which sits a route margin (0.15 m) before the line; the extra 0.05 m is stopping tolerance.
+HOLD_CLEARANCE_LIMIT_M = 0.52 + 0.15 + 0.05
+
+
 @evaluator('signal_junction')
 def signal_junction(event, recording, ledger):
     event_id = event['id']
@@ -43,6 +48,8 @@ def signal_junction(event, recording, ledger):
     ledger.metric(event_id, 'min_front_clearance_m', clearance)
     ledger.metric(event_id, 'hold_footprint_motion_m', motion)
     ledger.check(event_id, 'front_stays_before_line', clearance >= 0.0)
+    ledger.check(event_id, 'held_at_line',
+                 clearance <= event.get('hold_clearance_limit_m', HOLD_CLEARANCE_LIMIT_M))
     ledger.check(event_id, 'held_stationary', motion <= event.get('hold_motion_limit_m', 0.05))
 
 
