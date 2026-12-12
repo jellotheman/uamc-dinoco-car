@@ -20,8 +20,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 from uamc_sim import backdrop, equirect2dds, sim_assets, truth_config
 from uamc_sim.course_route import route_parameters
-from uamc_sim.course_world import load_course_scene, write_course_world
-from uamc_sim.scene import write_world
+from uamc_sim.course_world import is_course_scene, load_course_scene, write_course_world
 from uamc_sim.domain import live_domain
 from uamc_task import tasks
 
@@ -68,26 +67,31 @@ def _start(context):
         # Release the lock only once launch exits, after subprocess teardown.
         return []
 
-    course = LaunchConfiguration('course').perform(context)
-    # The combined session names its course in the snapshot it passes, like its scene, profile and
-    # obstacle: the snapshot wins over an inherited argument (the include shares the parent's).
+    # Which course the world is drawn from. A combined session names it in the snapshot it passes
+    # (like its scene, profile and obstacle: the snapshot wins over an inherited argument, since the
+    # include shares the parent's): an Intermediate course session names it, a Basic session has the
+    # Basic scene, anything else the Qualification scene. The standalone simulator takes `course:=`.
     if settings is not None:
-        course = settings['scene'].get('course', {}).get('name', '')
-    manifest = None
-    if course:
-        manifest, snapshot, data = load_course_scene(
-            course, share, get_package_share_path('uamc_course'),
-            Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'))
+        scene = settings['scene']
+        course = scene.get('course', {}).get('name', '') or ('basic' if 'basic' in scene else 'qualification')
+    else:
+        course = LaunchConfiguration('course').perform(context) or 'qualification'
+    manifest, snapshot, data = load_course_scene(
+        course, share, get_package_share_path('uamc_course'),
+        Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'))
+    # Only the Intermediate course is a course scene (truth observer, light scheduler, course
+    # topics); Qualification and Basic are practice courses drawn from the same writer without them.
+    course_scene = is_course_scene(manifest)
+
+    if settings is not None:
+        profile = work / 'profile.yaml'
+        profile.write_text(yaml.safe_dump(settings['profile']))
+    else:
+        profile = (share / 'config/profile.yaml').resolve()
+    world = work / 'practice.sdf'
+    if course_scene:
         (work / 'course_snapshot.json').write_text(json.dumps(snapshot))
         (work / 'scene_manifest.json').write_text(json.dumps(manifest))
-
-    if manifest is not None:
-        if settings is not None:
-            profile = work / 'profile.yaml'
-            profile.write_text(yaml.safe_dump(settings['profile']))
-        else:
-            profile = (share / 'config/profile.yaml').resolve()
-        world = work / 'practice.sdf'
         # Opt-in looks (T8d): a textured ground and a sky picture. Both default to the plain scene.
         cache = sim_assets.Cache()
         ground = backdrop.prepare_ground(LaunchConfiguration('ground').perform(context), cache, work / 'ground')
@@ -99,27 +103,23 @@ def _start(context):
         index = write_course_world(share / 'worlds/practice_base.sdf', world, snapshot, manifest,
                                    share / 'textures', ground=ground, sky=bool(sky_id),
                                    ground_dir=work / 'ground')
-        (work / 'course_world_index.json').write_text(json.dumps(index, indent=1))
-        scene = {'world': manifest['world'], 'spawn': {
-            key: index['spawn'][key] for key in ('x', 'y', 'z', 'yaw')}}
-        if settings is not None:
-            declared = settings['scene']['spawn']
-            if any(abs(declared[key] - scene['spawn'][key]) > 1e-9 for key in ('x', 'y', 'yaw')):
-                raise ValueError('The session snapshot declares a different start than the course scene')
-    elif LaunchConfiguration('ground').perform(context) != backdrop.DEFAULT_GROUND or \
-            LaunchConfiguration('sky').perform(context):
-        raise ValueError('ground:= and sky:= apply to course scenes only (course:=intermediate)')
-    elif settings is not None:
-        # The combined launch records the validated inputs before starting the simulator.
-        scene = settings['scene']
-        profile = work / 'profile.yaml'
-        profile.write_text(yaml.safe_dump(settings['profile']))
     else:
-        scene = json.loads((share / 'config/practice.json').read_text())
-        profile = (share / 'config/profile.yaml').resolve()
-    if manifest is None:
-        world = work / 'practice.sdf'
-        write_world(share / 'worlds/practice_base.sdf', world, scene, obstacle)
+        if LaunchConfiguration('ground').perform(context) != backdrop.DEFAULT_GROUND or \
+                LaunchConfiguration('sky').perform(context):
+            raise ValueError('ground:= and sky:= apply to course scenes only (course:=intermediate)')
+        # The session's choices for this run: the obstacle, the crossing and the marks.
+        variant = {'obstacle': obstacle}
+        if settings is not None and 'basic' in settings['scene']:
+            variant.update(crossing=settings['scene']['basic']['crossing'],
+                           style=f"basic_{settings['scene']['basic']['marks']}")
+        index = write_course_world(share / 'worlds/practice_base.sdf', world, snapshot, manifest,
+                                   share / 'textures', variant=variant)
+    (work / 'course_world_index.json').write_text(json.dumps(index, indent=1))
+    scene = {'world': manifest['world'], 'spawn': {key: index['spawn'][key] for key in ('x', 'y', 'z', 'yaw')}}
+    if settings is not None:
+        declared = settings['scene']['spawn']
+        if any(abs(declared[key] - scene['spawn'][key]) > 1e-9 for key in ('x', 'y', 'yaw')):
+            raise ValueError('The session snapshot declares a different start than the course scene')
 
     robot_description = xacro.process_file(
         str(share / 'urdf/vehicle.urdf.xacro'),
@@ -128,7 +128,7 @@ def _start(context):
     pose = scene['spawn']
     partition = context.environment.get('GZ_PARTITION', f'uamc_practice_{domain}')
     gazebo_env = {'GZ_PARTITION': partition}
-    if manifest is not None and LaunchConfiguration('sky').perform(context):
+    if course_scene and LaunchConfiguration('sky').perform(context):
         gazebo_env[backdrop.RESOURCE_ENV] = str(sky_media)
     owner = Path(get_package_prefix('uamc_sim'), 'lib/uamc_sim/owned_process')
     own_child = [str(owner), str(os.getpid())]
@@ -168,7 +168,7 @@ def _start(context):
                    additional_env=gazebo_env, output='screen')
     lights = []
     observer = None
-    if manifest is not None:
+    if course_scene:
         # Sim-only: the truth observer (D11) reads this simulation's own session file and refuses to
         # start unless it says "Simulation". The combined session records the observer's parameters
         # in its session.json; the standalone simulator writes a small session file of its own.

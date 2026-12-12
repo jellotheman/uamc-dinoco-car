@@ -58,9 +58,14 @@ def practice(tmp_path, monkeypatch):
 
 @pytest.fixture
 def simulator(tmp_path, monkeypatch):
+    from ament_index_python.packages import get_package_prefix, get_package_share_path
     launch = load_launch(SIM, 'practice_sim')
-    monkeypatch.setattr(launch, 'get_package_share_path', lambda _: SIM)
-    monkeypatch.setattr(launch, 'get_package_prefix', lambda _: str(tmp_path))
+    # Only the simulator package comes from the source tree. Every scene is drawn from a course
+    # (Qualification and Basic too, T8f-d), so the course data and exporter are the built ones.
+    monkeypatch.setattr(launch, 'get_package_share_path',
+                        lambda name: SIM if name == 'uamc_sim' else get_package_share_path(name))
+    monkeypatch.setattr(launch, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else str(tmp_path)))
     monkeypatch.setattr(launch, 'gettempdir', lambda: str(tmp_path))
     monkeypatch.setattr(launch, 'TemporaryDirectory',
                         lambda **kwargs: TemporaryDirectory(dir=tmp_path, **kwargs))
@@ -284,9 +289,6 @@ def test_combined_simulator_artifacts_agree_with_the_recorded_session(practice, 
     bringup, context, directory = practice
     config = directory / 'uamc_sim/config'
     scene_path = config / ('basic_practice.json' if task == 'basic_heat' else 'practice.json')
-    scene = json.loads(scene_path.read_text())
-    scene['spawn']['x'] = 0.05
-    scene_path.write_text(json.dumps(scene))
     profile = yaml.safe_load((config / 'profile.yaml').read_text())
     profile.update(max_speed=0.21, max_steering=0.41)
     (config / 'profile.yaml').write_text(yaml.safe_dump(profile))
@@ -307,7 +309,8 @@ def test_combined_simulator_artifacts_agree_with_the_recorded_session(practice, 
     obstacle = settings['scene']['obstacles'][variant]
     model = world.find(f"model[@name='{obstacle['name']}']")
     assert [float(value) for value in model.findtext('pose').split()[:2]] == pytest.approx(obstacle['pose'][:2])
-    assert settings['scene']['spawn']['x'] == 0.05
+    # The start is the practice course's overlay start (the session scene repeats it until T8f-d step 4).
+    assert settings['scene']['spawn']['x'] == 0.0
     spawn = nodes['spawn_practice_vehicle']['arguments']
     assert float(spawn[spawn.index('-x') + 1]) == settings['scene']['spawn']['x']
     robot = nodes['practice_robot_state_publisher']['parameters'][0]['robot_description']
@@ -317,6 +320,24 @@ def test_combined_simulator_artifacts_agree_with_the_recorded_session(practice, 
     assert settings['camera'] is False and settings['lidar'] is True
     assert sensors.isdisjoint({'/camera/image_raw', '/camera/camera_info'})
     assert {'/clock', '/scan'} <= sensors
+
+
+@pytest.mark.parametrize('task', ['obstacle_stop', 'basic_heat'])
+def test_a_session_declaring_another_start_than_the_practice_course_is_refused(practice, simulator, task):
+    bringup, context, directory = practice
+    config = directory / 'uamc_sim/config'
+    scene_path = config / ('basic_practice.json' if task == 'basic_heat' else 'practice.json')
+    scene = json.loads(scene_path.read_text())
+    scene['spawn']['x'] = 0.05
+    scene_path.write_text(json.dumps(scene))
+    context.launch_configurations.update(task=task, obstacle='in_path', camera='false', lidar='true')
+    simulation, = (action for action in bringup.assemble(context)
+                   if isinstance(action, IncludeLaunchDescription))
+    launch, sim_context = simulator
+    sim_context.launch_configurations.update(dict(simulation.launch_arguments))
+    sim_context.launch_configurations.update(obstacle='absent', camera='true', lidar='false')
+    with pytest.raises(ValueError, match='different start'):
+        simulator_artifacts(launch, sim_context)
 
 
 def test_standalone_simulator_applies_obstacle_and_sensor_arguments(simulator):

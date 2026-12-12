@@ -10,11 +10,27 @@ import yaml
 
 from uamc_bringup.effective_session import load
 from uamc_bringup.tracker_params import load_trackers
-from uamc_sim.scene import write_world
+from ament_index_python.packages import get_package_prefix, get_package_share_path
+from uamc_sim import course_world
 
 
 BRINGUP = Path(__file__).resolve().parents[1]
 SIM = BRINGUP.parent / 'uamc_sim'
+
+
+def write_world(path, effective):
+    """The world a Basic session's simulator writes: the Basic practice course drawn with the
+    session's obstacle, crossing and marks (what `practice_sim.launch.py` does)."""
+    manifest = course_world.load_manifest('basic', SIM)
+    data = get_package_share_path('uamc_course') / 'data'
+    exporter = Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export')
+    snapshot = course_world.export_snapshot(
+        data / manifest['course']['graph'], data / manifest['course']['overlay'], exporter)
+    basic = effective.scene['basic']
+    course_world.write_course_world(
+        SIM / 'worlds/practice_base.sdf', path, snapshot, manifest, SIM / 'textures',
+        variant={'obstacle': effective.obstacle, 'crossing': basic['crossing'],
+                 'style': f"basic_{basic['marks']}"})
 
 
 @pytest.fixture
@@ -39,7 +55,7 @@ def test_selected_variant_is_rendered_from_the_recordable_scene(inputs, tmp_path
     assert effective.parameters(session_id='basic-1')['course_crosswalk_length_m'] == pytest.approx(0.27)
 
     path = tmp_path / 'world.sdf'
-    write_world(SIM / 'worlds/practice_base.sdf', path, effective.scene, effective.obstacle)
+    write_world(path, effective)
     world = ET.parse(path).find('world')
     markings = world.find("model[@name='lane']/link[@name='markings']")
     names = ('basic_stop_line', 'basic_crosswalk', 'basic_finish')
@@ -58,7 +74,7 @@ def test_clear_crossing_preserves_the_source_scene_and_removes_only_the_prop(inp
     effective = load(**inputs)
     assert inputs['basic_scene'] == source_scene
     path = tmp_path / 'world.sdf'
-    write_world(SIM / 'worlds/practice_base.sdf', path, effective.scene, effective.obstacle)
+    write_world(path, effective)
     world = ET.parse(path).find('world')
     assert world.find("model[@name='basic_crossing_occupant']") is None
     assert world.find("model[@name='basic_obstacle']").findtext('pose').split()[:2] == ['3.6', '-0.112']
@@ -128,7 +144,7 @@ def test_occluded_crossing_renders_raised_panel_with_the_removable_name(inputs, 
     effective = load(**inputs)
     assert effective.scene['basic']['crossing'] == 'occluded'
     path = tmp_path / 'world.sdf'
-    write_world(SIM / 'worlds/practice_base.sdf', path, effective.scene, effective.obstacle)
+    write_world(path, effective)
     world = ET.parse(path).find('world')
     models = world.findall("model[@name='basic_crossing_occupant']")
     assert len(models) == 1
@@ -194,10 +210,10 @@ def test_white_variant_is_a_selection_of_the_same_scene_and_turns_on_white_detec
     assert parameters['observe_course_marks'] is True
 
     path = tmp_path / 'world.sdf'
-    write_world(SIM / 'worlds/practice_base.sdf', path, effective.scene, effective.obstacle)
+    write_world(path, effective)
     markings = ET.parse(path).find("world/model[@name='lane']/link[@name='markings']")
     visual = {v.get('name'): v for v in markings.findall('visual')}
-    lane_paint = visual['left_0_0'].findtext('material/diffuse')
+    lane_paint = visual['left_1'].findtext('material/diffuse')
     assert visual['basic_stop_line'].findtext('material/diffuse') == lane_paint
     assert 'basic_crosswalk' not in visual
     stripes = [visual[f'basic_crosswalk_{i}'] for i in range(3)]

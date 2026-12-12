@@ -1,7 +1,10 @@
 """The Qualification and Basic practice worlds drawn from their overlay courses (T8f-d).
 
-Needs the built workspace (`course_export`, the installed course data). The old scene writer is
-compared in `test_practice_world_vs_scene.py`, which goes when that writer does.
+Needs the built workspace (`course_export`, the installed course data). Their geometry was
+proved equal to the old scene writer's (`scene.py`, deleted in T8f-d step 3) by top-down renders of
+every variant (Basic pixel-identical; Qualification one-pixel fringes). That writer's output is
+frozen in `test/data/practice_world_reference.json` (`test/freeze_practice_reference.py` made it) and
+the last block of tests compares every variant with it, so a change cannot move a mark unnoticed.
 """
 import json
 import math
@@ -9,8 +12,10 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_prefix, get_package_share_path
+import cv2
+import numpy as np
 import pytest
-from uamc_sim import course_world
+from uamc_sim import course_world, topdown
 
 SIM = Path(__file__).resolve().parents[1]
 BASE = SIM / 'worlds/practice_base.sdf'
@@ -196,3 +201,101 @@ def test_the_manifest_repeats_the_scene_json_until_it_derives_from_it(name):
             'count': basic['white_crosswalk']['count'],
             'stripe_depth_m': basic['white_crosswalk']['stripe_depth_m'],
             'pitch_m': basic['white_crosswalk']['pitch_m']}
+
+
+# --- the frozen reference: the worlds as the old scene writer drew them ---
+
+REFERENCE = json.loads((SIM / 'test/data/practice_world_reference.json').read_text())
+
+
+def reference_world(path, case):
+    """The base world plus the reference's lane paint boxes, for `topdown.render` (the ground is there
+    because the renderer's background changes how an anti-aliased edge reads as paint)."""
+    tree = ET.parse(BASE)
+    root = tree.getroot()
+    world = root.find('world')
+    link = ET.SubElement(ET.SubElement(world, 'model', name='lane'), 'link', name='markings')
+    for box in REFERENCE[case]['lane']:
+        visual = ET.SubElement(link, 'visual', name=box['name'])
+        ET.SubElement(visual, 'pose').text = ' '.join(f'{v:.10g}' for v in box['pose'])
+        geometry = ET.SubElement(ET.SubElement(visual, 'geometry'), 'box')
+        ET.SubElement(geometry, 'size').text = ' '.join(f'{v:.10g}' for v in box['size'])
+        ET.SubElement(ET.SubElement(visual, 'material'), 'diffuse').text = box['colour']
+    tree.write(path)
+
+
+def new_world(tmp_path, case):
+    name, obstacle, marks, crossing = case.split('/')
+    variant = {'obstacle': obstacle}
+    if name == 'basic':
+        variant.update(crossing=crossing, style=f'basic_{marks}')
+    manifest, snapshot = snapshot_of(name)
+    path = tmp_path / 'course.sdf'
+    course_world.write_course_world(BASE, path, snapshot, manifest, TEXTURES, variant=variant)
+    return path
+
+
+def new_models(path):
+    world = ET.parse(path).getroot().find('world')
+    found = {}
+    for model in world.findall('model'):
+        if model.attrib['name'] not in ('ground', 'lane'):
+            found[model.attrib['name']] = {
+                'pose': numbers(model, 'pose'),
+                'sizes': sorted(numbers(e, 'geometry/box/size') for e in model.iter()
+                                if e.tag in ('collision', 'visual'))}
+    return found
+
+
+@pytest.mark.parametrize('case', sorted(REFERENCE))
+def test_the_worlds_props_match_the_frozen_reference_exactly(tmp_path, case):
+    expected = REFERENCE[case]['models']
+    found = new_models(new_world(tmp_path, case))
+    assert set(found) == set(expected)
+    for name, model in expected.items():
+        assert found[name]['pose'] == pytest.approx(model['pose'], abs=1e-9), name
+        assert found[name]['sizes'] == model['sizes'], name
+
+
+@pytest.mark.parametrize('case', sorted(REFERENCE))
+def test_the_worlds_paint_matches_the_frozen_reference_top_down(tmp_path, case):
+    new = new_world(tmp_path, case)
+    reference = tmp_path / 'reference.sdf'
+    reference_world(reference, case)
+    grid = (topdown.Grid(-1.0, -1.0, 8.0, 1.0, 2.0) if case.startswith('basic')
+            else topdown.Grid(-1.0, -1.0, 5.5, 3.0, 2.0))
+    # The reference holds the paint boxes alone (the props are compared by the test above): render
+    # the new world without its props too.
+    world = ET.parse(new)
+    root = world.getroot()
+    for model in list(root.find('world').findall('model')):
+        if model.attrib['name'] not in ('ground', 'lane'):
+            root.find('world').remove(model)
+    lane_only = tmp_path / 'lane_only.sdf'
+    world.write(lane_only)
+    a, b = topdown.render(reference, grid), topdown.render(lane_only, grid)
+    painted_reference, painted_new = topdown.paint_mask(a), topdown.paint_mask(b)
+    assert painted_reference.sum() > 0
+    agreement = topdown.paint_agreement(painted_new, painted_reference, 1)
+    assert agreement.precision == 1.0 and agreement.recall == 1.0, agreement
+    differing = int((a != b).any(axis=2).sum())
+    if case.startswith('basic'):
+        assert differing == 0   # Basic is identical to the pixel
+    else:
+        assert differing <= 0.002 * a.shape[0] * a.shape[1], differing
+
+
+def test_the_qualification_arc_agrees_with_the_frozen_reference_to_half_a_millimetre(tmp_path):
+    case = 'qualification/absent/colour/clear'
+    reference = tmp_path / 'reference.sdf'
+    reference_world(reference, case)
+    grid = topdown.Grid(1.3, -0.3, 4.6, 2.3, 0.5)
+    old_paint = topdown.paint_mask(topdown.render(reference, grid))
+    new_paint = topdown.paint_mask(topdown.render(new_world(tmp_path, case), grid))
+    assert topdown.paint_agreement(new_paint, old_paint, 1).precision == 1.0
+    assert topdown.paint_agreement(new_paint, old_paint, 1).recall == 1.0
+    difference = (old_paint ^ new_paint).astype(np.uint8)
+    # A one-pixel fringe along the edges (the rasteriser; the lines' ends move under 0.5 mm along
+    # the lane): nothing survives a two-pixel erosion.
+    assert cv2.erode(difference, np.ones((2, 2), np.uint8)).sum() == 0
+    assert difference.sum() <= 0.01 * old_paint.sum()

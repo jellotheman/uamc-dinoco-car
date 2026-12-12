@@ -6,7 +6,11 @@
 straight lane with the same vehicle and white paired lane paint. Transverse
 blue, green and magenta paint mark the stop line, pedestrian crossing and
 finish reference. The simulation snapshot carries the variant geometry and
-practice permissions. Distances are world metres along the lane.
+practice permissions. Distances are world metres along the lane. Since T8f-d the Gazebo world
+of this scene (and of Qualification) is drawn by `course_world.py` from the practice courses'
+GraphML and overlay in `uamc_course` (`config/course_basic.json`, `course_qualification.json`); the
+numbers in the manifest above are still the session's until the session scene derives from the
+snapshot, and a test pins the two equal.
 
 | Feature | Position or extent |
 | --- | --- |
@@ -35,8 +39,8 @@ Qualification and Basic run as before; the launch argument overrides it for one 
 is recorded in `session.json`. The variant sets lane perception's
 `course_mark_paint:=white` and `publish_landmarks:=true`
 ([perception](../uamc_perception/README.md#white-stop-lines-and-crosswalks-t7-d6)).
-The writer (`uamc_sim/scene.py`, `write_world`) draws one variant from one manifest, not a
-copy of the world. The occupied crossing hides the middle of the stripes behind it, as a
+The writer (`uamc_sim/course_world.py`, `write_course_world`, T8f-d) draws one variant from the
+Basic practice course's manifest and overlay, not a copy of the world. The occupied crossing hides the middle of the stripes behind it, as a
 doll would on a crosswalk, and the detector copes with that.
 
 The occupied crossing variant includes removable model
