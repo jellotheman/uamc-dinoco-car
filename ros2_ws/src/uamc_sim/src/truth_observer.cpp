@@ -20,7 +20,7 @@ using uamc_interfaces::msg::LandmarkEvent;
 namespace
 {
 
-constexpr double kSignFaceZ = 0.20;  // the sign face centre, as drawn by the world writer
+constexpr double kSignFaceZ = 0.175;  // the sign face centre, as drawn by the world writer (course_world.SIGN_FACE_Z_M)
 constexpr double kHeadZ = 0.12;      // the signal head's middle lamp
 constexpr double kLaneHalfWidth = 0.175;
 

@@ -81,7 +81,9 @@ def extra_signs(index, sign_types):
         anchor = anchors[k % len(anchors)]
         along = EXTRA_SIGN_SPACING_M * (k // len(anchors))   # the first row stands level with its anchor
         # Signs stand on the left of travel (keep-left): further left is further from the lane.
-        side = 1.0 if index.get('traffic_side', 'left') == 'left' else -1.0
+        # (The index carries the snapshot's 'keep_left' / 'keep_right'; T8g found 'left' compared here, which
+        # put every extra across the road.)
+        side = -1.0 if index.get('traffic_side', 'keep_left') == 'keep_right' else 1.0
         yaw = anchor['yaw']
         extras[f'extra_{sign_type}'] = {
             'type': sign_type, 'extra': True, 'yaw': yaw,

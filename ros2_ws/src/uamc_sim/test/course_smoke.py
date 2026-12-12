@@ -12,6 +12,11 @@ positions, and they arrive with the stated latency. The drive is also recorded (
 recording is scored per overlay event by `score_course`, which must pass every event. Saves
 frames, the recording (`recording/`) and `check.json`.
 
+Before any of that, the floor (T8g): a camera looking straight down is spawned over the
+roundabout, the junction, the east road's crosswalk and the bays, and the bright paint in
+each frame must match the organiser's drawing (`floor_camera`, `topdown.paint_agreement`);
+the frames are saved as `floor_*.png`.
+
     ROS_DOMAIN_ID=120 python3 course_smoke.py EVIDENCE_DIR
 
 Needs a sourced workspace. Never run it in ROS domain 97.
@@ -98,10 +103,22 @@ class Probe(Node):
             message.height, message.width, 3)
 
 
+def lamp_blobs(mask):
+    """Pixels of `mask` in round, compact blobs (a lit lamp), leaving out long stripes: the organiser's red
+    bus lane runs right behind the junction's head (T8g) and is as saturated as a lit lamp."""
+    import cv2
+    count, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    total = 0
+    for x, y, w, h, area in stats[1:count]:
+        if 0.5 <= w / h <= 2.0 and area >= 0.5 * w * h:
+            total += int(area)
+    return total
+
+
 def lamp_pixels(frame):
-    red = int(((frame[..., 0] > 200) & (frame[..., 1] < 60) & (frame[..., 2] < 60)).sum())
-    green = int(((frame[..., 1] > 200) & (frame[..., 0] < 60) & (frame[..., 2] < 60)).sum())
-    return red, green
+    red = (frame[..., 0] > 200) & (frame[..., 1] < 60) & (frame[..., 2] < 60)
+    green = (frame[..., 1] > 200) & (frame[..., 0] < 60) & (frame[..., 2] < 60)
+    return lamp_blobs(red), lamp_blobs(green)
 
 
 def move_car(partition, x, y, yaw):
@@ -193,13 +210,19 @@ def check_observations(probe, snapshot, manifest, route_edges, result):
     assert movements == {mv['id'] for mv in snapshot['signals'][0]['movements']}
     lit = {s.state for m in heads for s in m.signals}
     assert lit & {SignalState.RED, SignalState.GREEN}, lit
-    # The observed state is the lamp truth near its acquisition time (tolerating a change).
+    # The observed state is the lamp truth near its acquisition time (tolerating a change). A message
+    # stamped before the truth log starts (published before the logs were cleared for the drive and
+    # delivered after) has no truth to compare with and is skipped (a race seen in the T8g gate).
+    log_start = min(t for t, _ in probe.truth_log)
     for _, message in probe.observed['/perception/signals']:
         stamp = message.header.stamp.sec + message.header.stamp.nanosec * 1e-9
+        if stamp < log_start - 1.0:
+            continue
         for state in message.signals:
             nearby = {states[state.movement_id] for t, states in probe.truth_log
                       if abs(t - stamp) <= 1.0 and state.movement_id in states}
-            assert state.state in nearby or state.state == SignalState.UNKNOWN, (state, nearby)
+            assert state.state in nearby or state.state == SignalState.UNKNOWN, (
+                state, nearby, stamp, log_start, max(t for t, _ in probe.truth_log))
 
     bay_ids = {b.bay_id for _, m in probe.observed['/perception/bays'] for b in m.bays}
     assert {'bay_s1', 'bay_s2'} <= bay_ids
@@ -258,6 +281,28 @@ def score_recording(directory, result):
     assert verdict['pass'] and list(verdict['events']) == manifest_landmarks(directory), verdict
 
 
+# Floor views (course x, y): clear of the car at its declared start (15.29, 1.54).
+FLOOR_VIEWS = {'roundabout': (16.04, 10.57), 'junction': (15.30, 3.30), 'east_crosswalk': (17.07, 2.60),
+               'bays': (10.60, 0.80)}
+FLOOR_AGREEMENT = 0.97
+
+
+def check_floor(evidence, result):
+    """The live renderer shows the organiser's paint where the drawing has it (T8g)."""
+    import cv2
+    from uamc_sim import floor_camera
+    camera = floor_camera.FloorCamera()
+    result['floor'] = {}
+    for label, (x, y) in FLOOR_VIEWS.items():
+        image, grid = camera.look(label, x, y)
+        cv2.imwrite(str(evidence / f'floor_{label}.png'), image)
+        agreement = floor_camera.agreement(image, grid)
+        result['floor'][label] = {'precision': round(agreement.precision, 4),
+                                  'recall': round(agreement.recall, 4), 'drawn_px': agreement.drawn}
+        assert agreement.drawn > 10000, (label, agreement)
+        assert agreement.precision > FLOOR_AGREEMENT and agreement.recall > FLOOR_AGREEMENT, (label, agreement)
+
+
 def manifest_landmarks(directory):
     return course_world.load_manifest('intermediate')['scored_landmarks']['landmark_passed']
 
@@ -310,6 +355,7 @@ def main():
             result['camera_hz'] = round((len(probe.frames) - count) / (time.monotonic() - started), 1)
             assert result['camera_hz'] > 2.0, f"camera too slow: {result['camera_hz']} Hz"
             PilImage.fromarray(probe.fresh_frame()).save(evidence / 'frame_spawn.png')
+            check_floor(evidence, result)
 
             probe.spin_until(lambda: probe.truth is not None and probe.truth.meta.valid, 60,
                              'the light scheduler')

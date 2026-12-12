@@ -162,27 +162,64 @@ Where each part comes from:
 | --- | --- |
 | Geometry, traffic side, signals, stop lines, crosswalks, signs, bays, ring | The `uamc_course` snapshot, exported as JSON by its `course_export` tool (only T1's code reads GraphML or the overlay). Real TechFest graph plus the team's practice overlay, keep-left. |
 | Section, start, route, light timing | [`config/course_intermediate.json`](config/course_intermediate.json): a union of boxes in course metres (junction at nodes 57-60, roundabout 333-341, the roads between them, the bottom road with two bays), the declared start (`start_route`, D12), the connected route and the schedule per signal ID. The writer refuses a section that uses a node T2 could not round to the minimum radius (186, 187, 199, 200, 206-208, 210, 262, 270, 402, 482). Nodes 242 and 245 on the bottom road are in the section but are only passed straight (see the route below). |
+| Floor paint | The organiser's own full-arena drawing, [`assets/organiser/Track.svg`](assets/organiser/README.md) (MIT, copied unchanged), rasterised once by [`track_raster.py`](uamc_sim/track_raster.py) into the committed RGBA tiles [`assets/track_paint/`](assets/track_paint/README.md) (2 mm per pixel, 1.024 m tiles, 1.8 MB for the whole drawing) and laid out by [`track_paint.py`](uamc_sim/track_paint.py) (T8g). Nothing else paints the floor: the snapshot's graph and overlay place no paint. |
 | World writer | [`uamc_sim/course_world.py`](uamc_sim/course_world.py), `write_course_world(base, out, snapshot, manifest, textures)`. The **world frame is the course frame**: a position in the snapshot is the same position in Gazebo and in `/sim/truth`. It returns an index of every overlay ID with its pose; the launch also writes it to the session's temporary directory as `course_world_index.json`. |
 | Sign art | [`textures/`](textures): 256 x 256 PNGs, all nine organiser sign faces, named as the detector's classes (`stop`, `parking`, `priority`, `crosswalk`, `highway_entrance`, `highway_exit`, `roundabout`, `one_way`, `no_entry`; see the [perception README](../uamc_perception/README.md#2-d-detector-t8a-d5-sim-and-replay-only-until-the-car)). `stop` and `parking` are the sim's own drawings ([`sign_art.py`](uamc_sim/sign_art.py)); the other seven are cut from the organiser's printable sheet ([`assets/organiser/TrafficSign.pdf`](assets/organiser/README.md), MIT licence, copied unchanged) by [`sign_sheet.py`](uamc_sim/sign_sheet.py): the grid position names each face, the cut is the ink's own bounding box, the longest side fills the square (the docs: each sign sits in a 6 x 6 cm square), no hand cropping. Regenerate with `python3 -m uamc_sim.sign_sheet textures/` (needs `pypdfium2`; the PNGs are committed so a launch needs nothing). A sign whose `type` has no PNG is an error. |
 
-What is drawn: lane lines along every section edge (each lane is 0.35 m clear
-with 20 mm white lines, the same as the other scenes; dotted edges give a dashed
-line on the oncoming side, the right of travel in keep-left), no lane paint
-inside a junction box (a point where three or more nodes coincide) and a gap in
-the ring's outer line and in the paint of a road at its ring entry or exit; a
-white stop bar across the lane (dashed for a `yield` line); zebra stripes for a
-crosswalk; an outline per parking bay; one model per sign (pole plus textured
-6 cm face, `sign_<overlay id>`) and one per signal head (`signal_<overlay id>`).
-Signs and heads stand 0.30 m from the lane centre on the **left** of travel
-(keep-left; the right in a keep-right course) and face oncoming traffic. There
-is one head per signal; its movements share its state.
+What is drawn (T8g): **the floor is the organiser's drawing**, so the lanes, curves, the roundabout, junction
+marks, crosswalks, stop bars, bays, the red bus lane, the start box and the street names are exactly where
+the drawing puts them, not reconstructed from graph edges. The writer replaces the ground's visual with one
+textured quad per 1.024 m tile over the section's bounds (2 mm per pixel within 1 m of a section box, 8 mm
+elsewhere); each tile's texture is the drawing's paint composited over the ground (the flat default, or the
+T8d `asphalt`/`slate` texture repeating every 0.5 m in the course frame) and carries an 8 px border copied
+from its neighbours, which the quad's texture coordinates skip, so the renderer's wrap-around sampling
+cannot bleed one edge's paint onto the opposite edge. The frame is one to one: course x is drawing x, course
+y runs up from the drawing's bottom edge, origin at its lower-left corner. Brightness was calibrated in
+Gazebo: the default floor renders like the old flat plane (about 86 grey), paint at about 218 (the old paint
+boxes rendered at 231; a texture cannot exceed 218 under these lights). The textures are written next to
+the world (the session's temporary directory) at each launch, about 3 s. The overlay's stop lines,
+crosswalks and bays are logic objects only (index entries, no paint). Signs are the organiser's 3-D-printed
+pole and base ([`SignPole.STL`, `SignPole_Base.STL`](assets/organiser/README.md)) with the 6 cm textured face
+centred at 175 mm (the organiser's mounting drawing: face top 205 ± 5 mm), `sign_<overlay id>`; one model
+per signal head (`signal_<overlay id>`). Signs and heads stand 0.30 m from the lane centre on the **left**
+of travel (keep-left; the right in a keep-right course), about 10 cm outside the road's edge line, and face
+oncoming traffic. There is one head per signal; its movements share its state.
+
+Registration and checks (`test/test_track_paint.py`, measured 2026-12-12): GraphML lane-centre nodes sit
+between the painted lines with a median offset of −1.5 mm, RMS 2.1 cm, 95 % within 4.7 cm and the worst
+7.6 cm; the painted line spacing is 0.370 m (0.35 m clear plus 2 cm); a fitted similarity correction is a
+1.6 cm shift, scale 3.5e-4 and rotation 1.2e-4 rad, so none is applied. Where the GraphML disagrees with the
+drawing: the top road (nodes 385-391 at y 13.45) runs 6 cm from the drawn lane centre, a few curve nodes
+(82, 295, 514, 482) are 6-8 cm off, and the roundabout's ring nodes are not concentric with the drawn island
+(the snapshot's least-squares ring centre is 6.7 cm from the island's centre at 16.036, 10.566; nodes 333,
+334 and 341 lie 0.72-0.79 m out, the others 0.64-0.67 m). The drawn roundabout has no outer circle (its edge
+is the kerb corners). The test also renders the generated world from its SDF (`topdown.py`) and requires
+over 99 % of painted pixels to be drawn paint and over 99 % of drawn paint to be painted, inside the section
+(the old box paint scored 71 % and 21 % on the same measure; a 3 cm shift of the floor fails it), and checks
+each overlay stop line, crosswalk and bay against the paint and every sign and head for standing off the
+paint beyond a road edge. The course smoke checks the live renderer (below).
+
+**Overlay against the drawing (overlay r2).** Moved onto the paint: `sl_junction_south` is the drawn bar
+across the one-lane south approach (centre y 2.941); `cw_junction_south` is the crosswalk drawn just before
+it (y 2.536 to 2.884, it was in the junction mouth, where nothing is painted); `bay_s1` and `bay_s2` are the
+two westmost of the five drawn south-side bays (x 9.405 and 10.19; `bay_s1` used to overlap the bottom
+road's crosswalk); `sign_parking_bays` stands before the bay block (x 13.37; it stood inside a drawn bay).
+Added: crosswalks `cw_east_road` and `cw_bottom_road` (both drawn, both on the route) and, by the
+organiser's placement rules ("Fixed positions" on the arena page: parking signs at the start and end of a
+parking zone, roundabout signs at every entry, crosswalk signs at every crosswalk), `sign_parking_bays_end`,
+`sign_roundabout_398` and one crosswalk sign per crosswalk. A crosswalk may now run past the end of its
+edge (`uamc_course`: only its near edge must lie on the edge). Known mismatches, a consequence of reading
+the drawing keep-left (D10): the drawing's bars belong to keep-right traffic. At the junction approach and on
+the east and bottom roads the bar lies beyond the crosswalk in the keep-left direction of travel, so a car
+stopping at `sl_junction_south` stands past the crosswalk; at the roundabout the drawn yield bars are on
+each arm's other half, so `sl_ring_318` (4.3 cm beyond the drawn bar's line) and `sl_ring_342` (in the
+ring's corner, its edge 1366 is under review in T8f) have no paint. The route ends at node 227, inside
+`cw_bottom_road`.
 
 Names the other tickets rely on: models `sign_<sign id>`, `signal_<signal id>`
-with visuals `lamp_red`, `lamp_yellow`, `lamp_green`; static model
-`course_markings`. Edge IDs, stop line IDs, crosswalk IDs and bay IDs are the
-overlay's. Model names for bays, stop lines and crosswalks are not separate
-entities: they are visuals named `stop_<id>*`, `cw_<id>_<n>`, `bay_<id>_<n>`
-inside `course_markings`.
+with visuals `lamp_red`, `lamp_yellow`, `lamp_green`; the floor's visuals `floor_<col>_<row>` in the `ground`
+model. Edge IDs, stop line IDs, crosswalk IDs and bay IDs are the overlay's; bays, stop lines and crosswalks
+are not entities in the world (the paint is the drawing's).
 
 ### Light scheduler
 
@@ -202,11 +239,12 @@ of a second, so it runs off the ROS executor.
 `light_scheduler:=false` (default `true`) leaves the lamps to the dataset generator (T8c).
 
 **Ground and sky looks (T8d, course scenes only, sim only).** `ground:=default|asphalt|slate` (default
-`default`: the flat dark plane, so Qualification, Basic and the course tests draw exactly what they did) and
+`default`: the flat dark ground under the organiser's paint; Qualification and Basic are not course scenes and are untouched) and
 `sky:=<Poly Haven HDRI id>` (default empty: the flat background). Neither changes physics, the lane paint, signs or
 lamps. `asphalt` (Poly Haven `asphalt_01`) and `slate` (`slate_floor_03`, darkened to the organiser's dark matte
-Black Slate) replace the ground's visual with a two-triangle mesh whose texture coordinates tile the CC0 PBR texture
-every 0.5 m (a `<plane>` stretches a texture once over the whole floor); the white paint boxes stay on top. For the
+Black Slate) put the CC0 albedo texture, repeating every 0.5 m, under the paint in the floor tiles (T8g); their
+normal and roughness maps are fetched and recorded but no longer used (a floor tile has one set of texture
+coordinates, for its paint). For the
 sky, gz-sim 8 ignores the SDF cubemap URI and the renderer loads `skybox.dds` from its resource path, so the launch
 converts the HDRI ([`equirect2dds.py`](uamc_sim/equirect2dds.py), axes measured on gz-rendering 8.2.3), copies the
 renderer's media directory into the session's temporary directory with that file replaced, and starts Gazebo with
@@ -228,18 +266,25 @@ rendered image (it moves the car in front of the signal with `set_pose`), then s
 the car along the connected route in 4 cm steps and checks the truth observer's
 output (source truth on every message, the signs, signal head, bays, ring zone and
 landmark crossings in route order with their along-route positions, and the
-latency), and saves frames and `check.json`. Unit tests: `test/test_course_world.py` (writer),
+latency), and saves frames and `check.json`. First it checks the floor in the live renderer (T8g,
+[`floor_camera.py`](uamc_sim/floor_camera.py)): a camera looking straight down from 2 m (1024 px, 2.1 mm
+per pixel) is spawned over the roundabout, the junction, the east road's crosswalk and the bays; in each
+frame over 97 % of bright pixels must be drawn paint and over 97 % of the drawn paint must be bright (measured
+99.5-100 %); the frames are saved as `floor_*.png`. The lamp check counts saturated red or green pixels only in round, compact blobs: the drawn red bus lane behind the junction's head is a long stripe. Unit tests: `test/test_course_world.py` (writer),
 `test/test_light_schedule.py` (timing), `test/test_course_export.py` (real graph
-through the exporter into the writer), `test/test_truth_observer.cpp` (visibility
+through the exporter into the writer), `test/test_track_paint.py` (the floor paint against the drawing, see
+above), `test/test_truth_observer.cpp` (visibility
 and range geometry, noise and dropout statistics under a fixed seed, landmark
 crossings, the sim-only guard, the route on the real graph) and
 `test/test_truth_config.py` (defaults); the bag-free launch check is in
 [bringup](../uamc_bringup/README.md#launch-checks-and-simulation-smoke-tests).
 
 Limits to know: signs and lamps are provisional 1:10 sizes (S2: signs are usable
-to about 1.5 m, a lit lamp to about 2 m); the section's far edges stop abruptly
-(it is not a closed circuit); the practice overlay's zones (bus lane, fog) are
-not drawn; the rendered shade of a sign depends on the sun direction.
+to about 1.5 m, a lit lamp to about 2 m); the floor ends at the section's bounds
+(1 m around its nodes), so roads leaving the section stop there; the drawn red bus
+lane is painted but the practice overlay's bus-lane and fog zones are generic examples
+elsewhere; the rendered shade of a sign depends on the sun direction; paint renders
+about 6 % darker than the old paint boxes; real paint, surface sheen and wear are C3.
 
 ### The connected route (T6b)
 
@@ -250,11 +295,11 @@ does it on the real graph). Keep-left, from the declared start:
 
 | Leg | Nodes and edges |
 | --- | --- |
-| Start | Overlay start **`start_route`**: node 261, facing north (yaw 1.597 rad, derived from the one edge that leaves it), 1.5 m before the junction's stop line `sl_junction_south` (edge 1069). World pose x 15.29, y 1.54 |
+| Start | Overlay start **`start_route`**: node 261, facing north (yaw 1.597 rad, derived from the one edge that leaves it), 1.4 m before the junction's stop line `sl_junction_south` (edge 1069; the drawn bar, with the drawn crosswalk `cw_junction_south` just before it). World pose x 15.29, y 1.54 |
 | Junction, northbound | 51 to 60 to 56 (edges 1081, 1072; signal movement `tl_junction_to_56`), then north on edges 1359-1347 to node 318 |
 | Roundabout | Enter at node 318 (edge 1374, yield line `sl_ring_318`, sign `sign_roundabout_318` on edge 1347), round the ring (nodes 341 to 333, ring zone `z_rb1_ring`), exit at node 333 (edge 1361, `rb1_exit_332`) |
 | Back past the junction | Edges 1360-1334 (via 332, 331, 317) south to node 305, then 55 to 59 to 54 through the junction and down the east road (edges 1285-1274) |
-| Bottom road | West along the bottom road through nodes 245 and 242 (straight), the parking sign `sign_parking_bays` (edge 1260), then alongside `bay_s2` (edge 1257) and `bay_s1` (edge 1255), ending at node 227 (x 8.54, y 0.90) |
+| Bottom road | West along the bottom road through nodes 245 and 242 (straight), the parking sign `sign_parking_bays` (edge 1267), then alongside `bay_s2` (edge 1259) and `bay_s1` (edge 1257), past `sign_parking_bays_end`, ending at node 227 (x 8.54, y 0.90) inside the drawn crosswalk `cw_bottom_road` |
 
 About 31 m of drawn route (77 edges). The bays are only reachable past nodes 242 and 245:
 without them only 7 nodes lead to the bottom road. T2 refuses the **turning**
@@ -345,8 +390,9 @@ and puts the car at random poses with `set_pose`, as the T8b smoke does.
   sign and signal head as the world writer drew it (the list the truth observer reads), the car's true pose
   from `/sim/truth` and the camera's own TF and intrinsics (`dataset_labels.py`, pure and unit-tested against
   hand-worked pinhole numbers). There is no second sign list. The one addition: every sign type the scene does not
-  place (the Intermediate overlay places `stop`, `roundabout` and `parking`; the other six of the nine classes are
-  the extras) is spawned as an extra sign outside the lane beside a real one, spread along the road so none hides
+  place (the Intermediate overlay places `stop`, `roundabout`, `parking` and, since r2, `crosswalk`; the other five of the
+  nine classes are the extras) is spawned as an extra sign 0.5 m further from the road than a real one (off the paint:
+  `test_track_paint.py`), spread along the road so none hides
   another (`course_world.sign_model_sdf`, the same geometry function as the world writer), and labelled from the
   poses the generator spawned them at. The list of types is the head of the detector's class list, not a copy.
 - **Sign FACE only.** A sign's box is its 6 cm face, not the pole (the COCO model's boxes include the pole and
@@ -380,7 +426,7 @@ and puts the car at random poses with `set_pose`, as the T8b smoke does.
 - **What it cannot give.** No pedestrian or second car until T11; no occlusion labels; renderer-only lighting;
   sky and ground pictures are not the venue (a C3 check).
 
-Tests: `test_dataset_labels.py`, `test_dataset_tools.py` (sessions, splits, effects, writer), `test_dataset_extras.py`, `test_backdrop.py` (asset cache, DDS, ground mesh, sky media), `test_sign_sheet.py`,
+Tests: `test_dataset_labels.py`, `test_dataset_tools.py` (sessions, splits, effects, writer), `test_dataset_extras.py`, `test_backdrop.py` (asset cache, DDS, sky media), `test_sign_sheet.py`,
 `test_accuracy_table.py`, `test_eval_args.py`, `test_training_tools.py`. The Colab notebook and its
 steps are in [`training/`](training/README.md); the offline evaluation is in the
 [perception README](../uamc_perception/README.md#offline-evaluation-t8c-d5-sim-and-replay-only-until-the-car).

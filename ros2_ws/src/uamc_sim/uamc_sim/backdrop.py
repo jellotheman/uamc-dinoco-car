@@ -4,9 +4,10 @@ The default scene is unchanged: a flat dark plane, no sky element. Two opt-in lo
 dataset does not see one background only:
 
 * Ground: `asphalt` (dark road surface) or `slate` (the organiser's surface is dark Black Slate rolls: a
-  dark, matte slate texture). The visual becomes a two-triangle mesh whose texture coordinates run past 1,
-  so the CC0 PBR texture tiles at `tile_m` metres (a `<plane>` would stretch it once over the whole floor).
-  Collision stays the plane, and the white lane paint (boxes at 1 mm) stays on top.
+  dark, matte slate texture). The CC0 albedo texture repeats every `tile_m` metres under the organiser's
+  paint in the course floor's textures (`track_paint.write_floor`, T8g); the normal and roughness maps are
+  fetched and recorded but not used, because a floor tile has one set of texture coordinates for its
+  paint. Collision stays the plane.
 * Sky: Gazebo 8 draws `<sky/>` from a texture named `skybox.dds` on the ogre2 resource path, and ignores
   the SDF's cubemap URI. A per-session copy of the install's `ogre2/media` directory gets the converted
   panorama (`equirect2dds`) and the process starts with `GZ_RENDERING_RESOURCE_PATH` pointing at it. The
@@ -79,40 +80,6 @@ def prepare_ground(name, cache, work_dir):
     if spec.albedo_gain != 1.0:
         albedo = darken(albedo, work_dir / f'{name}_albedo.png', spec.albedo_gain)
     return PreparedGround(name, spec.tile_m, albedo, maps['nor_gl'], maps['rough'])
-
-
-def write_ground_obj(path, width_m, height_m, tile_m):
-    """A flat two-triangle mesh centred on the origin whose UVs span `size / tile_m` repeats."""
-    hw, hh = width_m / 2, height_m / 2
-    u, v = width_m / tile_m, height_m / tile_m
-    Path(path).write_text(
-        '# uamc ground: one quad, UVs tile the texture\n'
-        f'v {-hw:.6g} {-hh:.6g} 0\nv {hw:.6g} {-hh:.6g} 0\nv {hw:.6g} {hh:.6g} 0\nv {-hw:.6g} {hh:.6g} 0\n'
-        f'vt 0 0\nvt {u:.6g} 0\nvt {u:.6g} {v:.6g}\nvt 0 {v:.6g}\n'
-        'vn 0 0 1\n'
-        'f 1/1/1 2/2/1 3/3/1\nf 1/1/1 3/3/1 4/4/1\n')
-
-
-def apply_ground(ground_model, prepared, width_m, height_m, mesh_dir):
-    """Replace the ground model's visual with the textured, tiled mesh (the collision is untouched)."""
-    visual = ground_model.find('link/visual')
-    if visual is None:
-        raise ValueError('The base world has no ground visual')
-    mesh_dir = Path(mesh_dir)
-    mesh_dir.mkdir(parents=True, exist_ok=True)
-    write_ground_obj(mesh_dir / 'ground.obj', width_m, height_m, prepared.tile_m)
-    for child in list(visual):
-        if child.tag in ('geometry', 'material'):
-            visual.remove(child)
-    mesh = ET.SubElement(ET.SubElement(visual, 'geometry'), 'mesh')
-    ET.SubElement(mesh, 'uri').text = f'file://{mesh_dir / "ground.obj"}'
-    material = ET.SubElement(visual, 'material')
-    ET.SubElement(material, 'diffuse').text = '1 1 1 1'
-    metal = ET.SubElement(ET.SubElement(material, 'pbr'), 'metal')
-    ET.SubElement(metal, 'albedo_map').text = str(prepared.albedo)
-    ET.SubElement(metal, 'normal_map').text = str(prepared.normal)
-    ET.SubElement(metal, 'roughness_map').text = str(prepared.roughness)
-    ET.SubElement(metal, 'metalness').text = '0'
 
 
 def enable_sky(world_el):

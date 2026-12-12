@@ -165,43 +165,6 @@ def test_find_rendering_install_uses_the_environment_first(monkeypatch, tmp_path
 
 # ---- ground ------------------------------------------------------------------------------------
 
-def test_ground_mesh_tiles_the_texture_over_the_area(tmp_path):
-    obj = tmp_path / 'ground.obj'
-    backdrop.write_ground_obj(obj, 4.0, 2.0, tile_m=0.5)
-    lines = obj.read_text().splitlines()
-    vertices = [l.split()[1:] for l in lines if l.startswith('v ')]
-    uvs = [tuple(float(v) for v in l.split()[1:]) for l in lines if l.startswith('vt ')]
-    assert len(vertices) == 4 and len(uvs) == 4
-    assert max(u for u, _ in uvs) == pytest.approx(8.0) and max(v for _, v in uvs) == pytest.approx(4.0)
-    assert sum(1 for l in lines if l.startswith('f ')) == 2
-    xs = sorted(float(v[0]) for v in vertices)
-    assert xs[0] == pytest.approx(-2.0) and xs[-1] == pytest.approx(2.0)
-
-
-def ground_model():
-    return ET.fromstring(
-        '<model name="ground"><static>true</static><link name="g"><collision name="floor"><geometry>'
-        '<plane><normal>0 0 1</normal><size>20 20</size></plane></geometry></collision>'
-        '<visual name="dark_surface"><geometry><plane><normal>0 0 1</normal><size>20 20</size></plane>'
-        '</geometry><material><ambient>0.08 0.09 0.1 1</ambient></material></visual></link></model>')
-
-
-def test_apply_ground_replaces_only_the_visual_with_a_textured_mesh(tmp_path):
-    model = ground_model()
-    spec = backdrop.PreparedGround(
-        name='asphalt', tile_m=0.5, albedo=tmp_path / 'a.jpg', normal=tmp_path / 'n.jpg',
-        roughness=tmp_path / 'r.jpg')
-    backdrop.apply_ground(model, spec, 4.0, 2.0, tmp_path)
-    visual = model.find('link/visual')
-    assert visual.find('geometry/mesh/uri').text == f'file://{tmp_path}/ground.obj'
-    metal = visual.find('material/pbr/metal')
-    assert metal.find('albedo_map').text == str(tmp_path / 'a.jpg')
-    assert metal.find('normal_map').text == str(tmp_path / 'n.jpg')
-    assert metal.find('roughness_map').text == str(tmp_path / 'r.jpg')
-    assert model.find('link/collision/geometry/plane/size').text == '20 20'      # physics untouched
-    assert (tmp_path / 'ground.obj').is_file()
-
-
 def test_unknown_ground_name_is_an_error():
     with pytest.raises(ValueError):
         backdrop.ground_spec('lava')

@@ -10,7 +10,7 @@ ALL_NINE = ['stop', 'parking', 'priority', 'crosswalk', 'highway_entrance', 'hig
 
 
 def index():
-    return {'traffic_side': 'left', 'signs': {
+    return {'traffic_side': 'keep_left', 'signs': {
         'a': {'type': 'stop', 'x': 0.0, 'y': 0.3, 'yaw': 0.0},
         'b': {'type': 'roundabout', 'x': 5.0, 'y': 1.0, 'yaw': math.pi / 2},
         'c': {'type': 'parking', 'x': 9.0, 'y': 0.3, 'yaw': 0.0}}}
