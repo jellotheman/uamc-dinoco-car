@@ -41,12 +41,13 @@ def snapshot(side='keep_left'):
             {'id': 'bay', 'kind': 'parking_bay', 'edge': 1001, 'offset_m': 1.5, 'x': 4.5,
              'y': 0.6, 'yaw_rad': 0.0}],
         'junctions': [],
+        'finish_lines': [],
         'roundabouts': [], 'zones': [], 'speed_hints': [], 'closures': [],
     }
 
 
 def manifest():
-    return {'world': 'practice', 'start': 's',
+    return {'world': 'practice', 'style': 'course', 'ground': 'track', 'start': 's',
             'section': {'boxes': [[-1, -1, 7, 1]], 'exclude_nodes': ['zz']},
             'signals': {'tl': {'phases': [{'state': 'red', 'duration_s': 1}]}}}
 

@@ -1,0 +1,109 @@
+{
+  "scene_revision": "basic_practice_2",
+  "comment": "Sim-only scene manifest of the Basic Heat rehearsal course (T8f-d). The lane, the stop line, the crosswalk and the finish line come from the course snapshot (practice_basic_graph.graphml plus practice_basic_overlay.yaml); this file says how they are drawn (style basic_colour or basic_white; a run picks which) and what stands on the course. Practice data, not organiser data.",
+  "world": "practice",
+  "style": "basic_colour",
+  "ground": "base",
+  "course": {
+    "graph": "practice_basic_graph.graphml",
+    "overlay": "practice_basic_overlay.yaml"
+  },
+  "section": {
+    "comment": "The whole course.",
+    "boxes": [
+      [
+        -1.0,
+        -1.0,
+        8.0,
+        1.0
+      ]
+    ]
+  },
+  "start": "start_basic",
+  "spawn_z_m": 0.052,
+  "lane_paint": {
+    "comment": "Two continuous lines either side of the lane centre line, the lane edges the lane node sees.",
+    "clear_lane_width_m": 0.35,
+    "paint_width_m": 0.02,
+    "colour": "0.96 0.96 0.94 1"
+  },
+  "marks": {
+    "comment": "Basic's event marks across the lane, drawn at the overlay's stop line, crosswalk and finish line. colour: one saturated bar per event; white (D6): the stop line is one white bar and the crosswalk repeated white stripes. The finish stays magenta in both: the organiser's finish marking is not known yet.",
+    "width_m": 0.28,
+    "length_m": 0.06,
+    "colours": {
+      "stop_line": "0.035 0.12 0.82 1",
+      "crosswalk": "0.05 0.66 0.09 1",
+      "finish": "0.73 0.037 0.78 1"
+    },
+    "white": {
+      "colour": "0.96 0.96 0.94 1",
+      "crosswalk_stripes": {
+        "count": 3,
+        "stripe_depth_m": 0.05,
+        "pitch_m": 0.11
+      }
+    }
+  },
+  "props": {
+    "comment": "Boxes the session selects from: the in-lane obstacle variants and the crossing's occupant or occluder (pose x, y, yaw; size; base_z_m lifts a box off the floor).",
+    "obstacles": {
+      "in_path": {
+        "name": "basic_obstacle",
+        "pose": [
+          3.6,
+          -0.112,
+          0.0
+        ],
+        "size_m": [
+          0.03,
+          0.014,
+          0.31
+        ]
+      },
+      "blocked": {
+        "name": "basic_obstacle",
+        "pose": [
+          3.6,
+          -0.046,
+          0.0
+        ],
+        "size_m": [
+          0.03,
+          0.014,
+          0.31
+        ]
+      }
+    },
+    "crossing": {
+      "occupied": {
+        "name": "basic_crossing_occupant",
+        "pose": [
+          2.435,
+          0.0,
+          0.0
+        ],
+        "size_m": [
+          0.11,
+          0.14,
+          0.31
+        ]
+      },
+      "occluded": {
+        "name": "basic_crossing_occupant",
+        "pose": [
+          2.135,
+          0.19,
+          0.0
+        ],
+        "size_m": [
+          0.05,
+          0.1,
+          0.08
+        ],
+        "base_z_m": 0.23
+      }
+    }
+  },
+  "signals": {}
+}

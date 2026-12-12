@@ -9,10 +9,21 @@ simulator and `/sim/truth` can be compared with it directly.
 Everything placed is keyed by overlay ID: model names are `sign_<id>` and
 `signal_<id>`, and the returned index lists every ID with its pose.
 
-The floor paint is not drawn from the snapshot: it is the organiser's own track
-drawing (`track_paint`, T8g), laid out as textured floor tiles in the same frame.
-The overlay's stop lines, crosswalks and bays are logic objects only (index
-entries); `test_track_paint.py` checks them against that paint.
+The manifest's `style` says how the course is painted:
+
+- `course` (the Intermediate scene): the floor paint is not drawn from the snapshot. It is the
+  organiser's own track drawing (`track_paint`, T8g), laid out as textured floor tiles in the same
+  frame. The overlay's stop lines, crosswalks and bays are logic objects only (index entries);
+  `test_track_paint.py` checks them against that paint. The manifest's `ground` is `track`.
+- `basic_colour` and `basic_white` (the Qualification and Basic practice courses, T8f-d): the base
+  world's plane stays (`ground: base`, 20 x 20 m) and the paint is boxes: two lane lines along the
+  graph's edges (`lane_paint`), and, for Basic, a bar across the lane at every overlay stop line,
+  crosswalk and finish line (`marks`). `basic_colour` draws one saturated bar per event; `basic_white`
+  (D6) draws the stop line as one white bar and the crosswalk as repeated white stripes. The
+  manifest's `props` are the boxes that stand on the course: the obstacle variants and Basic's
+  crossing occupant or occluder; a run's `variant` picks which. Qualification has no stop line,
+  crosswalk or finish line, so it draws only its lane lines. These courses are practice courses:
+  they have no truth observer, light scheduler or course topics (`is_course_scene`).
 """
 import json
 import math
@@ -27,6 +38,11 @@ from uamc_sim import backdrop, track_paint
 from uamc_sim.course_route import reference_config
 
 CLEAR_LANE_M = 0.35
+# style -> ground: how a manifest paints its course and what it stands on.
+STYLES = {'course': 'track', 'basic_colour': 'base', 'basic_white': 'base'}
+PROP_COLOUR = '0.57 0.08 0.055 1'
+LINE_Z_M = 0.001          # paint boxes are 1 mm thick, centred 1 mm up (visual only, no wheel contact)
+LINE_OVERLAP_M = 0.001    # a stripe is this much longer than its edge, so joints show no gap
 SIGN_FACE_M = 0.06
 # The organiser's mounting drawing: support top 185 +- 5 mm, installed face top 205 +- 5 mm, so the 60 mm
 # face's centre is at 175 mm. The pole and base are the organiser's own 3-D models (STL, millimetres).
@@ -44,6 +60,12 @@ LAMP_OFF = {'red': (0.15, 0.0, 0.0), 'yellow': (0.15, 0.12, 0.0), 'green': (0.0,
 
 class SceneError(ValueError):
     """The snapshot, manifest and section do not describe a drawable scene."""
+
+
+def is_course_scene(manifest):
+    """True for a course scene (the Intermediate track), which has a truth observer, a light
+    scheduler and the course topics; False for a small practice course (Qualification or Basic)."""
+    return manifest['style'] == 'course'
 
 
 def lamp_visual(colour):
@@ -180,6 +202,11 @@ class CourseWorld:
     def __init__(self, snapshot, manifest):
         if snapshot.get('schema') != 'uamc.course_snapshot/1':
             raise SceneError('Unsupported course snapshot schema')
+        if manifest.get('style') not in STYLES:
+            raise SceneError(f"The manifest's style must be one of {sorted(STYLES)}")
+        if manifest.get('ground') != STYLES[manifest['style']]:
+            raise SceneError(f"Style '{manifest['style']}' stands on ground '{STYLES[manifest['style']]}', "
+                             f"not '{manifest.get('ground')}'")
         self.snapshot = snapshot
         self.manifest = manifest
         self.keep_left = snapshot['traffic_side'] == 'keep_left'
@@ -205,7 +232,7 @@ class CourseWorld:
     def _check_items(self):
         s = self.snapshot
         missing = []
-        for kind in ('stop_lines', 'crosswalks', 'signs', 'parking_bays'):
+        for kind in ('stop_lines', 'crosswalks', 'finish_lines', 'signs', 'parking_bays'):
             for item in s[kind]:
                 if item['edge'] not in self.section_ids:
                     missing.append(f"{kind[:-1]} '{item['id']}' (edge {item['edge']})")
@@ -260,6 +287,11 @@ def _crosswalk(world, cw):
 def _bay(bay):
     return {'x': bay['x'], 'y': bay['y'], 'yaw': bay['yaw_rad'],
             'length_m': bay['length_m'], 'width_m': bay['width_m']}
+
+
+def _finish_line(world, finish):
+    p, d = world.lane_point(finish['id'])
+    return {'x': p[0], 'y': p[1], 'yaw': math.atan2(d[1], d[0])}
 
 
 def _floor(ground_model, tiles, mesh, origin):
@@ -387,6 +419,120 @@ def _signal(world_el, world, signal, stop_lines):
             'lamps': {c: lamp_visual(c) for c in COLOURS}}
 
 
+# --- the practice courses' paint and props --------------------------------
+
+def _prop(world_el, box):
+    """One static box standing on the floor (an obstacle or a crossing's occupant): collision and a
+    visible shell, named by `box['name']`; `base_z_m` lifts it off the floor."""
+    model = _sub(world_el, 'model', name=box['name'])
+    _sub(model, 'static', 'true')
+    x, y, yaw = box['pose']
+    size = box['size_m']
+    _sub(model, 'pose', _fmt((x, y, box.get('base_z_m', 0.0) + size[2] / 2, 0.0, 0.0, yaw)))
+    link = _sub(model, 'link', name='obstruction')
+    collision = _sub(link, 'collision', name='box')
+    _sub(_sub(collision, 'geometry'), 'box').append(_text('size', _fmt(size)))
+    shell = _sub(link, 'visual', name='shell')
+    _sub(_sub(shell, 'geometry'), 'box').append(_text('size', _fmt(size)))
+    _material(shell, PROP_COLOUR)
+
+
+def _stripe(link, name, start, end, width, rgb):
+    length = math.hypot(end[0] - start[0], end[1] - start[1])
+    yaw = math.atan2(end[1] - start[1], end[0] - start[0])
+    _box(link, name, (length + LINE_OVERLAP_M, width, 0.001),
+         ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2, LINE_Z_M, 0.0, 0.0, yaw), rgb)
+
+
+def lane_chain(world):
+    """The section's edges as one chain from the lane's start to its end, and the node positions
+    along it. A practice course is one lane, so a node with two ways on is refused."""
+    outgoing = {}
+    for edge in world.section_edges:
+        if edge['from'] in outgoing:
+            raise SceneError(f"Node {edge['from']} starts two edges: lane lines draw a single lane")
+        outgoing[edge['from']] = edge
+    ends = {edge['to'] for edge in world.section_edges}
+    starts = [n for n in outgoing if n not in ends]
+    if len(starts) != 1 or len(ends - set(outgoing)) != 1:
+        raise SceneError('The lane must be one chain of edges from a start node to an end node')
+    chain, node = [], starts[0]
+    while node in outgoing:
+        edge = outgoing[node]
+        chain.append(edge)
+        node = edge['to']
+    return chain, [world.nodes[chain[0]['from']]] + [world.nodes[e['to']] for e in chain]
+
+
+def _lane_lines(markings, world, spec):
+    """The two lane lines, one stripe per graph edge, each `(clear lane width + paint width) / 2` to
+    either side of the centre line; neighbouring stripes meet at the bisector of the two edges (a
+    mitre), so an arc drawn as short chords gives a smooth line."""
+    chain, points = lane_chain(world)
+    width = spec['paint_width_m']
+    centre = (spec['clear_lane_width_m'] + width) / 2
+    normals = []
+    for a, b in zip(points, points[1:]):
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        normals.append((-(b[1] - a[1]) / length, (b[0] - a[0]) / length))
+    for side, offset in (('left', centre), ('right', -centre)):
+        offset_points = []
+        for index, point in enumerate(points):
+            before = normals[max(index - 1, 0)]
+            after = normals[min(index, len(normals) - 1)]
+            k = offset / (1.0 + before[0] * after[0] + before[1] * after[1])
+            offset_points.append((point[0] + (before[0] + after[0]) * k,
+                                  point[1] + (before[1] + after[1]) * k))
+        for edge, start, end in zip(chain, offset_points, offset_points[1:]):
+            _stripe(markings, f"{side}_{edge['id']}", start, end, width, spec['colour'])
+
+
+def _marks(markings, world, spec, style):
+    """Basic's event marks: one bar across the lane at each overlay stop line, crosswalk and finish
+    line, starting at the item's near edge. `basic_white`: the stop line one white bar, the crosswalk
+    repeated white stripes; the finish stays magenta in both (the organiser's finish marking is not
+    known yet)."""
+    white = style == 'basic_white'
+    colours = spec['colours']
+
+    def bar(name, landmark_id, depth, rgb, ahead=0.0):
+        p, d = world.lane_point(landmark_id)
+        centre = _add(p, d, ahead + depth / 2)
+        _box(markings, name, (depth, spec['width_m'], 0.001),
+             (centre[0], centre[1], LINE_Z_M, 0.0, 0.0, math.atan2(d[1], d[0])), rgb)
+
+    for line in world.snapshot['stop_lines']:
+        bar(line['id'], line['id'], spec['length_m'],
+            spec['white']['colour'] if white else colours['stop_line'])
+    for crosswalk in world.snapshot['crosswalks']:
+        if white:
+            stripes = spec['white']['crosswalk_stripes']
+            for index in range(stripes['count']):
+                bar(f"{crosswalk['id']}_{index}", crosswalk['id'], stripes['stripe_depth_m'],
+                    spec['white']['colour'], index * stripes['pitch_m'])
+        else:
+            bar(crosswalk['id'], crosswalk['id'], spec['length_m'], colours['crosswalk'])
+    for finish in world.snapshot['finish_lines']:
+        bar(finish['id'], finish['id'], spec['length_m'], colours['finish'])
+
+
+def _place_props(world_el, manifest, variant):
+    """The variant's obstacle ('absent': none) and, when the manifest has crossing props, its
+    crossing's occupant or occluder ('clear': neither)."""
+    props = manifest['props']
+    obstacle = variant['obstacle']
+    if obstacle != 'absent':
+        if obstacle not in props['obstacles']:
+            raise SceneError(f"Unknown obstacle variant '{obstacle}'")
+        _prop(world_el, props['obstacles'][obstacle])
+    if 'crossing' in props:
+        crossing = variant['crossing']
+        if crossing != 'clear':
+            if crossing not in props['crossing']:
+                raise SceneError(f"Unknown crossing variant '{crossing}'")
+            _prop(world_el, props['crossing'][crossing])
+
+
 def course_view_document(snapshot, manifest, base, textures):
     """What the operator view draws for a course session (`course_view.json`): the section's
     part of the snapshot (nodes, edges and every overlay item), the planned route with where each
@@ -409,31 +555,55 @@ def course_view_document(snapshot, manifest, base, textures):
 
 
 def write_course_world(base, destination, snapshot, manifest, textures, ground=None, sky=False,
-                       ground_dir=None):
-    """Write the SDF to `destination`; return the index of what it holds. The floor (the organiser's
-    paint over the ground) is composed into `ground_dir` (default: a `floor` directory beside
-    `destination`); `ground` is a `backdrop.PreparedGround` (None: the flat default ground) and `sky`
-    adds the sky element."""
-    world = CourseWorld(snapshot, manifest)
+                       ground_dir=None, variant=None):
+    """Write the SDF to `destination`; return the index of what it holds.
+
+    A `course` style scene: the floor (the organiser's paint over the ground) is composed into
+    `ground_dir` (default: a `floor` directory beside `destination`); `ground` is a
+    `backdrop.PreparedGround` (None: the flat default ground) and `sky` adds the sky element.
+
+    A practice course (`basic_colour`, `basic_white`; a variant is for these only): the base ground stays, so `ground` and `sky`
+    do not apply; `variant` is required and picks `obstacle` (a name in the manifest's props or
+    'absent'), for Basic `crossing` (occupied, occluded or clear), and optionally `style` (the run's
+    marks, `basic_colour` or `basic_white`, in place of the manifest's)."""
+    style = manifest['style'] if variant is None else variant.get('style', manifest['style'])
+    if variant is not None and style not in ('basic_colour', 'basic_white'):
+        raise SceneError(f"A practice run's style must be basic_colour or basic_white, not {style!r}")
+    world = CourseWorld(snapshot, {**manifest, 'style': style})
     root = ET.parse(base)
     world_el = root.find('world')
     if world_el.attrib['name'] != manifest['world']:
         raise SceneError('Manifest and base world names differ')
 
     x0, y0, x1, y1 = world.bounds()
-    ground_model = next(m for m in world_el.findall('model') if m.attrib['name'] == 'ground')
-    for plane in ground_model.iter('plane'):
-        plane.find('size').text = f'{x1 - x0:.6g} {y1 - y0:.6g}'
-    pose = ground_model.find('pose')
-    if pose is None:
-        pose = ET.Element('pose')
-        ground_model.insert(1, pose)
-    pose.text = _fmt(((x0 + x1) / 2, (y0 + y1) / 2, 0.0, 0.0, 0.0, 0.0))
-    floor_dir = (Path(ground_dir) if ground_dir is not None else Path(destination).parent / 'floor').resolve()
-    tiles = track_paint.write_floor((x0, y0, x1, y1), world.boxes, floor_dir, ground)
-    _floor(ground_model, tiles, floor_dir / track_paint.FLOOR_MESH, ((x0 + x1) / 2, (y0 + y1) / 2))
-    if sky:
-        backdrop.enable_sky(world_el)
+    tiles = []
+    if is_course_scene(world.manifest):
+        ground_model = next(m for m in world_el.findall('model') if m.attrib['name'] == 'ground')
+        for plane in ground_model.iter('plane'):
+            plane.find('size').text = f'{x1 - x0:.6g} {y1 - y0:.6g}'
+        pose = ground_model.find('pose')
+        if pose is None:
+            pose = ET.Element('pose')
+            ground_model.insert(1, pose)
+        pose.text = _fmt(((x0 + x1) / 2, (y0 + y1) / 2, 0.0, 0.0, 0.0, 0.0))
+        floor_dir = (Path(ground_dir) if ground_dir is not None
+                     else Path(destination).parent / 'floor').resolve()
+        tiles = track_paint.write_floor((x0, y0, x1, y1), world.boxes, floor_dir, ground)
+        _floor(ground_model, tiles, floor_dir / track_paint.FLOOR_MESH, ((x0 + x1) / 2, (y0 + y1) / 2))
+        if sky:
+            backdrop.enable_sky(world_el)
+    else:
+        if ground is not None or sky:
+            raise SceneError('A practice course keeps the base ground and sky; ground and sky do not apply')
+        if variant is None:
+            raise SceneError('A practice course needs a variant (obstacle, and for Basic crossing)')
+        lane = _sub(world_el, 'model', name='lane')
+        _sub(lane, 'static', 'true')
+        markings = _sub(lane, 'link', name='markings')
+        _lane_lines(markings, world, manifest['lane_paint'])
+        if 'marks' in manifest:
+            _marks(markings, world, manifest['marks'], style)
+        _place_props(world_el, manifest, variant)
 
     stop_lines = {s['id']: s for s in snapshot['stop_lines']}
     index = {
@@ -441,10 +611,12 @@ def write_course_world(base, destination, snapshot, manifest, textures, ground=N
         'frame': 'course (world frame equals course frame)',
         'bounds': [x0, y0, x1, y1], 'spawn': world.spawn(),
         'edges': sorted(world.section_ids),
-        'paint': {'source': 'organiser track drawing (uamc_sim assets/organiser/Track.svg)',
-                  'tiles': len(tiles)},
+        'paint': ({'source': 'organiser track drawing (uamc_sim assets/organiser/Track.svg)',
+                   'tiles': len(tiles)} if is_course_scene(world.manifest) else
+                  {'source': 'lane lines and marks drawn from the graph and overlay (manifest lane_paint, marks)'}),
         'stop_lines': {s['id']: _stop_line(world, s) for s in snapshot['stop_lines']},
         'crosswalks': {c['id']: _crosswalk(world, c) for c in snapshot['crosswalks']},
+        'finish_lines': {f['id']: _finish_line(world, f) for f in snapshot['finish_lines']},
         'parking_bays': {b['id']: _bay(b) for b in snapshot['parking_bays']},
         'signs': {s['id']: _sign(world_el, world, s, textures) for s in snapshot['signs']},
         'signals': {s['id']: _signal(world_el, world, s, stop_lines) for s in snapshot['signals']},

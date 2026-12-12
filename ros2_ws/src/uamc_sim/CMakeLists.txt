@@ -38,6 +38,8 @@ install(PROGRAMS scripts/light_scheduler scripts/generate_dataset DESTINATION li
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(course_world_test test/test_course_world.py)
+  ament_add_pytest_test(practice_courses_test test/test_practice_courses.py TIMEOUT 300)
+  ament_add_pytest_test(practice_world_vs_scene_test test/test_practice_world_vs_scene.py TIMEOUT 300)
   ament_add_pytest_test(light_schedule_test test/test_light_schedule.py)
   ament_add_pytest_test(course_export_test test/test_course_export.py)
   ament_add_pytest_test(truth_config_test test/test_truth_config.py)
