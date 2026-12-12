@@ -132,21 +132,21 @@ status.
 
 ## Tests
 
-- `nav2_host_test` (ROS domain 89): the tracker contract suite of
+- `nav2_host_test` (isolated ROS domain): the tracker contract suite of
   `uamc_tracking` against the host, the arc conversion, the clamp, a zero
   setpoint, no rotate in place, the endless goal checker, distrusted and stale
   odometry, non-finite input, a second instance name, an unknown class, teardown
   and the not-ready start. It uses the installed RPP plugin, a real in-process
   costmap and a synthetic `odom -> base_link`.
-- `nav2_host_process_test` (domain 89): `tracker_probe` in a child process
+- `nav2_host_process_test` (isolated ROS domain): `tracker_probe` in a child process
   (`PR_SET_PDEATHSIG`): 100 cycles, the effective RPP parameters against the plan
   table, and the exit status after SIGINT.
-- Mission with the host runs in `uamc_mission` (`mission_nav2_host_test`, domain
-  90, including a Basic mission with both instances selected). The bypass
-  through the seam is `bypass_tracking_test` (domain 93): RPP at 0.35 m is
+- Mission with the host runs in `uamc_mission` (`mission_nav2_host_test`, including a Basic mission with both instances selected). The bypass
+  through the seam is `bypass_tracking_test`: RPP at 0.35 m is
   within 0.02 rad of pure pursuit on the bypass points, and the two instances
-  run as separate nodes. `trackers_config_test` (bringup, domain 92) pins
-  `trackers.yaml`. Domain 91 is for ad-hoc runs.
+  run as separate nodes. `trackers_config_test` (bringup) pins
+  `trackers.yaml`. Every one of these runs on an ROS domain the isolated test runner
+  picks per run (see the testing guide).
 
 `tracker_probe PARAMS_FILE [--lookahead M] [--cycles N] [--dump] [--hold]` is
 the child process those tests use.

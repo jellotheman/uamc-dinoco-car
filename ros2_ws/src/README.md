@@ -103,8 +103,8 @@ obstacle:=absent`, `./scripts/test-sim.sh course` and `localize`
   [Changing `uamc_interfaces`](../../docs/guides/testing.md#changing-uamc_interfaces).
 - `uamc_operator` builds with `QT_NO_KEYWORDS` because
   `SignalObservation.signals` collides with Qt's `signals` macro.
-- Tests that start nodes pin a domain; see the
-  [domain table](../../docs/guides/testing.md#pinned-ros-test-domains).
+- Tests that start nodes run on an isolated ROS domain picked per run; see
+  [ROS test domains and parallel runs](../../docs/guides/testing.md#ros-test-domains-and-parallel-runs).
 
 Build the [Dinoco ESP32 sensor firmware](uamc_firmware/README.md) separately
 with Arduino IDE for physical commissioning. Follow the

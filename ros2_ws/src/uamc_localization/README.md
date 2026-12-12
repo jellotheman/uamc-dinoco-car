@@ -100,7 +100,7 @@ leaves the matcher publishing status UNINITIALISED with the reason; it does not 
 latency and dropout, gate, wrong start, lost and recovery, edge transitions, correction age, an edge
 driven twice, `d` and `psi` from a line, the correction blend: spread over the distance, paused when
 stopped, restart mid-blend, no snap and rejected snap, reset at a new run, `s` jumping while the frame
-blends) and `course_matcher_node_test` (ROS domain 82, the real
+blends) and `course_matcher_node_test` (isolated ROS domain, the real
 graph and practice overlay). The sim check, `./scripts/test-sim.sh localize`, is described in the
 [bringup README](../uamc_bringup/README.md#course-matcher-sim-check-sim-only).
 
