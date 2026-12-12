@@ -202,7 +202,11 @@ std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Ove
   for (const auto & c : overlay.crosswalks) {
     const std::string what = "crosswalk '" + c.id + "'";
     check_edge(c.edge, what);
-    check_offset(c.edge, c.offset_m, c.length_m, what);
+    // Only the near edge must lie on the edge: a painted crosswalk may run on past the edge's end.
+    check_offset(c.edge, c.offset_m, 0.0, what);
+    if (!(c.length_m > 0.0) || !std::isfinite(c.length_m)) {
+      problem("overlay.value", what + " needs a positive length_m");
+    }
   }
   for (const auto & s : overlay.signs) {
     const std::string what = "sign '" + s.id + "'";

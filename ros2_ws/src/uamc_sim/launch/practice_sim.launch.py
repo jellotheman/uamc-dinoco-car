@@ -18,7 +18,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
-from uamc_sim import truth_config
+from uamc_sim import backdrop, equirect2dds, sim_assets, truth_config
 from uamc_sim.course_route import route_parameters
 from uamc_sim.course_world import load_course_scene, write_course_world
 from uamc_sim.scene import write_world
@@ -88,8 +88,17 @@ def _start(context):
         else:
             profile = (share / 'config/profile.yaml').resolve()
         world = work / 'practice.sdf'
+        # Opt-in looks (T8d): a textured ground and a sky picture. Both default to the plain scene.
+        cache = sim_assets.Cache()
+        ground = backdrop.prepare_ground(LaunchConfiguration('ground').perform(context), cache, work / 'ground')
+        sky_id = LaunchConfiguration('sky').perform(context)
+        if sky_id:
+            panorama = work / 'sky.dds'
+            equirect2dds.convert(cache.ensure_hdri(sky_id), panorama)
+            sky_media = backdrop.make_sky_media(work / 'sky_media', panorama)
         index = write_course_world(share / 'worlds/practice_base.sdf', world, snapshot, manifest,
-                                   share / 'textures')
+                                   share / 'textures', ground=ground, sky=bool(sky_id),
+                                   ground_dir=work / 'ground')
         (work / 'course_world_index.json').write_text(json.dumps(index, indent=1))
         scene = {'world': manifest['world'], 'spawn': {
             key: index['spawn'][key] for key in ('x', 'y', 'z', 'yaw')}}
@@ -97,6 +106,9 @@ def _start(context):
             declared = settings['scene']['spawn']
             if any(abs(declared[key] - scene['spawn'][key]) > 1e-9 for key in ('x', 'y', 'yaw')):
                 raise ValueError('The session snapshot declares a different start than the course scene')
+    elif LaunchConfiguration('ground').perform(context) != backdrop.DEFAULT_GROUND or \
+            LaunchConfiguration('sky').perform(context):
+        raise ValueError('ground:= and sky:= apply to course scenes only (course:=intermediate)')
     elif settings is not None:
         # The combined launch records the validated inputs before starting the simulator.
         scene = settings['scene']
@@ -116,6 +128,8 @@ def _start(context):
     pose = scene['spawn']
     partition = context.environment.get('GZ_PARTITION', f'uamc_practice_{domain}')
     gazebo_env = {'GZ_PARTITION': partition}
+    if manifest is not None and LaunchConfiguration('sky').perform(context):
+        gazebo_env[backdrop.RESOURCE_ENV] = str(sky_media)
     owner = Path(get_package_prefix('uamc_sim'), 'lib/uamc_sim/owned_process')
     own_child = [str(owner), str(os.getpid())]
     owner_prefix = shlex.join(own_child)
@@ -241,6 +255,14 @@ def generate_launch_description():
                               description='Course scenes: run the light scheduler (the default). '
                                           'The dataset generator (T8c) turns it off and sets the '
                                           'lamps itself.'),
+        DeclareLaunchArgument('ground', default_value=backdrop.DEFAULT_GROUND, choices=list(backdrop.GROUND_NAMES),
+                              description='Course scenes: the ground look. default is the flat dark plane '
+                                          '(unchanged); asphalt and slate are tiled CC0 PBR textures fetched '
+                                          'into ~/.cache/uamc (T8d).'),
+        DeclareLaunchArgument('sky', default_value='', description=(
+            'Course scenes: a Poly Haven HDRI id (CC0, fetched into ~/.cache/uamc, e.g. '
+            f'{sim_assets.SKIES[0]}) drawn as the sky behind the scene; empty keeps the flat background '
+            '(T8d). Background only: it does not light the scene.')),
         DeclareLaunchArgument('camera', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('lidar', default_value='true', choices=['true', 'false']),
         DeclareLaunchArgument('headless_rendering', default_value='true',

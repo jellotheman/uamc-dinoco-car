@@ -7,6 +7,7 @@ usage() {
   cat <<'USAGE'
 Usage:
   ./scripts/dataset.sh generate OUT_DIR [--sessions N] [--frames-per-session N] [--seed N]
+                       [--grounds default,asphalt,slate] [--skies none|all|ID,...]
                        [--domain ID] [INSTALL]
   ./scripts/dataset.sh check DATASET_DIR [INSTALL]
   ./scripts/dataset.sh evaluate DATASET_DIR --mode oracle|model [--split holdout|val|train|all]
@@ -19,6 +20,8 @@ test-ros.sh --incremental); one of them is required.
 generate   Starts the Intermediate course scene (one Gazebo, ROS domain --domain, default 120,
            never 97) and writes randomised, labelled frames to OUT_DIR. Whole sessions go to
            train, val or hold-out (at least 3 sessions). Not for committing: OUT_DIR is large.
+           --grounds / --skies vary the ground texture and the sky picture per session (CC0 assets
+           fetched once into ~/.cache/uamc; the simulator restarts when they change).
 check      The dataset check the Colab notebook runs first (no GPU, no simulator).
 evaluate   Runs the detector over a split with evaluate_detector and writes OUT/results.tsv and
            OUT/table.md (per class and distance band: recall, precision, range error, light state).
@@ -44,6 +47,8 @@ target=''
 sessions=''
 frames=''
 seed=''
+grounds=''
+skies=''
 domain=120
 mode=''
 split=holdout
@@ -63,6 +68,8 @@ while (( $# > 0 )); do
     --sessions) sessions=$2; shift 2 ;;
     --frames-per-session) frames=$2; shift 2 ;;
     --seed) seed=$2; shift 2 ;;
+    --grounds) grounds=$2; shift 2 ;;
+    --skies) skies=$2; shift 2 ;;
     --domain) domain=$2; shift 2 ;;
     --mode) mode=$2; shift 2 ;;
     --split) split=$2; shift 2 ;;
@@ -116,6 +123,8 @@ case "$command" in
     [[ -n "$sessions" ]] && args+=(--sessions "$sessions")
     [[ -n "$frames" ]] && args+=(--frames-per-session "$frames")
     [[ -n "$seed" ]] && args+=(--seed "$seed")
+    [[ -n "$grounds" ]] && args+=(--grounds "$grounds")
+    [[ -n "$skies" ]] && args+=(--skies "$skies")
     exec ros2 run uamc_sim generate_dataset "${args[@]}"
     ;;
   check)

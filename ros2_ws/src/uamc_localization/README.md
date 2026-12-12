@@ -41,8 +41,9 @@ the interface messages.
   sample instead, for the sim checks that have no authority (`localize_sim.launch.py`).
 - **Jump gate.** A snap whose innovation exceeds `clamp(4 sqrt(P + R), 0.30, 1.5)` m is rejected
   and recorded (`records()`, `RouteProgress.snaps_rejected`, `reason`). Events that cannot be used
-  (unknown landmark, not on this route, invalid, frozen) are ignored with a recorded reason, not
-  rejected.
+  (unknown landmark, not on this route, invalid, frozen, or a landmark seen ahead while the route turns by
+  more than `max_sighting_turn_rad`, 0.35 rad, between the estimate and it: its straight distance cuts
+  the bend and is not a route distance, T8g) are ignored with a recorded reason, not rejected.
 - **Status.** ACQUIRING from the start until the first accepted snap; LOCALISED; DEAD_RECKONING
   after 10 m of travel without an accepted snap; LOST when the first snap is rejected, or three
   in a row are (an accepted snap clears it). **A wrong start shows as a rejected first snap and
@@ -80,7 +81,7 @@ ros2 run uamc_localization course_matcher --ros-args -p use_sim_time:=true \
 | `start_id` | Overrides the task's start (a simulation check placing the car elsewhere; the sim course session, whose Qualification task declares none). |
 | `route_start_id` (default: the declared start), `route_via`, `route_to`, `route_min_radius_m` (required), `route_spacing_m` | The route, planned by `uamc_course::build_course_route` from the node of that start: the same setup, radius and spacing as the truth observer, the lane and observation nodes and the sim route driver ([one route setup](../uamc_course/README.md#one-route-setup)), so every `route_s` is on one arc length. The node does not start without `route_min_radius_m`. |
 | `odometry_topic` (`/odometry/filtered`), `publish_tf`, `route_id` | |
-| Estimator bounds | `start_sigma_m`, `odom_scale_sigma`, `gate_sigmas`, `min_gate_m`, `max_gate_m`, `default_ahead_sigma_m`, `beside_lane_sigma_m` (0.25 m added to a sign's or bay's range sigma), `lateral_valid_travel_m`, `dead_reckoning_after_m`, `lost_after_rejections` (defaults above, all provisional until C4). |
+| Estimator bounds | `start_sigma_m`, `odom_scale_sigma`, `gate_sigmas`, `min_gate_m`, `max_gate_m`, `default_ahead_sigma_m`, `beside_lane_sigma_m` (0.25 m added to a sign's or bay's range sigma), `max_sighting_turn_rad`, `lateral_valid_travel_m`, `dead_reckoning_after_m`, `lost_after_rejections` (defaults above, all provisional until C4). |
 | `correction_blend_m` (0.4) | Odometry travel over which `map` to `odom` blends to an accepted snap (D3). 0 steps it. Provisional until C4. |
 
 | Topic | Type | |

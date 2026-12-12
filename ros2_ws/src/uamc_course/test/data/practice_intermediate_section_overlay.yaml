@@ -1,6 +1,9 @@
 # PRACTICE DATA, written by the team. Not organiser data, not measured on a
 # real arena: the organiser has not confirmed the course layout, and the
 # positions below are guesses on the published TechFest graph (D2, D10).
+# r2 (T8g): stop line, crosswalks, bays and signs moved onto the organiser's
+# painted track drawing (uamc_sim assets/organiser/Track.svg, which the sim
+# floor is painted from); uamc_sim test_track_paint.py checks them against it.
 #
 # Keep-left: every graph edge is reversed when the snapshot is built. Edge IDs
 # are the file's own (1000 + position of the <edge> element), so an ID names
@@ -8,7 +11,7 @@
 # Offsets are metres from the start of the edge in the keep-left direction.
 course:
   id: practice-intermediate-section
-  revision: "r1"
+  revision: "r2"
   source: team practice data (not organiser data)
   traffic_side: keep_left
   graph_sha256: 4e946838644cece6fc993d156f610e38781b2a67100573b6e21ff7cc62dc4117
@@ -20,16 +23,17 @@ starts:
   - {id: start_bottom, node: 224, dx_m: 0.0, dy_m: 0.0}
   # East end of the bays, facing west toward them (one edge leaves node 235).
   - {id: start_bays, node: 235, dx_m: 0.0, dy_m: 0.0}
-  # South approach of the junction, 1.5 m before its stop line (one edge leaves node 261),
+  # South approach of the junction, 1.4 m before its stop line (one edge leaves node 261),
   # facing north. The start of the connected Intermediate route (T6b).
   - {id: start_route, node: 261, dx_m: 0.0, dy_m: 0.0}
 
 # Junction near nodes 49-60 (co-located nodes 57-60 at about 15.48, 3.83).
-# The junction box reaches about 0.4 m from its centre, so the approach stop line
-# sits on the road edge 1069 (258 to 51, ends 0.8 m before the centre) and the
-# crosswalk on the first 0.2 m of the junction edges beyond it.
+# The drawing paints the one-lane south approach with a crosswalk (y 2.536 to
+# 2.884) and a 4 cm transverse bar (centre y 2.941) between it and the junction:
+# the stop line is that bar, so in keep-left a car crosses the crosswalk first
+# (the drawing's bar is the crosswalk's own bar for keep-right traffic, D10).
 stop_lines:
-  - {id: sl_junction_south, edge: 1069, offset_m: 0.12, kind: signal}
+  - {id: sl_junction_south, edge: 1069, offset_m: 0.26, kind: signal}
   - {id: sl_ring_342, edge: 1366, offset_m: 0.30, kind: yield}
   # Yield line on the route's entry to the ring (T6b route, entry from node 318).
   - {id: sl_ring_318, edge: 1374, offset_m: 0.12, kind: yield}
@@ -42,8 +46,13 @@ signals:
       - {id: tl_junction_to_54, from_edge: 1079, to_edge: 1070}
       - {id: tl_junction_to_56, from_edge: 1081, to_edge: 1072}
 
+# Crosswalks as drawn (offset = near edge in the keep-left travel direction).
 crosswalks:
-  - {id: cw_junction_south, edge: 1073, offset_m: 0.12, length_m: 0.20}
+  - {id: cw_junction_south, edge: 1286, offset_m: 0.24, length_m: 0.35}
+  # East road, southbound past the junction (stripes y 2.406 to 2.756).
+  - {id: cw_east_road, edge: 1281, offset_m: 0.15, length_m: 0.35}
+  # Bottom road west of the bays (stripes x 8.252 to 8.602); the route ends inside it.
+  - {id: cw_bottom_road, edge: 1255, offset_m: 0.32, length_m: 0.35}
 
 signs:
   # The ring entry from node 342 yields (its line, its roundabout entry and the ring zone say so);
@@ -53,7 +62,15 @@ signs:
   # On the T6b route: the roundabout sign before the ring entry and the parking sign
   # before the bays.
   - {id: sign_roundabout_318, type: roundabout, edge: 1347, offset_m: 0.10}
-  - {id: sign_parking_bays, type: parking, edge: 1260, offset_m: 0.10}
+  # Organiser placement rules (arena page "Fixed positions"): parking signs at the start and end
+  # of a parking zone, a roundabout sign at every entry, a crosswalk sign at every crosswalk.
+  # The parking zone's start in keep-left travel is its east end (bays drawn x 9.012 to 12.939).
+  - {id: sign_parking_bays, type: parking, edge: 1267, offset_m: 0.10}
+  - {id: sign_parking_bays_end, type: parking, edge: 1256, offset_m: 0.36}
+  - {id: sign_roundabout_398, type: roundabout, edge: 1431, offset_m: 0.10}
+  - {id: sign_crosswalk_junction_south, type: crosswalk, edge: 1286, offset_m: 0.24}
+  - {id: sign_crosswalk_east_road, type: crosswalk, edge: 1281, offset_m: 0.15}
+  - {id: sign_crosswalk_bottom_road, type: crosswalk, edge: 1255, offset_m: 0.32}
 
 # Roundabout, nodes 333-341. Clockwise after reversal.
 roundabouts:
@@ -70,12 +87,13 @@ roundabouts:
       - {id: rb1_exit_405, edge: 1439}
       - {id: rb1_exit_332, edge: 1361}
 
-# Two bays beside the bottom road (south side, on the left in keep-left). Their
-# long edge touches the lane's left line (lane centre y 0.90, line at 0.715).
+# Two of the five bays drawn on the south side of the bottom road (on the left in
+# keep-left): the two westmost, between the drawn separators at x 9.012, 9.798 and
+# 10.583, inside the lines at y 0.37 and 0.722 (76.5 x 35 cm inside the paint).
 parking_bays:
-  - {id: bay_s1, edge: 1255, side: left, x: 8.60, y: 0.54, yaw_rad: 3.1416,
+  - {id: bay_s1, edge: 1257, side: left, x: 9.405, y: 0.546, yaw_rad: 3.1416,
      length_m: 0.765, width_m: 0.35, entry: either}
-  - {id: bay_s2, edge: 1257, side: left, x: 9.45, y: 0.54, yaw_rad: 3.1416,
+  - {id: bay_s2, edge: 1259, side: left, x: 10.19, y: 0.546, yaw_rad: 3.1416,
      length_m: 0.765, width_m: 0.35, entry: reverse}
 
 zones:

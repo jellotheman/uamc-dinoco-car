@@ -77,6 +77,21 @@ def test_dataset_check_counts_what_the_writer_wrote(tmp_path):
     assert any('no training example of' in w and 'parking' in w for w in report['warnings'])
 
 
+def test_a_box_cut_by_the_left_or_top_edge_is_written_inside_the_image(tmp_path):
+    # A sign half out of the frame is clipped to x = 0; the six-decimal YOLO centre and width can then
+    # put its left edge a rounding step below 0 (seen in the T8g sample: 0.057405 - 0.114811 / 2); the
+    # writer rounds the edges inwards instead, and the strict check passes.
+    writer = DatasetWriter(tmp_path, CLASSES, 640, 480)
+    image = np.zeros((480, 640, 3), dtype=np.uint8)
+    for session, split in (('s00', 'train'), ('s01', 'val'), ('s02', 'holdout')):
+        writer.add_frame(split, session, f'{session}_00000', image,
+                         [Label('s', 'stop', (0.0, 0.0, 73.479, 69.5), 1.0, 0.0, 1.0)], 1.0)
+    writer.finish({'fx': 1}, {})
+    assert dataset_check.check_dataset(tmp_path)['counts']['train']['stop'] == 1
+    cx, cy, w, h = (float(v) for v in (tmp_path / 'labels/train/s00_00000.txt').read_text().split()[1:])
+    assert cx - w / 2 >= 0 and cy - h / 2 >= 0
+
+
 def test_dataset_check_refuses_a_session_in_two_splits(tmp_path):
     root = written_dataset(tmp_path, {'s00': 'train', 's01': 'val', 's02': 'holdout'})
     # Move one frame of session s00 into the hold-out: the split is no longer by whole sessions.

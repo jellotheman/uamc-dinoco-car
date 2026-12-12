@@ -14,6 +14,7 @@ One writer, so the formats cannot drift apart: the same `Label` becomes a YOLO l
 annotation and an objects.tsv row.
 """
 import json
+import math
 from pathlib import Path
 
 import cv2
@@ -21,6 +22,17 @@ import cv2
 SPLITS = ('train', 'val', 'holdout')
 OBJECT_COLUMNS = ['frame', 'split', 'session', 'class', 'object_id', 'x1', 'y1', 'x2', 'y2', 'range_m',
                   'bearing_rad', 'lamp_state', 'view_distance_m']
+
+
+def _yolo_span(low, high, size):
+    """(centre, width) text of a box edge pair, normalised by `size`. The edges are rounded inwards to
+    millionths first and the centre and width derived from them, so a box the labeller clipped to the
+    image edge stays inside it (rounding centre and width separately put a box clipped at x = 0 a
+    rounding step outside the image: 0.057405 - 0.114811 / 2 < 0, T8g)."""
+    a = max(0, math.ceil(round(low / size * 1e6, 3)))
+    b = min(1_000_000, math.floor(round(high / size * 1e6, 3)))
+    b = max(a, b)
+    return f'{(a + b) / 2e6:.7f}', f'{(b - a) / 1e6:.6f}'
 
 
 class DatasetWriter:
@@ -55,8 +67,8 @@ class DatasetWriter:
         for label in labels:
             x1, y1, x2, y2 = label.box
             index = self.classes.index(label.class_name)
-            lines.append(f'{index} {(x1 + x2) / 2 / self.width:.6f} {(y1 + y2) / 2 / self.height:.6f} '
-                         f'{(x2 - x1) / self.width:.6f} {(y2 - y1) / self.height:.6f}')
+            (cx, w), (cy, h) = _yolo_span(x1, x2, self.width), _yolo_span(y1, y2, self.height)
+            lines.append(f'{index} {cx} {cy} {w} {h}')
             self._annotation_id += 1
             coco['annotations'].append({
                 'id': self._annotation_id, 'image_id': image_id, 'category_id': index,

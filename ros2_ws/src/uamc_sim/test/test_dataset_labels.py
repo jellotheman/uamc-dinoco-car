@@ -53,11 +53,12 @@ def test_sign_box_is_the_face_only_not_the_pole():
     labels = labels_for(only_sign(), sim_camera(), (x, y, yaw))
     assert [l.class_name for l in labels] == ['stop']
     box = labels[0].box
-    # Face 0.77 m ahead of the lens, 0.17 to 0.23 m up: rows 129.0 (top) and 157.9 (bottom) once the
-    # 0.30 rad tilt is worked through, so 28.9 px tall; 27.8 px wide (343 * 0.06 / 0.7415).
-    assert box[2] - box[0] == pytest.approx(27.8, abs=0.7)
-    assert box[3] - box[1] == pytest.approx(28.9, abs=0.7)
-    assert (box[1] + box[3]) / 2 == pytest.approx(143.5, abs=0.7)
+    # Face 0.77 m ahead of the lens, 0.145 to 0.205 m up (the organiser's mounting, T8g): rows 141.2
+    # (top) and 169.4 (bottom) once the 0.30 rad tilt is worked through, so 28.3 px tall; 27.5 px wide
+    # (343 * 0.06 / 0.7489, the depth of the face's centre).
+    assert box[2] - box[0] == pytest.approx(27.5, abs=0.7)
+    assert box[3] - box[1] == pytest.approx(28.3, abs=0.7)
+    assert (box[1] + box[3]) / 2 == pytest.approx(155.3, abs=0.7)
     assert (box[0] + box[2]) / 2 == pytest.approx(320.0, abs=0.5)
     # With the pole (0.20 m down to the floor) the box would be about 90 px tall.
     assert labels[0].range_m == pytest.approx(1.0, abs=1e-6)

@@ -334,6 +334,32 @@ TEST_F(LocalizerTest, ALateReportIsAppliedAtItsOwnTime)
   EXPECT_EQ(result.rejected, 0);
 }
 
+TEST_F(LocalizerTest, ALandmarkSeenAheadRoundABendIsIgnoredAndOneSeenOnTheStraightIsUsed)
+{
+  // sign_2 stands 3 m along edge 2, after the 90 degree corner at 8 m. Seen from 6.5 m (before the
+  // corner) its straight distance cuts the corner, so the sighting is ignored with a reason; seen from
+  // the straight after the corner it is used. Both reports carry a 0.2 m error.
+  const double sign_s = RouteLocalizer(course, one_lap).landmarks().find("sign_2")->s_m.at(0);
+  auto sight = [&](double travelled) {
+      RouteLocalizer localizer(course, one_lap);
+      EXPECT_EQ(localizer.start(*course->find_start("start")), "");
+      const std::int64_t t = 1'000'000'000;
+      localizer.update_odometry({t, 0.0, 0.0, 0.0});
+      localizer.update_odometry({t + 1'000'000'000, travelled, 0.0, 0.0});
+      LandmarkObservation o;
+      o.stamp_ns = t + 1'000'000'000;
+      o.landmark_id = "sign_2";
+      o.ahead_valid = true;
+      o.ahead_m = sign_s - travelled - 0.2;
+      o.ahead_variance_m2 = 0.02 * 0.02;
+      return localizer.snap(o);
+    };
+  const auto round_the_bend = sight(6.5);
+  EXPECT_EQ(round_the_bend.outcome, SnapOutcome::Ignored);
+  EXPECT_NE(round_the_bend.detail.find("bends"), std::string::npos);
+  EXPECT_EQ(sight(sign_s - 0.8).outcome, SnapOutcome::Accepted);
+}
+
 TEST_F(LocalizerTest, AnImplausibleSnapIsRejectedAndRecordedAndTheEstimateStays)
 {
   Driver driver(course, one_lap);

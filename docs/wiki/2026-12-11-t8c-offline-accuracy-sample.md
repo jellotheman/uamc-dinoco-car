@@ -178,3 +178,40 @@ up with the car on the route. It needs a trained model, so T8 stays unticked in 
 review (`R3:` commits) a box cut by the top or bottom image edge gets no range and no light read, so the
 0.5 m housing row stays empty on purpose, and a light is never read as green from the lamp position alone
 (it needs a green hue), which the idealised-lamp 30 of 30 figure above did not exercise.
+
+## T8d update (2026-12-12): all nine sign faces, varied ground and sky
+
+Ticket T8d, baseline `f5c268a`, branch `inc3-t8d` (commit in the decisions log). **Simulation only; still no model
+trained on our classes.** What changed in the sample: every sign class now has artwork (the organiser's printed
+sheet), and the sessions differ in ground (CC0 asphalt or darkened CC0 slate) and sky (three CC0 pictures: two
+indoor halls and a sky with trees). The earlier tables above are the T8c sample and are left as they were.
+
+![One frame from each of six sessions: asphalt and slate grounds under different skies](assets/t8d-backdrop-samples.jpg)
+
+Sample: `generate_dataset --sessions 6 --frames-per-session 24 --seed 1 --grounds asphalt,slate --skies
+kloppenheim_06_puresky,abandoned_parking,empty_warehouse_01` (144 frames: 4 train, 1 val, 1 hold-out session;
+no frame rejected). The hold-out is a single session, so the tables below use **all 144 frames** (every class has
+18 to 73 labelled objects) and say so; they are a pipeline check, not a hold-out accuracy. Evidence:
+`increment-03-evidence/T8d/` (`eval-oracle-all`, `eval-coco-all`, `eval-coco-holdout`, logs).
+
+| Evaluation (144 frames, IoU 0.5) | Result |
+| --- | --- |
+| Oracle boxes: recall, all nine sign classes and the housing | 100% by construction (cannot judge detection) |
+| Oracle: range error (known size, estimated minus true) | about -2 cm at 0.5 m to -8 cm at 2.0 m, the same for every class including the portrait highway faces |
+| Oracle: light state | 24 of 24 correct (3 housings at 0.5 m now fit and read) |
+| COCO smoke model: seven sign classes with no COCO equivalent | 0% at every distance |
+| COCO: `stop` (via its `stop_sign`) at 0.5 / 1.0 / 1.5 / 2.0 m | 100% (n=1) / 32% / 0% / 0%; 19% over 0.5 to 1.5 m, precision 7% (17 to 38 false stop boxes per band) |
+| COCO: `traffic_light` housing | found 100% at every distance, light state 24 of 24, but 160 false housing boxes (precision 13%) |
+| COCO, hold-out session only (14 stop signs) | stop 22% over 0.5 to 1.5 m, housing 100% |
+
+**The plan's sign targets (90% of each class at 0.5 to 1.5 m) are NOT MET, as before, and cannot be met without a
+trained model.** The light-state figure is the T8b reader on idealised sim lamps. Compared with the T8c sample, the
+COCO stop recall fell (37% to 19%) and its false housing and stop boxes rose: with more sign faces, trees and
+buildings in the background, the smoke model fires on more of the picture. That is background clutter doing its
+job, not a regression; it is the reason the variety is wanted for training.
+
+**Sim proves:** all nine faces render and are labelled with the one facing and projection rule (R3, unchanged);
+labels hold with textured grounds and skies; the generator restarts the simulator per backdrop and records each
+asset's source and licence. **Needs the car or a trained model:** any accuracy on our classes (the user's Colab
+run); whether the venue's surface, lighting and background look like these (C3); occlusion is still not labelled;
+the sky does not light the scene (background picture only).

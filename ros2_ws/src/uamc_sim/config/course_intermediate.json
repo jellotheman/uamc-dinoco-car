@@ -1,5 +1,5 @@
 {
-  "scene_revision": "intermediate_route_1",
+  "scene_revision": "intermediate_route_2",
   "comment": "Sim-only scene manifest. The geometry comes from the course snapshot (the real TechFest graph plus the team practice overlay); this file picks a section, the start and the light timing. Practice data, not organiser data.",
   "world": "practice",
   "course": {

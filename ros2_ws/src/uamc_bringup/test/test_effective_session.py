@@ -347,7 +347,9 @@ def test_course_scene_is_drawn_from_the_snapshot_and_starts_the_light_scheduler(
 
     assert world.attrib['name'] == 'practice'
     models = {model.attrib['name'] for model in world.findall('model')}
-    assert {'course_markings', 'signal_tl_junction', 'sign_sign_roundabout_342'} <= models
+    assert {'signal_tl_junction', 'sign_sign_roundabout_342'} <= models
+    # The floor is the organiser's drawing in textured tiles (T8g), not paint boxes.
+    assert world.find("model[@name='ground']/link/visual[@name='floor_14_2']") is not None
     assert world.find("model[@name='practice_obstacle']") is None
     scheduler = nodes['sim_light_scheduler']
     parameters, = scheduler['parameters']

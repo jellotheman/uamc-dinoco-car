@@ -214,6 +214,16 @@ SnapRecord RouteLocalizer::snap(const LandmarkObservation & observation)
   if (landmark->s_m.empty()) {return ignore("the landmark is not on this route");}
 
   const HistoryEntry at = history_at(observation.stamp_ns);
+  auto route_turn = [this](double from, double to) {
+      const double a = std::clamp(std::min(from, to), 0.0, path_->length());
+      const double b = std::clamp(std::max(from, to), 0.0, path_->length());
+      constexpr double kStep = 0.02;
+      double turn = 0.0;
+      for (double s = a; s < b; s += kStep) {
+        turn += std::fabs(path_->at(s).curvature) * std::min(kStep, b - s);
+      }
+      return turn;
+    };
   const double ahead = observation.ahead_valid ? observation.ahead_m : 0.0;
   // A line across the lane also fixes the heading and the sideways offset: the car relative to
   // the landmark point, in the path's frame (the point is on the lane centre).
@@ -224,8 +234,15 @@ SnapRecord RouteLocalizer::snap(const LandmarkObservation & observation)
     (lateral ? observation.lateral_m * std::sin(psi_measured) : 0.0);
 
   // A route can drive a landmark's edge twice: take the pass nearest the estimate.
-  const double innovation = uamc_course::nearest_pass(landmark->s_m, at.s + along_back) -
-    along_back - at.s;
+  const double pass = uamc_course::nearest_pass(landmark->s_m, at.s + along_back);
+  // A landmark seen ahead round a bend: its distance along the car's heading cuts the curve, so it is
+  // not a distance along the route (T8g: from inside the junction the east road's crosswalk was 1.59 m
+  // away in a straight line and 2.06 m along the route, and the crosswalk sign likewise). Wait for a
+  // sighting from the straight or the crossing.
+  if (!observation.crossed && route_turn(at.s, pass) > config_.max_sighting_turn_rad) {
+    return ignore("the route bends between the car and the landmark");
+  }
+  const double innovation = pass - along_back - at.s;
   double variance = observation.ahead_variance_m2 > 0.0 ?
     observation.ahead_variance_m2 : config_.default_ahead_sigma_m * config_.default_ahead_sigma_m;
   // A sign or bay stands beside the lane: its distance ahead along the car's heading is not the

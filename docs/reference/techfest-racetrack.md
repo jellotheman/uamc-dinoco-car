@@ -153,6 +153,12 @@ size after printing because page fitting can rescale the artwork.
 [Face examples][img-sign-cases] · [Mounting drawing][img-sign-build] ·
 [Photographed stop sign][img-sign-photo]
 
+The simulator's sign textures are cut from a copy of this PDF
+([`uamc_sim/assets/organiser/`](../../ros2_ws/src/uamc_sim/assets/organiser/README.md)). The organiser's
+documentation repository carries the MIT licence, which permits the copy; the record is kept beside the file.
+Each face is cut at its own ink bounding box and scaled so its longest side fills the 60 mm square, keeping the
+aspect ratio (the two highway faces are portrait).
+
 Arena placement is relative to the feature and approach. The site
 lists fixed parking signs at the start and end of left and right
 parking zones, signals on every entry of the designated intersection,

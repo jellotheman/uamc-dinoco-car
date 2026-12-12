@@ -30,6 +30,9 @@ struct LocalizerConfig
   double default_ahead_sigma_m = 0.05;
   // Added (in quadrature) to the range sigma of a landmark beside the lane (sign, bay).
   double beside_lane_sigma_m = 0.25;
+  /// A landmark seen ahead (not crossed) is ignored when the route turns more than this between the
+  /// estimate and the landmark (sum of |curvature| ds): its straight distance is not a route distance.
+  double max_sighting_turn_rad = 0.35;
   /// A correction never claims more certainty than this (1-sigma, metres).
   double min_sigma_m = 0.01;
   /// `d` and heading error from a landmark or the declared start stay valid for this much travel.

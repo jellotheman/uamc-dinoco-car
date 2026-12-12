@@ -37,6 +37,9 @@ Contract: [IF-COURSE](../../../docs/design/interface-control.md#if-course).
   separate parameter.
 - **Illegal moves.** Planning follows only edges leaving the current node, so
   the junction U-turn 57 to 58 (same position, no edge) has no route.
+- **Crosswalks.** `offset_m` is the crosswalk's near edge in the direction of travel and must lie on its
+  edge; `length_m` (positive) may run on past the edge's end, because painted crosswalks straddle graph
+  nodes (T8g).
 - **Closures.** Planner input `blocked_edges`; overlay `closures` with
   `active: true` are returned by `active_closed_edges()` for the caller to merge.
 - **Start pose (D12).** `starts` store a node plus an offset and heading as
@@ -78,7 +81,10 @@ Cluj and BFMC organizers; the licence text is `test/data/LICENSE-techfest-graph.
 and the attribution is in [test/data/README.md](test/data/README.md).
 `practice_intermediate_section_overlay.yaml` is **team practice data** for a
 keep-left section (junction, roundabout, two bays, examples of a bus-lane and a
-fog zone). It is not organiser data and not measured on a real arena.
+fog zone). It is not organiser data and not measured on a real arena. Since r2
+(T8g) its stop line, crosswalks, bays and signs sit on the organiser's painted
+drawing, which the sim floor is painted from; `uamc_sim`'s `test_track_paint.py`
+checks them against it (see the [sim README](../uamc_sim/README.md#intermediate-course-scene-sim-only)).
 
 ## Run the checks
 
