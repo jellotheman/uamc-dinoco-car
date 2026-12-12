@@ -34,6 +34,7 @@
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
 #include "uamc_interfaces/srv/fault_run.hpp"
 #include "uamc_interfaces/srv/register_run.hpp"
+#include "basic_test_parameters.hpp"
 #include "uamc_mission/practice_mission.hpp"
 
 namespace
@@ -140,10 +141,11 @@ protected:
       {"session_id", SESSION}, {"task", task()},
       {"wheelbase", 0.232}, {"max_steering", 0.5}, {"footprint_front", 0.30}, {"footprint_rear", 0.10},
       {"footprint_half_width", 0.125}, {"tracker", "uamc_tracking_nav2/Nav2ControllerTracker"},
-      {"tracker_parameters_file", file},
-      // Read by the Basic task only (its two conflict areas in /perception/zones).
-      {"course_intersection_zone_id", "test_intersection"},
-      {"course_crosswalk_zone_id", "test_crosswalk"}};
+      {"tracker_parameters_file", file}};
+    // The Basic session's numbers (read by the Basic task only).
+    for (auto & parameter : uamc::test::basic_session_parameters()) {
+      overrides.push_back(std::move(parameter));
+    }
     for (auto & parameter : extra_parameters(file)) {
       overrides.push_back(std::move(parameter));
     }

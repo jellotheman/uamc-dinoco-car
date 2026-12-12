@@ -394,3 +394,5 @@ as `ZoneObservation` on `/perception/zones` (T8f-c, the one conflict-area messag
 `course_crosswalk_zone_id` (required, no default; the Basic scene's `conflict_zones` names them),
 `meta.source = lidar`, `meta.inputs` = the image, then the scan. Before T8f-c it published
 `CrossingOccupancy` on `/perception/crossing_occupancy`; old recordings keep it.
+These numbers, and `max_speed`, have no defaults here: the session's Basic scene is their one
+source (T8f-c).

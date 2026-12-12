@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "basic_test_session.hpp"
+
 #include "uamc_mission/basic_policy.hpp"
 #include <stdexcept>
 #include <string>
@@ -15,7 +17,7 @@ class BasicRun
 {
 public:
   explicit BasicRun(
-    BasicLimits limits = {},
+    BasicLimits limits = test::basic_limits(),
     std::vector<std::string> handlers = uamc::task::find_task("basic_heat")->handlers)
   : policy(limits, std::move(handlers))
   {
@@ -121,7 +123,7 @@ TEST(BasicPolicy, StopDwellCannotReplaceRightOfWayOrConflictClearance)
   allowed.clearance_stamp_override.reset();
   EXPECT_EQ(allowed.tick().phase, BasicPhase::ApproachCrosswalk);
 
-  BasicLimits limits;
+  BasicLimits limits = test::basic_limits();
   limits.intersection_allowed = false;
   BasicRun withheld(limits);
   withheld.park_at_stop_line();
@@ -193,7 +195,7 @@ TEST(BasicPolicy, ABypassRequiresBothPermissionAndCoverageOfTheCandidate)
   allowed.evidence.bypass_length_m = 2.57;
   EXPECT_EQ(allowed.tick().phase, BasicPhase::Bypass);
 
-  BasicLimits limits;
+  BasicLimits limits = test::basic_limits();
   limits.bypass_allowed = false;
   BasicRun prohibited(limits);
   prohibited.park_at_obstruction();
@@ -339,8 +341,8 @@ TEST(BasicPolicy, TheHandlerOfAPhaseIsStableSoAnEpochNeverChangesHandler)
 
 TEST(BasicPolicy, AHandlerKindThatDoesNotExistIsRefusedUpFront)
 {
-  EXPECT_THROW(BasicPolicy({}, {"stop_line", "signal"}), std::invalid_argument);
-  EXPECT_THROW(BasicPolicy({}, {}), std::invalid_argument);
+  EXPECT_THROW(BasicPolicy(test::basic_limits(), {"stop_line", "signal"}), std::invalid_argument);
+  EXPECT_THROW(BasicPolicy(test::basic_limits(), {}), std::invalid_argument);
 }
 
 // The sequence lives in the policy, driven by the task definition's list: when a handler is done
@@ -361,14 +363,14 @@ TEST(BasicPolicy, TheListOrderIsTheCourseSequenceAndEachHandlerStartsInItsOwnFir
 
 TEST(BasicPolicy, AListThatStartsWithALaterHandlerStartsInThatHandlersFirstPhase)
 {
-  BasicRun run({}, {"finish_marker"});
+  BasicRun run(test::basic_limits(), {"finish_marker"});
   run.evidence.finish_marker_m = 0.9;
   EXPECT_EQ(run.tick(0.16).phase, BasicPhase::ApproachFinish);
 }
 
 TEST(BasicPolicy, AListThatEndsBeforeTheFinishFaultsInsteadOfDriving)
 {
-  BasicRun run({}, {"stop_line"});
+  BasicRun run(test::basic_limits(), {"stop_line"});
   run.park_at_stop_line();
   run.evidence.intersection = Coverage::Clear;
   const auto handed_on = run.dwell();
@@ -380,7 +382,7 @@ TEST(BasicPolicy, AListThatEndsBeforeTheFinishFaultsInsteadOfDriving)
 // What TaskState.finish_status says: in band only while the marker is inside the declared window.
 TEST(BasicPolicy, TheFinishIsInBandOnlyWhileTheMarkerIsInsideTheWindow)
 {
-  const BasicLimits limits;
+  const BasicLimits limits = test::basic_limits();
   BasicEvidence evidence;
   BasicDecision hold{{TaskState::Hold, 0.0, 0.0, false, std::nullopt}, BasicPhase::StopAtFinish,
     "stop_finish", "", "finish_marker", {}};

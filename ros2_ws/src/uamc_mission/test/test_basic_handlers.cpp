@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include "basic_test_session.hpp"
+
 #include "uamc_mission/basic_handlers.hpp"
 #include "uamc_task/task_definition.hpp"
 
@@ -45,7 +47,7 @@ TaskDecision holding()
 
 TEST(BasicHandlerFactory, BuildsEveryKindTheBasicDefinitionLists)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   for (const auto & kind : uamc::task::find_task("basic_heat")->handlers) {
     const auto handler = make_basic_handler(kind, run, 0.0);
     ASSERT_NE(handler, nullptr) << kind;
@@ -56,7 +58,7 @@ TEST(BasicHandlerFactory, BuildsEveryKindTheBasicDefinitionLists)
 
 TEST(BasicHandlerFactory, EachHandlerStartsInItsOwnPhaseAtTheGivenProgress)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   const std::vector<std::pair<const char *, BasicPhase>> first = {
     {StopLine, BasicPhase::ApproachStop}, {Crosswalk, BasicPhase::ApproachCrosswalk},
     {Bypass, BasicPhase::ApproachObstruction}, {FinishMarker, BasicPhase::ApproachFinish}};
@@ -70,7 +72,7 @@ TEST(BasicHandlerFactory, EachHandlerStartsInItsOwnPhaseAtTheGivenProgress)
 
 TEST(BasicHandlerFactory, OnlyTheBypassIsAManeuver)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   EXPECT_EQ(make_basic_handler(Bypass, run, 0.0)->kind(), HandlerKind::Maneuver);
   for (const auto kind : {StopLine, Crosswalk, FinishMarker}) {
     EXPECT_EQ(make_basic_handler(kind, run, 0.0)->kind(), HandlerKind::Constraint) << kind;
@@ -81,7 +83,7 @@ TEST(BasicHandlerFactory, OnlyTheBypassIsAManeuver)
 
 TEST(StopLineHandler, ApproachesAtABoundedSpeedWhileTheLineIsFar)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.0);
   evidence.stop_line_m = 0.84;
@@ -96,7 +98,7 @@ TEST(StopLineHandler, ApproachesAtABoundedSpeedWhileTheLineIsFar)
 
 TEST(StopLineHandler, AnExpectedLineNeverSeenWithinTheSearchDistanceIsAFault)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.70);
   const auto proposal = handler.propose(at(T0, evidence), evidence);
@@ -107,7 +109,7 @@ TEST(StopLineHandler, AnExpectedLineNeverSeenWithinTheSearchDistanceIsAFault)
 
 TEST(StopLineHandler, ReachingTheLineStopsAndWaitsForClearanceAfterTheHoldBegan)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.6);
   evidence.stop_line_m = 0.54;
@@ -138,7 +140,7 @@ TEST(StopLineHandler, ReachingTheLineStopsAndWaitsForClearanceAfterTheHoldBegan)
 
 TEST(StopLineHandler, AHeldReleaseDoesNotMoveOn)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.6);
   evidence.stop_line_m = 0.54;
@@ -152,7 +154,7 @@ TEST(StopLineHandler, AHeldReleaseDoesNotMoveOn)
 
 TEST(StopLineHandler, WithoutRightOfWayItWaitsWhateverTheClearance)
 {
-  BasicLimits limits;
+  BasicLimits limits = test::basic_limits();
   limits.intersection_allowed = false;
   BasicRunState run(limits);
   StopLineHandler handler(run, 0.0);
@@ -167,7 +169,7 @@ TEST(StopLineHandler, WithoutRightOfWayItWaitsWhateverTheClearance)
 
 TEST(StopLineHandler, LosingTheLineOrTheRegionalScanWhileStoppedFaults)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.6);
   evidence.stop_line_m = 0.54;
@@ -186,7 +188,7 @@ TEST(StopLineHandler, LosingTheLineOrTheRegionalScanWhileStoppedFaults)
 // The state the stop sign handler leaves for the crosswalk handler.
 BasicRunState run_after_intersection(double stop_line, double progress)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   run.prior_conflict_exit_m = progress + stop_line + run.limits.intersection_length_m +
     run.limits.footprint_rear_m;
   run.prior_conflict_visibility_m = progress + std::max(0.0, stop_line - 0.48);
@@ -256,7 +258,7 @@ BasicEvidence bypass_ready(double progress)
 // is within the hold distance).
 struct BypassRun
 {
-  BasicRunState run{BasicLimits{}};
+  BasicRunState run{test::basic_limits()};
   BypassHandler handler{run, 2.8};
 
   // Departure: standstill, clearance newer than the hold, and the engine releases.
@@ -300,7 +302,7 @@ TEST(BypassHandler, ADepartureNeedsAClearanceNewerThanTheHold)
 
 TEST(BypassHandler, ATaskThatProhibitsTheBypassOnlyWaits)
 {
-  BasicLimits limits;
+  BasicLimits limits = test::basic_limits();
   limits.bypass_allowed = false;
   BasicRunState run(limits);
   BypassHandler handler(run, 2.8);
@@ -378,7 +380,7 @@ TEST(BypassHandler, AReturnThatCannotBeVerifiedWithinTheTravelLimitFaults)
 
 TEST(FinishMarkerHandler, FinishesOnlyInsideTheDeclaredWindow)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   FinishMarkerHandler handler(run, 6.0);
   auto evidence = evidence_at(6.1);
   evidence.finish_marker_m = 0.90;
@@ -403,7 +405,7 @@ TEST(FinishMarkerHandler, FinishesOnlyInsideTheDeclaredWindow)
 
 TEST(FinishMarkerHandler, ALostMarkerDuringTheStandstillFaults)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   FinishMarkerHandler handler(run, 6.0);
   auto evidence = evidence_at(6.1);
   evidence.finish_marker_m = 0.50;
@@ -431,7 +433,7 @@ TEST(AlongTrack, IsTheRoutePositionWhenThereIsARouteAndTheOdometryWhenThereIsNot
 
 TEST(StopLineHandler, OnACourseTheRouteGivesTheLineWhenTheCameraSeesNone)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   StopLineHandler handler(run, 3.0, ExpectedStop{uamc_course::StopRule::Stop, 5.0});
   auto evidence = evidence_at(0.0);
   evidence.stop_line_m.reset();
@@ -449,7 +451,7 @@ TEST(StopLineHandler, OnACourseTheRouteGivesTheLineWhenTheCameraSeesNone)
 
 TEST(StopLineHandler, ACameraLineAwayFromTheExpectedPlaceDoesNotMoveTheStop)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   StopLineHandler handler(run, 3.0, ExpectedStop{uamc_course::StopRule::Stop, 5.0});
   auto evidence = evidence_at(0.0);
   evidence.stop_line_m = 0.30;  // a mark 0.30 m ahead while the route says 1.4 m
@@ -461,7 +463,7 @@ TEST(StopLineHandler, ACameraLineAwayFromTheExpectedPlaceDoesNotMoveTheStop)
 
 TEST(StopLineHandler, ASignThatDisagreesWithTheCourseRuleHoldsAndNeverMovesTheStop)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   StopLineHandler handler(run, 3.0, ExpectedStop{uamc_course::StopRule::Yield, 5.0});
   auto evidence = evidence_at(0.0);
   evidence.stop_line_m = 1.30;
@@ -481,7 +483,7 @@ TEST(StopLineHandler, ASignThatDisagreesWithTheCourseRuleHoldsAndNeverMovesTheSt
 
 TEST(StopLineHandler, WithoutACourseASignIsNotChecked)
 {
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.0);
   evidence.stop_line_m = 0.84;
@@ -493,7 +495,7 @@ TEST(BasicHandlers, TheyReadTheAlongTrackPositionNotTheOdometry)
 {
   // The crosswalk handler's search distance is travel along the track: a route position that
   // advanced 1.3 m since the start exhausts the 1.24 m search though the odometry says 0.
-  BasicRunState run({});
+  BasicRunState run(test::basic_limits());
   CrosswalkHandler handler(run, 10.0);
   auto evidence = evidence_at(0.0);
   const auto proposal = handler.propose(on_route_at(11.3), evidence);

@@ -80,13 +80,14 @@ public:
     }
 
     if (declare_parameter("observe_course_marks", false)) {
-      max_speed_ = declare_parameter("max_speed", 0.24);
-      pair_skew_s_ = declare_parameter("course_pair_max_skew_s", 0.10);
-      intersection_length_ = declare_parameter("course_intersection_length_m", 0.40);
-      crossing_length_ = declare_parameter("course_crosswalk_length_m", 0.27);
-      region_width_ = declare_parameter("course_conflict_region_width_m", 0.35);
+      max_speed_ = declare_parameter<double>("max_speed");
+      pair_skew_s_ = declare_parameter<double>("course_pair_max_skew_s");
+      intersection_length_ = declare_parameter<double>("course_intersection_length_m");
+      crossing_length_ = declare_parameter<double>("course_crosswalk_length_m");
+      region_width_ = declare_parameter<double>("course_conflict_region_width_m");
       // The IDs the two conflict areas are published under (the session's Basic scene names them;
-      // mission reads the same IDs). No default: a session that observes marks must name them.
+      // mission reads the same IDs). No defaults here or above (T8f-c): the session's Basic scene
+      // is the one source of these numbers.
       intersection_zone_ = declare_parameter<std::string>("course_intersection_zone_id");
       crosswalk_zone_ = declare_parameter<std::string>("course_crosswalk_zone_id");
       if (!(max_speed_ > 0.0 && max_speed_ <= 0.24 &&

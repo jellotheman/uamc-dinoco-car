@@ -249,6 +249,15 @@ for Basic, no default; the session's Basic scene names them), paired with the co
 in `meta.inputs[0]`. An absent zone is an area not observed. Clear, occupied and unknown are the
 one `uamc_assessment::Coverage` (mission's own `CourseCondition` is gone).
 
+Every Basic number (`basic_*`, `course_intersection_length_m`, `course_crosswalk_length_m`,
+`course_pair_max_skew_s`, `paint_center_spacing_m`, the two permissions) is a required session
+parameter with no code default, and `BasicLimits` has no default values (T8f-c, audit finding 1):
+the session's Basic scene (`uamc_sim/config/basic_practice.json`, through the effective session)
+is their one source, and a launch that leaves one out fails when the node starts. The finish band
+is read under the parameter names the task definition gives it (`TaskDefinition::finish`), the
+same names motion authority reads. Tests take their numbers from `test/basic_test_session.hpp`
+and `test/basic_test_parameters.hpp`.
+
 The first bypass state preserves the checked lane image and scan for departure
 proof. Later bypass states reference independently current course-feature and
 scan observations; their coverage is still the departure assessment, not a new

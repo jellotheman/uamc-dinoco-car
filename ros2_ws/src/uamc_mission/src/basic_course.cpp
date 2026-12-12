@@ -127,24 +127,28 @@ BasicCourse::BasicCourse(
   bypass_tracking_(std::move(bypass_tracking)), logger_(node.get_logger()),
   sensor_timeout_(sensor_timeout), transforms_(node.get_clock()), listener_(transforms_)
 {
-  const auto parameter = [&](const char * name, double value) {
-      return node.declare_parameter(name, value);
+  // Every Basic number is a session parameter with NO default (T8f-c, audit finding 1): the
+  // session's Basic scene is the one source, and a launch that leaves one out fails here instead
+  // of running on a copy of the scene's value.
+  const auto parameter = [&](const std::string & name) {
+      return node.declare_parameter<double>(name);
     };
   limits_.cruise_speed_mps = drive_limits.cruise_speed_mps;
   limits_.standstill_speed_mps = drive_limits.standstill_speed_mps;
   limits_.standstill_dwell_s = drive_limits.standstill_dwell_s;
-  limits_.stop_marker_target_m = parameter("basic_stop_marker_distance_m", 0.54);
-  limits_.finish_marker_near_m = parameter("basic_finish_marker_distance_min_m", 0.44);
-  limits_.finish_marker_far_m = parameter("basic_finish_marker_distance_max_m", 0.62);
-  limits_.bypass_hold_distance_m = parameter("basic_bypass_hold_distance_m", 0.50);
-  limits_.stop_search_limit_m = parameter("basic_stop_search_limit_m", 0.70);
-  limits_.crosswalk_search_limit_m = parameter("basic_crosswalk_search_limit_m", 1.24);
-  limits_.obstruction_search_limit_m = parameter("basic_obstruction_search_limit_m", 1.18);
-  limits_.finish_search_limit_m = parameter("basic_finish_search_limit_m", 0.25);
-  limits_.intersection_length_m = parameter("course_intersection_length_m", 0.40);
-  limits_.crosswalk_length_m = parameter("course_crosswalk_length_m", 0.27);
-  limits_.intersection_allowed = node.declare_parameter("basic_intersection_allowed", true);
-  limits_.bypass_allowed = node.declare_parameter("basic_bypass_allowed", true);
+  limits_.stop_marker_target_m = parameter("basic_stop_marker_distance_m");
+  // The finish band under the names the task definition gives it (motion authority reads the same).
+  limits_.finish_marker_near_m = parameter(task.finish.near_param);
+  limits_.finish_marker_far_m = parameter(task.finish.far_param);
+  limits_.bypass_hold_distance_m = parameter("basic_bypass_hold_distance_m");
+  limits_.stop_search_limit_m = parameter("basic_stop_search_limit_m");
+  limits_.crosswalk_search_limit_m = parameter("basic_crosswalk_search_limit_m");
+  limits_.obstruction_search_limit_m = parameter("basic_obstruction_search_limit_m");
+  limits_.finish_search_limit_m = parameter("basic_finish_search_limit_m");
+  limits_.intersection_length_m = parameter("course_intersection_length_m");
+  limits_.crosswalk_length_m = parameter("course_crosswalk_length_m");
+  limits_.intersection_allowed = node.declare_parameter<bool>("basic_intersection_allowed");
+  limits_.bypass_allowed = node.declare_parameter<bool>("basic_bypass_allowed");
   footprint_ = {
     node.declare_parameter<double>("footprint_front"), node.declare_parameter<double>("footprint_rear"),
     node.declare_parameter<double>("footprint_half_width")
@@ -152,15 +156,15 @@ BasicCourse::BasicCourse(
   limits_.footprint_front_m = footprint_.front;
   limits_.footprint_rear_m = footprint_.rear;
   geometry_ = {
-    parameter("basic_bypass_offset_m", 0.10), parameter("basic_bypass_length_m", 2.55),
-    parameter("basic_bypass_shift_out_end_m", 0.83), parameter("basic_bypass_return_start_m", 1.52),
+    parameter("basic_bypass_offset_m"), parameter("basic_bypass_length_m"),
+    parameter("basic_bypass_shift_out_end_m"), parameter("basic_bypass_return_start_m"),
     course.bypass_side()
   };
-  const double corridor = parameter("basic_corridor_half_width_m", 0.325);
+  const double corridor = parameter("basic_corridor_half_width_m");
   // The selected Basic course has two 20 mm paint strips. The center spacing
   // parameter is also used by lane perception to associate the pair.
-  paint_clear_half_width_m_ = (parameter("paint_center_spacing_m", 0.37) - 0.020) / 2.0;
-  pair_skew_s_ = parameter("course_pair_max_skew_s", 0.10);
+  paint_clear_half_width_m_ = (parameter("paint_center_spacing_m") - 0.020) / 2.0;
+  pair_skew_s_ = parameter("course_pair_max_skew_s");
   intersection_zone_ = node.declare_parameter<std::string>("course_intersection_zone_id");
   crosswalk_zone_ = node.declare_parameter<std::string>("course_crosswalk_zone_id");
   const double positive[] = {

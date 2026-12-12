@@ -38,25 +38,27 @@ enum class BasicPhase
 
 const char * basic_phase_name(BasicPhase phase);
 
+// The validated Basic numbers. No defaults (T8f-c): the adapter fills every field from the
+// session, whose Basic scene is their one source; tests use their own fixture.
 struct BasicLimits
 {
-  double cruise_speed_mps{0.16};
-  double standstill_speed_mps{0.015};
-  double standstill_dwell_s{0.45};
-  double stop_marker_target_m{0.54};
-  double finish_marker_near_m{0.44};
-  double finish_marker_far_m{0.62};
-  double bypass_hold_distance_m{0.50};
-  double stop_search_limit_m{0.70};
-  double crosswalk_search_limit_m{1.24};
-  double obstruction_search_limit_m{1.18};
-  double finish_search_limit_m{0.25};
-  double intersection_length_m{0.40};
-  double crosswalk_length_m{0.27};
-  double footprint_rear_m{0.10};
-  double footprint_front_m{0.30};
-  bool intersection_allowed{true};
-  bool bypass_allowed{true};
+  double cruise_speed_mps{};
+  double standstill_speed_mps{};
+  double standstill_dwell_s{};
+  double stop_marker_target_m{};
+  double finish_marker_near_m{};
+  double finish_marker_far_m{};
+  double bypass_hold_distance_m{};
+  double stop_search_limit_m{};
+  double crosswalk_search_limit_m{};
+  double obstruction_search_limit_m{};
+  double finish_search_limit_m{};
+  double intersection_length_m{};
+  double crosswalk_length_m{};
+  double footprint_rear_m{};
+  double footprint_front_m{};
+  bool intersection_allowed{};
+  bool bypass_allowed{};
 };
 
 struct BasicEvidence

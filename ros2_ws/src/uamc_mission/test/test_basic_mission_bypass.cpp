@@ -28,6 +28,7 @@
 #include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
 #include "uamc_interfaces/msg/zone_observation.hpp"
+#include "basic_test_parameters.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
 #include "uamc_interfaces/msg/motion_feedback.hpp"
 #include "uamc_interfaces/msg/run_identity.hpp"
@@ -214,17 +215,17 @@ protected:
 
   void SetUp() override
   {
-    auto mission_options = rclcpp::NodeOptions().parameter_overrides({
+    auto mission_parameters = uamc::test::basic_session_parameters();
+    mission_parameters.insert(mission_parameters.end(), {
       {"session_id", "basic_bypass_session"},
       {"wheelbase", 0.232}, {"max_steering", 0.5}, {"footprint_front", 0.30}, {"footprint_rear", 0.10},
       {"footprint_half_width", 0.125},
       {"task", "basic_heat"},
-      {"course_intersection_zone_id", "test_intersection"},
-      {"course_crosswalk_zone_id", "test_crosswalk"},
       {"sensor_timeout_s", sensor_timeout_s()},
       {"standstill_dwell_s", standstill_dwell_s()},
       {"use_sim_time", true}
     });
+    auto mission_options = rclcpp::NodeOptions().parameter_overrides(mission_parameters);
     mission_ = uamc::make_practice_mission(mission_options);
 
     auto sim_options = rclcpp::NodeOptions().parameter_overrides({
