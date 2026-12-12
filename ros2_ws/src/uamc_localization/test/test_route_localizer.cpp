@@ -59,9 +59,9 @@ std::shared_ptr<const CourseSnapshot> rectangle_course()
   overlay.starts.push_back({"start_sideways", "N0", 0.0, 2.0, 0.0});
   overlay.starts.push_back({"start_backwards", "N0", 0.0, 0.0, 3.0});
   overlay.stop_lines.push_back({"sl_1", 1, 4.0, "stop"});
-  overlay.signs.push_back({"sign_2", "stop", 2, 3.0});
+  overlay.signs.push_back({"sign_2", "stop", 2, 3.0, "sl_1"});
   overlay.crosswalks.push_back({"cw_3", 3, 4.0, 0.3});
-  overlay.signs.push_back({"sign_4", "stop", 4, 2.5});
+  overlay.signs.push_back({"sign_4", "stop", 4, 2.5, "sl_1"});
   overlay.parking_bays.push_back({"bay_1", 1, "left", 6.0, 0.5, 0.0, 0.7, 0.35, "either"});
   return CourseSnapshot::build(uamc_course::parse_graphml(xml.str(), "rectangle"), std::move(overlay));
 }
