@@ -30,7 +30,7 @@ def course(request):
     settings = {
         'task': 'basic_heat', 'scene': scene, 'profile': profile, 'obstacle': 'in_path',
         'session_id': 'fixture', 'revision': 'fixture',
-        'limits': {'standstill_speed_mps': 0.015, 'standstill_dwell_s': 0.45},
+        'limits': {'standstill_speed_mps': 0.015, 'standstill_dwell_s': 0.45, 'sensor_timeout_s': 0.35},
     }
     m = scorer['limits_for_score'](settings)
     waypoints = [
@@ -178,6 +178,52 @@ def test_receipt_evidence_uses_sim_time_and_bounds_delay():
     receipts = {'/sim/truth': [1_185_000_000]}
     assert scorer['check_receipts'](decoded, receipts, trace, limits)[id(item)] == 1.185
     receipts['/sim/truth'] = [1_760_000_000_000_000_000]
+    with raises(ValueError, match='source/record time'):
+        scorer['check_receipts'](decoded, receipts, trace, limits)
+
+
+def _suspension_case(stamp_ns, received_ns, topic='crossing_check', **trace_extra):
+    scorer = load_scorer()
+    decoded = defaultdict(list)
+    decoded['/clock'] = [
+        SimpleNamespace(clock=SimpleNamespace(sec=i // 100, nanosec=(i % 100) * 10_000_000))
+        for i in range(1400, 1700)
+    ]
+    item = SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(sec=14, nanosec=stamp_ns)))
+    decoded[topic] = [item]
+    trace = {'start_s': 14.0, 'result_s': 15.1, 'perception_suspended_s': 14.9,
+             'perception_resumed_s': 15.1, **trace_extra}
+    limits = {'receipt_early_s': 0.025, 'receipt_late_s': 0.20, 'post_result_observation_s': 0.75,
+              'resumed_backlog_late_s': 0.35}
+    return scorer, decoded, trace, limits, {topic: [received_ns]}, item
+
+
+def test_a_resumed_producers_backlog_may_be_recorded_late_but_within_the_freshness_window():
+    # stopping_assessment was SIGSTOPped at 14.9 and resumed at 15.1; its first zone message
+    # carries the 14.9 scan it had queued and is recorded 0.212 s after that stamp (T8f-d part 2).
+    scorer, decoded, trace, limits, receipts, item = _suspension_case(900_000_000, 15_112_000_000)
+    assert scorer['check_receipts'](decoded, receipts, trace, limits)[id(item)] == 15.112
+
+
+def test_the_resumed_backlog_exemption_is_narrow():
+    # Past the node's own freshness window (0.35 s): refused.
+    scorer, decoded, trace, limits, receipts, _ = _suspension_case(900_000_000, 15_260_000_000)
+    with raises(ValueError, match='source/record time'):
+        scorer['check_receipts'](decoded, receipts, trace, limits)
+    # The same lateness on another topic, or with no suspension in the trace: refused.
+    scorer, decoded, trace, limits, receipts, _ = _suspension_case(900_000_000, 15_112_000_000, '/scan')
+    with raises(ValueError, match='source/record time'):
+        scorer['check_receipts'](decoded, receipts, trace, limits)
+    scorer, decoded, trace, limits, receipts, _ = _suspension_case(900_000_000, 15_112_000_000)
+    del trace['perception_suspended_s']
+    with raises(ValueError, match='source/record time'):
+        scorer['check_receipts'](decoded, receipts, trace, limits)
+    # A message recorded late before the process was resumed, or stamped after it: refused.
+    scorer, decoded, trace, limits, receipts, _ = _suspension_case(300_000_000, 14_600_000_000)
+    with raises(ValueError, match='source/record time'):
+        scorer['check_receipts'](decoded, receipts, trace, limits)
+    scorer, decoded, trace, limits, receipts, _ = _suspension_case(
+        900_000_000, 15_112_000_000, perception_resumed_s=14.8)
     with raises(ValueError, match='source/record time'):
         scorer['check_receipts'](decoded, receipts, trace, limits)
 

@@ -167,6 +167,9 @@ def limits_for_score(settings):
         'max_runtime_gap_s': 0.15,
         'receipt_early_s': 0.025,
         'receipt_late_s': 0.20,
+        # A producer the case suspends and resumes publishes the scans it had queued, stamped as
+        # acquired; it may do so as late as its own input freshness window (sensor_timeout_s).
+        'resumed_backlog_late_s': settings['limits']['sensor_timeout_s'],
         'cross_subscription_reorder_s': 0.10,
         'hold_progress_tolerance_m': 0.015,
         'intersection_hold_max_approach_gap_m': approach_gap,
@@ -191,6 +194,19 @@ def continuous(times, begin, end, max_gap, label):
             raise ValueError(f'{label}: observation gap {later - earlier:.6f} s exceeds {max_gap:.3f} s')
 
 
+def late_for(topic, source, received, trace, measurement):
+    """The latest a message may be recorded after its stamp. A zone message of the producer the
+    case suspended (SIGSTOP) and resumed, stamped before the resume and recorded between the
+    suspension and just after it, is the backlog that producer had queued: it may be as old as the
+    producer's own input freshness window. Nothing else gets more than `receipt_late_s`."""
+    late = measurement['receipt_late_s']
+    suspended, resumed = trace.get('perception_suspended_s'), trace.get('perception_resumed_s')
+    if (topic == OCCUPANCY and suspended is not None and resumed is not None
+            and source <= resumed and suspended <= received <= resumed + late):
+        return max(late, measurement['resumed_backlog_late_s'])
+    return late
+
+
 def check_receipts(decoded, receipt_times, trace, measurement):
     """Check source chronology against the recorder's simulation-clock samples."""
     early = measurement['receipt_early_s']
@@ -210,7 +226,7 @@ def check_receipts(decoded, receipt_times, trace, measurement):
             source, received = stamp_s(header), receive_ns / 1e9
             if begin - late <= source <= tail or begin <= received <= tail:
                 delay = received - source
-                if not -early <= delay <= late:
+                if not -early <= delay <= late_for(topic, source, received, trace, measurement):
                     raise ValueError(f'{topic}: simulation source/record time differs by {delay:.6f} s')
             by_message[id(item)] = received
     return by_message
