@@ -579,6 +579,102 @@ TEST(OverlayValidation, TheOldSpeedHintsListAndAClosedZoneRuleAreRefused)
   }
 }
 
+// A stop line's rule has one encoding: its `kind` (stop, yield or signal). Everything else that
+// speaks about the rule must agree with it, and a contradiction is a build error (T8f-b).
+std::vector<Issue> rule_issues(const std::string & body)
+{
+  const auto xml = tiny_graphml(
+    {{"A", {0, 0}}, {"B", {1, 0}}, {"C", {1, 1}}, {"D", {5, 5}}},
+    {{"A", "B", "1"}, {"B", "C", "2"}, {"C", "D", "3"}});
+  return issues_of_build(parse_graphml(xml, "d"), overlay_from(body));
+}
+
+const char * const LINES =
+  "stop_lines:\n  - {id: sl_stop, edge: 1, offset_m: 0.5, kind: stop}\n"
+  "  - {id: sl_yield, edge: 2, offset_m: 0.5, kind: yield}\n"
+  "  - {id: sl_signal, edge: 3, offset_m: 0.5, kind: signal}\n";
+
+TEST(OverlayRules, AgreeingEncodingsBuild)
+{
+  EXPECT_TRUE(rule_issues(
+      std::string(LINES) +
+      "signals:\n  - {id: tl, stop_line: sl_signal, movements: [{id: m, from_edge: 1, to_edge: 2}]}\n"
+      "signs:\n  - {id: sg_stop, type: stop, stop_line: sl_stop, edge: 1, offset_m: 0.6}\n"
+      "  - {id: sg_yield, type: yield, stop_line: sl_yield, edge: 2, offset_m: 0.6}\n"
+      "  - {id: sg_round, type: roundabout, edge: 2, offset_m: 0.1}\n").empty());
+}
+
+TEST(OverlayRules, ASignalMayOnlyControlASignalLine)
+{
+  EXPECT_TRUE(has_code(
+      rule_issues(
+        std::string(LINES) +
+        "signals:\n  - {id: tl, stop_line: sl_stop, movements: [{id: m, from_edge: 1, to_edge: 2}]}\n"
+        "  - {id: tl2, stop_line: sl_signal, movements: [{id: m2, from_edge: 1, to_edge: 2}]}\n"),
+      "overlay.rule_conflict"));
+}
+
+TEST(OverlayRules, EverySignalLineNeedsASignal)
+{
+  EXPECT_TRUE(has_code(rule_issues(LINES), "overlay.rule_conflict"));
+}
+
+TEST(OverlayRules, AStopOrYieldSignNamesALineOfItsOwnKind)
+{
+  const auto signal = std::string(
+    "signals:\n  - {id: tl, stop_line: sl_signal, movements: [{id: m, from_edge: 1, to_edge: 2}]}\n");
+  // A stop sign on a yield line: the entry would say yield and stop at once.
+  EXPECT_TRUE(has_code(
+      rule_issues(
+        std::string(LINES) + signal +
+        "signs:\n  - {id: s, type: stop, stop_line: sl_yield, edge: 2, offset_m: 0.6}\n"),
+      "overlay.rule_conflict"));
+  EXPECT_TRUE(has_code(
+      rule_issues(
+        std::string(LINES) + signal +
+        "signs:\n  - {id: s, type: yield, stop_line: sl_stop, edge: 1, offset_m: 0.6}\n"),
+      "overlay.rule_conflict"));
+  // A stop sign that names no line, or an unknown one.
+  EXPECT_TRUE(has_code(
+      rule_issues(
+        std::string(LINES) + signal + "signs:\n  - {id: s, type: stop, edge: 1, offset_m: 0.6}\n"),
+      "overlay.rule_conflict"));
+  EXPECT_TRUE(has_code(
+      rule_issues(
+        std::string(LINES) + signal +
+        "signs:\n  - {id: s, type: stop, stop_line: nowhere, edge: 1, offset_m: 0.6}\n"),
+      "overlay.unknown_ref"));
+  // Only a rule sign names a line.
+  EXPECT_TRUE(has_code(
+      rule_issues(
+        std::string(LINES) + signal +
+        "signs:\n  - {id: s, type: parking, stop_line: sl_stop, edge: 1, offset_m: 0.6}\n"),
+      "overlay.rule_conflict"));
+}
+
+TEST(OverlayRules, ARoundaboutEntryOnlyYields)
+{
+  const std::string ring =
+    "roundabouts:\n  - {id: rb, ring_edges: [3], entries: [{id: en, edge: 1}, {id: en2, edge: 2}]}\n";
+  const std::string signal =
+    "signals:\n  - {id: tl, stop_line: sl_signal, movements: [{id: m, from_edge: 1, to_edge: 2}]}\n";
+  // sl_stop sits on entry edge 1, sl_yield on entry edge 2: only the stop line conflicts.
+  const auto issues = rule_issues(std::string(LINES) + signal + ring);
+  EXPECT_TRUE(has_code(issues, "overlay.rule_conflict"));
+  EXPECT_EQ(issues.size(), 1U);
+}
+
+TEST(OverlayRules, ThePracticeOverlayHasOneRulePerApproach)
+{
+  const auto course = practice_course();
+  // The ring entry from node 342 yields: its line, its roundabout entry and the ring zone agree,
+  // and no stop sign contradicts them.
+  EXPECT_EQ(course->find_landmark("sl_ring_342")->kind, LandmarkKind::StopLine);
+  for (const auto & sign : course->overlay().signs) {
+    EXPECT_NE(sign.type, "stop") << sign.id;
+  }
+}
+
 TEST(OverlayValidation, AcceptsEmptyAndRejectsMalformedYaml)
 {
   EXPECT_NO_THROW(overlay_from(""));

@@ -347,7 +347,7 @@ def test_course_scene_is_drawn_from_the_snapshot_and_starts_the_light_scheduler(
 
     assert world.attrib['name'] == 'practice'
     models = {model.attrib['name'] for model in world.findall('model')}
-    assert {'course_markings', 'signal_tl_junction', 'sign_sign_stop_342'} <= models
+    assert {'course_markings', 'signal_tl_junction', 'sign_sign_roundabout_342'} <= models
     assert world.find("model[@name='practice_obstacle']") is None
     scheduler = nodes['sim_light_scheduler']
     parameters, = scheduler['parameters']

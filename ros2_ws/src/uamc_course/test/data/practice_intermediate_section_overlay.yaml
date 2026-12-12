@@ -46,7 +46,9 @@ crosswalks:
   - {id: cw_junction_south, edge: 1073, offset_m: 0.12, length_m: 0.20}
 
 signs:
-  - {id: sign_stop_342, type: stop, edge: 1366, offset_m: 0.35}
+  # The ring entry from node 342 yields (its line, its roundabout entry and the ring zone say so);
+  # the organiser puts a roundabout sign at every roundabout entry and states no stop rule for one.
+  - {id: sign_roundabout_342, type: roundabout, edge: 1366, offset_m: 0.35}
   - {id: sign_roundabout_343, type: roundabout, edge: 1375, offset_m: 0.10}
   # On the T6b route: the roundabout sign before the ring entry and the parking sign
   # before the bays.

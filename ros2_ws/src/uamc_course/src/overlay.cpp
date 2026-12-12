@@ -19,6 +19,24 @@ const char * to_string(TrafficSide side)
   return side == TrafficSide::KeepLeft ? "keep_left" : "keep_right";
 }
 
+const char * to_string(StopRule rule)
+{
+  switch (rule) {
+    case StopRule::Stop: return "stop";
+    case StopRule::Yield: return "yield";
+    case StopRule::Signal: return "signal";
+  }
+  return "";
+}
+
+std::optional<StopRule> parse_stop_rule(const std::string & kind)
+{
+  for (const auto rule : {StopRule::Stop, StopRule::Yield, StopRule::Signal}) {
+    if (kind == to_string(rule)) {return rule;}
+  }
+  return std::nullopt;
+}
+
 namespace
 {
 
@@ -228,7 +246,7 @@ Overlay parse_overlay(const std::string & text, const std::string & label)
       reader.required(n, "edge", path, s.edge);
       reader.required(n, "offset_m", path, s.offset_m);
       if (reader.required(n, "kind", path, s.kind)) {
-        reader.one_of(s.kind, {"stop", "yield", "signal"}, path, "kind");
+        reader.one_of(s.kind, {"stop", "yield", "signal"}, path, "kind");  // = StopRule
       }
       overlay.stop_lines.push_back(std::move(s));
     });
@@ -266,12 +284,13 @@ Overlay parse_overlay(const std::string & text, const std::string & label)
     });
 
   each_item(root, "signs", reader, [&](const YAML::Node & n, const std::string & path) {
-      if (!reader.map_with_keys(n, path, {"id", "type", "edge", "offset_m"})) {return;}
+      if (!reader.map_with_keys(n, path, {"id", "type", "edge", "offset_m", "stop_line"})) {return;}
       Sign s;
       reader.required(n, "id", path, s.id);
       reader.required(n, "type", path, s.type);
       reader.required(n, "edge", path, s.edge);
       reader.required(n, "offset_m", path, s.offset_m);
+      reader.optional(n, "stop_line", path, s.stop_line);
       overlay.signs.push_back(std::move(s));
     });
 

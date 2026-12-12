@@ -209,6 +209,62 @@ std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Ove
     check_edge(s.edge, what);
     check_offset(s.edge, s.offset_m, 0.0, what);
   }
+
+  // One rule per approach: the stop line's `kind` is the encoding. A signal, a stop or yield sign
+  // and a roundabout entry that speak of the same approach must agree with it (T8f-b).
+  std::map<std::string, const StopLine *> line_by_id;
+  for (const auto & line : overlay.stop_lines) {line_by_id[line.id] = &line;}
+  std::set<std::string> signalled_lines;
+  for (const auto & signal : overlay.signals) {
+    const auto it = line_by_id.find(signal.stop_line);
+    if (it == line_by_id.end()) {continue;}  // reported above as an unknown reference
+    signalled_lines.insert(signal.stop_line);
+    if (it->second->kind != "signal") {
+      problem("overlay.rule_conflict", "signal '" + signal.id + "' controls stop line '" +
+        signal.stop_line + "', whose kind is '" + it->second->kind + "', not 'signal'");
+    }
+  }
+  for (const auto & line : overlay.stop_lines) {
+    if (line.kind == "signal" && !signalled_lines.count(line.id)) {
+      problem("overlay.rule_conflict", "stop line '" + line.id +
+        "' has kind 'signal' but no signal controls it");
+    }
+  }
+  for (const auto & sign : overlay.signs) {
+    const std::string what = "sign '" + sign.id + "'";
+    const bool rule_sign = sign.type == "stop" || sign.type == "yield";
+    if (!rule_sign) {
+      if (!sign.stop_line.empty()) {
+        problem("overlay.rule_conflict", what + " of type '" + sign.type +
+          "' names stop line '" + sign.stop_line + "'; only stop and yield signs do");
+      }
+      continue;
+    }
+    if (sign.stop_line.empty()) {
+      problem("overlay.rule_conflict", what + " is a " + sign.type + " sign and must name its stop_line");
+      continue;
+    }
+    const auto it = line_by_id.find(sign.stop_line);
+    if (it == line_by_id.end()) {
+      problem("overlay.unknown_ref", what + " refers to stop line '" + sign.stop_line +
+        "', which is not defined");
+    } else if (it->second->kind != sign.type) {
+      problem("overlay.rule_conflict", what + " is a " + sign.type + " sign but stop line '" +
+        sign.stop_line + "' says '" + it->second->kind + "'");
+    }
+  }
+  {
+    std::set<EdgeId> entries;
+    for (const auto & r : overlay.roundabouts) {
+      for (const auto & p : r.entries) {entries.insert(p.edge);}
+    }
+    for (const auto & line : overlay.stop_lines) {
+      if (entries.count(line.edge) && line.kind != "yield") {
+        problem("overlay.rule_conflict", "stop line '" + line.id + "' is on roundabout entry edge " +
+          std::to_string(line.edge) + " and says '" + line.kind + "'; a roundabout entry yields");
+      }
+    }
+  }
   for (const auto & b : overlay.parking_bays) {
     const std::string what = "parking bay '" + b.id + "'";
     check_edge(b.edge, what);

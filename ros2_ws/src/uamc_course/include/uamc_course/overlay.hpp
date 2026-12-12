@@ -23,7 +23,16 @@ struct Point2
 // Positions along an edge (`offset_m`) are metres from the edge's start in the
 // snapshot's travel direction, i.e. after any traffic-side reversal.
 
-/// kind: "stop", "yield" or "signal".
+/// What a stop line asks of the car. A line's `kind` is the one place the rule of an approach is
+/// written; signals, signs and roundabout entries that speak of the same approach must agree with
+/// it (`CourseSnapshot::build` refuses a contradiction, error code `overlay.rule_conflict`).
+enum class StopRule { Stop, Yield, Signal };
+
+const char * to_string(StopRule rule);
+/// "stop", "yield" or "signal"; empty for anything else.
+std::optional<StopRule> parse_stop_rule(const std::string & kind);
+
+/// kind: "stop", "yield" or "signal" (see `StopRule`).
 struct StopLine
 {
   std::string id;
@@ -61,6 +70,9 @@ struct Sign
   std::string type;  ///< free-form class name, for example "stop", "one_way"
   EdgeId edge = 0;
   double offset_m = 0.0;
+  /// A "stop" or "yield" sign names the stop line it announces, whose kind must match the type;
+  /// no other sign names one. The sign never decides the rule or the stop position.
+  std::string stop_line;
 };
 
 /// side: "left" or "right" of the travel direction. entry: "forward",

@@ -596,7 +596,7 @@ TEST(Route, LandmarksOnTheRouteGetAlongRoutePositionsInOrder)
   EXPECT_EQ(by_id["sl_junction_south"]->edge_id, "1069");
   // The roundabout entry from node 342 and its sign are off this route.
   EXPECT_TRUE(by_id["sl_ring_342"]->route_s.empty());
-  EXPECT_TRUE(by_id["sign_stop_342"]->route_s.empty());
+  EXPECT_TRUE(by_id["sign_roundabout_342"]->route_s.empty());
 }
 
 TEST(Route, ALoopRouteReportsEachLandmarkOnThePassTheCarIsOn)
