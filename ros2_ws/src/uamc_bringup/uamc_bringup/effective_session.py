@@ -147,7 +147,7 @@ def _pose(values, field, *, positive=False):
         _number(value, f'{field}[{index}]', positive=positive)
 
 
-def _validate_scene(scene, obstacle, *, source='practice.json'):
+def _validate_scene(scene, obstacle, *, source='qualification scene'):
     _keys(scene, {
         'scene_revision', 'world', 'spawn', 'clear_lane_width_m', 'paint_width_m',
         'segments', 'obstacles',
@@ -224,7 +224,7 @@ _BASIC_PERMISSIONS = {'intersection_allowed', 'bypass_allowed'}
 
 
 def _select_basic_scene(scene, profile, limits, overrides):
-    source = 'basic_practice.json'
+    source = 'basic scene'
     _validate_scene(scene, overrides['obstacle'], source=source)
     result = deepcopy(scene)
     basic = result.get('basic')
@@ -237,7 +237,7 @@ def _select_basic_scene(scene, profile, limits, overrides):
     }
     _keys(basic, set(coordinates) | dimensions | _BASIC_PERMISSIONS |
           {'crossing', 'crossing_occupant', 'crossing_occluder', 'marks', 'white_crosswalk',
-           'conflict_zones'},
+           'conflict_zones', 'events'},
           f'{source}.basic')
     for key in coordinates:
         _number(basic[key], f'{source}.basic.{key}')
@@ -257,6 +257,7 @@ def _select_basic_scene(scene, profile, limits, overrides):
         raise ValueError(f'{source}.basic.marks: expected colour or white')
     _validate_white_crosswalk(basic, source)
     _validate_conflict_zones(basic, source)
+    _validate_events(basic, source)
     occupant = basic['crossing_occupant']
     _validate_box(occupant, f'{source}.basic.crossing_occupant')
     _validate_crossing_occluder(basic, profile, source)
@@ -339,6 +340,20 @@ def _validate_conflict_zones(basic, source):
         _text(zones[key], f'{field}.{key}')
     if zones['intersection'] == zones['crosswalk']:
         raise ValueError(f'{field}: the two conflict areas need different IDs')
+
+
+def _validate_events(basic, source):
+    # The overlay items the Basic events are about (scene.basic.events): the scorers key the stop
+    # line, crossing and finish events by these IDs. The crossing is the conflict area's crosswalk.
+    field = f'{source}.basic.events'
+    events = basic['events']
+    _keys(events, {'stop_line', 'crosswalk', 'finish'}, field)
+    for key in ('stop_line', 'crosswalk', 'finish'):
+        _text(events[key], f'{field}.{key}')
+    if len(set(events.values())) != 3:
+        raise ValueError(f'{field}: the three overlay items need different IDs')
+    if events['crosswalk'] != basic['conflict_zones']['crosswalk']:
+        raise ValueError(f'{field}.crosswalk: must be the crosswalk of conflict_zones')
 
 
 def _validate_crossing_occluder(basic, profile, source):
@@ -528,7 +543,7 @@ def load(profile, scene, limits, overrides, *, trackers, basic_scene=None, cours
     else:
         _validate_scene(scene, overrides['obstacle'])
         if 'basic' in scene:
-            raise ValueError('practice.json.basic: select the Basic task for a Basic scene')
+            raise ValueError('qualification scene.basic: select the Basic task for a Basic scene')
     return EffectiveSession(
         profile, scene, limits, task=task, tracker=tracker, bypass_tracker=bypass_tracker, trackers=deepcopy(trackers),
         odom_error=odom_error,

@@ -105,5 +105,27 @@
       }
     }
   },
-  "signals": {}
+  "signals": {},
+  "basic_task": {
+    "comment": "The Basic task's own numbers and the run's defaults (T8f-d step 4): where the bypass begins (a world x on this lane), the search limits, the bypass shape and corridor, the stop-marker and finish bands, the conflict region's width, the camera/scan pairing bound, and the run's defaults for the crossing (occupied, occluded or clear) and the two permissions (a run overrides them). The course geometry (stop line, crossing, finish, conflict area) is not here: it comes from the overlay. Practice numbers, provisional until measured.",
+    "bypass_departure_x_m": 2.8,
+    "bypass_hold_distance_m": 0.5,
+    "stop_search_limit_m": 0.7,
+    "crosswalk_search_limit_m": 1.24,
+    "obstruction_search_limit_m": 1.18,
+    "finish_search_limit_m": 0.25,
+    "bypass_offset_m": 0.1,
+    "bypass_length_m": 2.55,
+    "bypass_shift_out_end_m": 0.83,
+    "bypass_return_start_m": 1.52,
+    "corridor_half_width_m": 0.325,
+    "stop_marker_distance_m": 0.54,
+    "finish_marker_distance_min_m": 0.44,
+    "finish_marker_distance_max_m": 0.62,
+    "conflict_region_width_m": 0.35,
+    "pair_max_skew_s": 0.1,
+    "crossing": "occupied",
+    "intersection_allowed": true,
+    "bypass_allowed": true
+  }
 }

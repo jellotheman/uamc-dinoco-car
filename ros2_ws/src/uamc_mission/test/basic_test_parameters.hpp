@@ -8,8 +8,8 @@
 namespace uamc::test
 {
 // The Basic session parameters a practice mission node needs for the Basic task (the launch
-// passes them from the Basic scene; the node has no defaults, T8f-c). Values of uamc_sim's
-// basic_practice.json.
+// passes them from the Basic scene; the node has no defaults, T8f-c). Values of the Basic scene a
+// session derives (uamc_sim's course_basic.json and the Basic practice overlay).
 inline std::vector<rclcpp::Parameter> basic_session_parameters()
 {
   return {

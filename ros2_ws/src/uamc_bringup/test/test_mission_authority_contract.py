@@ -46,6 +46,7 @@ import yaml
 
 from uamc_bringup.effective_session import load
 from uamc_bringup.tracker_params import load_trackers
+from uamc_sim.practice_scene import practice_scene
 
 
 LASER_X_M = 0.105
@@ -87,7 +88,7 @@ def load_basic_parameters(session_id: str) -> dict:
     bringup_share = Path(get_package_share_directory('uamc_bringup'))
     profile = yaml.safe_load((sim_share / 'config/profile.yaml').read_text())
     limits = yaml.safe_load((bringup_share / 'config/practice_limits.yaml').read_text())
-    basic_scene = json.loads((sim_share / 'config/basic_practice.json').read_text())
+    basic_scene = practice_scene('basic', sim_share)
     effective = load(
         profile,
         None,

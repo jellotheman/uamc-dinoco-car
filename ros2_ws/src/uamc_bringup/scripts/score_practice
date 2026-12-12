@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 import sys
 
+from uamc_bringup.legacy_scene import recorded_scene
 from uamc_bringup.scorer_core import (
     Ledger, NotScorable, corner_envelope, course_position, footprint, lane_margin_at, min_separation,
     open_record, run_verdict, stamp, timing_margin, yaw,
@@ -41,7 +42,7 @@ def score(directory):
         report['geometry_pass'] = False
         report['geometry_error'] = 'Insufficient independent pose samples'
         return report, ledger
-    profile, scene, limits = settings['profile'], settings['scene'], settings['limits']
+    profile, scene, limits = settings['profile'], recorded_scene(settings), settings['limits']
     target = scene['obstacles'][settings['obstacle']]
     if target is None or settings['obstacle'] != 'in_path':
         report['geometry_pass'] = False

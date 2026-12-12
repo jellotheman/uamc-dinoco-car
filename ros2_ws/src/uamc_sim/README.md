@@ -2,15 +2,17 @@
 
 ## Basic practice scene
 
-[Basic practice manifest](config/basic_practice.json) defines a provisional
+The [Basic practice course](config/course_basic.json) (manifest, with the overlay
+`uamc_course/data/practice_basic_overlay.yaml`) defines a provisional
 straight lane with the same vehicle and white paired lane paint. Transverse
 blue, green and magenta paint mark the stop line, pedestrian crossing and
 finish reference. The simulation snapshot carries the variant geometry and
 practice permissions. Distances are world metres along the lane. Since T8f-d the Gazebo world
 of this scene (and of Qualification) is drawn by `course_world.py` from the practice courses'
 GraphML and overlay in `uamc_course` (`config/course_basic.json`, `course_qualification.json`); the
-numbers in the manifest above are still the session's until the session scene derives from the
-snapshot, and a test pins the two equal.
+session scene is derived from the same snapshot and manifest (`practice_scene.py`, T8f-d step 4):
+the stop line, crossing, finish and conflict area are the overlay's, the Basic task numbers are the
+manifest's `basic_task` block, and there is no second copy of any of them.
 
 | Feature | Position or extent |
 | --- | --- |
@@ -34,7 +36,7 @@ lane-paint colour) and the crosswalk is three white stripes (`basic.white_crossw
 `count` 3, `stripe_depth_m` 0.05, `pitch_m` 0.11) from x = 2.30 m, so the first stripe's
 near edge is where the colour mark began and the last ends at the crossing's exit
 (x = 2.57 m). The finish stays magenta. `basic.marks` in
-[`config/basic_practice.json`](config/basic_practice.json) is `colour`, the default, so
+the derived scene is `colour` (the manifest's style `basic_colour`), the default, so
 Qualification and Basic run as before; the launch argument overrides it for one run and
 is recorded in `session.json`. The variant sets lane perception's
 `course_mark_paint:=white` and `publish_landmarks:=true`
@@ -70,9 +72,11 @@ command bridge. It has no autonomous drive controller or physical interface.
 
 ## Scene and profile
 
-[Practice manifest](config/practice.json) defines the spawn, lane segments,
-and in-path and adjacent obstacle placements in the `practice` world.
-Gazebo's markings and obstacle come from this same manifest. The lane uses
+The [Qualification course](config/course_qualification.json) (manifest, with the overlay
+`practice_qualification_overlay.yaml` and its graph in `uamc_course`) defines the lane (one graph edge
+per straight or arc chord), the spawn (the overlay start) and the in-path and adjacent obstacle
+placements in the `practice` world. The session scene (`practice_scene.py`) and Gazebo's markings
+and obstacle both come from it. The lane uses
 continuous 20 mm white stripes with 350 mm between inner edges, following
 the [TechFest dimensions](../../../docs/reference/techfest-racetrack.md#road-surface-and-markings).
 Its gentler 1.50 m radius and longer departure straight make a reproducible

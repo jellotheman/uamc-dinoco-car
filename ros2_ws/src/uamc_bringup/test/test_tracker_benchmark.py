@@ -12,6 +12,7 @@ from runpy import run_path
 from types import SimpleNamespace as NS
 
 from pytest import approx, fixture, raises
+from uamc_sim.practice_scene import practice_scene
 
 PACKAGE = Path(__file__).resolve().parents[1]
 STRAIGHT_SCENE = {
@@ -192,7 +193,7 @@ def test_a_run_without_a_bypass_reports_no_bypass_phase_metrics(tool, shared):
 
 
 def test_min_lane_margin_agrees_with_the_practice_scorer(tool, shared, monkeypatch):
-    scene = json.loads((PACKAGE.parent / 'uamc_sim/config/practice.json').read_text())
+    scene = practice_scene('qualification')
     settings = {**settings_for(scene), 'obstacle': 'in_path', 'revision': 'r',
                 'limits': {'standstill_dwell_s': 0.45, 'standstill_speed_mps': 0.015,
                            'stop_near_m': 0.1, 'stop_far_m': 0.3}}

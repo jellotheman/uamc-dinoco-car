@@ -5,7 +5,7 @@
 
 namespace uamc::test
 {
-// The Basic numbers the tests run with: the values of uamc_sim's basic_practice.json and the
+// The Basic numbers the tests run with: the values of the Basic scene a session derives (uamc_sim's `course_basic.json` and the Basic practice overlay) and the
 // practice limits, written out once for the tests (the code itself has no defaults, T8f-c).
 inline BasicLimits basic_limits()
 {

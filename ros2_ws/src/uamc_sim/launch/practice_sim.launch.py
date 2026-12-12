@@ -116,10 +116,6 @@ def _start(context):
                                    share / 'textures', variant=variant)
     (work / 'course_world_index.json').write_text(json.dumps(index, indent=1))
     scene = {'world': manifest['world'], 'spawn': {key: index['spawn'][key] for key in ('x', 'y', 'z', 'yaw')}}
-    if settings is not None:
-        declared = settings['scene']['spawn']
-        if any(abs(declared[key] - scene['spawn'][key]) > 1e-9 for key in ('x', 'y', 'yaw')):
-            raise ValueError('The session snapshot declares a different start than the course scene')
 
     robot_description = xacro.process_file(
         str(share / 'urdf/vehicle.urdf.xacro'),

@@ -16,6 +16,7 @@ from PIL import Image
 import pytest
 import rclpy
 from tf2_ros import TransformBroadcaster
+from uamc_sim.practice_scene import practice_scene
 from uamc_interfaces.msg import (
     DecisionRecord, HandlerProposal, LandmarkEvent, ObservationMeta, RouteProgress,
     SignalObservation, SignalState, TaskState)
@@ -31,7 +32,7 @@ RED_LAMP = (217, 54, 54)
 
 
 def course_settings():
-    scene = json.loads((get_package_share_path('uamc_sim') / 'config/practice.json').read_text())
+    scene = practice_scene('qualification')
     scene.update(segments=[], obstacles={'absent': None}, course={
         'name': 'intermediate', 'traffic_side': 'keep_left', 'start': {'start': 'start_route'},
         'route': {'via': ['318', '333'], 'to': '227'}})
@@ -41,7 +42,7 @@ def course_settings():
 
 
 def old_settings():
-    scene = json.loads((get_package_share_path('uamc_sim') / 'config/practice.json').read_text())
+    scene = practice_scene('qualification')
     return {'environment': 'Simulation', 'task': 'obstacle_stop', 'session_id': 'o1',
             'backend_session_id': 'b1', 'scene': scene, 'obstacle': 'in_path', 'profile': {}}
 

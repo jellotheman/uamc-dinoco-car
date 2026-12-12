@@ -173,36 +173,6 @@ def test_the_qualification_arc_lies_on_the_circle_of_radius_1_5(tmp_path):
         assert math.hypot(node['x'] - 1.5, node['y'] - 1.5) == pytest.approx(1.5, abs=1e-9)
 
 
-# --- until step 4 of T8f-d (the session scene derives from the snapshot and manifest) the scene
-# JSON files still describe the same courses for the session, the scorers and the validator; the
-# manifests must say the same thing. Remove this block with the scene JSON's duplicate numbers. ---
-
-def scene_json(name):
-    return json.loads((SIM / ('config/practice.json' if name == 'qualification'
-                              else 'config/basic_practice.json')).read_text())
-
-
-@pytest.mark.parametrize('name', ['qualification', 'basic'])
-def test_the_manifest_repeats_the_scene_json_until_it_derives_from_it(name):
-    manifest, scene = course_world.load_manifest(name, SIM), scene_json(name)
-    assert manifest['lane_paint']['clear_lane_width_m'] == scene['clear_lane_width_m']
-    assert manifest['lane_paint']['paint_width_m'] == scene['paint_width_m']
-    assert manifest['world'] == scene['world']
-    assert manifest['spawn_z_m'] == scene['spawn']['z']
-    expected = {key: box for key, box in scene['obstacles'].items() if box is not None}
-    assert manifest['props']['obstacles'] == expected
-    if name == 'basic':
-        basic = scene['basic']
-        assert manifest['props']['crossing'] == {
-            'occupied': basic['crossing_occupant'], 'occluded': basic['crossing_occluder']}
-        assert manifest['marks']['width_m'] == basic['mark_width_m']
-        assert manifest['marks']['length_m'] == basic['mark_length_m']
-        assert manifest['marks']['white']['crosswalk_stripes'] == {
-            'count': basic['white_crosswalk']['count'],
-            'stripe_depth_m': basic['white_crosswalk']['stripe_depth_m'],
-            'pitch_m': basic['white_crosswalk']['pitch_m']}
-
-
 # --- the frozen reference: the worlds as the old scene writer drew them ---
 
 REFERENCE = json.loads((SIM / 'test/data/practice_world_reference.json').read_text())

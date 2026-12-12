@@ -20,6 +20,16 @@ The adapter converts Ackermann motion to Twist. It exposes only the
 steering system's odometry twist to the operational graph. The separate
 Gazebo world pose is for scoring and display.
 
+The effective scene of a Qualification or Basic session is derived at launch from the practice
+course's snapshot (`uamc_course` GraphML and overlay) and its scene manifest
+(`uamc_sim/config/course_qualification.json`, `course_basic.json`) by `uamc_sim.practice_scene` (T8f-d):
+the lane, spawn, stop line, crossing, finish and conflict area come from the overlay, the paint,
+props and Basic task numbers from the manifest, and the session's start is the overlay's start. The
+recorded `scene` block keeps the shape the scorers have always read plus `basic.events` (the overlay
+IDs of the stop line, crosswalk and finish line). A recording made before this holds a copy of the
+older scene JSON; `uamc_bringup.legacy_scene` is the one reader of it (archives only, to be removed
+once archives decode from frozen schemas).
+
 The launch writes the effective scene, selected obstacle, simulation profile,
 limits and source revision before starting the recorder. An open or interrupted
 session has no inferred terminal outcome. Use the mission result and independent

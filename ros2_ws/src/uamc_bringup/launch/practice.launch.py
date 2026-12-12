@@ -34,7 +34,8 @@ from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
 from uamc_bringup import topics as topic_groups
 from uamc_sim import truth_config
 from uamc_sim.course_route import route_parameters
-from uamc_sim.course_world import course_view_for, load_manifest, start_pose
+from uamc_sim.course_world import course_view_for, load_manifest, manifest_path, start_pose
+from uamc_sim.practice_scene import practice_scene
 from uamc_sim.domain import live_domain
 from uamc_task import tasks
 
@@ -98,7 +99,7 @@ def read_config(path, parse):
         raise ValueError(f'{path}: {error}') from error
 
 
-def validate_simulation_world(world_name, sim_share, scene_name='practice.json'):
+def validate_simulation_world(world_name, sim_share, scene_name):
     world_path = sim_share / 'worlds/practice_base.sdf'
     world = read_config(world_path, ET.parse).find('world')
     if world is None or not world.get('name'):
@@ -233,7 +234,7 @@ def assemble_physical(context, value, selections):
 COURSE_VIEW_FILE = 'course_view.json'
 
 
-def course_scene(name, sim_share, qualification_scene):
+def course_scene(name, sim_share, lane_paint):
     """The scene entry of a course session: the manifest's start as the spawn (D12) and the
     course's identity. It has no lane segments or obstacle placements; the simulator draws the
     scene from the course snapshot."""
@@ -245,8 +246,8 @@ def course_scene(name, sim_share, qualification_scene):
     return view, {
         'scene_revision': manifest['scene_revision'], 'world': manifest['world'],
         'spawn': {key: start[key] for key in ('x', 'y', 'z', 'yaw')},
-        'clear_lane_width_m': qualification_scene['clear_lane_width_m'],
-        'paint_width_m': qualification_scene['paint_width_m'],
+        'clear_lane_width_m': lane_paint['clear_lane_width_m'],
+        'paint_width_m': lane_paint['paint_width_m'],
         'segments': [], 'obstacles': {'absent': None},
         'course': {
             'name': name, 'course_id': snapshot['course_id'], 'revision': snapshot['revision'],
@@ -312,16 +313,24 @@ def assemble(context):
             selections[name] = selected == 'true'
 
     basic = tasks.course_marks(task)
-    scene_name = 'basic_practice.json' if basic else 'practice.json'
-    scene = read_config(sim_share / 'config' / scene_name, json.load)
     course = course_view = None
     if course_name := value('course', ''):
         if basic:
             raise ValueError('course scenes run the Qualification task, not Basic')
-        course_view, course = course_scene(course_name, sim_share, scene)
+        scene_name = manifest_path(course_name, sim_share).name
+        # The lane paint widths are the practice lane's (the car's perception reads them).
+        course_view, course = course_scene(
+            course_name, sim_share, load_manifest('qualification', sim_share)['lane_paint'])
+        scene = None
+    else:
+        # Qualification and Basic Heat run on their practice courses: the scene is derived from the
+        # course's snapshot and manifest (T8f-d), the same ones the simulator draws the world from.
+        practice = 'basic' if basic else 'qualification'
+        scene_name = manifest_path(practice, sim_share).name
+        scene = practice_scene(practice, sim_share)
     effective = load(
         read_config(sim_share / 'config/profile.yaml', yaml.safe_load),
-        None if basic or course else scene,
+        scene if scene is not None and not basic else None,
         read_config(own_share / 'config/practice_limits.yaml', yaml.safe_load),
         selections,
         trackers=read_config(own_share / 'config/trackers.yaml', parse_trackers),

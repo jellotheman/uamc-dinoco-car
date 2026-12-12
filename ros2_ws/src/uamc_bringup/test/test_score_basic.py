@@ -9,13 +9,18 @@ from runpy import run_path
 from types import SimpleNamespace
 
 from pytest import fixture, raises
+from uamc_sim.practice_scene import practice_scene
 
 
-@fixture
-def course():
+@fixture(params=['archived', 'derived'])
+def course(request):
+    """The scorer on the scene an archived recording holds (the old scene JSON, read through the legacy
+    reader) and on the scene a session derives now: the verdicts are the same."""
     package = Path(__file__).resolve().parents[1]
     scorer = run_path(str(package / 'scripts/score_basic'))
-    scene = json.loads((package.parent / 'uamc_sim/config/basic_practice.json').read_text())
+    sim = package.parent / 'uamc_sim'
+    scene = (json.loads((sim / 'test/data/legacy_basic_scene.json').read_text())
+             if request.param == 'archived' else practice_scene('basic', sim))
     # Use labeled sample poses. The fixture exercises scoring, not vehicle dynamics.
     profile = {
         'profile_revision': 'fixture', 'footprint_front': 0.30, 'footprint_rear': 0.10,

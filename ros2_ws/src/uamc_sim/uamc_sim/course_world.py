@@ -154,14 +154,22 @@ def load_course_scene(name, sim_share, course_share, exporter, with_route=False)
     return manifest, snapshot, data
 
 
+def load_installed_scene(name, sim_share=None, with_route=False):
+    """`load_course_scene` of the installed packages: the manifest of the named course (from
+    `sim_share`, default the installed uamc_sim) and the snapshot the installed `course_export`
+    makes of its graph and overlay. The one place that finds the installed course files."""
+    share = Path(sim_share) if sim_share else get_package_share_path('uamc_sim')
+    return load_course_scene(
+        name, share, get_package_share_path('uamc_course'),
+        Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'), with_route=with_route)
+
+
 def course_view_for(name, sim_share=None):
     """(view, manifest, snapshot) of the named course as a session records it: the snapshot with
     the manifest's planned route, and `course_view.json`'s document built from them (see
     `course_view_document`). The one place a session's course files are assembled."""
     share = Path(sim_share) if sim_share else get_package_share_path('uamc_sim')
-    manifest, snapshot, _ = load_course_scene(
-        name, share, get_package_share_path('uamc_course'),
-        Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'), with_route=True)
+    manifest, snapshot, _ = load_installed_scene(name, share, with_route=True)
     view = course_view_document(snapshot, manifest, share / 'worlds/practice_base.sdf',
                                 share / 'textures')
     return view, manifest, snapshot

@@ -12,6 +12,7 @@ from uamc_bringup.effective_session import load
 from uamc_bringup.tracker_params import load_trackers
 from ament_index_python.packages import get_package_prefix, get_package_share_path
 from uamc_sim import course_world
+from uamc_sim.practice_scene import practice_scene
 
 
 BRINGUP = Path(__file__).resolve().parents[1]
@@ -37,8 +38,8 @@ def write_world(path, effective):
 def inputs():
     return {
         'profile': yaml.safe_load((SIM / 'config/profile.yaml').read_text()),
-        'scene': json.loads((SIM / 'config/practice.json').read_text()),
-        'basic_scene': json.loads((SIM / 'config/basic_practice.json').read_text()),
+        'scene': practice_scene('qualification', SIM),
+        'basic_scene': practice_scene('basic', SIM),
         'limits': yaml.safe_load((BRINGUP / 'config/practice_limits.yaml').read_text()),
         'trackers': load_trackers(BRINGUP / 'config/trackers.yaml'),
         'overrides': {'task': 'basic_heat', 'obstacle': 'in_path', 'camera': True, 'lidar': True},
@@ -49,7 +50,7 @@ def test_selected_variant_is_rendered_from_the_recordable_scene(inputs, tmp_path
     inputs['overrides']['obstacle'] = 'blocked'
     effective = load(**inputs)
     assert effective.task == 'basic_heat'
-    assert effective.scene['scene_revision'] == 'basic_practice_1'
+    assert effective.scene['scene_revision'] == 'basic_practice_2'
     assert effective.scene['basic']['crossing'] == 'occupied'
     assert effective.parameters(session_id='basic-1')['observe_course_marks'] is True
     assert effective.parameters(session_id='basic-1')['course_crosswalk_length_m'] == pytest.approx(0.27)
@@ -109,7 +110,7 @@ def test_task_selection_does_not_change_legacy_parameters(inputs):
     inputs['overrides'].pop('task')
     effective = load(**inputs)
     assert effective.task == 'obstacle_stop'
-    assert effective.scene['scene_revision'] == 'qualification_practice_1'
+    assert effective.scene['scene_revision'] == 'qualification_practice_2'
     assert 'observe_course_marks' not in effective.parameters(session_id='qualification-1')
 
 
@@ -202,8 +203,8 @@ def test_white_variant_is_a_selection_of_the_same_scene_and_turns_on_white_detec
     effective = load(**inputs)
     assert inputs['basic_scene'] == source_scene
     # Same scene, same event geometry; only the paint differs.
-    assert effective.scene['scene_revision'] == 'basic_practice_1'
-    assert effective.scene['basic']['stop_line_x_m'] == 1.15
+    assert effective.scene['scene_revision'] == 'basic_practice_2'
+    assert effective.scene['basic']['stop_line_x_m'] == pytest.approx(1.15)
     parameters = effective.parameters(session_id='white')
     assert parameters['course_mark_paint'] == 'white'
     assert parameters['publish_landmarks'] is True
@@ -253,4 +254,23 @@ def test_white_crosswalk_must_fit_its_region_with_gaps(inputs, key, value):
     inputs['overrides']['marks'] = 'white'
     inputs['basic_scene']['basic']['white_crosswalk'][key] = value
     with pytest.raises(ValueError, match='white_crosswalk'):
+        load(**inputs)
+
+
+def test_a_missing_basic_task_number_is_refused_by_name(inputs):
+    del inputs['basic_scene']['basic']['bypass_length_m']
+    with pytest.raises(ValueError, match='bypass_length_m'):
+        load(**inputs)
+
+
+@pytest.mark.parametrize(('edit', 'message'), [
+    (lambda events: events.update(finish='basic_stop_line'), 'different IDs'),
+    (lambda events: events.update(crosswalk='basic_other'), r'events.crosswalk.*conflict_zones'),
+    (lambda events: events.pop('finish'), r'events.*finish'),
+    (lambda events: events.update(stop_line=''), r'events.stop_line'),
+])
+def test_the_events_name_three_different_overlay_items_and_the_crossing_of_the_conflict_zones(
+        inputs, edit, message):
+    edit(inputs['basic_scene']['basic']['events'])
+    with pytest.raises(ValueError, match=message):
         load(**inputs)

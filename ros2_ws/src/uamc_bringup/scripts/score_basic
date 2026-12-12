@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from uuid import UUID
 
+from uamc_bringup.legacy_scene import recorded_scene
 from uamc_bringup.scorer_core import (
     bracket, corner_envelope, first, footprint, Ledger, lower_margin, min_separation, one,
     open_record, run_verdict, yaw,
@@ -35,7 +36,8 @@ def evaluate_basic(settings, measurement, samples, trace):
     line, the crosswalk, the obstruction's bypass, the finish band, and whole-course containment.
     """
     scored_task(settings)
-    scene, profile, limits = (settings[key] for key in ("scene", "profile", "limits"))
+    profile, limits = (settings[key] for key in ("profile", "limits"))
+    scene = recorded_scene(settings)
     basic = scene["basic"]
     if (len(samples) < 2 or any(len(row) != 4 for row in samples)
             or not all(math.isfinite(value) for row in samples for value in row)):
@@ -968,6 +970,8 @@ def score(directory, probe_path):
     settings, counts, decoded = open_record(
         directory, extra_topics=EXTRA_TOPICS, receipt_times=receipt_times, topic_types=topic_types,
     )
+    # An archived recording's scene is read through the one legacy reader; a derived one as recorded.
+    settings = {**settings, 'scene': recorded_scene(settings)}
     # Wrap once, so the receipt times (keyed by object) still find each state.
     decoded[TASK_STATE] = [BasicStateView(m) for m in decoded[TASK_STATE]]
     crossing_checks(decoded, receipt_times, settings)

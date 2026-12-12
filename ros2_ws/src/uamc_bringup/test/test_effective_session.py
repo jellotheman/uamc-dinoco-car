@@ -19,6 +19,8 @@ from uamc_bringup.effective_session import load
 from uamc_bringup.local_costmap import local_costmap_parameters
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import load_trackers, parameters_file_content, parse_trackers
+from uamc_sim.practice_scene import derive_scene, practice_scene
+from uamc_sim import course_world
 
 
 BRINGUP = Path(__file__).resolve().parents[1]
@@ -107,7 +109,7 @@ def replay(tmp_path):
 def inputs():
     return {
         'profile': yaml.safe_load((SIM / 'config/profile.yaml').read_text()),
-        'scene': json.loads((SIM / 'config/practice.json').read_text()),
+        'scene': practice_scene('qualification', SIM),
         'limits': yaml.safe_load((BRINGUP / 'config/practice_limits.yaml').read_text()),
         'trackers': load_trackers(BRINGUP / 'config/trackers.yaml'),
         'overrides': {'obstacle': 'in_path', 'camera': True, 'lidar': True},
@@ -171,12 +173,12 @@ def test_invalid_config_is_rejected_before_launch_side_effects(practice, source,
 
 def test_scene_world_must_match_the_simulator_before_recording(practice):
     launch, context, directory = practice
-    path = directory / 'uamc_sim/config/practice.json'
-    scene = json.loads(path.read_text())
-    scene['world'] = 'pratice'
-    path.write_text(json.dumps(scene))
+    path = directory / 'uamc_sim/config/course_qualification.json'
+    manifest = json.loads(path.read_text())
+    manifest['world'] = 'pratice'
+    path.write_text(json.dumps(manifest))
 
-    with pytest.raises(ValueError, match=r'practice.json.world.*pratice.*practice_base.sdf.*practice'):
+    with pytest.raises(ValueError, match=r'course_qualification.json.world.*pratice.*practice_base.sdf.*practice'):
         launch.assemble(context)
 
     assert not (directory / 'recordings').exists()
@@ -208,10 +210,15 @@ def test_practice_passes_resolved_values_and_keeps_recorded_fields(practice, inp
     physical = load_physical_profile(BRINGUP / 'config/physical_vehicle.yaml')
     inputs['profile']['max_speed'] = 0.21
     inputs['limits'].update(cruise_speed_mps=0.13, lookahead_m=0.72)
-    inputs['scene']['clear_lane_width_m'] = 0.36
+    # The lane's width is the course manifest's: the session's scene follows it.
+    manifest_path = directory / 'uamc_sim/config/course_qualification.json'
+    manifest = json.loads(manifest_path.read_text())
+    manifest['lane_paint']['clear_lane_width_m'] = 0.36
+    manifest_path.write_text(json.dumps(manifest))
+    inputs['scene'] = practice_scene('qualification', directory / 'uamc_sim')
+    assert inputs['scene']['clear_lane_width_m'] == 0.36
     (directory / 'uamc_sim/config/profile.yaml').write_text(yaml.safe_dump(inputs['profile']))
     (directory / 'uamc_bringup/config/practice_limits.yaml').write_text(yaml.safe_dump(inputs['limits']))
-    (directory / 'uamc_sim/config/practice.json').write_text(json.dumps(inputs['scene']))
     context.launch_configurations.update(obstacle='absent', camera='false', lidar='false')
     with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
         actions = launch.assemble(context)
@@ -288,7 +295,6 @@ def test_practice_runs_the_sim_odometry_relay_and_the_shared_costmap_from_the_sn
 def test_combined_simulator_artifacts_agree_with_the_recorded_session(practice, simulator, task, variant):
     bringup, context, directory = practice
     config = directory / 'uamc_sim/config'
-    scene_path = config / ('basic_practice.json' if task == 'basic_heat' else 'practice.json')
     profile = yaml.safe_load((config / 'profile.yaml').read_text())
     profile.update(max_speed=0.21, max_steering=0.41)
     (config / 'profile.yaml').write_text(yaml.safe_dump(profile))
@@ -309,7 +315,7 @@ def test_combined_simulator_artifacts_agree_with_the_recorded_session(practice, 
     obstacle = settings['scene']['obstacles'][variant]
     model = world.find(f"model[@name='{obstacle['name']}']")
     assert [float(value) for value in model.findtext('pose').split()[:2]] == pytest.approx(obstacle['pose'][:2])
-    # The start is the practice course's overlay start (the session scene repeats it until T8f-d step 4).
+    # The session's start is the practice course's overlay start: the scene derives it from the snapshot.
     assert settings['scene']['spawn']['x'] == 0.0
     spawn = nodes['spawn_practice_vehicle']['arguments']
     assert float(spawn[spawn.index('-x') + 1]) == settings['scene']['spawn']['x']
@@ -320,24 +326,6 @@ def test_combined_simulator_artifacts_agree_with_the_recorded_session(practice, 
     assert settings['camera'] is False and settings['lidar'] is True
     assert sensors.isdisjoint({'/camera/image_raw', '/camera/camera_info'})
     assert {'/clock', '/scan'} <= sensors
-
-
-@pytest.mark.parametrize('task', ['obstacle_stop', 'basic_heat'])
-def test_a_session_declaring_another_start_than_the_practice_course_is_refused(practice, simulator, task):
-    bringup, context, directory = practice
-    config = directory / 'uamc_sim/config'
-    scene_path = config / ('basic_practice.json' if task == 'basic_heat' else 'practice.json')
-    scene = json.loads(scene_path.read_text())
-    scene['spawn']['x'] = 0.05
-    scene_path.write_text(json.dumps(scene))
-    context.launch_configurations.update(task=task, obstacle='in_path', camera='false', lidar='true')
-    simulation, = (action for action in bringup.assemble(context)
-                   if isinstance(action, IncludeLaunchDescription))
-    launch, sim_context = simulator
-    sim_context.launch_configurations.update(dict(simulation.launch_arguments))
-    sim_context.launch_configurations.update(obstacle='absent', camera='true', lidar='false')
-    with pytest.raises(ValueError, match='different start'):
-        simulator_artifacts(launch, sim_context)
 
 
 def test_standalone_simulator_applies_obstacle_and_sensor_arguments(simulator):
@@ -763,7 +751,7 @@ def test_basic_launch_binds_scene_task_permissions_and_recorder(practice, crossi
     settings_path, = (directory / 'recordings').glob('*/session.json')
     settings = json.loads(settings_path.read_text())
     assert settings['task'] == 'basic_heat'
-    assert settings['scene']['scene_revision'] == 'basic_practice_1'
+    assert settings['scene']['scene_revision'] == 'basic_practice_2'
     assert settings['scene']['basic']['crossing'] == crossing
     assert settings['scene']['basic']['intersection_allowed'] is False
     assert settings['scene']['basic']['bypass_allowed'] is True
