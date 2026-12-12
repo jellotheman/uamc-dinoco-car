@@ -38,3 +38,4 @@ __pycache__/
 /uamc_dataset*/
 /uamc_dataset*.zip
 /uamc_detector_ncnn*/
+/models/

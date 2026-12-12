@@ -151,3 +151,77 @@ def test_the_notebook_code_cells_compile_and_embed_the_tested_helpers():
         compile(python, f'cell {number}', 'exec')
     joined = '\n'.join(sources)
     assert 'def patch_focus_stem' in joined and 'def check_dataset' in joined
+
+
+# Layout B (T8e): the stem pnnx writes for an ONNX exported with current PyTorch (torch 2.15, pnnx
+# 20261020, 416 x 320): rows first, then columns. The slice attributes only exist in pnnx's own
+# .pnnx.param, so the order is proven there.
+NESTED = """7767517
+303 343
+Input                    in0                      0 1 in0
+Split                    splitncnn_0              1 2 in0 1 2
+Tensor.slice             Tensor.slice_22          1 1 2 3
+Split                    splitncnn_1              1 2 3 4 5
+Tensor.slice             Tensor.slice_23          1 1 5 6
+Tensor.slice             Tensor.slice_24          1 1 4 7
+Tensor.slice             Tensor.slice_25          1 1 1 8
+Split                    splitncnn_2              1 2 8 9 10
+Tensor.slice             Tensor.slice_26          1 1 10 11
+Tensor.slice             Tensor.slice_27          1 1 9 12
+Concat                   cat_0                    4 1 6 11 7 12 13 0=0
+Convolution              conv_115                 1 1 13 14 0=16 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=1728
+Swish                    silu_18                  1 1 14 15
+"""
+NESTED_PNNX = """7767517
+265 264
+pnnx.Input               in0                      0 1 0
+Tensor.slice             Tensor.slice_22          1 1 0 1 dim=2 end=2147483647 start=0 step=2
+Tensor.slice             Tensor.slice_23          1 1 1 2 dim=3 end=2147483647 start=0 step=2
+Tensor.slice             Tensor.slice_24          1 1 1 3 dim=3 end=2147483647 start=1 step=2
+Tensor.slice             Tensor.slice_25          1 1 0 4 dim=2 end=2147483647 start=1 step=2
+Tensor.slice             Tensor.slice_26          1 1 4 5 dim=3 end=2147483647 start=0 step=2
+Tensor.slice             Tensor.slice_27          1 1 4 6 dim=3 end=2147483647 start=1 step=2
+torch.cat                torch.cat_1              4 1 2 5 3 6 7 dim=1
+nn.Conv2d                conv2d_0                 1 1 7 8 bias=True in_channels=12
+"""
+NESTED_PATCHED = """7767517
+294 331
+Input                    in0                      0 1 in0
+YoloV5Focus              focus                    1 1 in0 13
+Convolution              conv_115                 1 1 13 14 0=16 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=1728
+Swish                    silu_18                  1 1 14 15
+"""
+
+
+def test_nested_focus_stem_from_current_pytorch_becomes_one_layer_with_correct_counts():
+    assert ncnn_focus_patch.patch_focus_stem(NESTED) == NESTED_PATCHED
+    assert ncnn_focus_patch.patch_focus_stem(NESTED_PATCHED) == NESTED_PATCHED
+
+
+def test_the_focus_order_is_proven_from_the_pnnx_param():
+    assert ncnn_focus_patch.verify_focus_order(NESTED_PNNX) is True
+    # the official export's layout (one four-way split): same proof, other numbering
+    assert ncnn_focus_patch.verify_focus_order(NESTED_PNNX.replace('torch.cat_1              4 1 2 5 3 6 7',
+                                                                   'torch.cat_1              4 1 2 5 3 6 7')) is True
+
+
+@pytest.mark.parametrize('broken', [
+    NESTED_PNNX.replace('4 1 2 5 3 6 7', '4 1 2 3 5 6 7'),                 # top-left, top-right, bottom-left ...
+    NESTED_PNNX.replace('dim=3 end=2147483647 start=1 step=2\nTensor.slice             Tensor.slice_25',
+                        'dim=3 end=2147483647 start=1 step=1\nTensor.slice             Tensor.slice_25'),  # step 1
+    NESTED_PNNX.replace('dim=1\n', 'dim=2\n'),                             # joined along the wrong axis
+    NESTED_PNNX.replace('torch.cat                torch.cat_1              4 1', 'torch.add                torch.cat_1              4 1'),
+    'no stem here\nat all\n'])
+def test_a_stem_that_is_not_the_yolox_focus_is_refused(broken):
+    with pytest.raises(ValueError):
+        ncnn_focus_patch.verify_focus_order(broken)
+
+
+@pytest.mark.parametrize('broken', [
+    NESTED.replace('Tensor.slice_27          1 1 9 12', 'Reshape                  Tensor.slice_27          1 1 9 12'),
+    NESTED.replace('4 1 6 11 7 12 13', '4 1 6 11 7 7 13'),
+    NESTED.replace('4 1 6 11 7 12 13', '4 1 6 11 7 99 13'),
+    NESTED.replace('Tensor.slice_27          1 1 9 12', 'Tensor.slice_27          1 1 77 12')])
+def test_another_nested_layout_is_refused_not_guessed_at(broken):
+    with pytest.raises(ValueError):
+        ncnn_focus_patch.patch_focus_stem(broken)
