@@ -34,8 +34,9 @@ from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
 from uamc_bringup import topics as topic_groups
 from uamc_sim import truth_config
 from uamc_sim.course_route import route_parameters
-from uamc_sim.course_world import course_view_for, load_manifest, manifest_path, start_pose
-from uamc_sim.practice_scene import practice_scene
+from uamc_sim.course_world import (
+    course_view_for, load_installed_scene, load_manifest, manifest_path, start_pose)
+from uamc_sim.practice_scene import derive_scene, practice_view
 from uamc_sim.domain import live_domain
 from uamc_task import tasks
 
@@ -327,7 +328,8 @@ def assemble(context):
         # course's snapshot and manifest (T8f-d), the same ones the simulator draws the world from.
         practice = 'basic' if basic else 'qualification'
         scene_name = manifest_path(practice, sim_share).name
-        scene = practice_scene(practice, sim_share)
+        manifest, snapshot, _ = load_installed_scene(practice, sim_share)
+        scene = derive_scene(manifest, snapshot)
     effective = load(
         read_config(sim_share / 'config/profile.yaml', yaml.safe_load),
         scene if scene is not None and not basic else None,
@@ -346,6 +348,10 @@ def assemble(context):
         'right': effective.profile['footprint_half_width'],
     }
     validate_simulation_world(effective.scene['world'], sim_share, scene_name)
+    if course_view is None:
+        # The operator draws the lane and marks of a practice course from this, as it does a course
+        # session's course.
+        course_view = practice_view(manifest, snapshot, sim_share)
     record_topics = (*RECORD_TOPICS, *BASIC_DIAGNOSTICS) if basic else RECORD_TOPICS
     if basic and effective.scene['basic']['marks'] == 'white':
         # The camera's landmark events (T7), published only in the white variant.
@@ -402,10 +408,10 @@ def assemble(context):
         # its observations for perception evidence.
         settings['truth_observer'] = truth_config.session_record(truth_config.from_arguments(
             {name: value(name, '') for name in truth_config.ARGUMENTS}))
-        # The operator view draws the course from this file, beside the session file, so a
-        # replay of the recording draws it too. It records the planned route as well.
-        (record_dir / COURSE_VIEW_FILE).write_text(json.dumps(course_view))
-        settings['course_view'] = COURSE_VIEW_FILE
+    # The operator view draws the course from this file, beside the session file, so a replay of the
+    # recording draws it too (a course session's holds the planned route as well).
+    (record_dir / COURSE_VIEW_FILE).write_text(json.dumps(course_view))
+    settings['course_view'] = COURSE_VIEW_FILE
     detector_params = ''
     if detector:
         # Recorded in the session so a recording says which detector configuration ran.

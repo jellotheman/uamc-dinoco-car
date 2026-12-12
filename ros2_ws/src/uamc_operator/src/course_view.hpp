@@ -17,8 +17,9 @@ namespace uamc
 class CourseView : public QWidget
 {
 public:
-  // `course` is the drawing of a course session (see course_model.hpp); without it the scene is
-  // the session's lane segments and planned obstacle, as before.
+  // `course` is the drawing of the session's course (see course_model.hpp): a course session's, or
+  // a Qualification or Basic course's from the same `course_view.json` (an archived recording's
+  // from its lane segments, `legacy_course_model`). The planned obstacle comes from the settings.
   CourseView(
     const QJsonObject & settings, std::optional<CourseModel> course, QWidget * parent);
   void update_observations(
@@ -36,11 +37,7 @@ protected:
 
 private:
   void paint_course(QPainter & painter);
-  std::vector<QPointF> center_;
-  std::vector<QPointF> left_;
-  std::vector<QPointF> right_;
-  double lane_width_{};
-  double paint_width_{};
+  bool course_session_{false};
   double front_{};
   double rear_{};
   double half_width_{};

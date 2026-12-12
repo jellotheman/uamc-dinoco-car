@@ -240,6 +240,7 @@ def test_practice_passes_resolved_values_and_keeps_recorded_fields(practice, inp
         },
         'trackers': LANE_STEERING_SNAPSHOT,
         'odom_error': {'selection': 'none', 'parameters': {}},
+        'course_view': 'course_view.json',
     }
     assert settings == expected
     # No LiDAR, so no costmap; the odometry relay stays.
@@ -259,6 +260,21 @@ def test_practice_passes_resolved_values_and_keeps_recorded_fields(practice, inp
     assert parameters['session_monitor']['settings_path'] == str(settings_path)
     simulation, = (action for action in actions if isinstance(action, IncludeLaunchDescription))
     assert dict(simulation.launch_arguments)['_practice_session_settings'] == str(settings_path)
+
+
+@pytest.mark.parametrize(('task', 'name', 'edges'), [('obstacle_stop', 'qualification', 40), ('basic_heat', 'basic', 1)])
+def test_a_practice_session_writes_its_course_view_for_the_operator(practice, task, name, edges):
+    launch, context, directory = practice
+    context.launch_configurations.update(task=task, obstacle='in_path')
+    launch.assemble(context)
+    settings_path, = (directory / 'recordings').glob('*/session.json')
+    settings = json.loads(settings_path.read_text())
+    assert settings['course_view'] == 'course_view.json'
+    view = json.loads((settings_path.parent / 'course_view.json').read_text())
+    assert view['schema'] == 'uamc.course_view/1' and view['scene_manifest']['scene_revision'] == settings['scene']['scene_revision']
+    assert len(view['snapshot']['edges']) == edges
+    # A practice course is not a course session: the scene has no `course` entry.
+    assert 'course' not in settings['scene']
 
 
 def test_practice_runs_the_sim_odometry_relay_and_the_shared_costmap_from_the_snapshot(practice):

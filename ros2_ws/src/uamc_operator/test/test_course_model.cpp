@@ -110,6 +110,64 @@ TEST(CourseModel, NoRouteMeansNothingToDraw)
   EXPECT_TRUE(model->route.points.empty());
 }
 
+QJsonObject practice_fixture(const std::string & name)
+{
+  std::ifstream file(std::string(UAMC_OPERATOR_TEST_DATA_DIR) + "/course_view_" + name + ".json");
+  std::stringstream text;
+  text << file.rdbuf();
+  return QJsonDocument::fromJson(QByteArray::fromStdString(text.str())).object();
+}
+
+TEST(CourseModel, DrawsTheBasicPracticeCourseFromItsSnapshot)
+{
+  const auto model = parse_course_view(practice_fixture("basic"));
+  ASSERT_TRUE(model);
+  ASSERT_EQ(model->lanes.size(), 1u);
+  EXPECT_NEAR(model->lanes[0].from.x(), -0.5, 1e-9);
+  EXPECT_NEAR(model->lanes[0].to.x(), 7.15, 1e-9);
+  EXPECT_NEAR(model->lane_width_m, 0.35, 1e-9);  // the manifest's lane paint, not a default
+  ASSERT_EQ(model->stop_lines.size(), 1u);
+  EXPECT_EQ(model->stop_lines[0].id, "basic_stop_line");
+  EXPECT_NEAR(model->stop_lines[0].at.x, 1.15, 1e-9);
+  ASSERT_EQ(model->crosswalks.size(), 1u);
+  EXPECT_EQ(model->crosswalks[0].id, "basic_crosswalk");
+  ASSERT_EQ(model->finish_lines.size(), 1u);
+  EXPECT_EQ(model->finish_lines[0].id, "basic_finish");
+  EXPECT_NEAR(model->finish_lines[0].at.x, 6.0, 1e-9);
+  EXPECT_TRUE(model->route.points.empty());
+}
+
+TEST(CourseModel, DrawsTheQualificationArcAsTheGraphsChords)
+{
+  const auto model = parse_course_view(practice_fixture("qualification"));
+  ASSERT_TRUE(model);
+  ASSERT_EQ(model->lanes.size(), 40u);
+  EXPECT_TRUE(model->stop_lines.empty() && model->finish_lines.empty());
+  for (size_t i = 1; i < model->lanes.size(); ++i) {
+    EXPECT_NEAR(model->lanes[i - 1].to.x(), model->lanes[i].from.x(), 1e-9);
+  }
+}
+
+TEST(CourseModel, ReadsAnArchivedScenesSegmentsForRecordingsWithoutACourseView)
+{
+  // The scene block an archived session holds: a straight, then a left arc (radius 1.5, 0.75 rad).
+  const auto scene = QJsonDocument::fromJson(R"({"clear_lane_width_m": 0.35, "segments": [
+    {"kind": "straight", "start": [-0.5, 0, 0], "end": [1.5, 0, 0], "length_m": 2.0},
+    {"kind": "arc", "start": [1.5, 0, 0], "end": [2.5224581, 0.4024667, 0.75], "length_m": 1.125,
+     "radius_m": 1.5, "turn_rad": 0.75}]})").object();
+  const auto model = legacy_course_model(scene);
+  ASSERT_TRUE(model);
+  EXPECT_NEAR(model->lane_width_m, 0.35, 1e-9);
+  EXPECT_GT(model->lanes.size(), 40u);
+  EXPECT_NEAR(model->lanes.front().from.x(), -0.5, 1e-9);
+  EXPECT_NEAR(model->lanes.back().to.x(), 2.5224581, 1e-6);
+  EXPECT_NEAR(model->lanes.back().to.y(), 0.4024667, 1e-6);
+  for (size_t i = 1; i < model->lanes.size(); ++i) {
+    EXPECT_NEAR(model->lanes[i - 1].to.y(), model->lanes[i].from.y(), 1e-9);
+  }
+  EXPECT_FALSE(legacy_course_model({}));
+}
+
 TEST(CourseModel, RefusesAnotherSchemaOrAnEmptyScene)
 {
   EXPECT_FALSE(parse_course_view({}));

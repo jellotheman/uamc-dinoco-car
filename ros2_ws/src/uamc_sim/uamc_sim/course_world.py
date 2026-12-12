@@ -541,15 +541,16 @@ def _place_props(world_el, manifest, variant):
             _prop(world_el, props['crossing'][crossing])
 
 
-def course_view_document(snapshot, manifest, base, textures):
+def course_view_document(snapshot, manifest, base, textures, variant=None):
     """What the operator view draws for a course session (`course_view.json`): the section's
     part of the snapshot (nodes, edges and every overlay item), the planned route with where each
     landmark is on it, the world index (the pose of every sign, signal head, stop line, crosswalk
     and bay as the simulator drew them) and the scene manifest the run was set up with, which the
     scorer reads so a recording scores the same later. The world is built in a scratch file and
-    thrown away."""
+    thrown away (a practice course needs the `variant` its writer requires; none of it is kept)."""
     with tempfile.TemporaryDirectory(prefix='uamc-course-view-') as scratch:
-        index = write_course_world(base, Path(scratch) / 'view.sdf', snapshot, manifest, textures)
+        index = write_course_world(base, Path(scratch) / 'view.sdf', snapshot, manifest, textures,
+                                   variant=variant)
     keep = set(index['edges'])
     edges = [e for e in snapshot['edges'] if e['id'] in keep]
     nodes = {n for e in edges for n in (e['from'], e['to'])}

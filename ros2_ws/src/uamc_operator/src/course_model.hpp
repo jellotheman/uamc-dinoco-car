@@ -37,6 +37,12 @@ struct CourseStopLine
   std::string signal_id;  // the signal head that controls it, if any
 };
 
+struct CourseFinishLine
+{
+  std::string id;
+  Pose2d at;  // on the lane centre, yaw is the travel direction
+};
+
 struct CourseCrosswalk
 {
   std::string id;
@@ -95,6 +101,7 @@ struct CourseModel
   std::vector<CourseRoundabout> roundabouts;
   std::vector<CourseStopLine> stop_lines;
   std::vector<CourseCrosswalk> crosswalks;
+  std::vector<CourseFinishLine> finish_lines;
   std::vector<CourseSign> signs;
   std::vector<CourseBay> bays;
   std::vector<CourseSignal> heads;
@@ -103,6 +110,11 @@ struct CourseModel
 
 // Reads a `uamc.course_view/1` document. Empty if the schema is another or nothing is drawable.
 std::optional<CourseModel> parse_course_view(const QJsonObject & document);
+
+// LEGACY, archives only: the lanes of a recording made before the session wrote a course view,
+// read from the lane segments its `scene` block holds (straights, and arcs drawn as short chords).
+// Empty if there are no segments. Remove with `uamc_bringup.legacy_scene`.
+std::optional<CourseModel> legacy_course_model(const QJsonObject & scene);
 
 // Reads and parses the file the session names (`course_view`), relative to the session file's
 // directory. Empty if the session names none or the file is missing or unreadable.
