@@ -20,8 +20,9 @@ inline constexpr auto kLaneSource = uamc::task::Source::LaneTracker;
 
 // The one publisher of `/mission/task_state` and `/mission/decision_record` for every task. It
 // owns the epoch, so a record and the state of the same tick always carry the same one: a new
-// epoch begins when the phase or the hold differs from the previous tick's (a task with no phase
-// machine reports `phase_id` 0, so its epoch counts hold changes). The caller fills in what only
+// epoch begins when the handler, the phase or the hold differs from the previous tick's (the
+// motion authority refuses a state that changes one of them within an epoch; a task with no
+// phase machine reports `phase_id` 0, so its epoch counts hold and handler changes). The caller fills in what only
 // the task knows: handler, phase, state, hold, progress, finish status, sources, reason.
 class TaskStatePublisher
 {
@@ -48,6 +49,7 @@ public:
 private:
   struct Key
   {
+    std::string handler;
     std::uint16_t phase_id;
     bool hold;
   };

@@ -26,11 +26,13 @@ void TaskStatePublisher::publish(
   const rclcpp::Time & time, State state, const ArbiterResult & arbiter,
   uamc::task::Source reference_source)
 {
-  if (!last_ || last_->phase_id != state.phase_id || last_->hold != state.hold) {
+  if (!last_ || last_->handler != state.handler || last_->phase_id != state.phase_id ||
+    last_->hold != state.hold)
+  {
     ++epoch_;
     epoch_since_ = time;
   }
-  last_ = Key{state.phase_id, state.hold};
+  last_ = Key{state.handler, state.phase_id, state.hold};
   state.header.stamp = time;
   state.header.frame_id = "base_link";
   state.task_id = task_id_;
