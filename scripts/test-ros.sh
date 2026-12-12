@@ -21,7 +21,8 @@ Development options (faster, NOT a substitute for the clean gate):
   --packages-above PKG...  Test these packages and all that depend on them
                            (requires --incremental).
   --ctest-jobs N           Run up to N tests in parallel inside each package
-                           (default 1, as in the gate).
+                           (default 8; the clean gate uses it too. 1 runs the
+                           tests one at a time, to isolate a failure).
   --build-only             Build and skip tests (requires --incremental).
   -h, --help               Show this help text and exit.
 
@@ -43,7 +44,7 @@ workspace=$(CDPATH='' cd -- "$script_dir/../ros2_ws" && pwd)
 
 incremental=0
 incremental_dir=''
-ctest_jobs=1
+ctest_jobs=8
 build_only=0
 declare -a select_args=()
 
@@ -177,6 +178,9 @@ test_args=()
 if (( ${#select_args[@]} > 0 )); then
   test_args+=("${select_args[@]}")
 fi
+# Tests that start ROS nodes run on their own ROS domain (a pinned one, or one picked per run
+# by ament_cmake_ros's isolated runner), so they can share the machine. See
+# docs/guides/testing.md "Parallel tests".
 if (( ctest_jobs > 1 )); then
   test_args+=(--ctest-args -j "$ctest_jobs")
 fi
