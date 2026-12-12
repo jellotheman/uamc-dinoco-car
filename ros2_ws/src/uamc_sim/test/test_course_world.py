@@ -107,7 +107,7 @@ def test_keep_left_mirrors_keep_right(tmp_path):
 
 def floor_visuals(world):
     link = model(world, 'ground').find('link')
-    return [v for v in link.findall('visual')]
+    return [v for v in link.findall('visual') if v.attrib['name'] != 'far_ground']
 
 
 def test_the_floor_is_the_organisers_paint_in_tiles_covering_the_section(tmp_path):

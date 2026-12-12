@@ -33,6 +33,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_prefix, get_package_share_path
+import cv2
 
 from uamc_sim import backdrop, track_paint
 from uamc_sim.course_route import reference_config
@@ -321,6 +322,31 @@ def _floor(ground_model, tiles, mesh, origin):
         _sub(metal, 'roughness', '1')
 
 
+FAR_GROUND_M = 200.0      # the flat plane that carries the ground to the horizon
+FAR_GROUND_DROP_M = 0.003
+
+
+def _far_ground(ground_model, ground):
+    """One flat plane far wider than the painted floor, a little below it, in the ground's average colour
+    (the default dark surface when there is no named ground), so the floor's edge never shows at the horizon.
+    Visual only: the ground model's collision plane is untouched."""
+    if ground is None:
+        rgb = (0.10, 0.11, 0.12)
+    else:
+        blue, green, red = cv2.mean(cv2.imread(str(ground.albedo)))[:3]
+        rgb = (red / 255, green / 255, blue / 255)
+    link = ground_model.find('link')
+    visual = _sub(link, 'visual', name='far_ground')
+    _sub(visual, 'pose', _fmt((0.0, 0.0, track_paint.FLOOR_Z_M - FAR_GROUND_DROP_M, 0.0, 0.0, 0.0)))
+    plane = _sub(_sub(visual, 'geometry'), 'plane')
+    _sub(plane, 'normal', '0 0 1')
+    _sub(plane, 'size', f'{FAR_GROUND_M:g} {FAR_GROUND_M:g}')
+    material = _sub(visual, 'material')
+    colour = ' '.join(f'{v:.4f}' for v in rgb)
+    _sub(material, 'ambient', f'{colour} 1')
+    _sub(material, 'diffuse', f'{colour} 1')
+
+
 def organiser_asset(name):
     """A file copied from the organiser's documentation (`assets/organiser/`, MIT): the installed copy
     in the package share directory, or the source tree's."""
@@ -599,6 +625,7 @@ def write_course_world(base, destination, snapshot, manifest, textures, ground=N
                      else Path(destination).parent / 'floor').resolve()
         tiles = track_paint.write_floor((x0, y0, x1, y1), world.boxes, floor_dir, ground)
         _floor(ground_model, tiles, floor_dir / track_paint.FLOOR_MESH, ((x0 + x1) / 2, (y0 + y1) / 2))
+        _far_ground(ground_model, ground)
         if sky:
             backdrop.enable_sky(world_el)
     else:

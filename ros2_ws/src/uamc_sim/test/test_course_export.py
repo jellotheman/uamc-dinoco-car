@@ -37,6 +37,14 @@ def test_intermediate_scene_is_drawn_and_avoids_refused_nodes(snapshot, tmp_path
     assert {'signal_tl_junction', 'sign_sign_roundabout_342',
             'sign_sign_roundabout_343'} <= names
     assert 'course_markings' not in names   # the floor tiles are the paint (T8g)
+    # The painted floor ends a metre outside the drawing; a flat plane under it carries the ground to the
+    # horizon, so the camera never sees the floor's edge (T8 dataset).
+    ground = world.find("model[@name='ground']/link")
+    far = ground.find("visual[@name='far_ground']")
+    x0, y0, x1, y1 = index['bounds']
+    assert float(far.find('geometry/plane/size').text.split()[0]) > 3 * (x1 - x0)
+    assert float(far.find('pose').text.split()[2]) < 0.0
+    assert len(far.find('material/diffuse').text.split()) == 4
     assert set(index['parking_bays']) == {'bay_s1', 'bay_s2'}
     assert set(index['stop_lines']) == {'sl_junction_south', 'sl_ring_342', 'sl_ring_318'}
     edges = {e['id']: e for e in snapshot['edges']}
