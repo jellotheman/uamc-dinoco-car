@@ -70,7 +70,7 @@ that runs in simulation is the code that runs on the car.
   (APPROACH_OBSTRUCTION, WAIT_BYPASS, BYPASS, VERIFY_LANE_RETURN; the only maneuver),
   `finish_marker` (APPROACH_FINISH, STOP_AT_FINISH). Basic runs one handler at a time because
   the course is a script; the arbiter is built for several at once (signal, speed zone,
-  roundabout come in T9-T11).
+  roundabout are T9 and T10, see Route tasks below; parking comes in T11).
 - **One handler style (the contract for a new handler).** A handler owns its own phase and
   state and starts in its own first phase. It never writes another handler's state, and the
   order handlers run in is **not** in the handlers: the `TaskRunner` starts

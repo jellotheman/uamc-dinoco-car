@@ -93,8 +93,8 @@ simulation and replay on `increment-3` (not pushed). Stage B added:
   serial retry, car-labelled tests skipped unless `--with-car`; see [Running checks](#running-checks-people-and-agents)).
 
 Still open: the T8 training run on Kaggle is pending and no hold-out accuracy table is recorded
-(pending: T8 hold-out table); T7's old-recordings replay (S12); stage C (junction, roundabout, parking,
-end-to-end) and stage D (car checks) are not built. There is no `test-sim.sh intermediate` mode yet (T12 adds it).
+(pending: T8 hold-out table); T7's old-recordings replay (S12); stage C (T9 junction and T10 roundabout are built in sim on `inc3-stage-c`, `test-sim.sh signal` and `roundabout`; parking and
+end-to-end are not) and stage D (car checks) are not built. There is no `test-sim.sh intermediate` mode yet (T12 adds it).
 The `course` and `localize` modes run a sim-only driver on the Intermediate scene, `observe` runs the
 detector and observation node, and nothing in them is physical evidence. See the
 [Increment 3 plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md), the
@@ -111,7 +111,7 @@ which the `course` mode runs on its own recording of the route drive). Prints a 
 summary table and exits non-zero if any case fails.
 
 ```bash
-./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
+./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe|signal|roundabout] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Modes:**
@@ -134,6 +134,12 @@ summary table and exits non-zero if any case fails.
     `start_junction` for a car placed at `start_route`: its first snap must be
     rejected and the status LOST. About 8 minutes; not part of `quick`/`all`.
     See the [bringup README](../../ros2_ws/src/uamc_bringup/README.md#course-matcher-sim-check-sim-only).
+  - `signal`: the sim-only T9 signalized-junction task (`task:=signal_junction`) on the Intermediate
+    scene, 7 cases (green goes; red, yellow, unknown, stale and blocked exit hold; red turning green
+    releases), scored by `score_signal`. Not part of `quick`/`all`. Not a car check.
+  - `roundabout`: the sim-only T10 task (`task:=roundabout`) from `start_ring_318`, 5 cases (`empty`,
+    `wait`, `exit1`, `exit2`, `exit3`), scored by `score_roundabout`. Not part of `quick`/`all`. Not a car check.
+    See the [bringup README](../../ros2_ws/src/uamc_bringup/README.md#sim-only-route-tasks-increment-3).
   - `observe`: the camera observation node's check (T8b, sim only): the Intermediate scene
     with `detector:=true observation:=true`, the car placed 0.5 to 2.0 m in front of each sign
     and the junction's light, twice: with an **oracle detector** (boxes projected from the true

@@ -478,7 +478,7 @@ older scene fields and do not score a course session; `score_course`, a configur
 (`replay.launch.py`; `test-replay.sh --record DIR --expect N`).
 
 For the next tickets: the route in the manifest is what T5's sim check and T9-T12
-drive; the observer plans it from `route.via` and `route.to` with the start node of
+drive (T9 and T10 run it as `task:=signal_junction signal_case:=...` and `task:=roundabout roundabout_case:=empty|wait|exit1|exit2|exit3`, sim only; see the [bringup README](../uamc_bringup/README.md#sim-only-route-tasks-increment-3)); the observer plans it from `route.via` and `route.to` with the start node of
 `start`, so a change there changes both. Start with `ros2 launch ... course:=intermediate`
 and read the five topics; the lamp truth is `/sim/signal_truth` (per movement ID
 `tl_junction_to_50`, `_to_54`, `_to_56`).
