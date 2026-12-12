@@ -163,7 +163,7 @@ Where each part comes from:
 | Geometry, traffic side, signals, stop lines, crosswalks, signs, bays, ring | The `uamc_course` snapshot, exported as JSON by its `course_export` tool (only T1's code reads GraphML or the overlay). Real TechFest graph plus the team's practice overlay, keep-left. |
 | Section, start, route, light timing | [`config/course_intermediate.json`](config/course_intermediate.json): a union of boxes in course metres (junction at nodes 57-60, roundabout 333-341, the roads between them, the bottom road with two bays), the declared start (`start_route`, D12), the connected route and the schedule per signal ID. The writer refuses a section that uses a node T2 could not round to the minimum radius (186, 187, 199, 200, 206-208, 210, 262, 270, 402, 482). Nodes 242 and 245 on the bottom road are in the section but are only passed straight (see the route below). |
 | World writer | [`uamc_sim/course_world.py`](uamc_sim/course_world.py), `write_course_world(base, out, snapshot, manifest, textures)`. The **world frame is the course frame**: a position in the snapshot is the same position in Gazebo and in `/sim/truth`. It returns an index of every overlay ID with its pose; the launch also writes it to the session's temporary directory as `course_world_index.json`. |
-| Sign art | [`textures/`](textures): original 256 x 256 PNGs drawn by [`uamc_sim/sign_art.py`](uamc_sim/sign_art.py) (`stop`, `priority`, `roundabout`, `parking`; the names are the organiser's sign names and the detector's class names, see the [perception README](../uamc_perception/README.md#2-d-detector-t8a-d5-sim-and-replay-only-until-the-car)). A sign whose `type` has no PNG is an error. |
+| Sign art | [`textures/`](textures): 256 x 256 PNGs, all nine organiser sign faces, named as the detector's classes (`stop`, `parking`, `priority`, `crosswalk`, `highway_entrance`, `highway_exit`, `roundabout`, `one_way`, `no_entry`; see the [perception README](../uamc_perception/README.md#2-d-detector-t8a-d5-sim-and-replay-only-until-the-car)). `stop` and `parking` are the sim's own drawings ([`sign_art.py`](uamc_sim/sign_art.py)); the other seven are cut from the organiser's printable sheet ([`assets/organiser/TrafficSign.pdf`](assets/organiser/README.md), MIT licence, copied unchanged) by [`sign_sheet.py`](uamc_sim/sign_sheet.py): the grid position names each face, the cut is the ink's own bounding box, the longest side fills the square (the docs: each sign sits in a 6 x 6 cm square), no hand cropping. Regenerate with `python3 -m uamc_sim.sign_sheet textures/` (needs `pypdfium2`; the PNGs are committed so a launch needs nothing). A sign whose `type` has no PNG is an error. |
 
 What is drawn: lane lines along every section edge (each lane is 0.35 m clear
 with 20 mm white lines, the same as the other scenes; dotted edges give a dashed
@@ -200,6 +200,21 @@ of a second, so it runs off the ROS executor.
 | `/sim/signal_truth` | `uamc_interfaces/SignalObservation` | One `SignalState` per overlay movement ID: `movement_id`, `signal_id`, `state` (`RED`/`YELLOW`/`GREEN`, `UNKNOWN` until the first change is applied), `state_since` in sim time. `meta.source` is `SOURCE_TRUTH`, `source_id` `sim_light_scheduler`. Published at 10 Hz. It is the state that was **applied** to the lamps (what the camera shows from its next frame), not the schedule's intent. No driving node reads it. |
 
 `light_scheduler:=false` (default `true`) leaves the lamps to the dataset generator (T8c).
+
+**Ground and sky looks (T8d, course scenes only, sim only).** `ground:=default|asphalt|slate` (default
+`default`: the flat dark plane, so Qualification, Basic and the course tests draw exactly what they did) and
+`sky:=<Poly Haven HDRI id>` (default empty: the flat background). Neither changes physics, the lane paint, signs or
+lamps. `asphalt` (Poly Haven `asphalt_01`) and `slate` (`slate_floor_03`, darkened to the organiser's dark matte
+Black Slate) replace the ground's visual with a two-triangle mesh whose texture coordinates tile the CC0 PBR texture
+every 0.5 m (a `<plane>` stretches a texture once over the whole floor); the white paint boxes stay on top. For the
+sky, gz-sim 8 ignores the SDF cubemap URI and the renderer loads `skybox.dds` from its resource path, so the launch
+converts the HDRI ([`equirect2dds.py`](uamc_sim/equirect2dds.py), axes measured on gz-rendering 8.2.3), copies the
+renderer's media directory into the session's temporary directory with that file replaced, and starts Gazebo with
+`GZ_RENDERING_RESOURCE_PATH` pointing at the copy (the system files are never touched). The sky is a background
+picture only: it does not light the scene. Assets are fetched on first use from Poly Haven (CC0) into
+`~/.cache/uamc` (or `$UAMC_CACHE_DIR`, never the repository) by [`sim_assets.py`](uamc_sim/sim_assets.py), which keeps
+a `manifest.json` of source page, file URLs, SHA-256 and licence. A scene needs the network once per new asset.
+Not tried on the car's camera: whether real asphalt, slate or a room behind the track look like these is a C3 check.
 
 `/sim/signal_truth` is in the combined launch's `RECORD_TOPICS` as an optional
 topic (the Qualification and Basic scenes never publish it).
@@ -329,9 +344,11 @@ and puts the car at random poses with `set_pose`, as the T8b smoke does.
 - **One source of labels.** Every box comes from `course_world.course_view_for(...)['index']`, the pose of each
   sign and signal head as the world writer drew it (the list the truth observer reads), the car's true pose
   from `/sim/truth` and the camera's own TF and intrinsics (`dataset_labels.py`, pure and unit-tested against
-  hand-worked pinhole numbers). There is no second sign list. The one addition: types the scene does not place
-  (today `priority`) are spawned as extra signs beside real ones (`course_world.sign_model_sdf`, the same
-  geometry function as the world writer) and labelled from the poses the generator spawned them at.
+  hand-worked pinhole numbers). There is no second sign list. The one addition: every sign type the scene does not
+  place (the Intermediate overlay places `stop`, `roundabout` and `parking`; the other six of the nine classes are
+  the extras) is spawned as an extra sign outside the lane beside a real one, spread along the road so none hides
+  another (`course_world.sign_model_sdf`, the same geometry function as the world writer), and labelled from the
+  poses the generator spawned them at. The list of types is the head of the detector's class list, not a copy.
 - **Sign FACE only.** A sign's box is its 6 cm face, not the pole (the COCO model's boxes include the pole and
   that cost 0.54 m of range error in T8b); a signal head's box is the whole 24 cm housing. A thing is labelled
   when its face looks at the lens within the truth observer's 75 degree limit (measured from the lens and the limit accepted, the same numbers pinned in `test_truth_observer.cpp` and `test_dataset_labels.py`; `observation_smoke.py` uses these labels for its oracle boxes), it is ahead of the camera, at
@@ -354,10 +371,16 @@ and puts the car at random poses with `set_pose`, as the T8b smoke does.
   `annotations/instances_<split>.json` (category id = class index; what YOLOX trains from), `objects.tsv`
   (one row per labelled object with true range, bearing and lamp state: what the evaluation reads),
   `camera.json`, `classes.txt` and `sessions.json` (each session's lighting draw and seed).
-- **What it cannot give.** Only the classes the scene draws (`stop`, `priority`, `roundabout`, `parking`,
-  `traffic_light`); no pedestrian or second car until T11; one scene background; renderer-only lighting.
+- **Backdrops (T8d).** `--grounds default,asphalt,slate` (used in turn, one per session) and `--skies none|all|id,...`
+  (Poly Haven HDRIs, drawn without repeats; default `none`, so the default dataset is as before). Gazebo reads the
+  sky once at start-up and the ground is part of the world file, so the generator restarts the simulator whenever a
+  session's ground or sky differs from the running one (about a minute each). `sessions.json` records each session's
+  ground and sky and the source, licence and hash of every asset used. Ground and sky vary the background and the
+  surface the sign sits against; they are not lighting.
+- **What it cannot give.** No pedestrian or second car until T11; no occlusion labels; renderer-only lighting;
+  sky and ground pictures are not the venue (a C3 check).
 
-Tests: `test_dataset_labels.py`, `test_dataset_tools.py` (sessions, splits, effects, writer),
+Tests: `test_dataset_labels.py`, `test_dataset_tools.py` (sessions, splits, effects, writer), `test_dataset_extras.py`, `test_backdrop.py` (asset cache, DDS, ground mesh, sky media), `test_sign_sheet.py`,
 `test_accuracy_table.py`, `test_eval_args.py`, `test_training_tools.py`. The Colab notebook and its
 steps are in [`training/`](training/README.md); the offline evaluation is in the
 [perception README](../uamc_perception/README.md#offline-evaluation-t8c-d5-sim-and-replay-only-until-the-car).

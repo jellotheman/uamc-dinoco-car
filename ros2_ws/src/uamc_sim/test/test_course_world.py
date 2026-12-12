@@ -243,3 +243,30 @@ def test_the_manifest_path_is_built_in_one_place():
     path = course_world.manifest_path('intermediate', SIM)
     assert path == SIM / 'config/course_intermediate.json'
     assert course_world.load_manifest('intermediate', SIM)['world'] == 'practice'
+
+
+def test_default_ground_and_sky_arguments_leave_the_world_byte_identical(tmp_path):
+    plain = tmp_path / 'plain.sdf'
+    explicit = tmp_path / 'explicit.sdf'
+    course_world.write_course_world(BASE, plain, snapshot(), manifest(), TEXTURES)
+    course_world.write_course_world(BASE, explicit, snapshot(), manifest(), TEXTURES, ground=None, sky=False)
+    assert plain.read_bytes() == explicit.read_bytes()
+    assert b'<sky' not in plain.read_bytes() and b'<mesh' not in plain.read_bytes()
+
+
+def test_a_prepared_ground_and_the_sky_change_only_the_ground_visual_and_the_scene(tmp_path):
+    from uamc_sim import backdrop
+    prepared = backdrop.PreparedGround('asphalt', 0.5, tmp_path / 'a.jpg', tmp_path / 'n.jpg', tmp_path / 'r.jpg')
+    plain, _ = write(tmp_path)
+    out = tmp_path / 'looks.sdf'
+    course_world.write_course_world(BASE, out, snapshot(), manifest(), TEXTURES, ground=prepared, sky=True,
+                                    ground_dir=tmp_path / 'ground')
+    world = ET.parse(out).getroot().find('world')
+    ground = model(world, 'ground')
+    assert ground.find('link/visual/geometry/mesh') is not None
+    assert ground.find('link/collision/geometry/plane') is not None
+    assert world.find('scene/sky') is not None
+    assert (tmp_path / 'ground/ground.obj').is_file()
+    # lane paint, signs and signals are the same as without the looks
+    for name in ('course_markings', 'sign_sg', 'signal_tl'):
+        assert ET.tostring(model(world, name)) == ET.tostring(model(plain, name))

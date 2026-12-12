@@ -74,9 +74,11 @@ datasets, checkpoints or NCNN files: the repository ignores `/datasets/`, `/uamc
 
 ## What the dataset contains, and does not
 
-The simulator draws `stop`, `priority` (a triangle), `roundabout` and `parking` signs and the three-lamp
-head; the Intermediate scene places `stop`, `roundabout` and `parking` signs, and the generator stands an
-extra `priority` sign beside a real one. The other five sign classes (`crosswalk`, `highway_entrance`,
-`highway_exit`, `one_way`, `no_entry`) have no artwork yet, and there is no pedestrian or second car
-(T11), so those classes have no examples and are not learned: the dataset check lists them and the table
-shows them as absent. Their data is C3's (printed signs photographed from the car).
+All nine sign faces have artwork (the organiser's sheet; seven are cut from it, `stop` and `parking` are the
+sim's own drawings) and the three-lamp head. The Intermediate scene places `stop`, `roundabout` and `parking`
+signs; the generator stands the other six types beside real signs. There is no pedestrian or second car (T11),
+so `pedestrian` and `obstacle_car` have no examples and are not learned: the dataset check lists them and the
+table shows them as absent. Add `--grounds asphalt,slate --skies all` to the generate command for backgrounds
+that vary per session (T8d: CC0 asphalt and slate textures, CC0 sky pictures, fetched once into `~/.cache/uamc`).
+Sim sign art is the organiser's printed design, not a photograph: a model trained on it still needs real photos
+(C3: printed signs photographed from the car) before it is trusted on the car.

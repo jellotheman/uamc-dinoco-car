@@ -4,8 +4,9 @@
 #
 # The nine TechFest sign faces, by the names the course overlay's `signs[].type` uses
 # (uamc_course). These are the organiser's own names ("Priority sign", not give way or yield) and the
-# one canonical set: the sim's sign textures (uamc_sim textures/, drawn by sign_art.py) use the same
-# names, a test pins that, and there is no alias table. The sim draws four of the nine today.
+# one canonical set: the sim's sign textures (uamc_sim textures/, drawn by sign_art.py and
+# cut from the organiser's sheet by sign_sheet.py) use the same names, a test pins that, and there is no
+# alias table. The sim draws all nine.
 stop
 parking
 priority

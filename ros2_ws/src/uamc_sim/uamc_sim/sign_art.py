@@ -1,6 +1,7 @@
-"""Original sign artwork for the sim (drawn here, no third-party images).
+"""Original sign artwork for the sim (drawn here, no third-party images): `stop` and `parking`.
 
-Run `python3 -m uamc_sim.sign_art <output dir>` to regenerate the PNGs in
+The other seven faces are cut from the organiser's printable sheet (`sign_sheet`).
+Run `python3 -m uamc_sim.sign_art <output dir>` to regenerate these PNGs in
 `textures/`. The files are committed so a launch needs no imaging library.
 Text uses DejaVu Sans Bold (free licence, a system font on Ubuntu).
 """
@@ -37,29 +38,6 @@ def stop():
     return image
 
 
-def priority():
-    image, draw = _plate()
-    draw.polygon(_polygon(128, 152, 132, 3, math.pi / 2), fill=RED)
-    draw.polygon(_polygon(128, 152, 88, 3, math.pi / 2), fill=WHITE)
-    return image
-
-
-def roundabout():
-    image, draw = _plate()
-    draw.ellipse((6, 6, 250, 250), fill=BLUE)
-    for i in range(3):
-        start = 90 + 120 * i
-        draw.arc((56, 56, 200, 200), start, start + 85, fill=WHITE, width=14)
-        end = math.radians(start + 85)
-        tip = (128 + 72 * math.cos(end), 128 + 72 * math.sin(end))
-        tangent = end + math.pi / 2
-        draw.polygon([
-            (tip[0] + 26 * math.cos(tangent), tip[1] + 26 * math.sin(tangent)),
-            (tip[0] + 22 * math.cos(end), tip[1] + 22 * math.sin(end)),
-            (tip[0] - 22 * math.cos(end), tip[1] - 22 * math.sin(end))], fill=WHITE)
-    return image
-
-
 def parking():
     image, draw = _plate()
     draw.rounded_rectangle((8, 8, 248, 248), radius=28, fill=BLUE)
@@ -67,7 +45,9 @@ def parking():
     return image
 
 
-ART = {'stop': stop, 'priority': priority, 'roundabout': roundabout, 'parking': parking}
+# The sim's own drawings; they match the organiser's sheet. The other seven faces are cut from the sheet
+# itself by `sign_sheet`.
+ART = {'stop': stop, 'parking': parking}
 
 
 def main(argv=None):

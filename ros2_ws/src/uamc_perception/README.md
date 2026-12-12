@@ -122,10 +122,9 @@ configuration: any YOLOX-layout NCNN export works with its class list.
 **Classes** (`config/uamc_classes.txt`, order = class index): `stop`, `parking`, `priority`,
 `crosswalk`, `highway_entrance`, `highway_exit`, `roundabout`, `one_way`, `no_entry`,
 `traffic_light`, `pedestrian`, `obstacle_car`. The sign names follow the organiser's nine sign
-faces and the overlay's free-form `signs[].type`; the simulator draws only four of them today
-(`stop`, `roundabout`, `parking` and a triangle for `priority`: the texture file is named
-`priority`, as the organiser's site and this list name it, and a uamc_sim test pins that every
-texture name is a class here, so there is one name and no alias). `obstacle_car` plus a LiDAR range is the camera
+faces and the overlay's free-form `signs[].type`; the simulator draws all nine (T8d: the organiser's printed faces, so
+`priority` is the yellow diamond; each texture file is named as this list names it, and a uamc_sim test pins that every
+texture name is a class here and every sign class has a texture, so there is one name and no alias). `obstacle_car` plus a LiDAR range is the camera
 option for low obstacles (G1) and the Grand Finale's moving-traffic input (observation node).
 
 **Code layout.** `detection_core` (static library, OpenCV only, no NCNN and no ROS):

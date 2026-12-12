@@ -18,6 +18,8 @@ import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_prefix, get_package_share_path
 
+from uamc_sim import backdrop
+
 CLEAR_LANE_M = 0.35
 PAINT_M = 0.02
 # Lane boundary lines sit this far either side of a lane centreline (an edge).
@@ -497,8 +499,11 @@ def course_view_document(snapshot, manifest, base, textures):
             'scene_manifest': manifest}
 
 
-def write_course_world(base, destination, snapshot, manifest, textures):
-    """Write the SDF to `destination`; return the index of what it holds."""
+def write_course_world(base, destination, snapshot, manifest, textures, ground=None, sky=False,
+                       ground_dir=None):
+    """Write the SDF to `destination`; return the index of what it holds. `ground` is a
+    `backdrop.PreparedGround` (its mesh is written to `ground_dir`) and `sky` adds the sky element;
+    the defaults draw the scene exactly as before."""
     world = CourseWorld(snapshot, manifest)
     root = ET.parse(base)
     world_el = root.find('world')
@@ -506,14 +511,19 @@ def write_course_world(base, destination, snapshot, manifest, textures):
         raise SceneError('Manifest and base world names differ')
 
     x0, y0, x1, y1 = world.bounds()
-    ground = next(m for m in world_el.findall('model') if m.attrib['name'] == 'ground')
-    for plane in ground.iter('plane'):
+    ground_model = next(m for m in world_el.findall('model') if m.attrib['name'] == 'ground')
+    for plane in ground_model.iter('plane'):
         plane.find('size').text = f'{x1 - x0:.6g} {y1 - y0:.6g}'
-    pose = ground.find('pose')
+    pose = ground_model.find('pose')
     if pose is None:
         pose = ET.Element('pose')
-        ground.insert(1, pose)
+        ground_model.insert(1, pose)
     pose.text = _fmt(((x0 + x1) / 2, (y0 + y1) / 2, 0.0, 0.0, 0.0, 0.0))
+    if ground is not None:
+        backdrop.apply_ground(ground_model, ground, x1 - x0, y1 - y0,
+                              ground_dir if ground_dir is not None else Path(destination).parent)
+    if sky:
+        backdrop.enable_sky(world_el)
 
     markings = _sub(world_el, 'model', name='course_markings')
     _sub(markings, 'static', 'true')

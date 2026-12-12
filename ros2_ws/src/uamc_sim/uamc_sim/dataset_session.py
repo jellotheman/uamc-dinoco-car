@@ -71,3 +71,19 @@ def lamp_state_plan(rng: random.Random, batches: int):
     states = [('red', 'green', 'yellow')[i % 3] for i in range(batches)]
     rng.shuffle(states)
     return states
+
+
+def draw_backdrops(rng: random.Random, sessions: int, grounds, skies):
+    """(ground name, sky id or None) for each session (T8d): the grounds in turn, the skies drawn without
+    repeating one until all have been used. Pure: the same generator state gives the same plan."""
+    plan = []
+    pool = []
+    for number in range(sessions):
+        sky = None
+        if skies:
+            if not pool:
+                pool = list(skies)
+                rng.shuffle(pool)
+            sky = pool.pop()
+        plan.append((grounds[number % len(grounds)], sky))
+    return plan
