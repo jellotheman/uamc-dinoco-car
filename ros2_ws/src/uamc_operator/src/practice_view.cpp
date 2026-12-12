@@ -167,9 +167,15 @@ public:
     const double screenshot_after_s = node_->declare_parameter(
       "screenshot_after_s", after_environment ? std::atof(after_environment) : 4.0);
     settings_ = read_settings(path);
-    course_session_ = settings_.value("scene").toObject().contains("course");
+    const auto scene = settings_.value("scene").toObject();
+    course_session_ = scene.contains("course");
+    // Every session draws its course from the course view it recorded beside itself; a recording made
+    // before that existed (an archived Qualification or Basic run) from its scene's lane segments.
+    course_model_ = load_course_view(settings_, path);
+    if (!course_model_ && !course_session_ && !settings_.contains("course_view")) {
+      course_model_ = legacy_course_model(scene);
+    }
     if (course_session_) {
-      course_model_ = load_course_view(settings_, path);
       // The matcher's pose is the `map` frame's: the car's base_link in `map`, from the matcher's
       // map -> odom and the odometry's odom -> base_link, as any other consumer reads it.
       tf_buffer_ = std::make_unique<tf2_ros::Buffer>(node_->get_clock());

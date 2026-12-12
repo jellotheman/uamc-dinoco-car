@@ -96,3 +96,15 @@ def test_the_conflict_area_must_start_at_the_stop_line():
     snapshot['zones'][0]['polygon'][0][0] = snapshot['zones'][0]['polygon'][3][0] = 1.10
     with pytest.raises(course_world.SceneError, match='conflict area'):
         practice_scene.derive_scene(manifest, snapshot)
+
+
+def test_the_operator_view_of_a_practice_course_holds_its_lane_and_marks():
+    for name, edges in (('qualification', 40), ('basic', 1)):
+        manifest, snapshot, _ = _installed(name)
+        view = practice_scene.practice_view(manifest, snapshot, SIM)
+        assert view['schema'] == 'uamc.course_view/1' and view['course_id'] == snapshot['course_id']
+        assert len(view['snapshot']['edges']) == edges and 'planned_route' not in view['snapshot']
+        assert view['scene_manifest'] == manifest
+    index = practice_scene.practice_view(*_installed('basic')[:2], SIM)['index']
+    assert set(index['stop_lines']) == {'basic_stop_line'} and set(index['finish_lines']) == {'basic_finish'}
+    assert index['crosswalks']['basic_crosswalk']['length_m'] == 0.27

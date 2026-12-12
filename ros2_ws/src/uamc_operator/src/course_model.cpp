@@ -22,6 +22,20 @@ Pose2d pose_of(const QJsonObject & item, const char * yaw_key = "yaw")
 }
 
 std::string text(const QJsonValue & value) {return value.toString().toStdString();}
+
+// The bounds a course is drawn in when its index names none: the lanes, a metre round.
+QRectF bounds_of(const std::vector<CourseLane> & lanes)
+{
+  QPointF low = lanes.front().from;
+  QPointF high = low;
+  for (const auto & lane : lanes) {
+    for (const auto & p : {lane.from, lane.to}) {
+      low = QPointF(std::min(low.x(), p.x()), std::min(low.y(), p.y()));
+      high = QPointF(std::max(high.x(), p.x()), std::max(high.y(), p.y()));
+    }
+  }
+  return QRectF(low, high).adjusted(-1.0, -1.0, 1.0, 1.0);
+}
 }  // namespace
 
 std::optional<CourseModel> parse_course_view(const QJsonObject & document)
@@ -95,6 +109,15 @@ std::optional<CourseModel> parse_course_view(const QJsonObject & document)
     model.bays.push_back({it.key().toStdString(), pose_of(item),
         item.value("length_m").toDouble(), item.value("width_m").toDouble()});
   }
+  const auto finish_lines = index.value("finish_lines").toObject();
+  for (auto it = finish_lines.begin(); it != finish_lines.end(); ++it) {
+    model.finish_lines.push_back({it.key().toStdString(), pose_of(it.value().toObject())});
+  }
+  // The lane's width is the course manifest's lane paint, when the document carries one.
+  const auto paint = document.value("scene_manifest").toObject().value("lane_paint").toObject();
+  if (paint.contains("clear_lane_width_m")) {
+    model.lane_width_m = paint.value("clear_lane_width_m").toDouble();
+  }
   const auto head_items = index.value("signals").toObject();
   for (auto it = head_items.begin(); it != head_items.end(); ++it) {
     const auto item = it.value().toObject();
@@ -128,16 +151,42 @@ std::optional<CourseModel> parse_course_view(const QJsonObject & document)
     model.bounds = QRectF(QPointF(bounds.at(0).toDouble(), bounds.at(1).toDouble()),
         QPointF(bounds.at(2).toDouble(), bounds.at(3).toDouble())).normalized();
   } else {
-    QPointF low = model.lanes.front().from;
-    QPointF high = low;
-    for (const auto & lane : model.lanes) {
-      for (const auto & p : {lane.from, lane.to}) {
-        low = QPointF(std::min(low.x(), p.x()), std::min(low.y(), p.y()));
-        high = QPointF(std::max(high.x(), p.x()), std::max(high.y(), p.y()));
-      }
-    }
-    model.bounds = QRectF(low, high).adjusted(-1.0, -1.0, 1.0, 1.0);
+    model.bounds = bounds_of(model.lanes);
   }
+  return model;
+}
+
+std::optional<CourseModel> legacy_course_model(const QJsonObject & scene)
+{
+  CourseModel model;
+  model.course_id = "archived scene";
+  model.lane_width_m = scene.value("clear_lane_width_m").toDouble(model.lane_width_m);
+  for (const auto & item : scene.value("segments").toArray()) {
+    const auto segment = item.toObject();
+    const auto start = segment.value("start").toArray();
+    const double length = segment.value("length_m").toDouble();
+    const double yaw = start.at(2).toDouble();
+    const double curvature = length > 0.0 ? segment.value("turn_rad").toDouble() / length : 0.0;
+    const int steps = std::abs(curvature) < 1e-9 ? 1 : std::max(1, static_cast<int>(std::ceil(length / 0.025)));
+    QPointF previous;
+    for (int i = 0; i <= steps; ++i) {
+      const double distance = i * length / steps;
+      const double turn = distance * curvature;
+      const double along = std::abs(curvature) < 1e-9 ? distance : std::sin(turn) / curvature;
+      const double across = std::abs(curvature) < 1e-9 ? 0.0 : (1.0 - std::cos(turn)) / curvature;
+      const QPointF point(
+        start.at(0).toDouble() + along * std::cos(yaw) - across * std::sin(yaw),
+        start.at(1).toDouble() + along * std::sin(yaw) + across * std::cos(yaw));
+      if (i > 0) {
+        model.lanes.push_back({previous, point, false, false});
+      }
+      previous = point;
+    }
+  }
+  if (model.lanes.empty()) {
+    return std::nullopt;
+  }
+  model.bounds = bounds_of(model.lanes);
   return model;
 }
 

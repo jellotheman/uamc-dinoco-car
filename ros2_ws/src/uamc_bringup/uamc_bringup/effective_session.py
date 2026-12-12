@@ -277,7 +277,11 @@ def _select_basic_scene(scene, profile, limits, overrides):
             spawn['y'] != 0 or spawn['yaw'] != 0 or
             not segments[0]['start'][0] <= spawn['x'] < basic['stop_line_x_m']):
         raise ValueError(f'{source}.segments: Basic requires one straight +x lane through spawn')
+    # The snapshot guarantees the finish lies after the stop line and the crosswalk
+    # (overlay.item_order); the remaining order is the manifest's own task geometry.
     for earlier, later in zip(coordinates, coordinates[1:]):
+        if (earlier, later) == ('crosswalk_x_m', 'crosswalk_exit_x_m'):
+            continue  # the crossing depth check below covers it
         if basic[earlier] >= basic[later]:
             raise ValueError(f'{source}.basic.{later}: must follow {earlier}')
     if not (0.24 <= basic['mark_width_m'] <= min(0.32, result['clear_lane_width_m']) and

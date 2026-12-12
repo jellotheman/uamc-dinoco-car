@@ -43,8 +43,14 @@ def course_settings():
             'profile': {}, 'course_view': 'course_view.json'}
 
 
+LEGACY = Path(__file__).resolve().parents[2] / 'uamc_sim/test/data'
+PAINT = (245, 244, 236)
+
+
 def old_settings():
-    scene = practice_scene('qualification')
+    """An archived Qualification session: its scene block holds the lane segments, and it has no
+    course view file."""
+    scene = json.loads((LEGACY / 'legacy_qualification_scene.json').read_text())
     return {'environment': 'Simulation', 'task': 'obstacle_stop', 'session_id': 'o1',
             'backend_session_id': 'b1', 'scene': scene, 'obstacle': 'in_path', 'profile': {}}
 
@@ -119,11 +125,11 @@ TYPES = {
 }
 
 
-def run_view(tmp_path, settings, name, publish=True, replay=False, with_map=True):
+def run_view(tmp_path, settings, name, publish=True, replay=False, with_map=True, view='intermediate'):
     session = tmp_path / name / 'session.json'
     session.parent.mkdir()
     session.write_text(json.dumps(settings))
-    shutil.copy(DATA / 'course_view_intermediate.json', session.parent / 'course_view.json')
+    shutil.copy(DATA / f'course_view_{view}.json', session.parent / 'course_view.json')
     png = (Path(SCREENSHOTS) if SCREENSHOTS else session.parent) / f'{name}.png'
     png.parent.mkdir(parents=True, exist_ok=True)
     environment = {**os.environ, 'QT_QPA_PLATFORM': 'offscreen', 'ROS_DOMAIN_ID': DOMAIN,
@@ -215,10 +221,32 @@ def test_course_session_with_no_course_view_file_still_runs(tmp_path):
     assert png.stat().st_size > 1000
 
 
-def test_old_scene_has_no_task_panel_and_is_drawn_as_before(tmp_path):
-    png, texts, subscribed = run_view(tmp_path, old_settings(), 'basic-scene')
-    assert texts['course_session'] is False and texts['course_drawn'] is False
+def practice_settings(name, task, obstacle):
+    return {'environment': 'Simulation', 'task': task, 'session_id': 'o1', 'backend_session_id': 'b1',
+            'scene': practice_scene(name), 'obstacle': obstacle, 'profile': {},
+            'course_view': 'course_view.json'}
+
+
+@pytest.mark.parametrize(('name', 'task', 'obstacle'), [
+    ('qualification', 'obstacle_stop', 'in_path'), ('basic', 'basic_heat', 'blocked')])
+def test_a_practice_session_draws_its_course_from_the_course_view_it_recorded(tmp_path, name, task, obstacle):
+    png, texts, subscribed = run_view(
+        tmp_path, practice_settings(name, task, obstacle), f'{name}-view', view=name)
+    # Not a course session: no task panels, no matcher, only the truth pose is subscribed, but the lane
+    # (its paint) and, for Basic, the stop line and finish line are drawn from the recorded course.
+    assert texts['course_session'] is False and texts['course_drawn'] is True
     assert not {'task', 'decision', 'progress', 'signals', 'landmarks'} & set(texts)
-    # None of the Increment 3 topics is subscribed in an old scene; the truth pose still is.
     assert subscribed == {'/sim/truth'}
+    assert count(png, PAINT, 30) > 200
+    assert Image.open(png).size[1] == 700
+    if name == 'basic':
+        assert count(png, (185, 35, 199), 40) > 20  # the finish line
+
+
+def test_an_archived_scene_without_a_course_view_is_drawn_from_its_lane_segments(tmp_path):
+    png, texts, subscribed = run_view(tmp_path, old_settings(), 'archived')
+    assert texts['course_session'] is False and texts['course_drawn'] is True
+    assert not {'task', 'decision', 'progress', 'signals', 'landmarks'} & set(texts)
+    assert subscribed == {'/sim/truth'}
+    assert count(png, PAINT, 30) > 200
     assert Image.open(png).size[1] == 700

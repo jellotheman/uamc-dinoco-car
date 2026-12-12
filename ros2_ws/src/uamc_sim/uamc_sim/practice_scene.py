@@ -32,6 +32,15 @@ def practice_scene(name, sim_share=None):
     return derive_scene(manifest, snapshot)
 
 
+def practice_view(manifest, snapshot, sim_share=None):
+    """`course_view.json`'s document for a practice course (what the operator draws: the lane, the
+    stop line, crossing and finish, no route). A session writes it beside `session.json`."""
+    share = Path(sim_share) if sim_share else get_package_share_path('uamc_sim')
+    return course_world.course_view_document(
+        snapshot, manifest, share / 'worlds/practice_base.sdf', share / 'textures',
+        variant={'obstacle': 'absent', 'crossing': 'clear'})
+
+
 def derive_scene(manifest, snapshot):
     """The scene block of a practice session: see the module docstring."""
     world = CourseWorld(snapshot, manifest)

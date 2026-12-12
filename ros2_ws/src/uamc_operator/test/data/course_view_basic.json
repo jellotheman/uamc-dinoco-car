@@ -1,0 +1,316 @@
+{
+ "schema": "uamc.course_view/1",
+ "course_id": "practice-basic",
+ "revision": "r1",
+ "snapshot": {
+  "schema": "uamc.course_snapshot/1",
+  "course_id": "practice-basic",
+  "revision": "r1",
+  "traffic_side": "keep_right",
+  "graph_sha256": "a33d429aabd5fa2b058a8fadc008564606deed42fd4928733119af07f29eeed4",
+  "overlay_sha256": "54eb7748eea7c823fd02059aa3c7b44d5c16b6b67c10d43afa12b8a3aa64096b",
+  "starts": [
+   {
+    "id": "start_basic",
+    "node": "1",
+    "x": 0,
+    "y": 0,
+    "yaw_rad": 0
+   }
+  ],
+  "junctions": [],
+  "landmarks": [
+   {
+    "id": "basic_stop_line",
+    "kind": "stop_line",
+    "edge": 1,
+    "offset_m": 1.65,
+    "x": 1.15,
+    "y": 0,
+    "yaw_rad": 0
+   },
+   {
+    "id": "basic_crosswalk",
+    "kind": "crosswalk",
+    "edge": 1,
+    "offset_m": 2.8,
+    "x": 2.3,
+    "y": 0,
+    "yaw_rad": 0
+   },
+   {
+    "id": "basic_finish",
+    "kind": "finish_line",
+    "edge": 1,
+    "offset_m": 6.5,
+    "x": 6,
+    "y": 0,
+    "yaw_rad": 0
+   }
+  ],
+  "stop_lines": [
+   {
+    "id": "basic_stop_line",
+    "edge": 1,
+    "offset_m": 1.65,
+    "kind": "stop"
+   }
+  ],
+  "signals": [],
+  "crosswalks": [
+   {
+    "id": "basic_crosswalk",
+    "edge": 1,
+    "offset_m": 2.8,
+    "length_m": 0.27
+   }
+  ],
+  "finish_lines": [
+   {
+    "id": "basic_finish",
+    "edge": 1,
+    "offset_m": 6.5
+   }
+  ],
+  "signs": [],
+  "parking_bays": [],
+  "roundabouts": [],
+  "zones": [
+   {
+    "id": "basic_intersection",
+    "kind": "conflict_area",
+    "polygon": [
+     [
+      1.15,
+      -0.175
+     ],
+     [
+      1.55,
+      -0.175
+     ],
+     [
+      1.55,
+      0.175
+     ],
+     [
+      1.15,
+      0.175
+     ]
+    ],
+    "edges": [],
+    "rules": [
+     {
+      "type": "conflict_area",
+      "params": {}
+     }
+    ]
+   }
+  ],
+  "speed_limits": [],
+  "closures": [],
+  "nodes": [
+   {
+    "id": "1",
+    "x": -0.5,
+    "y": 0
+   },
+   {
+    "id": "2",
+    "x": 7.15,
+    "y": 0
+   }
+  ],
+  "edges": [
+   {
+    "id": 1,
+    "from": "1",
+    "to": "2",
+    "dotted": false,
+    "length_m": 7.65,
+    "reversed": false
+   }
+  ]
+ },
+ "index": {
+  "course_id": "practice-basic",
+  "traffic_side": "keep_right",
+  "frame": "course (world frame equals course frame)",
+  "bounds": [
+   -1.5,
+   -1.0,
+   8.15,
+   1.0
+  ],
+  "spawn": {
+   "start": "start_basic",
+   "x": 0,
+   "y": 0,
+   "z": 0.052,
+   "yaw": 0
+  },
+  "edges": [
+   1
+  ],
+  "paint": {
+   "source": "lane lines and marks drawn from the graph and overlay (manifest lane_paint, marks)"
+  },
+  "stop_lines": {
+   "basic_stop_line": {
+    "x": 1.15,
+    "y": 0,
+    "yaw": 0.0,
+    "kind": "stop"
+   }
+  },
+  "crosswalks": {
+   "basic_crosswalk": {
+    "x": 2.4349999999999996,
+    "y": 0.0,
+    "yaw": 0.0,
+    "length_m": 0.27,
+    "width_m": 0.35
+   }
+  },
+  "finish_lines": {
+   "basic_finish": {
+    "x": 6,
+    "y": 0,
+    "yaw": 0.0
+   }
+  },
+  "parking_bays": {},
+  "signs": {},
+  "signals": {}
+ },
+ "scene_manifest": {
+  "scene_revision": "basic_practice_2",
+  "comment": "Sim-only scene manifest of the Basic Heat rehearsal course (T8f-d). The lane, the stop line, the crosswalk and the finish line come from the course snapshot (practice_basic_graph.graphml plus practice_basic_overlay.yaml); this file says how they are drawn (style basic_colour or basic_white; a run picks which) and what stands on the course. Practice data, not organiser data.",
+  "world": "practice",
+  "style": "basic_colour",
+  "ground": "base",
+  "course": {
+   "graph": "practice_basic_graph.graphml",
+   "overlay": "practice_basic_overlay.yaml"
+  },
+  "section": {
+   "comment": "The whole course.",
+   "boxes": [
+    [
+     -1.0,
+     -1.0,
+     8.0,
+     1.0
+    ]
+   ]
+  },
+  "start": "start_basic",
+  "spawn_z_m": 0.052,
+  "lane_paint": {
+   "comment": "Two continuous lines either side of the lane centre line, the lane edges the lane node sees.",
+   "clear_lane_width_m": 0.35,
+   "paint_width_m": 0.02,
+   "colour": "0.96 0.96 0.94 1"
+  },
+  "marks": {
+   "comment": "Basic's event marks across the lane, drawn at the overlay's stop line, crosswalk and finish line. colour: one saturated bar per event; white (D6): the stop line is one white bar and the crosswalk repeated white stripes. The finish stays magenta in both: the organiser's finish marking is not known yet.",
+   "width_m": 0.28,
+   "length_m": 0.06,
+   "colours": {
+    "stop_line": "0.035 0.12 0.82 1",
+    "crosswalk": "0.05 0.66 0.09 1",
+    "finish": "0.73 0.037 0.78 1"
+   },
+   "white": {
+    "colour": "0.96 0.96 0.94 1",
+    "crosswalk_stripes": {
+     "count": 3,
+     "stripe_depth_m": 0.05,
+     "pitch_m": 0.11
+    }
+   }
+  },
+  "props": {
+   "comment": "Boxes the session selects from: the in-lane obstacle variants and the crossing's occupant or occluder (pose x, y, yaw; size; base_z_m lifts a box off the floor).",
+   "obstacles": {
+    "in_path": {
+     "name": "basic_obstacle",
+     "pose": [
+      3.6,
+      -0.112,
+      0.0
+     ],
+     "size_m": [
+      0.03,
+      0.014,
+      0.31
+     ]
+    },
+    "blocked": {
+     "name": "basic_obstacle",
+     "pose": [
+      3.6,
+      -0.046,
+      0.0
+     ],
+     "size_m": [
+      0.03,
+      0.014,
+      0.31
+     ]
+    }
+   },
+   "crossing": {
+    "occupied": {
+     "name": "basic_crossing_occupant",
+     "pose": [
+      2.435,
+      0.0,
+      0.0
+     ],
+     "size_m": [
+      0.11,
+      0.14,
+      0.31
+     ]
+    },
+    "occluded": {
+     "name": "basic_crossing_occupant",
+     "pose": [
+      2.135,
+      0.19,
+      0.0
+     ],
+     "size_m": [
+      0.05,
+      0.1,
+      0.08
+     ],
+     "base_z_m": 0.23
+    }
+   }
+  },
+  "signals": {},
+  "basic_task": {
+   "comment": "The Basic task's own numbers and the run's defaults (T8f-d step 4): where the bypass begins (a world x on this lane), the search limits, the bypass shape and corridor, the stop-marker and finish bands, the conflict region's width, the camera/scan pairing bound, and the run's defaults for the crossing (occupied, occluded or clear) and the two permissions (a run overrides them). The course geometry (stop line, crossing, finish, conflict area) is not here: it comes from the overlay. Practice numbers, provisional until measured.",
+   "bypass_departure_x_m": 2.8,
+   "bypass_hold_distance_m": 0.5,
+   "stop_search_limit_m": 0.7,
+   "crosswalk_search_limit_m": 1.24,
+   "obstruction_search_limit_m": 1.18,
+   "finish_search_limit_m": 0.25,
+   "bypass_offset_m": 0.1,
+   "bypass_length_m": 2.55,
+   "bypass_shift_out_end_m": 0.83,
+   "bypass_return_start_m": 1.52,
+   "corridor_half_width_m": 0.325,
+   "stop_marker_distance_m": 0.54,
+   "finish_marker_distance_min_m": 0.44,
+   "finish_marker_distance_max_m": 0.62,
+   "conflict_region_width_m": 0.35,
+   "pair_max_skew_s": 0.1,
+   "crossing": "occupied",
+   "intersection_allowed": true,
+   "bypass_allowed": true
+  }
+ }
+}

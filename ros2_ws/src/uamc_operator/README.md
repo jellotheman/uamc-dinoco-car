@@ -35,9 +35,14 @@ every sign, signal head, stop line, crosswalk and bay as the simulator drew them
 planned route. Only the course library reads GraphML and overlay files; the viewer reads the
 export, so a replay of the recording draws the same course. A recording made before this file
 existed, or one without it, shows "the course is not drawn" and the other panels still work.
-Qualification and Basic sessions have no `course` scene entry; their window, layout and
-drawing are exactly as before (the launch test checks that none of the new topics is
-subscribed there).
+Qualification and Basic sessions have no `course` scene entry and are not course sessions: their
+window and layout are as before (the launch test checks that none of the new topics is subscribed
+there). Since T8f-d they are drawn the same way, though: the practice launch writes their
+`course_view.json` too (the practice course's lane, stop line, crossing and finish line from the
+snapshot; no route), and `course_view.cpp` has no lane-segment drawing of its own. The planned
+obstacle is still drawn from the session's scene. A recording made before that, with no course
+view file, is drawn by `legacy_course_model` from the lane segments of its scene block (archives
+only, removed with `uamc_bringup.legacy_scene`).
 
 | Panel | What it shows | Source |
 | --- | --- | --- |
