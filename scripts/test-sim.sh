@@ -193,6 +193,9 @@ for option in ${launch_options[@]+"${launch_options[@]}"}; do
   fi
 done
 repo_root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=lib/render.sh
+source "$repo_root/scripts/lib/render.sh"
+uamc_render_setup
 
 if (( incremental )); then
   if [[ -n "$install_base" ]]; then
@@ -303,13 +306,16 @@ if [[ -n "$install_base" ]]; then
 else
   temp_ws=$(mktemp -d "${TMPDIR:-/tmp}/uamc-sim-ws.XXXXXXXX")
   echo "==> Building clean ROS 2 workspace in $temp_ws"
-  if ! MAKEFLAGS=${MAKEFLAGS:--j2} colcon --log-base "$temp_ws/log" build \
+  # shellcheck source=lib/build.sh
+  source "$repo_root/scripts/lib/build.sh"
+  uamc_build_setup
+  if ! MAKEFLAGS=$UAMC_MAKEFLAGS colcon --log-base "$temp_ws/log" build \
       --base-paths "$repo_root/ros2_ws/src" \
       --build-base "$temp_ws/build" \
       --install-base "$temp_ws/install" \
       --executor sequential \
       --event-handlers console_direct+ \
-      --cmake-args -DBUILD_TESTING=OFF; then
+      --cmake-args -DBUILD_TESTING=OFF "${uamc_cmake_cache_args[@]}"; then
     echo "Clean workspace build failed; build logs kept at $temp_ws" >&2
     exit 1
   fi
@@ -420,15 +426,28 @@ if (( ${#launch_options[@]} > 0 )); then
 fi
 echo "==> Evidence directory: $evidence_dir"
 
+# One short progress line per case, so a run's log shows how far it has got.
+case_total=${#cases[@]}
+case_index=0
+case_started=$SECONDS
+report_case() {
+  local n=${#summary_status[@]}
+  (( n > 0 )) || return 0
+  echo "==> [$case_index/$case_total] ${summary_suite[n-1]} ${summary_case[n-1]}: ${summary_status[n-1]} ($((SECONDS - case_started)) s)"
+}
+
 for spec in "${cases[@]}"; do
+  report_case
   suite=${spec%%:*}
   scenario=${spec#*:}
   case_parent="$evidence_dir/$suite"
   case_dir="$case_parent/$scenario"
   mkdir -p "$case_parent"
+  case_index=$((case_index + 1))
+  case_started=$SECONDS
 
   echo
-  echo "==> [$suite] $scenario"
+  echo "==> [$case_index/$case_total] [$suite] $scenario"
 
   if [[ -e "$case_dir" ]]; then
     summary_suite+=("$suite")
@@ -598,6 +617,7 @@ PY
     summary_detail+=("$verify_msg")
   fi
 done
+report_case
 
 echo
 echo '=== Simulation + Scoring Summary ==='
