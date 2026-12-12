@@ -98,6 +98,9 @@ if [[ "$domain" == 97 || ! "$domain" =~ ^(0|[1-9][0-9]*)$ ]] || (( domain > 232 
 fi
 
 repo_root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=lib/render.sh
+source "$repo_root/scripts/lib/render.sh"
+uamc_render_setup
 if (( incremental )); then
   [[ -z "$install_base" ]] || { echo 'Use either --install-base or --incremental.' >&2; exit 2; }
   if [[ -z "$incremental_dir" ]]; then
