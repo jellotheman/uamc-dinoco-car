@@ -10,6 +10,7 @@
 #include "uamc_mission/arbiter.hpp"
 #include "uamc_mission/rule_handler.hpp"
 #include "uamc_mission/task_policy.hpp"
+#include "uamc_mission/task_runner.hpp"
 
 namespace uamc
 {
@@ -49,9 +50,9 @@ std::unique_ptr<RuleHandler<QualificationEvidence>> make_qualification_handler(
   std::string_view kind, DriveLimits limits);
 
 // One policy instance per admitted run. The caller validates the limits and
-// checks sample freshness and source identity. It builds its handlers from the handler list of
-// the task definition (one: the obstacle stop) and runs them through the arbiter and the hold
-// engine.
+// checks sample freshness and source identity. Its handlers come from the task definition's
+// handler list (one: the obstacle stop) and run on the shared `TaskRunner`; this class only
+// shapes Qualification's evidence.
 class QualificationPolicy
 {
 public:
@@ -69,9 +70,7 @@ public:
   const ArbiterResult & arbiter() const {return arbiter_;}
 
 private:
-  DriveLimits limits_;
-  TaskPolicy task_;
-  HandlerStack<QualificationEvidence> stack_;
+  TaskRunner<QualificationEvidence> runner_;
   ArbiterResult arbiter_;
 };
 }  // namespace uamc

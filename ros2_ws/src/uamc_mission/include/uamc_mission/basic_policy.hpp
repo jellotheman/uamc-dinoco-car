@@ -10,6 +10,7 @@
 #include "uamc_mission/route_cursor.hpp"
 #include "uamc_mission/rule_handler.hpp"
 #include "uamc_mission/task_policy.hpp"
+#include "uamc_mission/task_runner.hpp"
 
 namespace uamc
 {
@@ -125,9 +126,10 @@ struct BasicRunState
 
 // Construct once per admitted Basic run with the validated practice limits and the handler kind
 // IDs of the task definition, in activation order (stop line, crosswalk, bypass, finish marker).
-// Each handler is a small state machine over its own phases; the policy activates the next one
-// when the live one is done (the one place the course's sequence lives), the arbiter combines the
-// live handlers' proposals and the hold engine applies the result.
+// Each handler is a small state machine over its own phases; the shared `TaskRunner` activates the
+// next one when the live one is done, arbitrates, holds and settles. This class is Basic's part
+// only: which evidence counts as lost before the handlers are asked, the along-track position,
+// and the Basic phase of a decision.
 // The adapter supplies original-time, identity-checked evidence and integrated
 // rear-axle motion progress. A live scan can leave a region uncertain. An empty
 // feature distance means that current camera evidence has no associated mark.
@@ -142,23 +144,12 @@ public:
   BasicDecision step(std::int64_t now_ns, const BasicEvidence & evidence);
 
 private:
-  // One arbitrated tick: the proposals, the hold engine, then each handler's settlement.
-  BasicDecision run_tick(
-    std::int64_t now_ns, const BasicEvidence & evidence, std::vector<Proposal> proposals,
-    bool handlers_live);
-  BasicDecision fault(std::int64_t now_ns, const BasicEvidence & evidence, const char * reason);
-  void mark_fault(const char * reason);
-  // The sequence: the next kind of the task definition's list, started at `start_m`. False when
-  // the list is exhausted.
-  bool activate_next(double start_m);
+  // The required evidence the handlers cannot run without, or null when it is all there.
+  const char * lost_evidence(const BasicEvidence & evidence, double position) const;
   const BasicHandler & live() const;
 
   BasicRunState run_;
-  TaskPolicy task_;
-  std::vector<std::string> script_;
-  std::size_t next_handler_{0};
-  HandlerStack<BasicEvidence> stack_;
-  const char * fault_reason_{};
+  TaskRunner<BasicEvidence> runner_;
 };
 }  // namespace uamc
 

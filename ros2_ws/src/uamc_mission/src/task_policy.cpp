@@ -58,17 +58,4 @@ TaskDecision TaskPolicy::step(
     TaskState::Hold;
   return {state, 0.0, hold_->steering_rad, began_hold, fault_};
 }
-
-TaskDecision TaskPolicy::step_continuing(
-  std::int64_t now_ns, ContinuingEvidence evidence,
-  const std::optional<MeasuredMotion> & fresh_motion, double travel_speed_mps, double steering_rad)
-{
-  auto hold = HoldDirective::Wait;
-  if (!evidence.required_observations_current || !fresh_motion) {
-    hold = HoldDirective::RequiredEvidenceLost;
-  } else if (evidence.condition == CourseCondition::Clear && evidence.rule_permits_motion) {
-    hold = HoldDirective::ReleaseWhenStopped;
-  }
-  return step(now_ns, {hold, travel_speed_mps, steering_rad}, fresh_motion);
-}
 }  // namespace uamc

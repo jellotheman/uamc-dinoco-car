@@ -44,9 +44,18 @@ that runs in simulation is the code that runs on the car.
   handler's rule is over and it can be removed. A *constraint* handler can only slow or hold;
   a *maneuver* handler can also own the path. `HandlerStack` keeps the live handlers in
   activation order.
+- **One task runner** (`task_runner.hpp`, T8f-c). `TaskRunner<Evidence>` is the one tick loop
+  every task runs: the live handlers propose, the arbiter combines, a requested standstill
+  restart resets the dwell, the hold engine decides, the handlers settle, and finished handlers
+  are replaced by the next kind of the task's list where the last one stopped. A fault is final
+  for the run: the first one (a handler's, refused path ownership, an exhausted list, or evidence
+  the task adapter found lost) latches and every later tick is a `run` fault with that reason.
+  `QualificationPolicy` and `BasicPolicy` only shape their task's evidence (and Basic's
+  lost-evidence checks and phase); the route tasks (T9 onward) add an evidence type and a
+  factory, not a loop. `TaskPolicy::step_continuing` is gone (it had no caller).
 - **Task handler lists** come from the task definition (`uamc_task`, `handlers`, by kind ID).
-  Each policy builds its stack from that list through its own factory (`make_basic_handler`,
-  `make_qualification_handler`; an unknown kind is refused when the policy is made).
+  The runner builds them through the task's factory (`make_basic_handler`,
+  `make_qualification_handler`; an unknown kind is refused when the runner is made).
   Qualification: `obstacle_stop`. Basic, in order: `stop_line` (APPROACH_STOP,
   STOP_INTERSECTION), `crosswalk` (APPROACH_CROSSWALK, YIELD_CROSSWALK), `bypass`
   (APPROACH_OBSTRUCTION, WAIT_BYPASS, BYPASS, VERIFY_LANE_RETURN; the only maneuver),
@@ -55,7 +64,7 @@ that runs in simulation is the code that runs on the car.
   roundabout come in T9-T11).
 - **One handler style (the contract for a new handler).** A handler owns its own phase and
   state and starts in its own first phase. It never writes another handler's state, and the
-  order handlers run in is **not** in the handlers: `BasicPolicy` (`activate_next`) starts
+  order handlers run in is **not** in the handlers: the `TaskRunner` starts
   the next kind of the definition's list, at the progress the last one stopped, as soon as
   the live one reports `done()`. What one handler must leave for the next (Basic: where the
   conflict area it just left ends) goes through the small shared `BasicRunState`, not a
@@ -66,10 +75,10 @@ that runs in simulation is the code that runs on the car.
   class BasicHandler { bool done() const override {return !owns(run_.phase);} };
   void StopLineHandler::settle(...) { ...; run_.enter(BasicPhase::ApproachCrosswalk, p); }
 
-  // after: a handler owns its phase and says when it is over; the policy sequences the list
+  // after: a handler owns its phase and says when it is over; the runner sequences the list
   class BasicHandler { BasicPhase phase_; bool done_; void hand_on() {done_ = true;} };
   void StopLineHandler::settle(...) { ...; leave_conflict(evidence, d, len); /* done_ = true */ }
-  // BasicPolicy::run_tick: stack_.prune(); if (stack_.empty()) activate_next(progress);
+  // TaskRunner::tick: stack_.prune(); if (stack_.empty()) activate_next(along_track_m);
   ```
   The tick's phase and handler are the live handler's (`BasicDecision`), so a `TaskState`
   epoch never changes handler. Qualification's single handler never finishes.

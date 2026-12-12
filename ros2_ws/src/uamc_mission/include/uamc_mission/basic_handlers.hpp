@@ -15,7 +15,7 @@ namespace uamc
 // The Basic course's rule handlers. Each one owns its own phases, starts in its first phase and
 // reports `done()` when its rule is over; it never writes another handler's state. What a
 // handler leaves for the next (the conflict area it just left) goes through `BasicRunState`, and
-// the order they run in is the task definition's handler list, applied by `BasicPolicy`.
+// the order they run in is the task definition's handler list, applied by the `TaskRunner`.
 class BasicHandler : public RuleHandler<BasicEvidence>
 {
 public:

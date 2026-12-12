@@ -18,10 +18,10 @@ namespace uamc
 // crosswalk, bypass, later signal, roundabout, parking, speed zone). It owns its own phase and
 // state, reports `done()` when its rule is over, and never writes another handler's state. Each
 // tick it is stepped with the current time and its task's evidence and answers with a Proposal.
-// The order handlers run in is the task definition's handler list, and the policy that owns the
-// stack activates the next one when a handler is done. Handlers never
-// command anything: the arbiter combines the proposals, and the hold engine and motion
-// authority still decide what the car does. A handler bug can make the car stop sooner but
+// The order handlers run in is the task definition's handler list, and the `TaskRunner`
+// (task_runner.hpp) activates the next one when a handler is done. Handlers never command
+// anything: the arbiter combines the proposals, and the hold engine and motion authority still
+// decide what the car does. A handler bug can make the car stop sooner but
 // cannot grant motion.
 //
 //   Constraint  can only slow or hold.
@@ -119,7 +119,7 @@ public:
   {
     return {};
   }
-  // Finished: remove it from the stack. The policy then activates the next handler of the task.
+  // Finished: remove it from the stack. The `TaskRunner` then activates the next handler of the task.
   virtual bool done() const = 0;
 };
 
