@@ -198,6 +198,50 @@ summary table and exits non-zero if any case fails.
     `<evidence-dir>/localize/<nominal|wrong_start>/` with the same kinds of
     files (`score.json` holds the per-event verdicts).
 
+## Running checks (people and agents)
+
+How to call the scripts so the build cache works and a long run shows its
+progress. This applies to delegated agents too.
+
+- **Wrap long runs in `run-logged.sh`.** It writes the full output to a log
+  file and prints only short timestamped progress lines: `==>` steps, one
+  `Finished <<< pkg` line per built package, one
+  `==> [3/6] basic uncertain: PASS (58 s)` line per sim case, then the exit
+  code and total time. A background task's output then shows how far it has
+  got. Do not filter or `tail` its output further.
+
+  ```bash
+  ./scripts/run-logged.sh ~/logs/ros.log ./scripts/test-ros.sh --incremental
+  ```
+
+- **Let the scripts pick build directories.** Use the clean gate (no options;
+  a fresh temporary directory) or `--incremental` with its default directory.
+  ccache hashes paths relative to the build directory, so a repeat of either
+  layout hits the cache: a second clean build of the same checkout took 80 s
+  instead of 403 s (2026-12-12, 89% hits, 3 jobs). An ad hoc directory
+  elsewhere, or a different worktree, mostly misses.
+- **Build once, then pass that install to the other gates** with
+  `--install-base DIR/install` or `--incremental`, instead of letting each of
+  `test-sim.sh`, `test-replay.sh` and `test-scorer-compat.sh` build its own.
+- **Compile jobs:** `UAMC_BUILD_JOBS` (default 4) sets `make -j`. Each C++
+  job can take 1–1.5 GB, so keep jobs × 1.5 GB under the WSL memory limit
+  (`memory=` in `%UserProfile%\.wslconfig`; this machine uses 8 GB). A
+  build that dies with no compiler error was usually killed for memory: lower
+  the jobs.
+- **Rendering:** under WSL with a GPU, the sim scripts render Gazebo cameras
+  on the GPU through Mesa's d3d12 driver (`UAMC_SIM_RENDER=gpu`, adapter
+  `UAMC_SIM_GPU`, default `NVIDIA`). `UAMC_SIM_RENDER=cpu` forces software
+  rendering; without `/dev/dxg` the scripts use the CPU. The run prints
+  `==> Sim rendering: ...`, and `~/.gz/rendering/ogre2.log` names the
+  `GL_RENDERER`. On the Intermediate course the GPU halved the CPU time
+  (223 s to 119 s) at about the same wall time, since sims run at real time.
+  This is a test-machine setting only; the car does not use it.
+- **One heavy job at a time.** Do not run two builds or two Gazebo sessions at
+  once on this machine; run gates one after another. Give each concurrent
+  ROS run its own `--domain`, never 97.
+- **Stop the ROS daemon for your domain afterwards** and leave no background
+  processes.
+
 ## Fast development loop (opt-in)
 
 Use these options while iterating on a change. They give faster feedback but
@@ -223,9 +267,11 @@ Clean builds are about 73% of a combined run. The slow packages are
 `test_sensor_bridge_node` (12 s), `test_terminal_continuity` in
 `uamc_authority` (12 s) and `mission_authority_contract_test` (11 s). Those
 waits are real timing windows (stale timeouts, freshness windows, serial port
-reopen), not padding, so they are not shortened. Keep the build sequential at
-`-j2`: one build peaks at about 2.5 GB, and parallel package builds have been
-OOM-killed on this machine.
+reopen), not padding, so they are not shortened. Keep the build sequential
+(`--executor sequential`): at `-j2` one build peaked at about 2.5 GB, and
+parallel package builds have been OOM-killed on this machine. The compile jobs
+inside a package are set by `UAMC_BUILD_JOBS` (see
+[Running checks](#running-checks-people-and-agents)).
 
 ### Commands
 
@@ -261,8 +307,9 @@ OOM-killed on this machine.
 - `--build-only` updates the workspace without testing; `test-sim.sh
   --incremental` uses it.
 - If [ccache](https://ccache.dev/) is installed (`sudo apt install ccache`),
-  incremental builds use it automatically (cache in `~/.cache/ccache`, or
-  `$CCACHE_DIR`). It mostly helps after branch switches.
+  every build (clean or incremental, in every script) uses it automatically
+  (cache in `~/.cache/ccache`, or `$CCACHE_DIR`). See
+  [Running checks](#running-checks-people-and-agents) for what makes it hit.
 - To start fresh, delete the directory that the script prints as
   `Incremental output:`. Do this after removing or renaming a package, since
   its old install stays in place.
