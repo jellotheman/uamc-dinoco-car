@@ -90,14 +90,17 @@ roundabouts:
       - {id: rb1_exit_405, edge: 1439}
       - {id: rb1_exit_332, edge: 1361}
 
-# Two of the five bays drawn on the south side of the bottom road (on the left in
-# keep-left): the two westmost, between the drawn separators at x 9.012, 9.798 and
-# 10.583, inside the lines at y 0.37 and 0.722 (76.5 x 35 cm inside the paint).
+# Three of the five bays drawn on the south side of the bottom road (on the left in
+# keep-left): the three westmost, between the drawn separators at x 9.012, 9.798, 10.583 and
+# 11.369, inside the lines at y 0.37 and 0.722 (76.5 x 35 cm inside the paint). The parking task
+# (T11) parks in bay_s2 between bay_s1 and bay_s3, which the sim fills with parked cars.
 parking_bays:
   - {id: bay_s1, edge: 1257, side: left, x: 9.405, y: 0.546, yaw_rad: 3.1416,
      length_m: 0.765, width_m: 0.35, entry: either}
   - {id: bay_s2, edge: 1259, side: left, x: 10.19, y: 0.546, yaw_rad: 3.1416,
      length_m: 0.765, width_m: 0.35, entry: reverse}
+  - {id: bay_s3, edge: 1261, side: left, x: 10.975, y: 0.546, yaw_rad: 3.1416,
+     length_m: 0.765, width_m: 0.35, entry: either}
 
 zones:
   # Sim-only junction exit on the northbound movement. The edge binds the

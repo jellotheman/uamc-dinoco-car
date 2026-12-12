@@ -118,6 +118,8 @@ protected:
   virtual bool use_sim_clock() const {return false;}
   virtual bool basic_task() const {return false;}
   virtual bool signal_task() const {return false;}
+  virtual bool parking_task() const {return false;}
+  bool route_task() const {return signal_task() || parking_task();}
   virtual bool activate_run() const {return true;}
   virtual bool auto_setup_phase() const {return true;}
 
@@ -135,12 +137,14 @@ protected:
       {"footprint_half_width", 0.125}, {"standstill_dwell_s", standstill_dwell()},
       {"command_timeout_s", command_timeout()},
       {"sensor_timeout_s", sensor_timeout()}, {"use_sim_time", use_sim_clock()},
-      {"task", signal_task() ? "signal_junction" : basic_task() ? "basic_heat" : "obstacle_stop"},
+      {"task", signal_task() ? "signal_junction" : parking_task() ? "parking" :
+        basic_task() ? "basic_heat" : "obstacle_stop"},
       {"route_id", "route"},
       {"graph_file", std::string(UAMC_COURSE_DATA_DIR) + "/Competition_track_graph.graphml"},
       {"overlay_file", std::string(UAMC_COURSE_DATA_DIR) + "/practice_intermediate_section_overlay.yaml"},
-      {"route_start_id", "start_route"}, {"route_via", std::vector<std::string>{"318", "333"}},
-      {"route_to", "227"}, {"route_min_radius_m", 0.411}, {"route_spacing_m", 0.05}
+      {"route_start_id", parking_task() ? "start_bays" : "start_route"},
+      {"route_via", parking_task() ? std::vector<std::string>{} : std::vector<std::string>{"318", "333"}},
+      {"route_to", parking_task() ? "226" : "227"}, {"route_min_radius_m", 0.411}, {"route_spacing_m", 0.05}
     });
     options.use_clock_thread(false);
     authority_ = uamc::make_motion_authority(options);
@@ -154,13 +158,13 @@ protected:
       clock_ = node_->create_publisher<rosgraph_msgs::msg::Clock>("/clock", rclcpp::ClockQoS());
     }
     route_ = node_->create_publisher<uamc_interfaces::msg::RouteProgress>("/localization/route_progress", 5);
-    if (signal_task()) {
+    if (route_task()) {
       uamc_course::RouteSetup setup;
       setup.graph_file = std::string(UAMC_COURSE_DATA_DIR) + "/Competition_track_graph.graphml";
       setup.overlay_file = std::string(UAMC_COURSE_DATA_DIR) + "/practice_intermediate_section_overlay.yaml";
-      setup.start_id = "start_route";
-      setup.via = {"318", "333"};
-      setup.to = "227";
+      setup.start_id = parking_task() ? "start_bays" : "start_route";
+      setup.via = parking_task() ? std::vector<std::string>{} : std::vector<std::string>{"318", "333"};
+      setup.to = parking_task() ? "226" : "227";
       setup.reference.min_radius_m = 0.411;
       setup.reference.spacing_m = 0.05;
       signal_route_ = uamc_course::build_course_route(setup);
@@ -244,7 +248,7 @@ protected:
       executor_->spin_some();
     }
     last_readiness_stamp_ = now;
-    if (signal_task() && signal_refresh_) {
+    if (route_task() && signal_refresh_) {
       uamc_interfaces::msg::RouteProgress progress;
       progress.header.stamp = now;
       progress.header.frame_id = "map";
@@ -308,11 +312,18 @@ protected:
       task.header.stamp = now;
       task.header.frame_id = "base_link";
       task.identity = intent.identity;
-      task.task_id = "signal_junction";
+      task.task_id = parking_task() ? "parking" : "signal_junction";
       task.handler = "signal";
       task.hold = hold;
-      task.epoch = 1;
+      // A change of hold opens a new epoch.
+      if (hold != last_signal_hold_) {
+        last_signal_hold_ = hold;
+        ++signal_epoch_count_;
+        signal_epoch_ = now;
+      }
+      task.epoch = signal_epoch_count_;
       task.epoch_since = signal_epoch_;
+      task.reverse_allowed = state_allows_reverse_;
       task.progress_m = signal_s_m_;
       task.finish_status = TaskState::FINISH_IN_BAND;
       task.sources.resize(1);
@@ -474,6 +485,8 @@ protected:
   std::optional<uamc_course::CourseRoute> signal_route_;
   builtin_interfaces::msg::Time signal_epoch_;
   bool signal_refresh_{false};
+  bool last_signal_hold_{true};
+  std::uint32_t signal_epoch_count_{1};
   double signal_s_m_{0.0};
   rclcpp::Publisher<CourseFeatures>::SharedPtr course_;
   rclcpp::Subscription<Status>::SharedPtr status_sub_;
@@ -552,6 +565,87 @@ TEST_F(SignalAuthority, ARouteEdgeThatDoesNotMatchProgressCannotStart)
   refresh();
   publish_route(Progress::LOCALISED, "1069");
   EXPECT_FALSE(call(Control::Request::REGISTER).accepted);
+}
+
+// The parking task is the only one that may reverse, and only while its state allows it.
+class ParkingAuthority : public SignalAuthority
+{
+protected:
+  bool signal_task() const override {return false;}
+  bool parking_task() const override {return true;}
+
+  void start_run()
+  {
+    using Progress = uamc_interfaces::msg::RouteProgress;
+    const auto first_edge = std::to_string(signal_route_->path->edge_offset_of_s(0.0)->first);
+    refresh();
+    publish_route(Progress::UNINITIALISED, first_edge);
+    pump_for(70ms);
+    ASSERT_TRUE(status_.ready) << status_.reason;
+    const auto arm = call(Control::Request::ARM, status_.revision);
+    ASSERT_TRUE(arm.accepted) << arm.reason;
+    arm_ = arm.arm_id;
+    publish_route(Progress::LOCALISED, first_edge);
+    const auto registration = call(Control::Request::REGISTER);
+    ASSERT_TRUE(registration.accepted) << registration.reason;
+    signal_refresh_ = true;
+    hold_for(80ms);
+  }
+
+  // Drives with the hold released for `duration` and the car measured at `speed`.
+  void drive_for(Clock::duration duration, double speed = 0.0)
+  {
+    const auto end = Clock::now() + duration;
+    do {
+      refresh(Assessment::CLEAR, false);
+      feedback(speed);
+      pump_for(8ms);
+    } while (Clock::now() < end);
+  }
+
+  double lowest_authorized_speed() const
+  {
+    double lowest = 0.0;
+    for (const auto & drive : authorized_log_) {
+      lowest = std::min(lowest, static_cast<double>(drive.command.drive.speed));
+    }
+    return lowest;
+  }
+};
+
+TEST_F(ParkingAuthority, ARearRequestIsRefusedWhenTheStateDoesNotAllowReverse)
+{
+  start_run();
+  reverse_request_ = true;
+  drive_for(400ms);
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_EQ(lowest_authorized_speed(), 0.0);
+}
+
+TEST_F(ParkingAuthority, ReversesOnlyAtStandstillByMagnitudeAndStopsBeforeGoingForward)
+{
+  start_run();
+  state_allows_reverse_ = true;
+  reverse_request_ = true;
+  // The car is still measured moving: the reverse waits for standstill.
+  drive_for(100ms, 0.1);
+  EXPECT_EQ(lowest_authorized_speed(), 0.0);
+  EXPECT_FALSE(status_.permitted);
+  // At standstill it reverses, within the stated magnitude.
+  drive_for(250ms);
+  EXPECT_TRUE(status_.permitted) << status_.reason;
+  EXPECT_LT(lowest_authorized_speed(), 0.0);
+  EXPECT_GE(lowest_authorized_speed(), -0.12);
+  // A forward request while backing is brought through zero before it may go forward.
+  reverse_request_ = false;
+  authorized_log_.clear();
+  drive_for(150ms);
+  bool saw_zero = false;
+  for (const auto & drive : authorized_log_) {
+    saw_zero = saw_zero || drive.command.drive.speed == 0.0;
+    if (!saw_zero) {EXPECT_LE(drive.command.drive.speed, 0.0);}
+  }
+  EXPECT_TRUE(saw_zero);
 }
 
 TEST_F(SignalAuthority, CurrentRouteRenewalsPreserveFinishDwell)
@@ -1096,7 +1190,7 @@ protected:
   {
     const auto now = node_->now();
     last_readiness_stamp_ = now;
-    if (signal_task() && signal_refresh_) {
+    if (route_task() && signal_refresh_) {
       uamc_interfaces::msg::RouteProgress progress;
       progress.header.stamp = now;
       progress.header.frame_id = "map";

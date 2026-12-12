@@ -69,3 +69,38 @@ TEST(SignalObservations, RingIsClearOrOccupiedOnlyWhenFullyObserved)
   EXPECT_EQ(uamc::ring_observations(zones, "ring").ring, uamc_assessment::Coverage::Unknown);
   EXPECT_EQ(uamc::ring_observations(zones, "other").ring, uamc_assessment::Coverage::Unknown);
 }
+
+TEST(SignalObservations, BayIsFreeOrOccupiedOnlyWhenFullyObservedAndUnambiguous)
+{
+  using uamc_assessment::Coverage;
+  uamc_interfaces::msg::BayObservation bays;
+  bays.meta.valid = true;
+  bays.header.stamp.sec = 9;
+  uamc_interfaces::msg::BayState bay;
+  bay.bay_id = "bay_s2";
+  bay.occupancy = bay.FREE;
+  bay.coverage = 1.0;
+  bay.confidence = 1.0;
+  bays.bays.push_back(bay);
+  auto result = uamc::bay_observations(bays, "bay_s2");
+  EXPECT_EQ(result.bay, Coverage::Clear);
+  EXPECT_EQ(result.bay_stamp_ns, 9'000'000'000);
+  bays.bays[0].occupancy = bay.OCCUPIED;
+  EXPECT_EQ(uamc::bay_observations(bays, "bay_s2").bay, Coverage::Occupied);
+  // Unknown, partly seen, another bay, a doubled bay and an invalid observation are all unknown.
+  bays.bays[0].occupancy = bay.UNKNOWN;
+  EXPECT_EQ(uamc::bay_observations(bays, "bay_s2").bay, Coverage::Unknown);
+  bays.bays[0].occupancy = bay.FREE;
+  bays.bays[0].coverage = 0.9;
+  EXPECT_EQ(uamc::bay_observations(bays, "bay_s2").bay, Coverage::Unknown);
+  bays.bays[0].coverage = 1.0;
+  EXPECT_EQ(uamc::bay_observations(bays, "bay_s1").bay, Coverage::Unknown);
+  bays.bays[0].confidence = 0.0;
+  EXPECT_EQ(uamc::bay_observations(bays, "bay_s2").bay, Coverage::Unknown);
+  bays.bays[0].confidence = 1.0;
+  bays.bays.push_back(bays.bays[0]);
+  EXPECT_EQ(uamc::bay_observations(bays, "bay_s2").bay, Coverage::Unknown);
+  bays.bays.pop_back();
+  bays.meta.valid = false;
+  EXPECT_EQ(uamc::bay_observations(bays, "bay_s2").bay, Coverage::Unknown);
+}

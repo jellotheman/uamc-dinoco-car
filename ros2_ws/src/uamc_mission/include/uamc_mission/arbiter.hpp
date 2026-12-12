@@ -30,6 +30,8 @@ struct ArbiterResult
   std::string cap_owner;
   // The one maneuver that owns the path; empty means the lane does.
   std::string path_owner;
+  // The path owner drives backward.
+  bool reverse{false};
   // Steering handed to the hold engine: the hold owner's, else the path owner's, else the
   // narrator's, else the lane's.
   double steering_rad{0.0};

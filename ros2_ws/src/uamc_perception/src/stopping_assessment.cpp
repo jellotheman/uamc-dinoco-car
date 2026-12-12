@@ -238,8 +238,13 @@ private:
       const auto transform = scan_transform(scan);
       const uamc_assessment::Scan scan_values{
         scan.angle_min, scan.angle_increment, scan.range_min, scan.range_max, scan.ranges};
-      const auto geometry = uamc_assessment::assess(
-        scan_values, transform, footprint_, std::tan(result.steering_rad) / wheelbase_, horizon_);
+      // A request for negative speed (parking, the only task whose state allows it) is assessed
+      // along its rear arc; the matching to the request is by stamp and steering as ever.
+      const double curvature = std::tan(result.steering_rad) / wheelbase_;
+      const bool backing = request && request->command.drive.speed < 0.0;
+      const auto geometry = backing ?
+        uamc_assessment::assess_reverse(scan_values, transform, footprint_, curvature, horizon_) :
+        uamc_assessment::assess(scan_values, transform, footprint_, curvature, horizon_);
       result.coverage = static_cast<uint8_t>(geometry.coverage);
       result.horizon_m = geometry.horizon_m;
       result.contact_travel_m = geometry.contact_travel_m;

@@ -71,6 +71,9 @@ struct Proposal
   // A maneuver asks to own the path; `steering_rad` is then its steering. Any handler may also
   // set `steering_rad` as the steering to freeze if its hold begins.
   bool owns_path{false};
+  // The path owner drives it backward (negative speed): only the parking maneuver. The arbiter
+  // passes the path owner's flag on and ignores everyone else's.
+  bool reverse{false};
   std::optional<double> steering_rad;
   Narrative narrative;
   // The measured standstill the dwell counted no longer applies (for example, the obstacle the

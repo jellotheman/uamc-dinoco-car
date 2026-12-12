@@ -4,6 +4,7 @@
 #include <cmath>
 #include <string>
 
+#include "uamc_interfaces/msg/bay_observation.hpp"
 #include "uamc_interfaces/msg/signal_observation.hpp"
 #include "uamc_interfaces/msg/zone_observation.hpp"
 #include "uamc_mission/signal_handler.hpp"
@@ -91,6 +92,33 @@ inline RouteEvidence ring_observations(
   const auto ring = zone_observation(zones, ring_id);
   result.ring = ring.coverage;
   result.ring_stamp_ns = ring.stamp_ns;
+  return result;
+}
+
+// The assigned bay for the parking task: Clear (free) or Occupied only when exactly one matching
+// bay state was fully observed with a valid confidence; anything else is unknown. Freshness is
+// the handler's check.
+inline RouteEvidence bay_observations(
+  const uamc_interfaces::msg::BayObservation & bays, const std::string & bay_id)
+{
+  RouteEvidence result;
+  if (!bays.meta.valid) {return result;}
+  const uamc_interfaces::msg::BayState * match = nullptr;
+  for (const auto & item : bays.bays) {
+    if (item.bay_id != bay_id) {continue;}
+    if (match) {return result;}
+    match = &item;
+  }
+  using State = uamc_interfaces::msg::BayState;
+  if (match && std::isfinite(match->confidence) && match->confidence > 0.0 &&
+    match->confidence <= 1.0 && std::isfinite(match->coverage) && match->coverage == 1.0F)
+  {
+    if (match->occupancy == State::FREE) {result.bay = uamc_assessment::Coverage::Clear;}
+    if (match->occupancy == State::OCCUPIED) {result.bay = uamc_assessment::Coverage::Occupied;}
+    if (result.bay != uamc_assessment::Coverage::Unknown) {
+      result.bay_stamp_ns = stamp_ns(bays.header.stamp);
+    }
+  }
   return result;
 }
 }  // namespace uamc

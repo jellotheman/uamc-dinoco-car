@@ -4,6 +4,7 @@
 #include <optional>
 
 #include "uamc_assessment/assessment.hpp"
+#include "uamc_mission/parking_plan.hpp"
 #include "uamc_mission/rule_handler.hpp"
 #include "uamc_mission/stop_target.hpp"
 
@@ -37,6 +38,15 @@ struct RouteEvidence
   // The roundabout task's ring zone (RoundaboutHandler); the signal task leaves it unknown.
   uamc_assessment::Coverage ring{uamc_assessment::Coverage::Unknown};
   std::int64_t ring_stamp_ns{0};
+  // The parking task's assigned bay (ParkingHandler): Clear is free. Unknown covers an unseen,
+  // stale or partly seen bay, which is judged by `bay_stamp_ns` like the other observations.
+  uamc_assessment::Coverage bay{uamc_assessment::Coverage::Unknown};
+  std::int64_t bay_stamp_ns{0};
+  // The car's rear axle and the bay's centre in one fixed frame (odom), and the measured speed;
+  // each is set only while its source is current.
+  std::optional<AxlePose> car;
+  std::optional<AxlePose> bay_centre;
+  std::optional<double> speed_mps;
 };
 
 class SignalHandler : public RuleHandler<RouteEvidence>

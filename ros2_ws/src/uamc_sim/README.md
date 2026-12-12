@@ -323,6 +323,13 @@ and builds the route itself. Overlay items added for the route (practice data):
 the start `start_route`, yield line `sl_ring_318`, signs `sign_roundabout_318` and
 `sign_parking_bays`, and the ring exit `rb1_exit_332`.
 
+The parking task (T11, sim only) uses the manifest's `parking` block: the start `start_bays`, the bay
+`bay_s2` between `bay_s1` and the new overlay bay `bay_s3` (practice data, edge 1261, the third drawn bay),
+and the route on to node 226. `parking_scenarios` turns a case (`free`, `occupied`, `uncertain`) into a
+manifest with `parked_cars` (small static boxes in the neighbours, and in the bay when occupied; fewer and
+smaller than the bay, standing in for the organiser's cars) and the truth observer's `occupied_bays` and
+`unknown_bays`.
+
 ## Truth observer (sim only)
 
 `uamc_sim/truth_observer` (C++, `uamc_sim` package) is a sim-only node
@@ -378,6 +385,7 @@ default); the other values are node parameters.
 | `landmark_range_m`, `area_range_m` | 1.5, 1.5 | Range for floor paint, and for bays and zones |
 | `max_view_angle_rad` | 1.309 (75 degrees) | How far off its normal a sign or head may be seen |
 | `occupied_bays`, `occupied_zones` | empty | Overlay IDs reported as occupied (the hook for placed objects) |
+| `unknown_bays` | empty | Bays reported seen but with unknown occupancy and no confidence (the parking `uncertain` case; sim only) |
 | `occupied_until_zones`, `occupied_until_s` | empty, 0 | Zones occupied until that sim time, then clear (the roundabout `wait` case's ring car; sim only) |
 
 **Hard guard.** The node reads `session_file` before it does anything else and

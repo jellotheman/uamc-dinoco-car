@@ -58,6 +58,15 @@ authority and recorder against the truth observer. `./scripts/test-sim.sh signal
 `score_roundabout` (events keyed by overlay IDs; `roundabout_events.py` reuses the signal evaluator's
 yield-line checks). Neither is a car check.
 
+`task:=parking parking_case:=free|occupied|uncertain` is the sim-only T11 task: reverse into `bay_s2`
+between two parked box cars (the `occupied` case also parks one in the bay; `uncertain` makes the truth
+observer unable to tell). `./scripts/test-sim.sh parking` runs the three cases and `score_parking`
+(`parking_events.py`) judges each from sim truth: the free case by the final footprint inside the marks
+with at least 1 cm to every line, heading within 8 degrees (the parking task definition owns both, provisional; the scorer reads them from the task registry), standstill, and no contact with the parked
+cars; the refusals by never entering, holding on the road, the recorded reason and the bay observation.
+The criteria are provisional. Motion authority grants a negative speed only to this task, and the sim
+adapter passes it on; there is no reverse on the physical adapter. Not a car check.
+
 ## Basic Heat practice
 
 Select the labeled Basic course explicitly.
@@ -231,7 +240,7 @@ under `scored_landmarks` (renamed `scored_events` when the second kind arrives),
 kind, so the verdict, `score_course`, and the smoke test pick the new event up with no new
 scorer. The manifest a course is scored from is the one recorded with the run (`scene_manifest` in `course_view.json`, beside `session.json`); a recording without it is scored against the installed manifest, with a warning. The one evaluator that exists, `landmark_passed`, takes the crossing from the simulator's truth, not a detector: the first `/sim/route_truth` sample at or beyond the landmark's route position (`planned_route.landmarks` in the recorded snapshot). It checks the landmark is on the route, was reached, and came after the
 previous landmark of the route; the demonstrator is the course smoke
-(`test-sim.sh course`), which records its drive and scores it. `score_signal` and `score_roundabout` (see Sim-only route tasks) score T9 and T10; nothing scores parking yet (T11).
+(`test-sim.sh course`), which records its drive and scores it. `score_signal` and `score_roundabout` (see Sim-only route tasks) score T9 and T10; `score_parking` scores T11.
 
 ## Isolated replay
 

@@ -21,11 +21,13 @@
 #include "uamc_interfaces/msg/authority_status_v2.hpp"
 #include "uamc_interfaces/msg/drive_intent_v2.hpp"
 #include "uamc_interfaces/msg/drive_request_v2.hpp"
+#include "uamc_interfaces/msg/bay_observation.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
 #include "uamc_interfaces/msg/route_progress.hpp"
 #include "uamc_interfaces/msg/signal_observation.hpp"
 #include "uamc_interfaces/msg/zone_observation.hpp"
 #include "uamc_course/course_route.hpp"
+#include "uamc_mission/parking_handler.hpp"
 #include "uamc_mission/roundabout_handler.hpp"
 #include "uamc_mission/signal_handler.hpp"
 #include "uamc_mission/signal_observations.hpp"
@@ -104,8 +106,9 @@ public:
     const bool qualification_rules = task_->has_handler(kinds::ObstacleStop);
     const bool course_rules = task_->has_handler(kinds::StopLine) || task_->has_handler(kinds::Bypass);
     const bool signal_rules = task_->has_handler(kinds::Signal);
-    // The route tasks (signal, roundabout) drive the course reference with their own handlers.
-    const bool route_rules = signal_rules || task_->has_handler(kinds::Roundabout);
+    // The route tasks (signal, roundabout, parking) drive the course reference with their own handlers.
+    const bool parking_rules = task_->has_handler(kinds::Parking);
+    const bool route_rules = signal_rules || task_->has_handler(kinds::Roundabout) || parking_rules;
     if (static_cast<int>(qualification_rules) + static_cast<int>(course_rules) +
       static_cast<int>(route_rules) != 1) {
       throw std::invalid_argument("Practice task handlers match neither course policy");
@@ -118,10 +121,10 @@ public:
       route_id_ = declare_parameter("route_id", std::string("route"));
       if (signal_rules) {
         signal_binding_ = signal_route(*route_->course, *route_->path, route_->edges);
-      } else {
+      } else if (!parking_rules) {
         roundabout_binding_ = roundabout_route(*route_->course, *route_->path, route_->edges);
       }
-      if (route_id_.empty() || (!signal_binding_ && !roundabout_binding_)) {
+      if (route_id_.empty() || (!signal_binding_ && !roundabout_binding_ && !parking_rules)) {
         throw std::invalid_argument(
           "Route task route has no unambiguous signal and exit, or roundabout yield line and ring");
       }
@@ -203,11 +206,21 @@ public:
         route_finish_tolerance_m_ >= route_->path->length()) {
         throw std::invalid_argument("Invalid route task footprint");
       }
+      if (parking_rules) {
+        setup_parking();
+      }
       route_sub_ = create_subscription<uamc_interfaces::msg::RouteProgress>(
         "/localization/route_progress", 5,
         [this](const uamc_interfaces::msg::RouteProgress & message) {
           route_progress_.update(message, message.header.stamp);
         });
+      if (parking_rules) {
+        bays_sub_ = create_subscription<uamc_interfaces::msg::BayObservation>(
+          "/perception/bays", 5,
+          [this](const uamc_interfaces::msg::BayObservation & message) {
+            bays_.update(message, message.header.stamp);
+          });
+      }
       if (signal_rules) {
         signal_sub_ = create_subscription<uamc_interfaces::msg::SignalObservation>(
           "/perception/signals", 5,
@@ -327,6 +340,49 @@ public:
   }
 
 private:
+  // The parking task's assigned bay, maneuver tuning and its own reverse tracker (a pure pursuit
+  // with a short lookahead; the reverse path is mirrored for it, see `parking_reference`).
+  void setup_parking()
+  {
+    const auto bay_id = declare_parameter("parking_bay", std::string{});
+    parking_config_.footprint = {footprint_front_m_, footprint_rear_m_,
+      declare_parameter<double>("footprint_half_width")};
+    // The finish criteria are the task definition's, the same ones the offline scorer reads.
+    parking_config_.finish_clearance_m = task_->finish.bay_min_clearance_m;
+    parking_config_.finish_heading_rad = task_->finish.bay_max_heading_rad;
+    auto & tuning = parking_config_.tuning;
+    tuning.radius_m = declare_parameter("parking_radius_m", tuning.radius_m);
+    tuning.tail_m = declare_parameter("parking_tail_m", tuning.tail_m);
+    tuning.start_margin_m = declare_parameter("parking_start_margin_m", tuning.start_margin_m);
+    tuning.look_m = declare_parameter("parking_look_m", tuning.look_m);
+    parking_config_.cruise_mps = drive_limits_.cruise_speed_mps;
+    parking_config_.reverse_mps = declare_parameter("parking_speed_mps", parking_config_.reverse_mps);
+    parking_config_.evidence_timeout_ns = static_cast<std::int64_t>(timeout_ * 1e9);
+    parking_config_.standstill_dwell_ns =
+      static_cast<std::int64_t>(drive_limits_.standstill_dwell_s * 1e9);
+    parking_config_.standstill_speed_mps = drive_limits_.standstill_speed_mps;
+    const double positive[] = {parking_config_.footprint.half_width_m, tuning.radius_m,
+      tuning.tail_m, tuning.look_m, parking_config_.reverse_mps};
+    if (bay_id.empty() || !std::all_of(std::begin(positive), std::end(positive),
+        [](double value) {return std::isfinite(value) && value > 0.0;}) ||
+      !std::isfinite(tuning.start_margin_m) || tuning.start_margin_m < 0.0 ||
+      parking_config_.reverse_mps > drive_limits_.cruise_speed_mps)
+    {
+      throw std::invalid_argument("Invalid parking bay or maneuver parameters");
+    }
+    parking_binding_ = parking_route(
+      *route_->course, *route_->path, bay_id, parking_config_.footprint, tuning);
+    if (!parking_binding_) {
+      throw std::invalid_argument(
+        "The parking bay is unknown, forward-only, or the route does not run along it");
+    }
+    auto config = tracking_config_;
+    config.name = "parking";
+    config.lookahead_m = declare_parameter("parking_lookahead_m", 0.25);
+    config.parameters_file.clear();
+    parking_tracker_ = load_tracker("uamc_tracking/PurePursuitTracker", config);
+  }
+
   std::optional<std::uint64_t> reserve_start(const std::string & arm_id, const std::string & run_id)
   {
     if (!register_->service_is_ready()) {return std::nullopt;}
@@ -466,6 +522,9 @@ private:
           if (kind == uamc::task::handler_kind::RouteFinish) {
             return std::make_unique<RouteFinishHandler>(
               route_->path->length(), route_finish_tolerance_m_, drive_limits_.cruise_speed_mps);
+          }
+          if (kind == uamc::task::handler_kind::Parking && parking_binding_) {
+            return std::make_unique<ParkingHandler>(*parking_binding_, parking_config_);
           }
           if (kind == uamc::task::handler_kind::Roundabout && roundabout_binding_) {
             return std::make_unique<RoundaboutHandler>(roundabout_binding_->line,
@@ -655,6 +714,54 @@ private:
     drive_terminal(decision);
   }
 
+  // The car's rear axle in the odom frame from the newest odom -> base_link transform, when it is
+  // current (the maneuver's own pose: it never goes through the route estimate).
+  std::optional<AxlePose> car_in_odom(std::int64_t now_ns)
+  {
+    try {
+      const auto tf = transforms_->lookupTransform("odom", "base_link", tf2::TimePointZero);
+      if (!current_stamp(tf.header.stamp, now_ns, timeout_)) {return std::nullopt;}
+      return AxlePose{tf.transform.translation.x, tf.transform.translation.y,
+        yaw_of(tf.transform.rotation)};
+    } catch (const tf2::TransformException &) {
+      return std::nullopt;
+    }
+  }
+
+  // The assigned bay's centre in the odom frame now: the overlay pose moved by map -> odom.
+  std::optional<AxlePose> bay_in_odom()
+  {
+    try {
+      const auto tf = transforms_->lookupTransform("odom", "map", tf2::TimePointZero);
+      const double yaw = yaw_of(tf.transform.rotation);
+      const double c = std::cos(yaw);
+      const double s = std::sin(yaw);
+      const auto & bay = parking_binding_->bay.centre;
+      return AxlePose{tf.transform.translation.x + c * bay.x - s * bay.y,
+        tf.transform.translation.y + s * bay.x + c * bay.y,
+        uamc_assessment::wrap_angle(bay.yaw + yaw)};
+    } catch (const tf2::TransformException &) {
+      return std::nullopt;
+    }
+  }
+
+  // The reverse reference of the parking maneuver as a forward tracker takes it (mirrored in x,
+  // see parking_plan.hpp) and the steering it gives. Empty steering with the reason otherwise.
+  TrackResult parking_reference(const ParkingHandler & parking, const AxlePose & car, std::int64_t now_ns)
+  {
+    const auto reference = parking.reverse_reference(car);
+    if (!reference || reference->points.size() < 2) {
+      return {std::nullopt, CannotTrack{TrackFailure::NoReference, "no bay path ahead"}};
+    }
+    ReferencePath path;
+    path.stamp_ns = now_ns;
+    path.id = ++parking_path_id_;
+    for (const auto & point : reference->points) {
+      path.poses.push_back({point.x, point.y, 0.0});
+    }
+    return track_path(*parking_tracker_, path, now_ns);
+  }
+
   void drive_route(const rclcpp::Time & time)
   {
     const auto now_ns = time.nanoseconds();
@@ -665,7 +772,30 @@ private:
       route_cursor_from_progress(*progress) : std::nullopt;
     std::optional<double> steering;
     std::string track_reason = "Route position unavailable or not localised";
-    if (cursor && cursor->localised()) {
+    RouteEvidence evidence;
+    std::optional<AxlePose> car;
+    if (parking_binding_) {
+      if (bays_.value && bays_.current(now_ns, timeout_)) {
+        evidence = bay_observations(*bays_.value, parking_binding_->bay_id);
+      }
+      car = car_in_odom(now_ns);
+      evidence.car = car;
+      evidence.bay_centre = bay_in_odom();
+      if (const auto motion = fresh_motion(now_ns)) {evidence.speed_mps = motion->speed_mps;}
+    }
+    // Reversing into the bay is steered from the bay's own plan, not from the route.
+    const auto * parking = parking_binding_ && !route_runner_->fault_reason() ?
+      dynamic_cast<const ParkingHandler *>(&route_runner_->live()) : nullptr;
+    const bool maneuver = parking && (parking->phase() == ParkingPhase::Reversing ||
+      parking->phase() == ParkingPhase::Correcting);
+    if (maneuver) {
+      track_reason = "Bay position unavailable";
+      if (car) {
+        const auto tracked = parking_reference(*parking, *car, now_ns);
+        if (tracked.steering) {steering = tracked.steering->steering_rad;}
+        else if (tracked.failure) {track_reason = tracked.failure->reason;}
+      }
+    } else if (cursor && cursor->localised()) {
       try {
         const auto tf = transforms_->lookupTransform("odom", "map",
           tf2::TimePoint(std::chrono::nanoseconds(stamp_ns(route_progress_.stamp))));
@@ -684,7 +814,6 @@ private:
         track_reason = error.what();
       }
     }
-    RouteEvidence evidence;
     if (signal_binding_ && signals_.value && zones_.value) {
       evidence = signal_observations(*signals_.value, *zones_.value, signal_binding_->signal_id,
         signal_binding_->movement_id, signal_binding_->exit_zone_id);
@@ -699,9 +828,12 @@ private:
       decision.speed_mps = 0.0;
     }
     state_.phase = tick.arbiter.narrative.activity;
-    state_.reason = steering ? tick.arbiter.narrative.reason : "Cannot track course: " + track_reason;
+    state_.reason = steering || decision.state != TaskState::Travel ?
+      tick.arbiter.narrative.reason : "Cannot track course: " + track_reason;
     if (cursor) {state_.progress_m = std::max(state_.progress_m, cursor->route_s_m);}
-    publish_command(time, decision, steering.value_or(0.0));
+    // The maneuver's travel is backward; its odometry progress (distance driven) keeps growing.
+    const bool backward = tick.arbiter.reverse && decision.state == TaskState::Travel;
+    publish_command(time, decision, steering.value_or(0.0), backward);
     TaskStateMsg task;
     task.identity = state_.identity;
     task.handler = tick.arbiter.narrator;
@@ -709,10 +841,12 @@ private:
     task.state = decision.state == TaskState::Travel ? TaskStateMsg::STATE_TRAVEL :
       decision.state == TaskState::Finish ? TaskStateMsg::STATE_FINISH :
       decision.state == TaskState::Fault ? TaskStateMsg::STATE_FAULT : TaskStateMsg::STATE_HOLD;
-    task.phase_id = tick.arbiter.narrator == "route_finish" ? 1 : 0;
+    task.phase_id = parking ? static_cast<std::uint8_t>(parking->phase()) :
+      tick.arbiter.narrator == "route_finish" ? 1 : 0;
     task.finish_status = tick.arbiter.hold == HoldDirective::FinishWhenStopped ?
       TaskStateMsg::FINISH_IN_BAND : TaskStateMsg::FINISH_NOT_REACHED;
     task.hold = decision.state != TaskState::Travel;
+    task.reverse_allowed = tick.arbiter.reverse;
     task.progress_m = state_.progress_m;
     task.route_valid = cursor && cursor->localised();
     if (progress && cursor) {
@@ -725,9 +859,12 @@ private:
     task.reason = state_.reason;
     task_states_->publish(time, std::move(task), tick.arbiter, uamc::task::Source::CourseReference);
     if (decision.state == TaskState::Finish) {
-      request_terminal(Terminal::Complete, "Route end reached at measured standstill");
+      request_terminal(Terminal::Complete, parking_binding_ ?
+        "Parked in the bay at measured standstill" : "Route end reached at measured standstill");
     } else if (decision.fault) {
-      request_terminal(Terminal::Fault, "Required route task evidence lost");
+      request_terminal(Terminal::Fault, parking_binding_ ?
+        (tick.fault_reason ? tick.fault_reason : "Required parking evidence lost") :
+        "Required route task evidence lost");
     }
   }
 
@@ -763,10 +900,13 @@ private:
     task_states_->publish(time, std::move(message), qualification_->arbiter(), kLaneSource);
   }
 
-  void publish_command(const rclcpp::Time & ros_now, const TaskDecision & decision, double steering)
+  void publish_command(
+    const rclcpp::Time & ros_now, const TaskDecision & decision, double steering,
+    bool backward = false)
   {
     publish_intent(ros_now, decision.state != TaskState::Travel, decision.speed_mps);
-    publish_request(ros_now, decision.speed_mps, steering);
+    // The intent's cap is a magnitude; only the request carries the direction.
+    publish_request(ros_now, backward ? -decision.speed_mps : decision.speed_mps, steering);
     auto feedback = std::make_shared<Drive::Feedback>();
     feedback->phase = state_.phase;
     feedback->reason = state_.reason;
@@ -951,6 +1091,10 @@ private:
   std::optional<uamc_course::CourseRoute> route_;
   std::optional<SignalRoute> signal_binding_;
   std::optional<RoundaboutRoute> roundabout_binding_;
+  std::optional<ParkingRoute> parking_binding_;
+  ParkingConfig parking_config_;
+  std::shared_ptr<Tracker> parking_tracker_;
+  std::uint64_t parking_path_id_{0};
   std::string route_id_;
   double footprint_front_m_{0.0};
   double footprint_rear_m_{0.0};
@@ -958,10 +1102,12 @@ private:
   Sample<uamc_interfaces::msg::RouteProgress> route_progress_;
   Sample<uamc_interfaces::msg::SignalObservation> signals_;
   Sample<uamc_interfaces::msg::ZoneObservation> zones_;
+  Sample<uamc_interfaces::msg::BayObservation> bays_;
   std::unique_ptr<TaskRunner<RouteEvidence>> route_runner_;
   rclcpp::Subscription<uamc_interfaces::msg::RouteProgress>::SharedPtr route_sub_;
   rclcpp::Subscription<uamc_interfaces::msg::SignalObservation>::SharedPtr signal_sub_;
   rclcpp::Subscription<uamc_interfaces::msg::ZoneObservation>::SharedPtr zones_sub_;
+  rclcpp::Subscription<uamc_interfaces::msg::BayObservation>::SharedPtr bays_sub_;
   CourseContext course_;
   const uamc::task::TaskDefinition * task_{nullptr};
   Status state_;

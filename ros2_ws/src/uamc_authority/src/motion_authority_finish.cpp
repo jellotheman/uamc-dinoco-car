@@ -109,8 +109,10 @@ MotionAuthority::FinishEvidence MotionAuthority::finish_assessment(
 
   switch (finish_rule_.kind) {
     case uamc::task::FinishKind::RouteEnd:
+    case uamc::task::FinishKind::BayPose:
     case uamc::task::FinishKind::MarkerBand:
-      // The marker or route end is judged independently; the scan must leave room to stop.
+      // The marker or route end is judged independently (the bay pose is the mission's own
+      // check, no bay evidence reaches authority yet); the scan must leave room to stop.
       if (assessment.coverage == Assessment::OCCUPIED && assessment.contact_travel_m <= needed) {
         return FinishEvidence::Invalid;
       }
@@ -196,6 +198,8 @@ void MotionAuthority::terminal_service(const uamc_interfaces::msg::RunIdentity &
         "Finish requires the current marker and continuous measured standstill" :
         finish_rule_.kind == uamc::task::FinishKind::RouteEnd ?
         "Finish requires current route-end evidence and continuous measured standstill" :
+        finish_rule_.kind == uamc::task::FinishKind::BayPose ?
+        "Finish requires the mission's bay-pose proof and continuous measured standstill" :
         "Finish requires a current obstacle and continuous measured standstill";
     } else {
       revoke(complete ? Outcome::COMPLETED : Outcome::FAULTED, reason);

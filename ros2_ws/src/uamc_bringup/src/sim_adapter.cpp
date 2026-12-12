@@ -64,9 +64,10 @@ private:
     const auto & drive = message.command.drive;
     if (stamp <= 0 || age < -10000000 || age > 150000000 || message.command.header.frame_id != "base_link" ||
       !std::isfinite(drive.speed) || !std::isfinite(drive.steering_angle) ||
-      drive.speed < 0.0 || drive.speed > max_speed_ + 1e-6 ||
+      // Negative speed is the parking task's reverse; motion authority alone grants it.
+      std::abs(drive.speed) > max_speed_ + 1e-6 ||
       std::abs(drive.steering_angle) > max_steering_ + 1e-6 ||
-      (drive.speed > 0.0 && (message.identity.arm_id.empty() || message.identity.run_id.empty())))
+      (drive.speed != 0.0 && (message.identity.arm_id.empty() || message.identity.run_id.empty())))
     {
       desired_ = geometry_msgs::msg::Twist{};
       command_received_ = {};

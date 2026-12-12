@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <iomanip>
+#include <sstream>
 
 namespace uamc::task
 {
@@ -96,6 +98,20 @@ const std::vector<TaskDefinition> & task_definitions()
       roundabout.start_id = "start_ring_318";
       roundabout.finish.kind = FinishKind::RouteEnd;
       tasks.push_back(std::move(roundabout));
+
+      // Sim-only until the car's reverse is checked (C1).
+      TaskDefinition parking;
+      parking.id = "parking";
+      parking.title = "Parking";
+      parking.reference_sources = {Source::CourseReference};
+      parking.state_sources = {Source::CourseReference};
+      parking.handlers = {handler_kind::Parking};
+      parking.practice_title = "Parking practice";
+      parking.setup_summary = "Reverse parking in the assigned bay";
+      parking.start_id = "start_bays";
+      parking.reverse_allowed = true;
+      parking.finish.kind = FinishKind::BayPose;
+      tasks.push_back(std::move(parking));
       return tasks;
     }();
   return definitions;
@@ -131,6 +147,15 @@ void append_strings(std::string & out, const std::vector<std::string> & values)
 
 std::string registry_json()
 {
+  // The bay-pose criteria are the one place the launch layer's scorer reads them from.
+  const auto bay_pose = [](const TaskDefinition & task) {
+      if (task.finish.kind != FinishKind::BayPose) {return std::string{};}
+      std::ostringstream out;
+      out << std::setprecision(9) << ", \"bay_pose\": {\"min_clearance_m\": " <<
+        task.finish.bay_min_clearance_m << ", \"max_heading_deg\": " <<
+        task.finish.bay_max_heading_rad * 180.0 / 3.14159265358979323846 << "}";
+      return out.str();
+    };
   // IDs and names are compiled-in identifiers, so no escaping is needed.
   std::string out = "{\n  \"tasks\": [\n";
   const auto & definitions = task_definitions();
@@ -141,7 +166,7 @@ std::string registry_json()
     out += ", \"handlers\": ";
     append_strings(out, task.handlers);
     out += std::string(", \"course_marks\": ") + (task.course_marks ? "true" : "false") +
-      ", \"physical\": " + (task.physical ? "true" : "false") + "}" +
+      ", \"physical\": " + (task.physical ? "true" : "false") + bay_pose(task) + "}" +
       (i + 1 < definitions.size() ? "," : "") + "\n";
   }
   return out + "  ]\n}\n";

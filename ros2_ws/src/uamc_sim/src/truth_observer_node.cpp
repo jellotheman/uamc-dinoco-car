@@ -9,6 +9,7 @@
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -81,6 +82,10 @@ public:
     const auto bays = declare_parameter("occupied_bays", std::vector<std::string>{});
     const auto zones = declare_parameter("occupied_zones", std::vector<std::string>{});
     config.occupied_bays.insert(bays.begin(), bays.end());
+    // Bays the observer cannot tell (a sim fault hook for the parking task's uncertain case): they
+    // are published seen but with occupancy UNKNOWN and no confidence.
+    const auto unknown = declare_parameter("unknown_bays", std::vector<std::string>{});
+    unknown_bays_.insert(unknown.begin(), unknown.end());
     config.occupied_zones.insert(zones.begin(), zones.end());
     // Zones occupied until a sim time, then clear (a ring car that leaves).
     const auto timed = declare_parameter("occupied_until_zones", std::vector<std::string>{});
@@ -286,6 +291,10 @@ private:
       item.bay_id = b.bay_id;
       item.occupancy = b.occupied ? BayState::OCCUPIED : BayState::FREE;
       item.confidence = 1.0F;
+      if (unknown_bays_.count(b.bay_id) > 0) {
+        item.occupancy = BayState::UNKNOWN;
+        item.confidence = 0.0F;
+      }
       item.coverage = static_cast<float>(b.coverage);
       item.pose_valid = true;
       item.pose.pose.position.x = b.relative.x;
@@ -337,6 +346,7 @@ private:
   rclcpp::Subscription<uamc_interfaces::msg::AuthorityStatusV2>::SharedPtr authority_sub_;
   rclcpp::Subscription<uamc_interfaces::msg::RouteProgress>::SharedPtr progress_sub_;
   std::optional<uamc_sim::SignalPublishGate> signal_gate_;
+  std::set<std::string> unknown_bays_;
   double latency_s_ = 0.0;
   std::optional<geometry_msgs::msg::PoseStamped> pose_;
   std::optional<SignalObservation> lamps_;

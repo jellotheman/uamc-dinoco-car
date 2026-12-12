@@ -87,6 +87,18 @@ def test_entities_are_named_by_overlay_id_at_their_poses(tmp_path):
     assert index['spawn'] == {'start': 's', 'x': 0.0, 'y': 0.0, 'z': 0.052, 'yaw': 0.0}
 
 
+def test_parked_cars_of_the_manifest_stand_as_static_boxes_in_a_course_scene(tmp_path):
+    cars = [{'name': 'parked_bay', 'pose': [4.5, 0.6, 0.0], 'size_m': [0.36, 0.2, 0.1]}]
+    world, _ = write(tmp_path, man={**manifest(), 'parked_cars': cars})
+    car = model(world, 'parked_bay')
+    assert car.find('static').text == 'true'
+    assert pose(car) == pytest.approx([4.5, 0.6, 0.05, 0.0, 0.0, 0.0])
+    assert car.find('link/collision/geometry/box/size').text.split() == ['0.36', '0.2', '0.1']
+    # A scene without them draws none.
+    plain, _ = write(tmp_path)
+    assert not [m for m in plain.findall('model') if m.attrib['name'].startswith('parked_')]
+
+
 def test_sign_face_carries_the_texture_and_looks_at_the_car(tmp_path):
     world, _ = write(tmp_path)
     face = next(v for v in model(world, 'sign_sg').find('link').findall('visual')

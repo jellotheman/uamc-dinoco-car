@@ -32,7 +32,7 @@ from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_param
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
 from uamc_bringup import topics as topic_groups
-from uamc_sim import truth_config, signal_scenarios, roundabout_scenarios
+from uamc_sim import truth_config, signal_scenarios, roundabout_scenarios, parking_scenarios
 from uamc_sim.course_route import route_parameters
 from uamc_sim.course_world import (
     course_view_for, load_installed_scene, load_manifest, manifest_path, start_pose)
@@ -234,10 +234,11 @@ def assemble_physical(context, value, selections):
 
 COURSE_VIEW_FILE = 'course_view.json'
 # Sim-only tasks that drive the course reference with the truth observer's landmark events.
-ROUTE_TASKS = ('signal_junction', 'roundabout')
+ROUTE_TASKS = ('signal_junction', 'roundabout', 'parking')
 
 
-def course_scene(name, sim_share, lane_paint, task_id=None, signal_case='normal', roundabout_case='normal'):
+def course_scene(name, sim_share, lane_paint, task_id=None, signal_case='normal', roundabout_case='normal',
+                 parking_case='normal'):
     """The scene entry of a course session: the manifest's start as the spawn (D12) and the
     course's identity. It has no lane segments or obstacle placements; the simulator draws the
     scene from the course snapshot."""
@@ -245,7 +246,7 @@ def course_scene(name, sim_share, lane_paint, task_id=None, signal_case='normal'
     # here, with the scene, and written beside the session once its directory exists (it is not
     # part of the validated session settings).
     view, manifest, snapshot = course_view_for(name, sim_share, task_id=task_id, signal_case=signal_case,
-                                               roundabout_case=roundabout_case)
+                                               roundabout_case=roundabout_case, parking_case=parking_case)
     start = start_pose(snapshot, manifest)
     return view, {
         'scene_revision': manifest['scene_revision'], 'world': manifest['world'],
@@ -309,6 +310,12 @@ def assemble(context):
         raise ValueError('roundabout_case requires the simulation roundabout task')
     if task == 'roundabout' and roundabout_case == 'normal':
         roundabout_case = 'empty'
+    parking_case = value('parking_case', 'normal')
+    if parking_case not in ('normal', *parking_scenarios.CASES) or (
+            parking_case != 'normal' and task != 'parking'):
+        raise ValueError('parking_case requires the simulation parking task')
+    if task == 'parking' and parking_case == 'normal':
+        parking_case = 'free'
     selections = {
         'task': task, 'obstacle': value('obstacle'), 'tracker': value('tracker', DEFAULT_TRACKER),
         'bypass_tracker': value('bypass_tracker', DEFAULT_BYPASS_TRACKER),
@@ -334,7 +341,8 @@ def assemble(context):
         # The lane paint widths are the practice lane's (the car's perception reads them).
         course_view, course = course_scene(
             course_name, sim_share, load_manifest('qualification', sim_share)['lane_paint'],
-            task_id=task, signal_case=signal_case, roundabout_case=roundabout_case)
+            task_id=task, signal_case=signal_case, roundabout_case=roundabout_case,
+            parking_case=parking_case)
         scene = None
     else:
         # Qualification and Basic Heat run on their practice courses: the scene is derived from the
@@ -427,6 +435,10 @@ def assemble(context):
             observer = roundabout_scenarios.observer_for_case(
                 observer, load_manifest(course_name, sim_share), roundabout_case)
             settings['roundabout_case'] = roundabout_case
+        if task == 'parking':
+            observer = parking_scenarios.observer_for_case(
+                observer, load_manifest(course_name, sim_share), parking_case)
+            settings['parking_case'] = parking_case
         if task in ROUTE_TASKS:
             observer['landmarks_on_arm'] = True
         if task == 'signal_junction':
@@ -549,7 +561,9 @@ def assemble(context):
             prefix=owner_prefix, output='screen',
             parameters=[standard_parameters] +
             ([binding] if binding and executable in ('practice_mission', 'motion_authority') else []) +
-            ([mission_trackers] if executable == 'practice_mission' else []),
+            ([mission_trackers] if executable == 'practice_mission' else []) +
+            ([{'parking_bay': load_manifest(course_name, sim_share)['parking']['bay']}]
+             if executable == 'practice_mission' and task == 'parking' else []),
         )
         for package, executable in (
             ('uamc_perception', 'lane_perception'),
@@ -657,6 +671,9 @@ def generate_launch_description():
             f'{truth_config.DEFAULTS[parameter]})')) for name, parameter in truth_config.ARGUMENTS.items()],
         DeclareLaunchArgument('signal_case', default_value='normal', choices=list(signal_scenarios.CASES),
                               description='Sim-only signal-junction scenario'),
+        DeclareLaunchArgument('parking_case', default_value='normal',
+                              choices=['normal', *parking_scenarios.CASES],
+                              description='Sim-only parking scenario (blank: free bay)'),
         DeclareLaunchArgument('roundabout_case', default_value='normal',
                               choices=['normal', *roundabout_scenarios.CASES],
                               description='Sim-only roundabout scenario (blank: empty ring)'),

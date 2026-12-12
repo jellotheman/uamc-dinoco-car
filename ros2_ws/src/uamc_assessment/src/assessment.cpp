@@ -517,6 +517,25 @@ CoverageResult assess_path(
   return result;
 }
 
+Result assess_reverse(
+  const Scan & scan, const ScanTransform & base_from_scan, const Footprint & footprint,
+  double curvature, double horizon)
+{
+  // Backing along an arc is going forward along its mirror image once the world is turned half
+  // a turn about the rear axle: scan points go through (x, y) -> (-x, -y), the rear becomes the
+  // front, and the curvature changes sign.
+  ScanTransform turned = base_from_scan;
+  turned.origin_x = -base_from_scan.origin_x;
+  turned.origin_y = -base_from_scan.origin_y;
+  for (std::size_t row = 0; row < 2; ++row) {
+    for (auto & value : turned.rotation[row]) {
+      value = -value;
+    }
+  }
+  return assess(scan, turned, Footprint{footprint.rear, footprint.front, footprint.half_width},
+    -curvature, horizon);
+}
+
 CoverageResult assess_conflict_region(
   const Scan & scan, const ScanTransform & frame_from_scan, const ConflictRegion & region)
 {

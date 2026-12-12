@@ -36,6 +36,30 @@ yield line while the ring zone is occupied, unknown, stale or not fully observed
 observation, and never holds once the front is past the line. The ring arc and the exit are the route's
 own (`RouteFinishHandler` ends the run). Evidence comes from the truth observer today.
 
+### Parking (sim only, T11)
+
+`parking` drives the course route to its bay (`parking_bay` parameter, the overlay's `bay_s2`) with one
+`ParkingHandler` (`parking_handler.hpp`). Approach: it refuses with a reason and holds where it stands
+(not entering) when the bay is seen occupied, or when it has not been seen free, fully and freshly, by
+the time the car must decide. Positioning: it stops past the bay at a start point computed from the bay
+(`parking_route`), and at measured standstill plans the manoeuvre from the stopped pose
+(`parking_plan.hpp`: a straight back, two arcs of radius 0.60 m, a 0.10 m tail). Reversing: it owns the
+path, with `Proposal::reverse`, at 0.10 m/s; mission steers by mirroring the plan in x for a separate
+short-lookahead pure pursuit (`parking` tracker; the tracker interface is unchanged and still refuses
+reverse), and publishes a negative request speed. Settling: the pose is judged against the finish criteria, which the parking task definition owns
+(`uamc_task`, `FinishRule::bay_min_clearance_m` and `bay_max_heading_rad`: at least 1 cm from every
+footprint corner to a line, heading within 8 degrees, then measured standstill; the offline scorer reads
+the same numbers from `tasks.json`). They were relaxed from 2 cm and 5 degrees and are provisional until
+the organiser gives tolerances. The car's own pose is not exact (about 1.4 cm sideways and 1 degree in
+the sim), so the handler aims 1.5 cm and 1 degree better than the criteria. A pose short of the aim
+makes at most two corrections (D7), each from a measured standstill: `plan_correction` is a short
+smooth move in the bay's frame, forward or back toward the end with room, that removes as much of the
+sideways and heading error as a 0.50 m radius can follow, then a 0.04 m straight run; the same pure
+pursuit tracks it. After two, a pose inside the criteria finishes and one outside faults. Sim only; the
+corrections were checked by unit tests and have not yet been exercised in a sim run (the free case parked
+in the aim without one). The radius is provisional. The unit tests are `parking_plan_test` and `parking_handler_test`. Reverse needs the C1/C2 car checks
+before it can go on the car.
+
 ## Behaviour layer: handlers, arbiter, decision record
 
 Mission's decisions come from small rule handlers combined by a fixed arbiter, then applied

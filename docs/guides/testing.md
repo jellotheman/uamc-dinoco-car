@@ -111,7 +111,7 @@ which the `course` mode runs on its own recording of the route drive). Prints a 
 summary table and exits non-zero if any case fails.
 
 ```bash
-./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe|signal|roundabout] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
+./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe|signal|roundabout|parking] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Modes:**
@@ -140,6 +140,10 @@ summary table and exits non-zero if any case fails.
   - `roundabout`: the sim-only T10 task (`task:=roundabout`) from `start_ring_318`, 5 cases (`empty`,
     `wait`, `exit1`, `exit2`, `exit3`), scored by `score_roundabout`. Not part of `quick`/`all`. Not a car check.
     See the [bringup README](../../ros2_ws/src/uamc_bringup/README.md#sim-only-route-tasks-increment-3).
+  - `parking`: the sim-only T11 task (`task:=parking`) from `start_bays`, 3 cases (`free` reverses into the
+    bay between two parked cars and must finish within the practice criteria; `occupied` and `uncertain`
+    refuse with a reason and never enter), scored by `score_parking` from sim truth. Not part of
+    `quick`/`all`. Not a car check.
   - `observe`: the camera observation node's check (T8b, sim only): the Intermediate scene
     with `detector:=true observation:=true`, the car placed 0.5 to 2.0 m in front of each sign
     and the junction's light, twice: with an **oracle detector** (boxes projected from the true

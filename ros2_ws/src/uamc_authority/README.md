@@ -60,6 +60,6 @@ any epoch; a task that must restart progress needs an explicit flag in `TaskStat
 which authority would read, not just a higher epoch); at least one declared
 reference source must be current, and a request is bound to the source it names;
 a negative-speed request is refused unless the definition and the live state allow
-reverse (nothing does yet). The finish dwell was already continuous in authority
+reverse (only the sim-only `parking` task does: the request's magnitude is then judged exactly like forward travel against a stopping assessment of the rear arc, the direction changes only through measured standstill, and any other task still refuses a negative speed). The finish dwell was already continuous in authority
 (`finish_dwell_since`, reset by any motion, stale or lost evidence), which closes the
 Increment 2 "inherited Qualification gate" note.

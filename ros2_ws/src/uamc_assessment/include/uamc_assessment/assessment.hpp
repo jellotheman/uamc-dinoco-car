@@ -55,6 +55,12 @@ struct Result
 Result assess(
   const Scan & scan, const ScanTransform & base_from_scan, const Footprint & footprint,
   double curvature, double horizon);
+// The same query for backing up with the wheels at the same steering (`curvature` is the forward
+// curvature tan(steering)/wheelbase): the car's rear arc is swept, from the rear of the
+// footprint. Used by the stopping assessment when a request asks for negative speed.
+Result assess_reverse(
+  const Scan & scan, const ScanTransform & base_from_scan, const Footprint & footprint,
+  double curvature, double horizon);
 struct CoverageResult
 {
   Coverage coverage{Coverage::Unknown};

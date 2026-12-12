@@ -48,6 +48,40 @@ double practice_left_curvature()
   return std::tan(static_cast<double>(0.30F)) / 0.232;
 }
 
+TEST(ReverseAssessment, SweepsTheRearArcUsingTheRearOfTheFootprint)
+{
+  // A return 0.40 m behind the rear axle (0.30 m behind the rear edge) is in the way of backing
+  // and not of going forward; one 0.50 m ahead of the axle is the other way around.
+  auto behind = full_scan();
+  behind.ranges[beam_at(behind, 180.0F)] = 0.50F;
+  auto ahead = full_scan();
+  ahead.ranges[beam_at(ahead, 0.0F)] = 0.60F;
+  ScanTransform at_axle;  // the scan origin at the rear axle
+  EXPECT_EQ(assess(behind, at_axle, TEST_FOOTPRINT, 0.0, TEST_HORIZON).coverage, Coverage::Clear);
+  const auto blocked = assess_reverse(behind, at_axle, TEST_FOOTPRINT, 0.0, TEST_HORIZON);
+  EXPECT_EQ(blocked.coverage, Coverage::Occupied);
+  EXPECT_NEAR(blocked.contact_travel_m, 0.50 - TEST_FOOTPRINT.rear, 0.03);
+  EXPECT_EQ(assess_reverse(ahead, at_axle, TEST_FOOTPRINT, 0.0, TEST_HORIZON).coverage,
+    Coverage::Clear);
+  EXPECT_EQ(assess(ahead, at_axle, TEST_FOOTPRINT, 0.0, TEST_HORIZON).coverage, Coverage::Occupied);
+}
+
+TEST(ReverseAssessment, ASteeredBackwardArcSwingsTheCarTheOtherWayAround)
+{
+  // Backing with the wheels turned left swings the rear toward the car's left, so a return on the
+  // left-rear is hit, and one on the right-rear is not. Forward, the left turn is the opposite.
+  auto left_rear = full_scan();
+  left_rear.ranges[beam_at(left_rear, 150.0F)] = 0.45F;
+  auto right_rear = full_scan();
+  right_rear.ranges[beam_at(right_rear, -150.0F)] = 0.45F;
+  ScanTransform at_axle;
+  const double curvature = practice_left_curvature();
+  EXPECT_EQ(assess_reverse(left_rear, at_axle, TEST_FOOTPRINT, curvature, TEST_HORIZON).coverage,
+    Coverage::Occupied);
+  EXPECT_EQ(assess_reverse(right_rear, at_axle, TEST_FOOTPRINT, curvature, TEST_HORIZON).coverage,
+    Coverage::Clear);
+}
+
 TEST(SweptAssessment, FullClearScanCoversTheStraightHorizon)
 {
   const auto result = assess(full_scan(), practice_transform(), TEST_FOOTPRINT,

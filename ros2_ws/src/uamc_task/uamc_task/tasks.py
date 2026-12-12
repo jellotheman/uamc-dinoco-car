@@ -52,3 +52,10 @@ def physical(name):
     """Whether the task can run on the car today."""
     entry = find(name)
     return bool(entry and entry['physical'])
+
+
+def bay_pose(name):
+    """The task's provisional bay-pose finish criteria (`min_clearance_m`, `max_heading_deg`), or
+    None for a task that does not finish on a bay. The C++ definition is their only owner."""
+    entry = find(name)
+    return entry.get('bay_pose') if entry else None

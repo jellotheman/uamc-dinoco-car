@@ -149,6 +149,18 @@ TEST(Arbiter, ADefiniteHoldOwnersSteeringBeatsThePathOwners)
   EXPECT_DOUBLE_EQ(result.steering_rad, 0.03);
 }
 
+TEST(Arbiter, OnlyThePathOwnersReverseReachesTheResult)
+{
+  auto backing = path("parking", 0.1);
+  backing.reverse = true;
+  EXPECT_TRUE(arbitrate({cap("zone", 0.12), backing}, 0.16, 0.0).reverse);
+  // A handler that does not own the path cannot turn the car around.
+  auto stray = cap("zone", 0.12);
+  stray.reverse = true;
+  EXPECT_FALSE(arbitrate({stray, path("parking", 0.1)}, 0.16, 0.0).reverse);
+  EXPECT_FALSE(arbitrate({}, 0.16, 0.0).reverse);
+}
+
 TEST(Arbiter, AHoldOwnerNarratesBeforeACapOwner)
 {
   const auto result = arbitrate({cap("zone", 0.1), hold("crosswalk", HoldDirective::Wait)}, 0.16, 0.0);

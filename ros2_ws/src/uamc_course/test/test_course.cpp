@@ -405,7 +405,7 @@ TEST(Overlay, PracticeSectionLoadsAndResolves)
   EXPECT_EQ(overlay.signals[0].movements.size(), 3U);
   EXPECT_EQ(overlay.roundabouts.size(), 1U);
   EXPECT_EQ(overlay.roundabouts[0].entries.size(), 3U);
-  EXPECT_EQ(overlay.parking_bays.size(), 2U);
+  EXPECT_EQ(overlay.parking_bays.size(), 3U);  // bay_s2 is the parking task's, between bay_s1 and bay_s3
   EXPECT_EQ(overlay.parking_bays[1].entry, "reverse");
   ASSERT_EQ(overlay.zones.size(), 5U);
   const auto find_zone = [&](const std::string & id) {
@@ -445,7 +445,7 @@ TEST(Overlay, LandmarksAreOnTheLaneCentreFacingTheDirectionOfTravel)
 {
   const auto course = practice_course();
   // Stop lines, crosswalks, signs and bays, in that order.
-  EXPECT_EQ(course->landmarks().size(), 3U + 3U + 9U + 2U);
+  EXPECT_EQ(course->landmarks().size(), 3U + 3U + 9U + 3U);
   const Landmark * line = course->find_landmark("sl_junction_south");
   ASSERT_NE(line, nullptr);
   EXPECT_EQ(line->kind, LandmarkKind::StopLine);

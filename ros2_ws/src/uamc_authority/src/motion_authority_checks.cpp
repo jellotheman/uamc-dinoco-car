@@ -494,12 +494,10 @@ void MotionAuthority::authorize_run(int64_t ros_now, SteadyClock::time_point wal
     output(0.0, 0.0, "Mission hold", finish_awaited(*active, ros_now));
     return;
   }
-  if (request.command.drive.speed < 0.0) {
-    // Reverse is accepted into the queue only when the task and its state allow it, but the
-    // stopping assessment is forward only, so nothing is authorized until a rear arc exists.
-    output(0.0, 0.0, "Reverse stopping coverage is not available");
-    return;
-  }
+  // Reverse reaches here only when the task and its state allow it (receive_request). It is
+  // judged exactly like forward travel, by magnitude: the assessment for a reverse request
+  // sweeps the rear arc (stopping_assessment), matched to this request by stamp and steering.
+  const bool backward = request.command.drive.speed < 0.0;
   const bool occupied = assessment.coverage == Assessment::OCCUPIED;
   const double steering = request.command.drive.steering_angle;
   const double needed = stopping_distance(motion_.value->speed_mps);
@@ -516,11 +514,20 @@ void MotionAuthority::authorize_run(int64_t ros_now, SteadyClock::time_point wal
   }
 
   const double permitted_cap = std::min({
-    max_speed_, active->intent.value->speed_cap_mps, double{request.command.drive.speed},
+    max_speed_, active->intent.value->speed_cap_mps, std::abs(double{request.command.drive.speed}),
     braking_speed(occupied ? assessment.contact_travel_m : assessment.horizon_m)
   });
-  const double speed = std::min(permitted_cap, speed_ + acceleration_ * dt);
-  output(speed, std::clamp(steering, -max_steering_, max_steering_), "Run authorized");
+  // The direction changes only through a measured standstill: a car still rolling the other way
+  // is brought to neutral first, and a reverse never starts from a moving car.
+  if ((backward && speed_ > 0.0) || (!backward && speed_ < 0.0) ||
+    (backward && speed_ == 0.0 && motion_.value->speed_mps > standstill_speed_))
+  {
+    output(0.0, 0.0, "Direction change waits for measured standstill");
+    return;
+  }
+  const double magnitude = std::min(permitted_cap, std::abs(speed_) + acceleration_ * dt);
+  output(backward ? -magnitude : magnitude, std::clamp(steering, -max_steering_, max_steering_),
+    "Run authorized");
 }
 
 double MotionAuthority::braking_speed(double distance) const

@@ -24,6 +24,8 @@ add_library(practice_driving STATIC
   src/basic_handlers.cpp
   src/bypass.cpp
   src/basic_policy.cpp
+  src/parking_handler.cpp
+  src/parking_plan.cpp
   src/qualification_policy.cpp
   src/reference_adapter.cpp
   src/roundabout_handler.cpp
@@ -70,6 +72,11 @@ if(BUILD_TESTING)
   target_link_libraries(roundabout_handler_test practice_driving)
   target_compile_definitions(roundabout_handler_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
   target_compile_definitions(stop_target_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
+  ament_add_gtest(parking_handler_test test/test_parking_handler.cpp)
+  target_link_libraries(parking_handler_test practice_driving)
+  target_compile_definitions(parking_handler_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
+  ament_add_gtest(parking_plan_test test/test_parking_plan.cpp)
+  target_link_libraries(parking_plan_test practice_driving)
   ament_add_gtest(basic_handlers_test test/test_basic_handlers.cpp)
   target_link_libraries(basic_handlers_test practice_driving)
   ament_add_gtest(obstacle_stop_handler_test test/test_obstacle_stop_handler.cpp)

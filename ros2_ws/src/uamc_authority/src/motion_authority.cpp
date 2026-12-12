@@ -311,12 +311,12 @@ void MotionAuthority::output(double speed, double steering, const std::string & 
     }
   }
   speed_ = speed;
-  const auto status = build_status(time, speed > 0.0, reason);
+  const auto status = build_status(time, speed != 0.0, reason);
   Authorized message;
   message.command.header.stamp = status.header.stamp;
   message.command.header.frame_id = "base_link";
   message.command.drive.speed = speed;
-  message.command.drive.steering_angle = speed > 0.0 ? steering : 0.0;
+  message.command.drive.steering_angle = speed != 0.0 ? steering : 0.0;
   message.backend_session_id = status.backend_session_id;
   message.identity = status.identity;
   message.sequence = ++sequence_;

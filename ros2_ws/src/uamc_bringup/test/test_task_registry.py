@@ -7,8 +7,8 @@ from uamc_task import tasks
 
 
 def test_the_registry_lists_tasks_with_their_launch_names():
-    assert tasks.known_ids() == ('obstacle_stop', 'basic_heat', 'signal_junction', 'roundabout')
-    assert tasks.launch_names() == ('obstacle_stop', 'qualification', 'basic_heat', 'signal_junction', 'roundabout')
+    assert tasks.known_ids() == ('obstacle_stop', 'basic_heat', 'signal_junction', 'roundabout', 'parking')
+    assert tasks.launch_names() == ('obstacle_stop', 'qualification', 'basic_heat', 'signal_junction', 'roundabout', 'parking')
 
 
 def test_an_alias_resolves_to_the_task_id_and_unknown_names_pass_through():
@@ -24,6 +24,7 @@ def test_the_flags_replace_the_task_name_checks():
     assert not tasks.physical('basic_heat')
     assert not tasks.physical('signal_junction')
     assert not tasks.physical('roundabout')
+    assert not tasks.physical('parking')
     assert not tasks.course_marks('unknown') and not tasks.physical('unknown')
 
 
@@ -33,3 +34,11 @@ def test_the_registry_file_names_the_handlers_of_each_task():
     assert entries['obstacle_stop']['handlers'] == ['obstacle_stop']
     assert entries['basic_heat']['handlers'] == ['stop_line', 'crosswalk', 'bypass', 'finish_marker']
     assert entries['signal_junction']['handlers'] == ['signal', 'route_finish']
+
+
+def test_the_bay_pose_criteria_come_from_the_parking_task_definition():
+    criteria = tasks.bay_pose('parking')
+    assert criteria['min_clearance_m'] == 0.01
+    assert criteria['max_heading_deg'] == 8.0
+    assert tasks.bay_pose('signal_junction') is None
+    assert tasks.bay_pose('unknown') is None

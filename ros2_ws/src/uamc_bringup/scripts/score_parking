@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Score a parking simulation recording against its recorded course and truth."""
+from argparse import ArgumentParser
+import json
+from pathlib import Path
+
+from uamc_bringup import parking_events
+from uamc_bringup.scorer_core import Ledger, bracket, evaluate_events, open_recording, stamp
+
+
+def score(directory, trace):
+    recording = open_recording(directory)
+    case = trace['case']
+    if recording.settings.get('parking_case') != case or not trace.get('probe_pass'):
+        raise ValueError('Probe and recorded parking scenario do not match')
+    bay_id = recording.scene['scene_manifest']['parking']['bay']
+    event = {'id': bay_id, 'kind': 'parking', 'case': case,
+             'start_s': trace['start_s'], 'result_s': trace['result_s'],
+             'standstill_speed_mps': recording.settings['limits']['standstill_speed_mps'],
+             'max_truth_gap_s': 0.2}
+    for key in ('hold_start_s', 'hold_end_s'):
+        if key in trace:
+            event[key] = trace[key]
+    ledger = evaluate_events([event], recording, Ledger())
+    truth_times = sorted((stamp(m.header),) for m in recording.messages('/sim/truth'))
+    try:
+        intervals = bracket(truth_times, trace['start_s'], trace['result_s'])
+        continuous = bool(intervals) and all(0 < b[0] - a[0] <= event['max_truth_gap_s']
+                                             for a, b in intervals)
+    except (IndexError, ValueError):
+        continuous = False
+    ledger.check('run', 'truth_covers_run', continuous)
+    results = [m for m in recording.messages('/mission/result') if m.identity.run_id == trace['run_id']]
+    expected = 1 if case == 'free' else 2
+    ledger.check('run', 'matching_terminal_result', len(results) == 1 and results[0].outcome == expected)
+    return {'case': case, 'session_id': recording.settings['session_id'], **ledger.verdict()}
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('--probe', type=Path, required=True)
+    args = parser.parse_args()
+    report = score(args.directory, json.loads(args.probe.read_text()))
+    print(json.dumps(report, indent=2, allow_nan=False))
+    return int(not report['pass'])
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

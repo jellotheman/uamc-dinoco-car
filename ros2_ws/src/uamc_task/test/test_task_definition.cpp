@@ -39,6 +39,25 @@ TEST(TaskDefinition, RoundaboutTaskIsSimulationOnlyAndStartsBeforeTheRingEntry)
   EXPECT_EQ(task->state_sources, (std::vector<Source>{Source::CourseReference}));
 }
 
+TEST(TaskDefinition, ParkingIsTheOnlyTaskThatMayReverseAndIsSimulationOnly)
+{
+  const auto * task = find_task("parking");
+  ASSERT_NE(task, nullptr);
+  EXPECT_FALSE(task->physical);
+  EXPECT_TRUE(task->reverse_allowed);
+  EXPECT_EQ(task->start_id, "start_bays");
+  EXPECT_EQ(task->handlers, (std::vector<std::string>{handler_kind::Parking}));
+  EXPECT_EQ(task->finish.kind, FinishKind::BayPose);
+  // The provisional bay-pose criteria (one owner: the handler and the scorer both read these).
+  EXPECT_DOUBLE_EQ(task->finish.bay_min_clearance_m, 0.01);
+  EXPECT_NEAR(task->finish.bay_max_heading_rad, 8.0 * 3.14159265358979323846 / 180.0, 1e-12);
+  EXPECT_EQ(task->reference_sources, (std::vector<Source>{Source::CourseReference}));
+  EXPECT_EQ(task->state_sources, (std::vector<Source>{Source::CourseReference}));
+  for (const auto & other : task_definitions()) {
+    if (other.id != "parking") {EXPECT_FALSE(other.reverse_allowed) << other.id;}
+  }
+}
+
 TEST(TaskDefinition, JunctionTaskIsSimulationOnlyAndNamesItsRouteStart)
 {
   const auto * task = find_task("signal_junction");
@@ -76,7 +95,7 @@ TEST(TaskDefinition, FinishBandsKeepTheOriginalDefaultsAndAreInclusive)
 
 TEST(TaskDefinition, UnknownTaskAndSourceAreRefused)
 {
-  EXPECT_EQ(find_task("parking"), nullptr);
+  EXPECT_EQ(find_task("valet"), nullptr);
   EXPECT_FALSE(find_task("basic_heat")->has_reference_source(Source::Scan));
 }
 
@@ -138,6 +157,10 @@ TEST(TaskDefinition, EveryDefinitionAppearsInTheJsonTheLaunchReads)
   }
   EXPECT_NE(json.find("\"aliases\": [\"qualification\"]"), std::string::npos);
   EXPECT_NE(json.find("\"course_marks\": true"), std::string::npos);
+  // The bay-pose criteria reach the launch layer, and only for the task that finishes on a bay.
+  EXPECT_NE(json.find("\"bay_pose\": {\"min_clearance_m\": 0.01, \"max_heading_deg\": 8"),
+    std::string::npos);
+  EXPECT_EQ(json.find("bay_pose"), json.rfind("bay_pose"));
 }
 
 }  // namespace

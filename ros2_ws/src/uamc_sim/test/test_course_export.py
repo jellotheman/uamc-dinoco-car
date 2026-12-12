@@ -45,7 +45,7 @@ def test_intermediate_scene_is_drawn_and_avoids_refused_nodes(snapshot, tmp_path
     assert float(far.find('geometry/plane/size').text.split()[0]) > 3 * (x1 - x0)
     assert float(far.find('pose').text.split()[2]) < 0.0
     assert len(far.find('material/diffuse').text.split()) == 4
-    assert set(index['parking_bays']) == {'bay_s1', 'bay_s2'}
+    assert set(index['parking_bays']) == {'bay_s1', 'bay_s2', 'bay_s3'}
     assert set(index['stop_lines']) == {'sl_junction_south', 'sl_ring_342', 'sl_ring_318'}
     edges = {e['id']: e for e in snapshot['edges']}
     used = {n for i in index['edges'] for n in (edges[i]['from'], edges[i]['to'])}

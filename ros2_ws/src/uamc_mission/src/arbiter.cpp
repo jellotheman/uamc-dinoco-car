@@ -90,6 +90,7 @@ ArbiterResult arbitrate(
   }
   if (path_winner) {
     result.path_owner = path_winner->handler;
+    result.reverse = path_winner->reverse;
   }
 
   const Proposal * narrator = hold_winner ? hold_winner : cap_winner ? cap_winner :
