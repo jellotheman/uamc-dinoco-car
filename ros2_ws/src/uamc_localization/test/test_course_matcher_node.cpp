@@ -156,7 +156,7 @@ TEST_F(MatcherNode, PublishesRouteProgressAndMapToOdomAndSnapsAtALandmark)
   EXPECT_EQ(rig.progress.back().status, RouteProgress::ACQUIRING);
   EXPECT_EQ(rig.progress.back().route_id, "route");
   EXPECT_FALSE(rig.progress.back().edge_id.empty());
-  EXPECT_EQ(rig.progress.back().course_revision, "r1");
+  EXPECT_EQ(rig.progress.back().course_revision, "r2");
 
   rig.cross("sl_junction_south", t);
   rig.drive_to(s + 0.05, t + 100'000'000);

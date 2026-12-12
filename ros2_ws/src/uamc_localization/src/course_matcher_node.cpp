@@ -56,6 +56,7 @@ CourseMatcher::CourseMatcher(const rclcpp::NodeOptions & options)
   config.max_gate_m = declare_parameter("max_gate_m", config.max_gate_m);
   config.default_ahead_sigma_m = declare_parameter("default_ahead_sigma_m", config.default_ahead_sigma_m);
   config.beside_lane_sigma_m = declare_parameter("beside_lane_sigma_m", config.beside_lane_sigma_m);
+  config.max_sighting_turn_rad = declare_parameter("max_sighting_turn_rad", config.max_sighting_turn_rad);
   config.lateral_valid_travel_m = declare_parameter("lateral_valid_travel_m", config.lateral_valid_travel_m);
   config.dead_reckoning_after_m = declare_parameter("dead_reckoning_after_m", config.dead_reckoning_after_m);
   config.correction_blend_m = declare_parameter("correction_blend_m", config.correction_blend_m);
