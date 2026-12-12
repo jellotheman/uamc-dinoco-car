@@ -26,16 +26,20 @@ std::optional<SignalRoute> signal_route(
 
 enum class SignalAspect {Unknown, Red, Yellow, Green};
 
-struct SignalEvidence
+// The evidence of a route task: signal and junction exit (signal task), ring zone (roundabout task).
+struct RouteEvidence
 {
   std::optional<double> stop_line_m;
   SignalAspect signal{SignalAspect::Unknown};
   std::int64_t signal_stamp_ns{0};
   uamc_assessment::Coverage exit{uamc_assessment::Coverage::Unknown};
   std::int64_t exit_stamp_ns{0};
+  // The roundabout task's ring zone (RoundaboutHandler); the signal task leaves it unknown.
+  uamc_assessment::Coverage ring{uamc_assessment::Coverage::Unknown};
+  std::int64_t ring_stamp_ns{0};
 };
 
-class SignalHandler : public RuleHandler<SignalEvidence>
+class SignalHandler : public RuleHandler<RouteEvidence>
 {
 public:
   SignalHandler(ExpectedStop line, double stop_distance_m, double cruise_mps,
@@ -46,7 +50,7 @@ public:
     exit_clear_s_m_(exit_clear_s_m), footprint_rear_m_(footprint_rear_m) {}
   const char * id() const override {return "signal";}
   HandlerKind kind() const override {return HandlerKind::Constraint;}
-  Proposal propose(const HandlerInput & input, const SignalEvidence & evidence) override;
+  Proposal propose(const HandlerInput & input, const RouteEvidence & evidence) override;
   bool done() const override {return done_;}
 
 private:
@@ -61,14 +65,14 @@ private:
   bool done_{false};
 };
 // Route end is a task finish, independent of the signal permission.
-class RouteFinishHandler : public RuleHandler<SignalEvidence>
+class RouteFinishHandler : public RuleHandler<RouteEvidence>
 {
 public:
   RouteFinishHandler(double end_m, double tolerance_m, double cruise_mps)
   : end_m_(end_m), tolerance_m_(tolerance_m), cruise_mps_(cruise_mps) {}
   const char * id() const override {return "route_finish";}
   HandlerKind kind() const override {return HandlerKind::Constraint;}
-  Proposal propose(const HandlerInput & input, const SignalEvidence &) override;
+  Proposal propose(const HandlerInput & input, const RouteEvidence &) override;
   bool done() const override {return false;}
 
 private:

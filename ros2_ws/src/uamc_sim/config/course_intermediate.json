@@ -26,6 +26,13 @@
     "to": "227"
   },
   "task_routes": {"signal_junction": {"via": ["56"], "to": "330"}},
+  "roundabout": {
+    "comment": "The roundabout task (T10): the start before the ring entry from node 318 and that entry. The ring zone is the overlay's. The route to the case's exit is computed from the snapshot (roundabout_scenarios). In the wait case the ring zone is occupied until wait_until_s of sim time, long after the car holds at the yield line.",
+    "start": "start_ring_318",
+    "entry": "rb1_entry_318",
+    "ring_zone": "z_rb1_ring",
+    "wait_until_s": 45.0
+  },
   "scored_landmarks": {
     "comment": "The overlay landmarks the T6c scorer expects the car to cross, in route order (a stop line, signs and the two bays). Each is one event keyed by its overlay ID; a later ticket adds events of other kinds here.",
     "landmark_passed": ["sl_junction_south", "sign_roundabout_318", "sl_ring_318", "sign_parking_bays", "bay_s2", "bay_s1"]

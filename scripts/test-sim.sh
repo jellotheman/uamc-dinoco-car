@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe|signal] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe|signal|roundabout] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run live Gazebo simulation smoke scenarios sequentially and immediately score
 each fresh recording against ground truth.
@@ -27,6 +27,8 @@ Modes (default: quick):
            snap must be rejected. Not part of quick/all.
   signal   Seven signal-junction driving and scoring cases (green, red, yellow,
            unknown, stale, blocked and red_green). Not part of quick/all.
+  roundabout  Five roundabout driving and scoring cases (empty ring, wait for a
+           ring car, then the first, second and third exit). Not part of quick/all.
   observe  Camera observation node check (T8b, sim only): the Intermediate scene with
            the detector and the observation node, the car placed at a series of
            distances in front of each sign and the junction's light. Run twice: with an
@@ -93,7 +95,7 @@ case_filter=''
 
 while (( $# > 0 )); do
   case "$1" in
-    quick|basic|qual|all|course|localize|observe|signal)
+    quick|basic|qual|all|course|localize|observe|signal|roundabout)
       if [[ -n "$mode" ]]; then
         echo "Multiple modes specified: '$mode' and '$1'." >&2
         exit 2
@@ -109,7 +111,7 @@ while (( $# > 0 )); do
     --incremental)
       incremental=1
       shift
-      if (( $# > 0 )) && [[ "$1" != -* ]] && [[ ! "$1" =~ ^(quick|basic|qual|all|course|localize|observe|signal)$ ]]; then
+      if (( $# > 0 )) && [[ "$1" != -* ]] && [[ ! "$1" =~ ^(quick|basic|qual|all|course|localize|observe|signal|roundabout)$ ]]; then
         incremental_dir=$1
         shift
       fi
@@ -211,7 +213,8 @@ if [[ -n "$case_filter" ]]; then
     qual) known=' nominal operator_stop adjacent input_loss ' ;;
     all) known=' nominal uncertain withheld prohibited blocked stale operator_stop adjacent input_loss ' ;;
     signal) known=' green red yellow unknown stale blocked red_green ' ;;
-    *) echo "--cases applies to the quick, basic, qual, all and signal modes, not '${mode:-quick}'." >&2; exit 2 ;;
+    roundabout) known=' empty wait exit1 exit2 exit3 ' ;;
+    *) echo "--cases applies to the quick, basic, qual, all, signal and roundabout modes, not '${mode:-quick}'." >&2; exit 2 ;;
   esac
   IFS=',' read -r -a wanted_names <<<"$case_filter"
   for name in "${wanted_names[@]}"; do
@@ -423,6 +426,9 @@ case "$mode" in
   signal)
     cases=('signal:green' 'signal:red' 'signal:yellow' 'signal:unknown' 'signal:stale' 'signal:blocked' 'signal:red_green')
     ;;
+  roundabout)
+    cases=('roundabout:empty' 'roundabout:wait' 'roundabout:exit1' 'roundabout:exit2' 'roundabout:exit3')
+    ;;
   all)
     cases=(
       'qual:nominal' 'qual:operator_stop' 'qual:adjacent' 'qual:input_loss'
@@ -498,23 +504,23 @@ for spec in "${cases[@]}"; do
     continue
   fi
 
-  if [[ "$suite" == 'signal' ]]; then
-    if ! python3 "$repo_root/ros2_ws/src/uamc_bringup/test/signal_smoke.py" "$scenario" "$case_parent" ${smoke_options[@]+"${smoke_options[@]}"}; then
-      echo "==> signal $scenario failed; inspect $case_dir/launch.log and check.json" >&2
+  if [[ "$suite" == 'signal' || "$suite" == 'roundabout' ]]; then
+    if ! python3 "$repo_root/ros2_ws/src/uamc_bringup/test/${suite}_smoke.py" "$scenario" "$case_parent" ${smoke_options[@]+"${smoke_options[@]}"}; then
+      echo "==> $suite $scenario failed; inspect $case_dir/launch.log and check.json" >&2
       exit 1
     fi
     if ! record_dir=$(find_record_dir "$case_dir"); then
-      echo "==> signal $scenario has no unique recording" >&2
+      echo "==> $suite $scenario has no unique recording" >&2
       exit 1
     fi
-    if ! "$bringup_prefix/lib/uamc_bringup/score_signal" "$record_dir" --probe "$case_dir/check.json" > "$case_dir/score.json"; then
-      echo "==> signal $scenario scoring failed; inspect $case_dir/score.json" >&2
+    if ! "$bringup_prefix/lib/uamc_bringup/score_${suite}" "$record_dir" --probe "$case_dir/check.json" > "$case_dir/score.json"; then
+      echo "==> $suite $scenario scoring failed; inspect $case_dir/score.json" >&2
       exit 1
     fi
     summary_suite+=("$suite")
     summary_case+=("$scenario")
     summary_status+=('PASS')
-    summary_detail+=("recording and signal geometry passed")
+    summary_detail+=("recording and $suite geometry passed")
     continue
   fi
 

@@ -140,6 +140,8 @@ struct ObserverConfig
   double abeam_limit_m = 0.6;  ///< sideways reach for a sign or bay to count as passed
   std::set<std::string> occupied_bays;  ///< occupancy hook: placed objects, none yet
   std::set<std::string> occupied_zones;
+  /// Scheduled occupancy: the zone is occupied while the observer's time is before this (sim s).
+  std::map<std::string, double> occupied_zones_until_s;
 };
 
 struct SignSeen
@@ -259,7 +261,7 @@ public:
   TruthObserver(TruthScene scene, ObserverConfig config);
 
   /// What the car sees at `car`. Call once per tick with the true pose.
-  Observations observe(const Pose2 & car);
+  Observations observe(const Pose2 & car, double time_s = 0.0);
 
   /// Allow a fresh observed event for each currently visible landmark, without rearming crossings.
   void begin_visibility_epoch();

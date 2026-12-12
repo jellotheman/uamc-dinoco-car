@@ -49,6 +49,15 @@ renders the sensors. Camera, LiDAR and recorder fault overrides and
 adjacent/absent obstacle scenes are for verification. See the
 [verification plan](../../../docs/design/verification-validation.md#first-increment-acceptance).
 
+## Sim-only route tasks (Increment 3)
+
+`task:=signal_junction signal_case:=...` and `task:=roundabout roundabout_case:=empty|wait|exit1|exit2|exit3`
+(course `intermediate`, simulation only) drive the course route through the ordinary mission, tracker,
+authority and recorder against the truth observer. `./scripts/test-sim.sh signal` and
+`./scripts/test-sim.sh roundabout` run the cases and score each recording with `score_signal` and
+`score_roundabout` (events keyed by overlay IDs; `roundabout_events.py` reuses the signal evaluator's
+yield-line checks). Neither is a car check.
+
 ## Basic Heat practice
 
 Select the labeled Basic course explicitly.

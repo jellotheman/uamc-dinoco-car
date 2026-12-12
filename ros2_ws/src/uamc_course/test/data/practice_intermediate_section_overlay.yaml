@@ -26,6 +26,9 @@ starts:
   # South approach of the junction, 1.4 m before its stop line (one edge leaves node 261),
   # facing north. The start of the connected Intermediate route (T6b).
   - {id: start_route, node: 261, dx_m: 0.0, dy_m: 0.0}
+  # On the road to the ring entry from node 318, 1.25 m before its yield line, facing the ring
+  # (one edge leaves node 321). The start of the roundabout task (T10); it does not pass the signal.
+  - {id: start_ring_318, node: 321, dx_m: 0.0, dy_m: 0.0}
 
 # Junction near nodes 49-60 (co-located nodes 57-60 at about 15.48, 3.83).
 # The drawing paints the one-lane south approach with a crosswalk (y 2.536 to
@@ -105,9 +108,12 @@ zones:
     polygon: [[15.05, 4.05], [15.55, 4.05], [15.55, 4.50], [15.05, 4.50]]
     rules:
       - {type: require_clear}
+  # The ring zone a car at the entry from node 318 yields to (T10): the part of the ring just ahead
+  # of that entry, small enough for the 86 degree camera to see whole from the road before the
+  # yield line (a box round the whole ring is never fully in view from the approach).
   - id: z_rb1_ring
     kind: roundabout_ring
-    polygon: [[15.0, 9.5], [17.2, 9.5], [17.2, 11.7], [15.0, 11.7]]
+    polygon: [[15.5, 10.0], [16.2, 10.0], [16.2, 10.9], [15.5, 10.9]]
     rules:
       - {type: yield_to_circulating, params: {approach: entry}}
   # Generic examples for the coming red bus lane and fog rules.

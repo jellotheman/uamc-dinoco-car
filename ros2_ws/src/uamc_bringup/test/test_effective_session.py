@@ -1293,3 +1293,25 @@ def test_signal_scenario_is_recorded_and_configures_the_observer(practice, simul
     assert observer['route_via'] == ['56'] and observer['route_to'] == '330'
     scheduler, = sim_nodes['sim_light_scheduler']['parameters']
     assert json.loads(Path(scheduler['scene_manifest']).read_text())['signals']['tl_junction']['phases'][0]['state'] == 'green'
+
+
+def test_roundabout_scenario_is_recorded_and_routes_to_the_assigned_exit(practice, simulator, tmp_path, monkeypatch):
+    from ament_index_python.packages import get_package_prefix
+    bringup, context, directory = practice
+    fixture_prefix = bringup.get_package_prefix
+    monkeypatch.setattr(bringup, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else fixture_prefix(name)))
+    context.launch_configurations.update(obstacle='absent', course='intermediate',
+                                         task='roundabout', roundabout_case='wait')
+    with patch.object(bringup, 'Node', wraps=bringup.Node) as nodes:
+        bringup.assemble(context)
+    settings_path, = (directory / 'recordings').glob('*/session.json')
+    settings = json.loads(settings_path.read_text())
+    assert settings['roundabout_case'] == 'wait'
+    observer = settings['truth_observer']['parameters']
+    assert observer['occupied_until_zones'] == ['z_rb1_ring'] and observer['landmarks_on_arm'] is True
+    assert settings['scene']['course']['start']['start'] == 'start_ring_318'
+    by_executable = {call.kwargs['executable']: call.kwargs for call in nodes.call_args_list}
+    matcher_params, = by_executable['course_matcher']['parameters']
+    assert matcher_params['route_start_id'] == 'start_ring_318'
+    assert matcher_params['route_via'] == ['318'] and matcher_params['route_to'] == '405'

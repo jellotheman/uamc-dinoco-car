@@ -48,3 +48,24 @@ TEST(SignalObservations, BindsBothIdsAndRequiresACompleteValidExitObservation)
   result = uamc::signal_observations(signal, zones, "head", "straight", "exit");
   EXPECT_EQ(result.exit, uamc_assessment::Coverage::Unknown);
 }
+
+TEST(SignalObservations, RingIsClearOrOccupiedOnlyWhenFullyObserved)
+{
+  uamc_interfaces::msg::ZoneObservation zones;
+  zones.meta.valid = true;
+  zones.header.stamp.sec = 7;
+  uamc_interfaces::msg::ZoneState ring;
+  ring.zone_id = "ring";
+  ring.occupancy = ring.OCCUPIED;
+  ring.coverage = 1.0;
+  ring.confidence = 1.0;
+  zones.zones.push_back(ring);
+  auto result = uamc::ring_observations(zones, "ring");
+  EXPECT_EQ(result.ring, uamc_assessment::Coverage::Occupied);
+  EXPECT_EQ(result.ring_stamp_ns, 7'000'000'000);
+  zones.zones[0].occupancy = ring.CLEAR;
+  EXPECT_EQ(uamc::ring_observations(zones, "ring").ring, uamc_assessment::Coverage::Clear);
+  zones.zones[0].coverage = 0.8;
+  EXPECT_EQ(uamc::ring_observations(zones, "ring").ring, uamc_assessment::Coverage::Unknown);
+  EXPECT_EQ(uamc::ring_observations(zones, "other").ring, uamc_assessment::Coverage::Unknown);
+}

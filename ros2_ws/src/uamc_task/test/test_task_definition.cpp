@@ -27,6 +27,18 @@ TEST(TaskDefinition, BasicJoinsItsTaskStateToTheCameraAndTheScan)
   EXPECT_FALSE(task->reverse_allowed);
 }
 
+TEST(TaskDefinition, RoundaboutTaskIsSimulationOnlyAndStartsBeforeTheRingEntry)
+{
+  const auto * task = find_task("roundabout");
+  ASSERT_NE(task, nullptr);
+  EXPECT_FALSE(task->physical);
+  EXPECT_EQ(task->start_id, "start_ring_318");
+  EXPECT_EQ(task->handlers, (std::vector<std::string>{"roundabout", "route_finish"}));
+  EXPECT_EQ(task->finish.kind, FinishKind::RouteEnd);
+  EXPECT_EQ(task->reference_sources, (std::vector<Source>{Source::CourseReference}));
+  EXPECT_EQ(task->state_sources, (std::vector<Source>{Source::CourseReference}));
+}
+
 TEST(TaskDefinition, JunctionTaskIsSimulationOnlyAndNamesItsRouteStart)
 {
   const auto * task = find_task("signal_junction");

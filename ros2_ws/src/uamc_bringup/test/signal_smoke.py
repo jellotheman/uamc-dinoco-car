@@ -24,6 +24,10 @@ def seconds(stamp):
 
 
 class SignalProbe(PracticeProbe):
+    # The roundabout smoke check subclasses this with its own task and hold phase.
+    task = 'signal_junction'
+    hold_phase = 'waiting_signal'
+
     def __init__(self):
         super().__init__()
         self.clock = self.progress = self.signals = self.zones = None
@@ -39,13 +43,13 @@ class SignalProbe(PracticeProbe):
     def start_async(self, arm_id, session_id=None):
         return self.drive.send_goal_async(DrivePractice.Goal(
             session_id=session_id or self.authority.identity.session_id,
-            arm_id=arm_id, task='signal_junction'))
+            arm_id=arm_id, task=self.task))
 
     def now_s(self):
         return seconds(self.clock)
 
     def held(self):
-        return (self.mission is not None and self.mission.phase == 'waiting_signal'
+        return (self.mission is not None and self.mission.phase == self.hold_phase
                 and self.authority.armed and not self.authority.permitted
                 and self.motion is not None and self.motion.valid
                 and abs(self.motion.speed_mps) <= self.standstill_speed)
@@ -101,18 +105,19 @@ def trial(probe, case, destination, trace):
         raise RuntimeError('Terminal run did not remain neutral')
 
 
-def main():
-    parser = ArgumentParser(description=__doc__)
-    parser.add_argument('scenario', choices=CASES)
+def run_smoke(description, cases, task, case_argument, trial_function, probe_class, extra_launch=None):
+    """Launch the course session for one case, drive it with `trial_function` and write check.json."""
+    parser = ArgumentParser(description=description)
+    parser.add_argument('scenario', choices=cases)
     parser.add_argument('evidence', type=Path)
     parser.add_argument('--launch-arg', action='append', default=[])
     args = parser.parse_args()
     destination = args.evidence.resolve() / args.scenario
     destination.mkdir(parents=True, exist_ok=False)
     os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE'] = 'LOCALHOST'
-    launch_args = {'task': 'signal_junction', 'course': 'intermediate', 'obstacle': 'absent',
-                   'headless': 'true', 'signal_case': args.scenario, 'record_root': str(destination),
-                   'truth_dropout': '0', 'truth_latency_s': '0'}
+    launch_args = {'task': task, 'course': 'intermediate', 'obstacle': 'absent',
+                   'headless': 'true', case_argument: args.scenario, 'record_root': str(destination),
+                   'truth_dropout': '0', 'truth_latency_s': '0', **(extra_launch or {})}
     for item in args.launch_arg:
         name, sep, value = item.partition('=')
         if not sep:
@@ -122,13 +127,13 @@ def main():
     command.extend(f'{key}:={value}' for key, value in launch_args.items())
     trace = {'case': args.scenario, 'launch': command, 'ros_domain_id': os.environ.get('ROS_DOMAIN_ID', '')}
     rclpy.init()
-    probe = SignalProbe()
+    probe = probe_class()
     process = None
     try:
         with (destination / 'launch.log').open('w') as output:
             process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
                                        start_new_session=True)
-            trial(probe, args.scenario, destination, trace)
+            trial_function(probe, args.scenario, destination, trace)
         trace['probe_pass'] = True
     except Exception:
         trace['probe_pass'] = False
@@ -151,6 +156,10 @@ def main():
         (destination / 'check.json').write_text(json.dumps(trace, indent=2) + '\n')
     print(json.dumps(trace, indent=2))
     return int(not trace['probe_pass'])
+
+
+def main():
+    return run_smoke(__doc__, CASES, 'signal_junction', 'signal_case', trial, SignalProbe)
 
 
 if __name__ == '__main__':

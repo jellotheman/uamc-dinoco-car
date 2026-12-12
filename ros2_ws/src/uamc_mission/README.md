@@ -27,6 +27,15 @@ succeeds and a faulted run aborts, even if action cancellation was accepted.
 A cancelled run reports `CANCELED` only for a canceling goal; direct Stop
 without action cancellation reports `ABORTED` with a `CANCELLED` result.
 
+## Route tasks (sim only)
+
+`signal_junction` and `roundabout` drive the course reference (route progress, not the lane). Both
+run one `TaskRunner<RouteEvidence>`: `SignalHandler` holds at the stop line unless a fresh green and a
+fully observed clear exit say go; `RoundaboutHandler` (`roundabout_handler.hpp`) holds before the entry's
+yield line while the ring zone is occupied, unknown, stale or not fully observed, goes on a fresh clear
+observation, and never holds once the front is past the line. The ring arc and the exit are the route's
+own (`RouteFinishHandler` ends the run). Evidence comes from the truth observer today.
+
 ## Behaviour layer: handlers, arbiter, decision record
 
 Mission's decisions come from small rule handlers combined by a fixed arbiter, then applied

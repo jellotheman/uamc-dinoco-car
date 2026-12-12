@@ -46,7 +46,7 @@ std::optional<SignalRoute> signal_route(
   return selected;
 }
 
-Proposal SignalHandler::propose(const HandlerInput & input, const SignalEvidence & evidence)
+Proposal SignalHandler::propose(const HandlerInput & input, const RouteEvidence & evidence)
 {
   const StopTargetLimits limits;
   const auto target = decide_stop_target(evidence.stop_line_m, line_, input, limits);
@@ -81,7 +81,7 @@ Proposal SignalHandler::propose(const HandlerInput & input, const SignalEvidence
   }
   return proposal;
 }
-Proposal RouteFinishHandler::propose(const HandlerInput & input, const SignalEvidence &)
+Proposal RouteFinishHandler::propose(const HandlerInput & input, const RouteEvidence &)
 {
   Proposal proposal;
   proposal.handler = id();

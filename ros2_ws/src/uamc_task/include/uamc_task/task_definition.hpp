@@ -55,6 +55,7 @@ inline constexpr const char * Bypass = "bypass";               // Basic obstruct
 inline constexpr const char * FinishMarker = "finish_marker";  // Basic stop at the finish marker
 inline constexpr const char * RouteFinish = "route_finish";
 inline constexpr const char * Signal = "signal";              // Signalized junction
+inline constexpr const char * Roundabout = "roundabout";      // Yield to the ring, then the route's exit
 }  // namespace handler_kind
 
 struct TaskDefinition

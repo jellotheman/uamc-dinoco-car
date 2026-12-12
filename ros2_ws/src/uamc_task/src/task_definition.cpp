@@ -84,6 +84,18 @@ const std::vector<TaskDefinition> & task_definitions()
       junction.start_id = "start_route";
       junction.finish.kind = FinishKind::RouteEnd;
       tasks.push_back(std::move(junction));
+
+      TaskDefinition roundabout;
+      roundabout.id = "roundabout";
+      roundabout.title = "Roundabout";
+      roundabout.reference_sources = {Source::CourseReference};
+      roundabout.state_sources = {Source::CourseReference};
+      roundabout.handlers = {handler_kind::Roundabout, handler_kind::RouteFinish};
+      roundabout.practice_title = "Roundabout practice";
+      roundabout.setup_summary = "Roundabout entry and exit";
+      roundabout.start_id = "start_ring_318";
+      roundabout.finish.kind = FinishKind::RouteEnd;
+      tasks.push_back(std::move(roundabout));
       return tasks;
     }();
   return definitions;

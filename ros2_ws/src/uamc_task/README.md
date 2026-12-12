@@ -12,12 +12,12 @@ depend on it without a cycle. Decision: [Increment 3 D4](../../../docs/wiki/2026
 | `reference_sources` | The `Source`s a `DriveRequestV2.source` may name for this task (`LaneTracker` today). |
 | `state_sources` | The `Source`s (`Camera`, `Scan`) the `TaskState` must carry and authority joins to its own input history. Empty means authority does not gate on a task state (Qualification). |
 | `finish` | `FinishRule`: kind (`ObstacleBand`, `MarkerBand`), default band and the session parameters that override it. |
-| `handlers` | Rule-handler kind IDs the task runs, in activation order (`handler_kind::`: `obstacle_stop`, `stop_line`, `crosswalk`, `bypass`, `finish_marker`). Mission's factories map each ID to a class; the definition only names them. Arbiter ties go to the earlier one. |
+| `handlers` | Rule-handler kind IDs the task runs, in activation order (`handler_kind::`: `obstacle_stop`, `stop_line`, `crosswalk`, `bypass`, `finish_marker`, and the sim-only route tasks' `signal`, `roundabout`, `route_finish`). Mission's factories map each ID to a class; the definition only names them. Arbiter ties go to the earlier one. |
 | `aliases` | Other names the launch accepts (`qualification` for `obstacle_stop`). `find_task` takes only the ID; `find_task_named` takes either. |
 | `practice_title`, `setup_summary` | Operator view strings. |
 | `course_marks` | The scene and recording carry the Basic course marks (Basic scene file, course-feature recording topics), and authority requires current course features. |
 | `physical` | The task can run on the car today. |
-| `start_id` | D12: the overlay start (`uamc_course` `starts`, by ID) the car is placed at; the [course matcher](../uamc_localization/README.md) initialises its route position from it. Empty for Qualification and Basic (fixed scenes, no course); the first course task (T12) sets it. |
+| `start_id` | D12: the overlay start (`uamc_course` `starts`, by ID) the car is placed at; the [course matcher](../uamc_localization/README.md) initialises its route position from it. Empty for Qualification and Basic (fixed scenes, no course); the sim-only `signal_junction` (`start_route`) and `roundabout` (`start_ring_318`) tasks set it. |
 | `reverse_allowed` | Whether the task may ever reverse. Both this and the live `TaskState.reverse_allowed` must be true. |
 
 `Source` is the typed name of an input that task state and drive requests refer to

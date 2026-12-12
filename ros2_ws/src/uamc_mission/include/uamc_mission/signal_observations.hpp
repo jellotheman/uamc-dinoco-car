@@ -11,14 +11,49 @@
 
 namespace uamc
 {
+struct ZoneEvidence
+{
+  uamc_assessment::Coverage coverage{uamc_assessment::Coverage::Unknown};
+  std::int64_t stamp_ns{0};
+};
+
+// One zone, fully observed (coverage exactly 1) with a valid confidence: clear or occupied. A
+// missing, invalid, partly seen or ambiguous zone is unknown. Freshness is the handler's check.
+inline ZoneEvidence zone_observation(
+  const uamc_interfaces::msg::ZoneObservation & zones, const std::string & zone_id)
+{
+  ZoneEvidence result;
+  if (zones.meta.valid) {
+    const uamc_interfaces::msg::ZoneState * match = nullptr;
+    bool ambiguous = false;
+    for (const auto & item : zones.zones) {
+      if (item.zone_id == zone_id) {
+        ambiguous = match != nullptr;
+        match = &item;
+        if (ambiguous) {break;}
+      }
+    }
+    if (match && !ambiguous && std::isfinite(match->confidence) &&
+      match->confidence > 0.0 && match->confidence <= 1.0 &&
+      std::isfinite(match->coverage) && match->coverage == 1.0F)
+    {
+      using State = uamc_interfaces::msg::ZoneState;
+      if (match->occupancy == State::CLEAR) {result.coverage = uamc_assessment::Coverage::Clear;}
+      if (match->occupancy == State::OCCUPIED) {result.coverage = uamc_assessment::Coverage::Occupied;}
+      result.stamp_ns = stamp_ns(zones.header.stamp);
+    }
+  }
+  return result;
+}
+
 // Resolve exactly one matching movement and one fully observed exit. A missing,
 // invalid or ambiguous item is unknown; freshness is checked by SignalHandler.
-inline SignalEvidence signal_observations(
+inline RouteEvidence signal_observations(
   const uamc_interfaces::msg::SignalObservation & signals,
   const uamc_interfaces::msg::ZoneObservation & zones,
   const std::string & signal_id, const std::string & movement_id, const std::string & exit_id)
 {
-  SignalEvidence result;
+  RouteEvidence result;
   if (signals.meta.valid) {
     const uamc_interfaces::msg::SignalState * match = nullptr;
     bool ambiguous = false;
@@ -42,26 +77,20 @@ inline SignalEvidence signal_observations(
       result.signal_stamp_ns = stamp_ns(signals.header.stamp);
     }
   }
-  if (zones.meta.valid) {
-    const uamc_interfaces::msg::ZoneState * match = nullptr;
-    bool ambiguous = false;
-    for (const auto & item : zones.zones) {
-      if (item.zone_id == exit_id) {
-        ambiguous = match != nullptr;
-        match = &item;
-        if (ambiguous) {break;}
-      }
-    }
-    if (match && !ambiguous && std::isfinite(match->confidence) &&
-      match->confidence > 0.0 && match->confidence <= 1.0 &&
-      std::isfinite(match->coverage) && match->coverage == 1.0F)
-    {
-      using State = uamc_interfaces::msg::ZoneState;
-      if (match->occupancy == State::CLEAR) {result.exit = uamc_assessment::Coverage::Clear;}
-      if (match->occupancy == State::OCCUPIED) {result.exit = uamc_assessment::Coverage::Occupied;}
-      result.exit_stamp_ns = stamp_ns(zones.header.stamp);
-    }
-  }
+  const auto exit = zone_observation(zones, exit_id);
+  result.exit = exit.coverage;
+  result.exit_stamp_ns = exit.stamp_ns;
+  return result;
+}
+
+// The ring zone for the roundabout task, resolved the same way as a junction exit.
+inline RouteEvidence ring_observations(
+  const uamc_interfaces::msg::ZoneObservation & zones, const std::string & ring_id)
+{
+  RouteEvidence result;
+  const auto ring = zone_observation(zones, ring_id);
+  result.ring = ring.coverage;
+  result.ring_stamp_ns = ring.stamp_ns;
   return result;
 }
 }  // namespace uamc

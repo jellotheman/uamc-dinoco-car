@@ -7,8 +7,8 @@ from uamc_task import tasks
 
 
 def test_the_registry_lists_tasks_with_their_launch_names():
-    assert tasks.known_ids() == ('obstacle_stop', 'basic_heat', 'signal_junction')
-    assert tasks.launch_names() == ('obstacle_stop', 'qualification', 'basic_heat', 'signal_junction')
+    assert tasks.known_ids() == ('obstacle_stop', 'basic_heat', 'signal_junction', 'roundabout')
+    assert tasks.launch_names() == ('obstacle_stop', 'qualification', 'basic_heat', 'signal_junction', 'roundabout')
 
 
 def test_an_alias_resolves_to_the_task_id_and_unknown_names_pass_through():
@@ -23,6 +23,7 @@ def test_the_flags_replace_the_task_name_checks():
     assert tasks.physical('qualification') and tasks.physical('obstacle_stop')
     assert not tasks.physical('basic_heat')
     assert not tasks.physical('signal_junction')
+    assert not tasks.physical('roundabout')
     assert not tasks.course_marks('unknown') and not tasks.physical('unknown')
 
 

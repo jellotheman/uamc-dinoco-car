@@ -82,6 +82,10 @@ public:
     const auto zones = declare_parameter("occupied_zones", std::vector<std::string>{});
     config.occupied_bays.insert(bays.begin(), bays.end());
     config.occupied_zones.insert(zones.begin(), zones.end());
+    // Zones occupied until a sim time, then clear (a ring car that leaves).
+    const auto timed = declare_parameter("occupied_until_zones", std::vector<std::string>{});
+    const double until_s = declare_parameter("occupied_until_s", 0.0);
+    for (const auto & id : timed) {config.occupied_zones_until_s[id] = until_s;}
     signal_gate_.emplace(declare_parameter<std::string>("signal_observation_mode", "normal"));
     latency_s_ = declare_parameter("latency_s", 0.10);
     const double rate_hz = declare_parameter("rate_hz", 10.0);
@@ -219,7 +223,7 @@ private:
     const auto & q = pose_->pose.orientation;
     const uamc_sim::Pose2 car{pose_->pose.position.x, pose_->pose.position.y,
       uamc_assessment::yaw_from_quaternion(q.x, q.y, q.z, q.w)};
-    const auto seen = observer_->observe(car);
+    const auto seen = observer_->observe(car, rclcpp::Time(pose_->header.stamp).seconds());
     car_yaw_ = car.yaw;
     publish_route_truth(pose_->header.stamp);
     const auto stamp = pose_->header.stamp;

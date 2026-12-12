@@ -318,7 +318,7 @@ void TruthObserver::begin_visibility_epoch()
   for (auto & landmark : state_) {landmark.visible = false;}
 }
 
-Observations TruthObserver::observe(const Pose2 & car)
+Observations TruthObserver::observe(const Pose2 & car, double time_s)
 {
   Observations out;
   if (scene_.route) {
@@ -374,7 +374,9 @@ Observations TruthObserver::observe(const Pose2 & car)
     if (coverage <= 0.0 || noise_.dropped(config_.dropout_probability)) {
       continue;
     }
-    out.zones.push_back({zone.id, config_.occupied_zones.count(zone.id) > 0, coverage});
+    const auto until = config_.occupied_zones_until_s.find(zone.id);
+    const bool scheduled = until != config_.occupied_zones_until_s.end() && time_s < until->second;
+    out.zones.push_back({zone.id, config_.occupied_zones.count(zone.id) > 0 || scheduled, coverage});
   }
 
   for (std::size_t i = 0; i < scene_.landmarks.size(); ++i) {

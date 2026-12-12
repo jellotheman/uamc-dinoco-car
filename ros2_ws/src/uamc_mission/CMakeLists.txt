@@ -26,6 +26,7 @@ add_library(practice_driving STATIC
   src/basic_policy.cpp
   src/qualification_policy.cpp
   src/reference_adapter.cpp
+  src/roundabout_handler.cpp
   src/route_driver.cpp
   src/signal_handler.cpp
   src/stop_target.cpp
@@ -65,6 +66,9 @@ if(BUILD_TESTING)
   target_link_libraries(signal_observations_test practice_mission_node)
   ament_add_gtest(signal_handler_test test/test_signal_handler.cpp)
   target_link_libraries(signal_handler_test practice_driving)
+  ament_add_gtest(roundabout_handler_test test/test_roundabout_handler.cpp)
+  target_link_libraries(roundabout_handler_test practice_driving)
+  target_compile_definitions(roundabout_handler_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
   target_compile_definitions(stop_target_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
   ament_add_gtest(basic_handlers_test test/test_basic_handlers.cpp)
   target_link_libraries(basic_handlers_test practice_driving)

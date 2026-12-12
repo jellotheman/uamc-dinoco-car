@@ -209,6 +209,25 @@ TEST(Visibility, BayAndZoneCoverageIsTheFractionSeenAndOccupancyIsAHook)
   EXPECT_TRUE(seen.zones.at(0).occupied);
 }
 
+TEST(Visibility, AScheduledZoneIsOccupiedUntilItsTimeThenClear)
+{
+  TruthScene scene;
+  scene.camera = default_camera();
+  scene.zones.push_back({"zone_x", {{1.0, -0.1, 0.0}, {1.4, -0.1, 0.0}, {1.2, 0.0, 0.0}}});
+  scene.zones.push_back({"zone_y", {{1.0, 0.1, 0.0}, {1.4, 0.1, 0.0}, {1.2, 0.0, 0.0}}});
+  ObserverConfig config = quiet();
+  config.occupied_zones_until_s = {{"zone_x", 40.0}};
+  TruthObserver observer(scene, config);
+  const auto before = observer.observe({0.0, 0.0, 0.0}, 39.9);
+  ASSERT_EQ(before.zones.size(), 2u);
+  EXPECT_TRUE(before.zones[0].occupied);
+  EXPECT_FALSE(before.zones[1].occupied);
+  const auto after = observer.observe({0.0, 0.0, 0.0}, 40.0);
+  EXPECT_FALSE(after.zones[0].occupied);
+  // Without a time the schedule is not consulted past the first tick: time defaults to zero.
+  EXPECT_TRUE(observer.observe({0.0, 0.0, 0.0}).zones[0].occupied);
+}
+
 TEST(Noise, SameSeedGivesTheSameDraws)
 {
   NoiseModel a(7);

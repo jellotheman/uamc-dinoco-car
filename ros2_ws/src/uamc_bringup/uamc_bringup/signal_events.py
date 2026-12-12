@@ -87,3 +87,20 @@ def valid_crossing(case, crossed_s, hold_end_s):
     if case == 'red_green':
         return crossed_s is not None and hold_end_s is not None and crossed_s > hold_end_s
     return crossed_s is None
+
+
+def first_crossing(recording, line_id, begin, end):
+    line = recording.scene['index']['stop_lines'][line_id]
+    direction = math.cos(line['yaw']), math.sin(line['yaw'])
+    profile = recording.settings['profile']
+    for message in sorted(recording.messages('/sim/truth'), key=lambda m: stamp(m.header)):
+        at = stamp(message.header)
+        if at < begin or at > end:
+            continue
+        pose = message.pose
+        polygon = footprint((pose.position.x, pose.position.y, yaw(pose.orientation)),
+                            profile['footprint_front'], profile['footprint_rear'], profile['footprint_half_width'])
+        if min((line['x'] - x) * direction[0] + (line['y'] - y) * direction[1]
+               for x, y in polygon) < 0.0:
+            return stamp(message.header)
+    return None
