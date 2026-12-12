@@ -35,6 +35,7 @@ ARGUMENTS = {
     'truth_range_sigma_m': 'range_sigma_m',
     'truth_bearing_sigma_rad': 'bearing_sigma_rad',
     'truth_along_sigma_m': 'along_sigma_m',
+    'truth_area_range_m': 'area_range_m',
 }
 
 TOPICS = ('/perception/signs', '/perception/signals', '/perception/bays', '/perception/zones',

@@ -313,6 +313,11 @@ double coverage_of(
 
 }  // namespace
 
+void TruthObserver::begin_visibility_epoch()
+{
+  for (auto & landmark : state_) {landmark.visible = false;}
+}
+
 Observations TruthObserver::observe(const Pose2 & car)
 {
   Observations out;

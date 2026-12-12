@@ -1,0 +1,173 @@
+#include <gtest/gtest.h>
+
+#include "uamc_mission/signal_handler.hpp"
+#include "uamc_mission/task_runner.hpp"
+
+namespace uamc
+{
+TEST(SignalHandler, RedAtTheStopLineRequestsAStop)
+{
+  SignalHandler handler({uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16, 0.30, 350'000'000, 2.0, 0.10);
+  // The rear axle is 0.65 m from the line. With a 0.30 m front footprint and
+  // the route-only margin, the signal rule must already ask the car to stop.
+  HandlerInput input{5'000'000'000, std::nullopt, RouteCursor{0, 0.0, 0.35, 2}, 0.35};
+  SignalEvidence evidence;
+  evidence.signal = SignalAspect::Red;
+  evidence.exit = uamc_assessment::Coverage::Clear;
+  const auto proposal = handler.propose(input, evidence);
+  EXPECT_EQ(proposal.hold, HoldDirective::Wait);
+}
+
+TEST(SignalHandler, GreenWithoutFreshObservationsCannotRelease)
+{
+  SignalHandler handler({uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16, 0.30, 350'000'000, 2.0, 0.10);
+  HandlerInput input{5'000'000'000, std::nullopt, RouteCursor{0, 0.0, 0.35, 2}, 0.35};
+  SignalEvidence evidence;
+  evidence.signal = SignalAspect::Green;
+  evidence.exit = uamc_assessment::Coverage::Clear;
+  EXPECT_EQ(handler.propose(input, evidence).hold, HoldDirective::Wait);
+}
+
+TEST(SignalHandler, AfterGreenEntryTheCarClearsTheJunctionIfTheLightChanges)
+{
+  SignalHandler handler({uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16, 0.30, 350'000'000, 2.0, 0.10);
+  HandlerInput input{5'000'000'000, std::nullopt, RouteCursor{0, 0.0, 0.71, 2}, 0.71};
+  SignalEvidence evidence;
+  evidence.signal = SignalAspect::Green;
+  evidence.signal_stamp_ns = input.now_ns;
+  evidence.exit = uamc_assessment::Coverage::Clear;
+  evidence.exit_stamp_ns = input.now_ns;
+  ASSERT_EQ(handler.propose(input, evidence).hold, HoldDirective::ReleaseWhenStopped);
+  input.now_ns += 10'000'000;
+  evidence.signal = SignalAspect::Red;
+  evidence.signal_stamp_ns = input.now_ns;
+  EXPECT_EQ(handler.propose(input, evidence).hold, HoldDirective::ReleaseWhenStopped);
+}
+TEST(SignalHandler, AfterEntryLossOfRouteDoesNotStopInsideTheJunction)
+{
+  SignalHandler handler({uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16, 0.30, 350'000'000, 2.0, 0.10);
+  HandlerInput input{5'000'000'000, std::nullopt, RouteCursor{0, 0.0, 0.71, 2}, 0.71};
+  SignalEvidence evidence;
+  evidence.signal = SignalAspect::Green;
+  evidence.signal_stamp_ns = input.now_ns;
+  evidence.exit = uamc_assessment::Coverage::Clear;
+  evidence.exit_stamp_ns = input.now_ns;
+  ASSERT_EQ(handler.propose(input, evidence).hold, HoldDirective::ReleaseWhenStopped);
+  input.route.reset();
+  evidence.signal = SignalAspect::Red;
+  EXPECT_EQ(handler.propose(input, evidence).hold, HoldDirective::ReleaseWhenStopped);
+}
+TEST(SignalHandler, UsesConfiguredEvidenceTimeout)
+{
+  SignalHandler handler({uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16, 0.30, 100'000'000, 2.0, 0.10);
+  HandlerInput input{5'000'000'000, std::nullopt, RouteCursor{0, 0.0, 0.35, 2}, 0.35};
+  SignalEvidence evidence;
+  evidence.signal = SignalAspect::Green;
+  evidence.signal_stamp_ns = input.now_ns - 150'000'000;
+  evidence.exit = uamc_assessment::Coverage::Clear;
+  evidence.exit_stamp_ns = input.now_ns;
+  EXPECT_EQ(handler.propose(input, evidence).hold, HoldDirective::Wait);
+}
+TEST(SignalHandler, GreenAndCameraLineCannotReleaseWithoutALocalisedRoute)
+{
+  SignalHandler handler({uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16, 0.30, 350'000'000, 2.0, 0.10);
+  HandlerInput input{5'000'000'000, std::nullopt, std::nullopt, 0.35};
+  SignalEvidence evidence;
+  evidence.stop_line_m = 0.50;
+  evidence.signal = SignalAspect::Green;
+  evidence.signal_stamp_ns = input.now_ns;
+  evidence.exit = uamc_assessment::Coverage::Clear;
+  evidence.exit_stamp_ns = input.now_ns;
+  EXPECT_EQ(handler.propose(input, evidence).hold, HoldDirective::Wait);
+}
+TEST(SignalHandler, RedTurningGreenWaitsForMeasuredStandstillDwell)
+{
+  TaskRunner<SignalEvidence> runner("signal", {"signal"},
+    [](std::string_view, double) {
+      return std::make_unique<SignalHandler>(
+        ExpectedStop{uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16, 0.30, 350'000'000, 2.0, 0.10);
+    }, 0.16, 0.015, 0.45);
+  const RouteCursor route{0, 0.0, 0.35, 2};
+  SignalEvidence evidence;
+  evidence.signal = SignalAspect::Red;
+  evidence.exit = uamc_assessment::Coverage::Clear;
+  auto now = int64_t{5'000'000'000};
+  evidence.signal_stamp_ns = evidence.exit_stamp_ns = now;
+  EXPECT_EQ(runner.tick(now, route, 0.35, evidence, std::nullopt, 0.0).outcome.state,
+    TaskState::Hold);
+  MeasuredMotion motion{now + 10'000'000, 0.0};
+  runner.observe_motion(motion, false);
+  evidence.signal = SignalAspect::Green;
+  now += 100'000'000;
+  evidence.signal_stamp_ns = evidence.exit_stamp_ns = now;
+  motion.stamp_ns = now;
+  runner.observe_motion(motion, true);
+  EXPECT_EQ(runner.tick(now, route, 0.35, evidence, motion, 0.0).outcome.state,
+    TaskState::Hold);
+  now += 200'000'000;
+  motion.stamp_ns = now;
+  runner.observe_motion(motion, true);
+  now += 200'000'000;
+  evidence.signal_stamp_ns = evidence.exit_stamp_ns = now;
+  motion.stamp_ns = now;
+  runner.observe_motion(motion, true);
+  EXPECT_EQ(runner.tick(now, route, 0.35, evidence, motion, 0.0).outcome.state,
+    TaskState::Travel);
+}
+TEST(SignalHandler, InvalidPermissionBeforeEntryAlwaysHolds)
+{
+  const auto check = [](SignalEvidence evidence) {
+      SignalHandler handler({uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16, 0.30, 350'000'000, 2.0, 0.10);
+      HandlerInput input{5'000'000'000, std::nullopt, RouteCursor{0, 0.0, 0.69, 2}, 0.69};
+      return handler.propose(input, evidence).hold;
+    };
+  SignalEvidence evidence;
+  evidence.signal_stamp_ns = evidence.exit_stamp_ns = 5'000'000'000;
+  evidence.exit = uamc_assessment::Coverage::Clear;
+  for (auto aspect : {SignalAspect::Red, SignalAspect::Yellow, SignalAspect::Unknown}) {
+    evidence.signal = aspect;
+    EXPECT_EQ(check(evidence), HoldDirective::Wait);
+  }
+  evidence.signal = SignalAspect::Green;
+  evidence.signal_stamp_ns = 4'649'999'999;
+  EXPECT_EQ(check(evidence), HoldDirective::Wait);
+  evidence.signal_stamp_ns = 5'000'000'000;
+  evidence.exit_stamp_ns = 4'649'999'999;
+  EXPECT_EQ(check(evidence), HoldDirective::Wait);
+  evidence.exit_stamp_ns = 5'000'000'000;
+  for (auto coverage : {uamc_assessment::Coverage::Unknown, uamc_assessment::Coverage::Occupied}) {
+    evidence.exit = coverage;
+    EXPECT_EQ(check(evidence), HoldDirective::Wait);
+  }
+}
+TEST(SignalHandler, HandsOnOnlyWhenTheRearClearsTheExit)
+{
+  SignalHandler handler({uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16,
+    0.30, 350'000'000, 2.0, 0.10);
+  HandlerInput input{5'000'000'000, std::nullopt, RouteCursor{0, 0.0, 0.71, 2}, 0.71};
+  SignalEvidence evidence;
+  evidence.signal = SignalAspect::Green;
+  evidence.exit = uamc_assessment::Coverage::Clear;
+  evidence.signal_stamp_ns = evidence.exit_stamp_ns = input.now_ns;
+  handler.propose(input, evidence);
+  input.along_track_m = 2.09;
+  input.route->route_s_m = input.along_track_m;
+  handler.propose(input, evidence);
+  EXPECT_FALSE(handler.done());
+  input.along_track_m = 2.11;
+  input.route->route_s_m = input.along_track_m;
+  handler.propose(input, evidence);
+  EXPECT_TRUE(handler.done());
+}
+TEST(RouteFinishHandler, HoldsForMeasuredFinishOnlyNearTheRouteEnd)
+{
+  RouteFinishHandler handler(3.0, 0.20, 0.16);
+  HandlerInput input{5'000'000'000, std::nullopt, RouteCursor{0, 0.0, 2.7, 2}, 2.7};
+  EXPECT_EQ(handler.propose(input, {}).hold, HoldDirective::ReleaseWhenStopped);
+  input.along_track_m = 2.81;
+  input.route->route_s_m = input.along_track_m;
+  EXPECT_EQ(handler.propose(input, {}).hold, HoldDirective::FinishWhenStopped);
+  input.route.reset();
+  EXPECT_EQ(handler.propose(input, {}).hold, HoldDirective::Wait);
+}
+}  // namespace uamc

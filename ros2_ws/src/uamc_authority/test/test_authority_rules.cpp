@@ -142,4 +142,19 @@ TEST(ReferenceGate, ARequestIsBoundToTheStampsOfTheSourceItNames)
   EXPECT_EQ(sources.find(std::string("unknown")), nullptr);
   EXPECT_EQ(sources.find(std::string("lane_tracker")), sources.find(Source::LaneTracker));
 }
+TEST(RouteFinish, RequiresCurrentLocalisedProgressNearTheDeclaredEnd)
+{
+  uamc_interfaces::msg::RouteProgress progress;
+  progress.header.stamp = at(5'000'000'000);
+  progress.status = progress.LOCALISED;
+  progress.route_s_m = 9.9;
+  EXPECT_TRUE(route_end_proven(progress, 10.0, 0.2, 5'100'000'000, 0.35, 4'900'000'000));
+  progress.route_s_m = 9.7;
+  EXPECT_FALSE(route_end_proven(progress, 10.0, 0.2, 5'100'000'000, 0.35, 4'900'000'000));
+  progress.route_s_m = 9.9;
+  EXPECT_FALSE(route_end_proven(progress, 10.0, 0.2, 5'400'000'000, 0.35, 4'900'000'000));
+  EXPECT_FALSE(route_end_proven(progress, 10.0, 0.2, 5'100'000'000, 0.35, 5'000'000'001));
+  progress.status = progress.LOST;
+  EXPECT_FALSE(route_end_proven(progress, 10.0, 0.2, 5'100'000'000, 0.35, 4'900'000'000));
+}
 }  // namespace

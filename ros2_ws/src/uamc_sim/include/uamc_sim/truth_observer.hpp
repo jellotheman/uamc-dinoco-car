@@ -15,6 +15,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
 #include "uamc_course/reference.hpp"
@@ -27,6 +28,30 @@ class Node;
 
 namespace uamc_sim
 {
+
+// Simulation fault hook scoped to signal observations. Stale mode first publishes
+// visible observations, then suppresses this publisher while other topics continue.
+class SignalPublishGate
+{
+public:
+  explicit SignalPublishGate(const std::string & mode) : mode_(mode)
+  {
+    if (mode != "normal" && mode != "unknown" && mode != "stale") {
+      throw std::invalid_argument("Unknown signal observation mode");
+    }
+  }
+  bool force_unknown() const {return mode_ == "unknown";}
+  bool publish(bool visible)
+  {
+    if (mode_ != "stale") {return true;}
+    if (visible_count_ >= 3) {return false;}
+    if (visible) {++visible_count_;}
+    return true;
+  }
+private:
+  std::string mode_;
+  unsigned visible_count_{0};
+};
 
 struct Pose2
 {
@@ -235,6 +260,9 @@ public:
 
   /// What the car sees at `car`. Call once per tick with the true pose.
   Observations observe(const Pose2 & car);
+
+  /// Allow a fresh observed event for each currently visible landmark, without rearming crossings.
+  void begin_visibility_epoch();
 
   const TruthScene & scene() const {return scene_;}
   const ObserverConfig & config() const {return config_;}

@@ -1,0 +1,89 @@
+"""Signal junction scorer: truth footprint against the recorded stop-line geometry."""
+import math
+
+from uamc_bringup.scorer_core import bracket, corner_envelope, evaluator, footprint, lower_margin, stamp, yaw
+
+
+@evaluator('signal_junction')
+def signal_junction(event, recording, ledger):
+    event_id = event['id']
+    profile = recording.settings['profile']
+    line = recording.scene['index']['stop_lines'][event_id]
+    truth = sorted((stamp(m.header), m.pose.position.x, m.pose.position.y, yaw(m.pose.orientation))
+                   for m in recording.messages('/sim/truth'))
+    direction = math.cos(line['yaw']), math.sin(line['yaw'])
+
+    def corners(sample):
+        return footprint(sample[1:], profile['footprint_front'], profile['footprint_rear'],
+                         profile['footprint_half_width'])
+
+    def margin(sample):
+        return min((line['x'] - x) * direction[0] + (line['y'] - y) * direction[1]
+                   for x, y in corners(sample))
+
+    if event.get('cross_required'):
+        ledger.check(event_id, 'front_crossed', bool(truth) and min(map(margin, truth)) < 0.0)
+    if 'hold_start_s' not in event:
+        return
+    begin, end = event['hold_start_s'], event['hold_end_s']
+    try:
+        intervals = bracket(truth, begin, end)
+        if not intervals or any(b[0] <= a[0] or b[0] - a[0] > event['max_truth_gap_s']
+                                for a, b in intervals):
+            raise ValueError('Truth samples have a gap or are out of order')
+    except (IndexError, ValueError):
+        ledger.check(event_id, 'truth_covers_hold', False)
+        return
+    ledger.check(event_id, 'truth_covers_hold', True)
+    _, corner_speed = corner_envelope(profile)
+    clearance = lower_margin(intervals, margin, corner_speed, event['position_uncertainty_m'])
+    samples = [intervals[0][0], *(end_sample for _, end_sample in intervals)]
+    first = corners(samples[0])
+    motion = max(math.dist(a, b) for sample in samples for a, b in zip(first, corners(sample)))
+    ledger.metric(event_id, 'min_front_clearance_m', clearance)
+    ledger.metric(event_id, 'hold_footprint_motion_m', motion)
+    ledger.check(event_id, 'front_stays_before_line', clearance >= 0.0)
+    ledger.check(event_id, 'held_stationary', motion <= event.get('hold_motion_limit_m', 0.05))
+
+
+def signal_observation_checks(event, recording, ledger):
+    """Check which selected observations were available at the held pose."""
+    event_id, case, at = event['id'], event['case'], event['hold_start_s']
+    timeout = event['sensor_timeout_s']
+    signals = sorted((m for m in recording.messages('/perception/signals') if stamp(m.header) <= at),
+                     key=lambda m: stamp(m.header))
+    zones = sorted((m for m in recording.messages('/perception/zones') if stamp(m.header) <= at),
+                   key=lambda m: stamp(m.header))
+    latest_signal = signals[-1] if signals else None
+    latest_zone = zones[-1] if zones else None
+    rows = [item for item in (latest_signal.signals if latest_signal and latest_signal.meta.valid else [])
+            if item.signal_id == event['signal_id'] and item.movement_id == event['movement_id']]
+    zone_rows = [item for item in (latest_zone.zones if latest_zone and latest_zone.meta.valid else [])
+                 if item.zone_id == event['exit_zone_id']]
+    signal_age = at - stamp(latest_signal.header) if latest_signal else math.inf
+    zone_age = at - stamp(latest_zone.header) if latest_zone else math.inf
+    expected_signal = {'red': 1, 'red_green': 1, 'yellow': 2, 'unknown': 0,
+                       'stale': 3, 'blocked': 3, 'green': 3}.get(case)
+    ledger.check(event_id, 'selected_signal_observed',
+                 len(rows) == 1 and rows[0].state == expected_signal)
+    ledger.check(event_id, 'signal_freshness_matches_case',
+                 latest_signal is not None and (signal_age > timeout if case == 'stale' else 0 <= signal_age <= timeout))
+    ledger.check(event_id, 'selected_exit_observed',
+                 len(zone_rows) == 1 and 0 <= zone_age <= timeout
+                 and zone_rows[0].coverage == 1.0
+                 and zone_rows[0].occupancy == (2 if case == 'blocked' else 1))
+    if case == 'red_green':
+        later = [item for message in recording.messages('/perception/signals')
+                 if event['hold_end_s'] < stamp(message.header) <= event['result_s'] and message.meta.valid
+                 for item in message.signals
+                 if item.signal_id == event['signal_id'] and item.movement_id == event['movement_id']]
+        ledger.check(event_id, 'green_observed_after_hold', any(item.state == 3 for item in later))
+
+
+def valid_crossing(case, crossed_s, hold_end_s):
+    """A releasing case crosses; a permanent hold never enters before Stop."""
+    if case == 'green':
+        return crossed_s is not None
+    if case == 'red_green':
+        return crossed_s is not None and hold_end_s is not None and crossed_s > hold_end_s
+    return crossed_s is None

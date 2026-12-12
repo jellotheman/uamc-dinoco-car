@@ -361,7 +361,7 @@ field of view from the image aspect), so a changed profile changes what is seen.
 **Defaults** (also `uamc_sim/truth_config.py` and `ObserverConfig`; pinned by a
 test in each language). Launch arguments `truth_seed`, `truth_latency_s`,
 `truth_dropout`, `truth_event_dropout`, `truth_range_sigma_m`,
-`truth_bearing_sigma_rad` and `truth_along_sigma_m` override them (blank keeps the
+`truth_bearing_sigma_rad`, `truth_along_sigma_m` and `truth_area_range_m` override them (blank keeps the
 default); the other values are node parameters.
 
 | Parameter | Default | Meaning |

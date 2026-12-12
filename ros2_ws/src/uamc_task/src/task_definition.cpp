@@ -9,6 +9,7 @@ const char * to_string(Source source)
 {
   switch (source) {
     case Source::LaneTracker: return "lane_tracker";
+    case Source::CourseReference: return "course_reference";
     case Source::Camera: return "camera";
     case Source::Scan: return "scan";
   }
@@ -17,7 +18,7 @@ const char * to_string(Source source)
 
 std::optional<Source> parse_source(std::string_view name)
 {
-  for (const auto source : {Source::LaneTracker, Source::Camera, Source::Scan}) {
+  for (const auto source : {Source::LaneTracker, Source::CourseReference, Source::Camera, Source::Scan}) {
     if (name == to_string(source)) {return source;}
   }
   return std::nullopt;
@@ -71,6 +72,18 @@ const std::vector<TaskDefinition> & task_definitions()
       basic.finish = {FinishKind::MarkerBand, "basic_finish_marker_distance_min_m",
         "basic_finish_marker_distance_max_m", 0.44, 0.62, 0.35};
       tasks.push_back(std::move(basic));
+
+      TaskDefinition junction;
+      junction.id = "signal_junction";
+      junction.title = "Signal junction";
+      junction.reference_sources = {Source::CourseReference};
+      junction.state_sources = {Source::CourseReference};
+      junction.handlers = {handler_kind::Signal, handler_kind::RouteFinish};
+      junction.practice_title = "Signal junction practice";
+      junction.setup_summary = "Signalized junction";
+      junction.start_id = "start_route";
+      junction.finish.kind = FinishKind::RouteEnd;
+      tasks.push_back(std::move(junction));
       return tasks;
     }();
   return definitions;

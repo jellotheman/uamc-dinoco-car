@@ -20,6 +20,7 @@
 #include "uamc_assessment/angle.hpp"
 #include "uamc_course/course_route.hpp"
 #include "uamc_interfaces/msg/bay_observation.hpp"
+#include "uamc_interfaces/msg/authority_status_v2.hpp"
 #include "uamc_interfaces/msg/landmark_event.hpp"
 #include "uamc_interfaces/msg/observation_meta.hpp"
 #include "uamc_interfaces/msg/route_progress.hpp"
@@ -81,6 +82,7 @@ public:
     const auto zones = declare_parameter("occupied_zones", std::vector<std::string>{});
     config.occupied_bays.insert(bays.begin(), bays.end());
     config.occupied_zones.insert(zones.begin(), zones.end());
+    signal_gate_.emplace(declare_parameter<std::string>("signal_observation_mode", "normal"));
     latency_s_ = declare_parameter("latency_s", 0.10);
     const double rate_hz = declare_parameter("rate_hz", 10.0);
     if (!(rate_hz > 0.0) || latency_s_ < 0.0) {
@@ -118,6 +120,26 @@ public:
       "/sim/truth", 10, [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr m) {pose_ = *m;});
     truth_sub_ = create_subscription<SignalObservation>(
       "/sim/signal_truth", 10, [this](SignalObservation::ConstSharedPtr m) {lamps_ = *m;});
+    if (declare_parameter("landmarks_on_arm", false)) {
+      authority_sub_ = create_subscription<uamc_interfaces::msg::AuthorityStatusV2>(
+        "/authority/status", 10, [this](const uamc_interfaces::msg::AuthorityStatusV2 & status) {
+          if (status.armed && !status.identity.arm_id.empty() && status.identity.arm_id != arm_id_) {
+            arm_id_ = status.identity.arm_id;
+            arm_stamp_ = rclcpp::Time(status.header.stamp);
+            await_arm_progress_ = true;
+          }
+        });
+      progress_sub_ = create_subscription<uamc_interfaces::msg::RouteProgress>(
+        "/localization/route_progress", 10, [this](const uamc_interfaces::msg::RouteProgress & progress) {
+          using Progress = uamc_interfaces::msg::RouteProgress;
+          if (await_arm_progress_ && rclcpp::Time(progress.header.stamp) >= arm_stamp_ &&
+            (progress.status == Progress::ACQUIRING || progress.status == Progress::LOCALISED))
+          {
+            if (progress.status == Progress::ACQUIRING) {observer_->begin_visibility_epoch();}
+            await_arm_progress_ = false;
+          }
+        });
+    }
     tick_timer_ = create_wall_timer(
       std::chrono::duration<double>(1.0 / rate_hz), [this]() {tick();});
     flush_timer_ = create_wall_timer(std::chrono::milliseconds(10), [this]() {flush();});
@@ -243,11 +265,14 @@ private:
               }
             }
           }
+          if (signal_gate_->force_unknown()) {state.state = SignalState::UNKNOWN;}
           signals.signals.push_back(state);
         }
       }
     }
-    later([this, signals]() {signals_->publish(signals);}, stamp);
+    if (signal_gate_->publish(!signals.signals.empty())) {
+      later([this, signals]() {signals_->publish(signals);}, stamp);
+    }
 
     BayObservation bays;
     bays.header = header(stamp);
@@ -302,6 +327,12 @@ private:
   }
 
   std::unique_ptr<uamc_sim::TruthObserver> observer_;
+  std::string arm_id_;
+  rclcpp::Time arm_stamp_;
+  bool await_arm_progress_{false};
+  rclcpp::Subscription<uamc_interfaces::msg::AuthorityStatusV2>::SharedPtr authority_sub_;
+  rclcpp::Subscription<uamc_interfaces::msg::RouteProgress>::SharedPtr progress_sub_;
+  std::optional<uamc_sim::SignalPublishGate> signal_gate_;
   double latency_s_ = 0.0;
   std::optional<geometry_msgs::msg::PoseStamped> pose_;
   std::optional<SignalObservation> lamps_;

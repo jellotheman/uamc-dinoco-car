@@ -407,10 +407,22 @@ TEST(Overlay, PracticeSectionLoadsAndResolves)
   EXPECT_EQ(overlay.roundabouts[0].entries.size(), 3U);
   EXPECT_EQ(overlay.parking_bays.size(), 2U);
   EXPECT_EQ(overlay.parking_bays[1].entry, "reverse");
-  ASSERT_EQ(overlay.zones.size(), 4U);
-  EXPECT_EQ(overlay.zones[1].kind, "bus_lane");
-  EXPECT_EQ(overlay.zones[1].rules.at(0).params.at("allowed"), "bus_only");
-  EXPECT_EQ(overlay.zones[2].polygon.size(), 4U);
+  ASSERT_EQ(overlay.zones.size(), 5U);
+  const auto find_zone = [&](const std::string & id) {
+      return std::find_if(overlay.zones.begin(), overlay.zones.end(),
+        [&](const auto & zone) {return zone.id == id;});
+    };
+  const auto junction = find_zone("z_junction_north_exit");
+  ASSERT_NE(junction, overlay.zones.end());
+  EXPECT_EQ(junction->kind, "junction_exit");
+  EXPECT_EQ(junction->edges, (std::vector<EdgeId>{1072}));
+  const auto bus = find_zone("z_bus_lane_example");
+  ASSERT_NE(bus, overlay.zones.end());
+  EXPECT_EQ(bus->kind, "bus_lane");
+  EXPECT_EQ(bus->rules.at(0).params.at("allowed"), "bus_only");
+  const auto fog = find_zone("z_fog_example");
+  ASSERT_NE(fog, overlay.zones.end());
+  EXPECT_EQ(fog->polygon.size(), 4U);
   EXPECT_TRUE(course->active_closed_edges().empty());
 }
 

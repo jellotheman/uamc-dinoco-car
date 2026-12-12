@@ -28,6 +28,16 @@ bool MotionAuthority::finish_marker(const Active & active, int64_t ros_now) cons
     std::abs(yaw) <= rule.max_yaw_rad && rule.contains(distance);
 }
 
+bool MotionAuthority::finish_route(const Active & active, int64_t ros_now) const
+{
+  const auto * reference = references_.find(uamc::task::Source::CourseReference);
+  return route_ && reference && finish_awaited(active, ros_now) &&
+    route_progress_.current(ros_now, sensor_timeout_) && reference->current(ros_now, sensor_timeout_) &&
+    route_progress_.stamp == reference->sample.stamp && reference->has(route_progress_.stamp) &&
+    route_end_proven(*route_progress_.value, route_->path->length(), route_finish_tolerance_m_,
+      ros_now, sensor_timeout_, stamp_ns(active.task_state.value->epoch_since));
+}
+
 void MotionAuthority::receive_motion(const Motion & message)
 {
   const auto ros_now = now().nanoseconds();
@@ -98,8 +108,9 @@ MotionAuthority::FinishEvidence MotionAuthority::finish_assessment(
   }
 
   switch (finish_rule_.kind) {
+    case uamc::task::FinishKind::RouteEnd:
     case uamc::task::FinishKind::MarkerBand:
-      // The marker is judged from the course features; the scan must only leave room to stop.
+      // The marker or route end is judged independently; the scan must leave room to stop.
       if (assessment.coverage == Assessment::OCCUPIED && assessment.contact_travel_m <= needed) {
         return FinishEvidence::Invalid;
       }
@@ -146,7 +157,8 @@ MotionAuthority::FinishEvidence MotionAuthority::check_finish_evidence(int64_t r
     motion_.value->speed_mps <= standstill_speed_ && active->intent.current(ros_now, command_timeout_) &&
     active->intent.value->hold && active->intent.value->speed_cap_mps == 0.0 && speed_ == 0.0 &&
     !active->requests.empty() && active->requests.back().value->command.drive.speed == 0.0 &&
-    (finish_rule_.kind != uamc::task::FinishKind::MarkerBand || finish_marker(*active, ros_now)))
+    (finish_rule_.kind != uamc::task::FinishKind::MarkerBand || finish_marker(*active, ros_now)) &&
+    (finish_rule_.kind != uamc::task::FinishKind::RouteEnd || finish_route(*active, ros_now)))
   {
     const auto latest = finish_assessment(*active, active->candidate, ros_now);
     if (latest == FinishEvidence::Qualified) {
@@ -182,6 +194,8 @@ void MotionAuthority::terminal_service(const uamc_interfaces::msg::RunIdentity &
     } else if (complete && (!active->finish_dwell_complete || evidence != FinishEvidence::Qualified)) {
       reply.reason = finish_rule_.kind == uamc::task::FinishKind::MarkerBand ?
         "Finish requires the current marker and continuous measured standstill" :
+        finish_rule_.kind == uamc::task::FinishKind::RouteEnd ?
+        "Finish requires current route-end evidence and continuous measured standstill" :
         "Finish requires a current obstacle and continuous measured standstill";
     } else {
       revoke(complete ? Outcome::COMPLETED : Outcome::FAULTED, reason);

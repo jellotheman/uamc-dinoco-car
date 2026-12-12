@@ -78,7 +78,9 @@ def _start(context):
         course = LaunchConfiguration('course').perform(context) or 'qualification'
     manifest, snapshot, data = load_course_scene(
         course, share, get_package_share_path('uamc_course'),
-        Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'))
+        Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'),
+        task_id=settings.get('task') if settings else None,
+        signal_case=settings.get('signal_case', 'normal') if settings else 'normal')
     # Only the Intermediate course is a course scene (truth observer, light scheduler, course
     # topics); Qualification and Basic are practice courses drawn from the same writer without them.
     course_scene = is_course_scene(manifest)

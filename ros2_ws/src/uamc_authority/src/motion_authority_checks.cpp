@@ -122,7 +122,8 @@ const std::deque<int64_t> * MotionAuthority::source_history(uamc::task::Source s
   switch (source) {
     case uamc::task::Source::Camera: return &course_history_;
     case uamc::task::Source::Scan: return &scan_history_;
-    case uamc::task::Source::LaneTracker: break;
+    case uamc::task::Source::LaneTracker:
+    case uamc::task::Source::CourseReference: break;
   }
   const auto * reference = references_.find(source);
   return reference ? &reference->history : nullptr;
@@ -271,7 +272,9 @@ std::string MotionAuthority::blocker(int64_t ros_now, bool check_starting) const
   if (ros_now <= 0 || SteadyClock::now() - clock_advanced_ > std::chrono::duration<double>(clock_timeout_)) {
     return "Simulation clock missing or paused";
   }
-  if (!references_.any_current(ros_now, sensor_timeout_)) {
+  const bool route_bootstrap = route_ && !is_active() && !is_reserved() &&
+    route_feed_.current(ros_now, sensor_timeout_) && route_feed_.value.value_or(false);
+  if (!references_.any_current(ros_now, sensor_timeout_) && !route_bootstrap) {
     return references_.missing_reason();
   }
   if (!scan_.current(ros_now, sensor_timeout_) || !scan_.value.value_or(false)) {

@@ -14,6 +14,7 @@ namespace uamc::task
 enum class Source
 {
   LaneTracker,  // the lane tracker's steering reference (DriveRequestV2.source "lane_tracker")
+  CourseReference,  // the planned course reference, bound to route progress
   Camera,       // the course-feature camera observation ("camera")
   Scan          // the LaserScan ("scan")
 };
@@ -26,7 +27,8 @@ std::optional<Source> parse_source(std::string_view name);
 enum class FinishKind
 {
   ObstacleBand,  // nearest scan separation to an obstacle ahead (Qualification)
-  MarkerBand     // distance to the finish marker ahead (Basic)
+  MarkerBand,    // distance to the finish marker ahead (Basic)
+  RouteEnd       // declared route end, with measured standstill
 };
 
 struct FinishRule
@@ -51,6 +53,8 @@ inline constexpr const char * StopLine = "stop_line";          // Stop at a stop
 inline constexpr const char * Crosswalk = "crosswalk";         // Basic crosswalk yield
 inline constexpr const char * Bypass = "bypass";               // Basic obstruction bypass (maneuver)
 inline constexpr const char * FinishMarker = "finish_marker";  // Basic stop at the finish marker
+inline constexpr const char * RouteFinish = "route_finish";
+inline constexpr const char * Signal = "signal";              // Signalized junction
 }  // namespace handler_kind
 
 struct TaskDefinition

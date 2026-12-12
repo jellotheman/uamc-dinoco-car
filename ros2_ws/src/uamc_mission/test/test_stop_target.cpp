@@ -9,6 +9,7 @@
 #include "uamc_course/overlay.hpp"
 #include "uamc_course/reference.hpp"
 #include "uamc_mission/stop_target.hpp"
+#include "uamc_mission/signal_handler.hpp"
 
 namespace uamc
 {
@@ -60,7 +61,7 @@ TEST(StopTarget, ACameraLineFarFromTheExpectedPlaceIsNotTrusted)
   StopTargetLimits limits;
   const auto target = decide_stop_target(0.40, LINE, on_route(3.50), limits);
   EXPECT_EQ(target.source, StopTargetSource::Route);
-  EXPECT_NEAR(*target.distance_m, 1.5 + limits.route_margin_m, 1e-12);
+  EXPECT_NEAR(*target.distance_m, 1.5 - limits.route_margin_m, 1e-12);
 }
 
 TEST(StopTarget, WithoutACameraLineTheRouteGivesTheDistanceWithAMargin)
@@ -68,15 +69,22 @@ TEST(StopTarget, WithoutACameraLineTheRouteGivesTheDistanceWithAMargin)
   StopTargetLimits limits;
   const auto target = decide_stop_target(std::nullopt, LINE, on_route(4.0), limits);
   EXPECT_EQ(target.source, StopTargetSource::Route);
-  EXPECT_NEAR(*target.distance_m, 1.0 + limits.route_margin_m, 1e-12);
+  EXPECT_NEAR(*target.distance_m, 1.0 - limits.route_margin_m, 1e-12);
 }
 
-TEST(StopTarget, ALineAlreadyPassedByTheRouteIsAtTheMarginNotBehind)
+TEST(StopTarget, RouteUncertaintyMovesTheStoppingTargetEarlier)
+{
+  const auto target = decide_stop_target(std::nullopt, LINE, on_route(4.0), {});
+  ASSERT_TRUE(target.distance_m);
+  EXPECT_NEAR(*target.distance_m, 0.85, 1e-12);
+}
+
+TEST(StopTarget, ALineAlreadyPassedByTheRouteIsNotBehind)
 {
   StopTargetLimits limits;
   const auto target = decide_stop_target(std::nullopt, LINE, on_route(5.2), limits);
   EXPECT_EQ(target.source, StopTargetSource::Route);
-  EXPECT_NEAR(*target.distance_m, limits.route_margin_m, 1e-12);
+  EXPECT_DOUBLE_EQ(*target.distance_m, 0.0);
 }
 
 TEST(StopTarget, AnUntrustedRouteIsNeverUsedForThePosition)
@@ -141,6 +149,21 @@ TEST(ExpectedStop, ComesFromTheOverlayLineAndItsPlaceOnTheRoute)
   // Not on the route, or not a line.
   EXPECT_FALSE(expected_stop_ahead(*course, *path, "sl_ring_342", 0.0));
   EXPECT_FALSE(expected_stop_ahead(*course, *path, "no_such_line", 0.0));
+}
+
+TEST(SignalRoute, SelectsTheAssignedMovementAndItsExitZoneFromTheRoute)
+{
+  auto overlay = uamc_course::load_overlay_file(kData + "/practice_intermediate_section_overlay.yaml");
+  const auto course = uamc_course::CourseSnapshot::build(
+    uamc_course::load_graphml_file(kData + "/Competition_track_graph.graphml"), overlay);
+  std::vector<uamc_course::EdgeId> edges;
+  const auto path = uamc_course::plan_route_reference(
+    *course, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{}, &edges);
+  const auto signal = signal_route(*course, *path, edges);
+  ASSERT_TRUE(signal);
+  EXPECT_EQ(signal->movement_id, "tl_junction_to_56");
+  EXPECT_EQ(signal->exit_zone_id, "z_junction_north_exit");
+  EXPECT_NEAR(signal->line.route_s_m, 1.41, 0.05);
 }
 }  // namespace
 }  // namespace uamc

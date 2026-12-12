@@ -19,7 +19,7 @@ namespace uamc
 //   - the camera's stop line, when there is no course expectation (Basic) or when it is seen
 //     within `camera_agreement_m` of where the route says the line is;
 //   - otherwise the route position (the overlay line's place on the route minus the car's
-//     `route_s_m`) plus `route_margin_m`, so the car stops short of a place known only to
+//     `route_s_m`) minus `route_margin_m`, so the car stops short of a place known only to
 //     route accuracy; used only while the matcher is LOCALISED;
 //   - otherwise nothing.
 //
@@ -54,7 +54,7 @@ struct StopTargetLimits
 {
   // A camera line this close to the route's expectation is the line (provisional: sim value).
   double camera_agreement_m{0.30};
-  // Added to a route-only distance (provisional: a few route-position sigmas of the matcher).
+  // Subtracted from a route-only distance (provisional: a few route-position sigmas of the matcher).
   double route_margin_m{0.15};
 };
 

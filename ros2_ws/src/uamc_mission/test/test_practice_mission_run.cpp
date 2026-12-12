@@ -2,6 +2,7 @@
 // authority: the ROS action status must agree with the run result that the
 // authority status confirms, whatever the order of cancellation and fault.
 #include <cstdlib>
+#include <cmath>
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -21,6 +22,11 @@
 #include "uamc_interfaces/action/drive_practice.hpp"
 #include "uamc_interfaces/msg/authority_status_v2.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
+#include "uamc_interfaces/msg/route_progress.hpp"
+#include "uamc_interfaces/msg/signal_observation.hpp"
+#include "uamc_interfaces/msg/zone_observation.hpp"
+#include "uamc_interfaces/msg/drive_request_v2.hpp"
+#include "tf2_ros/transform_broadcaster.h"
 #include "uamc_interfaces/msg/mission_status_v2.hpp"
 #include "uamc_interfaces/msg/motion_feedback.hpp"
 #include "uamc_interfaces/msg/run_identity.hpp"
@@ -224,6 +230,8 @@ private:
 class PracticeMissionRun : public testing::Test
 {
 protected:
+  virtual bool signal_task() const {return false;}
+
   void SetUp() override
   {
     context_ = std::make_shared<rclcpp::Context>();
@@ -234,14 +242,36 @@ protected:
       {{"session_id", "mission_run_session"},
         {"wheelbase", 0.232}, {"max_steering", 0.5}, {"footprint_front", 0.30}, {"footprint_rear", 0.10},
         {"footprint_half_width", 0.125}, {"sensor_timeout_s", 0.15},
-        {"standstill_dwell_s", 0.20}});
+        {"standstill_dwell_s", 0.20},
+        {"task", signal_task() ? "signal_junction" : "obstacle_stop"},
+        {"graph_file", std::string(UAMC_COURSE_DATA_DIR) + "/Competition_track_graph.graphml"},
+        {"overlay_file", std::string(UAMC_COURSE_DATA_DIR) + "/practice_intermediate_section_overlay.yaml"},
+        {"route_start_id", "start_route"}, {"route_via", std::vector<std::string>{"318", "333"}},
+        {"route_to", "227"}, {"route_min_radius_m", 0.411}, {"route_spacing_m", 0.05}});
     mission_ = uamc::make_practice_mission(options);
     sim_node_ = std::make_shared<rclcpp::Node>("authority_sim", options);
     sim_ = std::make_unique<AuthoritySim>(sim_node_);
     action_ = rclcpp_action::create_client<Drive>(sim_node_, "/mission/drive_practice");
     lane_ = sim_node_->create_publisher<Lane>("/perception/lane", 5);
+    if (signal_task()) {
+      speed_ = 0.0;  // The real vehicle is stationary during startup hold.
+      route_ = sim_node_->create_publisher<uamc_interfaces::msg::RouteProgress>("/localization/route_progress", 5);
+      signals_ = sim_node_->create_publisher<uamc_interfaces::msg::SignalObservation>("/perception/signals", 5);
+      zones_ = sim_node_->create_publisher<uamc_interfaces::msg::ZoneObservation>("/perception/zones", 5);
+      tf_ = std::make_unique<tf2_ros::TransformBroadcaster>(sim_node_);
+      request_sub_ = sim_node_->create_subscription<uamc_interfaces::msg::DriveRequestV2>(
+        "/drive/request", 10, [this](const uamc_interfaces::msg::DriveRequestV2 & request) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          requests_.push_back(request);
+        });
+    }
     assessment_ = sim_node_->create_publisher<Assessment>("/perception/stopping", 10);
     motion_ = sim_node_->create_publisher<Motion>("/feedback/motion", 10);
+    status_sub_ = sim_node_->create_subscription<MissionStatus>("/mission/status", 10,
+      [this](const MissionStatus & message) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        latest_status_ = message;
+      });
     result_sub_ = sim_node_->create_subscription<MissionStatus>("/mission/result",
       rclcpp::QoS(10).transient_local(),
       [this](const MissionStatus & message) {
@@ -263,11 +293,11 @@ protected:
 
   void TearDown() override
   {
-    executor_->cancel();
+    if (executor_) {executor_->cancel();}
     if (spin_.joinable()) {
       spin_.join();
     }
-    context_->shutdown("test finished");
+    if (context_) {context_->shutdown("test finished");}
   }
 
   // Pump fresh sensor inputs while waiting for a condition.
@@ -290,6 +320,50 @@ protected:
   void publish_inputs()
   {
     const auto now = sim_node_->now();
+    if (signal_task()) {
+      geometry_msgs::msg::TransformStamped map_odom;
+      map_odom.header.stamp = now;
+      map_odom.header.frame_id = "map";
+      map_odom.child_frame_id = "odom";
+      map_odom.transform.rotation.w = 1.0;
+      geometry_msgs::msg::TransformStamped odom_body;
+      odom_body.header.stamp = now;
+      odom_body.header.frame_id = "odom";
+      odom_body.child_frame_id = "base_link";
+      odom_body.transform.translation.x = 15.296;
+      odom_body.transform.translation.y = 2.240;
+      odom_body.transform.rotation.z = std::sin(1.536 / 2.0);
+      odom_body.transform.rotation.w = std::cos(1.536 / 2.0);
+      tf_->sendTransform({map_odom, odom_body});
+      uamc_interfaces::msg::RouteProgress route;
+      route.header.stamp = now;
+      route.header.frame_id = "map";
+      route.course_revision = "r2";
+      route.route_id = "route";
+      route.route_s_m = 0.70;
+      route.status = route.LOCALISED;
+      route.edge_id = "1286";
+      route_->publish(route);
+      uamc_interfaces::msg::SignalObservation signal;
+      signal.header.stamp = now;
+      signal.meta.valid = true;
+      uamc_interfaces::msg::SignalState light;
+      light.signal_id = "tl_junction";
+      light.movement_id = "tl_junction_to_56";
+      light.state = light.GREEN;
+      light.confidence = 1.0;
+      signal.signals.push_back(light);
+      signals_->publish(signal);
+      uamc_interfaces::msg::ZoneObservation zones;
+      zones.header.stamp = now;
+      zones.meta.valid = true;
+      uamc_interfaces::msg::ZoneState exit;
+      exit.zone_id = "z_junction_north_exit";
+      exit.occupancy = exit.CLEAR;
+      exit.coverage = exit.confidence = 1.0;
+      zones.zones.push_back(exit);
+      zones_->publish(zones);
+    }
     Lane lane;
     lane.path.header.stamp = now;
     lane.path.header.frame_id = "base_link";
@@ -327,7 +401,7 @@ protected:
   {
     Drive::Goal goal;
     goal.session_id = "mission_run_session";
-    goal.task = "obstacle_stop";
+    goal.task = signal_task() ? "signal_junction" : "obstacle_stop";
     goal.arm_id = arm_id;
     auto options = rclcpp_action::Client<Drive>::SendGoalOptions();
     options.feedback_callback = [this](GoalHandle::SharedPtr handle,
@@ -427,9 +501,17 @@ protected:
   std::unique_ptr<AuthoritySim> sim_;
   rclcpp_action::Client<Drive>::SharedPtr action_;
   rclcpp::Publisher<Lane>::SharedPtr lane_;
+  rclcpp::Publisher<uamc_interfaces::msg::RouteProgress>::SharedPtr route_;
+  rclcpp::Publisher<uamc_interfaces::msg::SignalObservation>::SharedPtr signals_;
+  rclcpp::Publisher<uamc_interfaces::msg::ZoneObservation>::SharedPtr zones_;
+  std::unique_ptr<tf2_ros::TransformBroadcaster> tf_;
+  rclcpp::Subscription<uamc_interfaces::msg::DriveRequestV2>::SharedPtr request_sub_;
+  std::vector<uamc_interfaces::msg::DriveRequestV2> requests_;
   rclcpp::Publisher<Assessment>::SharedPtr assessment_;
   rclcpp::Publisher<Motion>::SharedPtr motion_;
   rclcpp::Subscription<MissionStatus>::SharedPtr result_sub_;
+  rclcpp::Subscription<MissionStatus>::SharedPtr status_sub_;
+  MissionStatus latest_status_;
   std::unique_ptr<rclcpp::executors::MultiThreadedExecutor> executor_;
   std::thread spin_;
   std::mutex mutex_;
@@ -439,6 +521,27 @@ protected:
   double speed_{0.12};
   double separation_{0.05};
 };
+
+class SignalMissionRun : public PracticeMissionRun
+{
+protected:
+  bool signal_task() const override {return true;}
+};
+
+TEST_F(SignalMissionRun, GreenClearPublishesACourseBoundDriveRequest)
+{
+  auto goal = start_goal("mission-run-arm");
+  ASSERT_NE(goal, nullptr);
+  const bool drove = pump_until([&]() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return std::any_of(requests_.begin(), requests_.end(), [](const auto & request) {
+      return request.source == "course_reference" && request.command.drive.speed > 0.0;
+    });
+  });
+  std::lock_guard<std::mutex> lock(mutex_);
+  ASSERT_TRUE(drove) << "mission=" << latest_status_.phase << ": " << latest_status_.reason
+                     << ", requests=" << requests_.size();
+}
 
 // The review's defect: the cancellation was accepted before the fault that
 // authority already recorded. The action status must report the faulted

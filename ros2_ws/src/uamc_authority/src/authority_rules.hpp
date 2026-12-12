@@ -13,12 +13,27 @@
 #include <utility>
 
 #include "uamc_interfaces/msg/task_state.hpp"
+#include "uamc_interfaces/msg/route_progress.hpp"
 #include "uamc_perception/sample.hpp"
 #include "uamc_task/task_definition.hpp"
 
 namespace uamc::authority
 {
 using TaskState = uamc_interfaces::msg::TaskState;
+
+// Completion needs the matcher's current, post-epoch position near the declared route end.
+// The caller independently validates the route binding and joins its stamp to authority history.
+inline bool route_end_proven(
+  const uamc_interfaces::msg::RouteProgress & progress, double length_m, double tolerance_m,
+  int64_t now_ns, double timeout_s, int64_t epoch_ns)
+{
+  return progress.status == uamc_interfaces::msg::RouteProgress::LOCALISED &&
+    std::isfinite(length_m) && length_m > 0.0 && std::isfinite(tolerance_m) &&
+    tolerance_m > 0.0 && tolerance_m <= length_m && std::isfinite(progress.route_s_m) &&
+    progress.route_s_m >= length_m - tolerance_m && progress.route_s_m <= length_m &&
+    stamp_ns(progress.header.stamp) >= epoch_ns &&
+    current_stamp(progress.header.stamp, now_ns, timeout_s);
+}
 
 enum class StateOrder {Reject, SameEpoch, NewEpoch};
 

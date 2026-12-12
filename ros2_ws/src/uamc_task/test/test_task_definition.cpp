@@ -27,9 +27,19 @@ TEST(TaskDefinition, BasicJoinsItsTaskStateToTheCameraAndTheScan)
   EXPECT_FALSE(task->reverse_allowed);
 }
 
+TEST(TaskDefinition, JunctionTaskIsSimulationOnlyAndNamesItsRouteStart)
+{
+  const auto * task = find_task("signal_junction");
+  ASSERT_NE(task, nullptr);
+  EXPECT_FALSE(task->physical);
+  EXPECT_EQ(task->start_id, "start_route");
+  EXPECT_TRUE(task->has_handler("signal"));
+  EXPECT_EQ(task->state_sources, (std::vector<Source>{Source::CourseReference}));
+}
+
 TEST(Source, NamesRoundTripAndUnknownNamesAreRefused)
 {
-  for (const auto source : {Source::LaneTracker, Source::Camera, Source::Scan}) {
+  for (const auto source : {Source::LaneTracker, Source::CourseReference, Source::Camera, Source::Scan}) {
     EXPECT_EQ(parse_source(to_string(source)), source);
   }
   EXPECT_STREQ(to_string(Source::LaneTracker), "lane_tracker");
@@ -124,12 +134,11 @@ namespace
 {
 using namespace uamc::task;
 
-TEST(TaskDefinition, NoRegisteredTaskDeclaresARouteStartYet)
+TEST(TaskDefinition, ExistingPracticeTasksHaveNoRouteStart)
 {
   // D12: the start is an overlay start ID on the definition. Qualification and Basic run on
   // fixed scenes, so neither names one; the first course task (T12) will.
-  for (const auto & task : task_definitions()) {
-    EXPECT_TRUE(task.start_id.empty()) << task.id;
-  }
+  EXPECT_TRUE(find_task("obstacle_stop")->start_id.empty());
+  EXPECT_TRUE(find_task("basic_heat")->start_id.empty());
 }
 }  // namespace

@@ -48,7 +48,7 @@ StopTarget decide_stop_target(
     if (camera && std::abs(*camera_distance_m - route_distance) <= limits.camera_agreement_m) {
       return {*camera_distance_m, StopTargetSource::Camera};
     }
-    return {std::max(0.0, route_distance) + limits.route_margin_m, StopTargetSource::Route};
+    return {std::max(0.0, route_distance - limits.route_margin_m), StopTargetSource::Route};
   }
   if (camera) {
     return {*camera_distance_m, StopTargetSource::Camera};

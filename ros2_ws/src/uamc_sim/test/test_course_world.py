@@ -95,6 +95,15 @@ def test_sign_face_carries_the_texture_and_looks_at_the_car(tmp_path):
     assert face.find('geometry/box/size').text.split()[0] == '0.002'
 
 
+def test_signal_head_can_be_placed_forward_of_its_stop_line(tmp_path):
+    scene = manifest()
+    scene['signals']['tl']['head_forward_m'] = 0.35
+    world, index = write(tmp_path, man=scene)
+    assert pose(model(world, 'signal_tl'))[:2] == pytest.approx([2.35, 0.30])
+    assert index['signals']['tl']['x'] == pytest.approx(2.35)
+    assert index['stop_lines']['sl']['x'] == pytest.approx(2.0)
+
+
 def test_keep_left_mirrors_keep_right(tmp_path):
     (tmp_path / 'l').mkdir()
     (tmp_path / 'r').mkdir()

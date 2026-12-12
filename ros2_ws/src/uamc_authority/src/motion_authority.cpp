@@ -91,21 +91,65 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
   authorized_ = create_publisher<Authorized>("/drive/authorized", rclcpp::QoS(1));
   status_ = create_publisher<AuthorityStatus>("/authority/status", 10);
   for (const auto source : task_->reference_sources) {
-    if (source != uamc::task::Source::LaneTracker) {
+    if (source == uamc::task::Source::LaneTracker) {
+      references_.declare(source, "Lane");
+    } else if (source == uamc::task::Source::CourseReference) {
+      const auto setup = uamc_course::declare_route_setup(*this);
+      if (!setup) {throw std::invalid_argument("Course reference requires a route");}
+      route_ = uamc_course::build_course_route(*setup);
+      route_id_ = declare_parameter("route_id", std::string("route"));
+      route_finish_tolerance_m_ = declare_parameter("route_finish_tolerance_m", 0.20);
+      if (!std::isfinite(route_finish_tolerance_m_) || route_finish_tolerance_m_ <= 0.0 ||
+        route_finish_tolerance_m_ > route_->path->length()) {
+        throw std::invalid_argument("Invalid route finish tolerance");
+      }
+      if (route_id_.empty()) {throw std::invalid_argument("Course route ID is empty");}
+      references_.declare(source, "Course reference");
+      route_sub_ = create_subscription<uamc_interfaces::msg::RouteProgress>(
+        "/localization/route_progress", 5,
+        [this](const uamc_interfaces::msg::RouteProgress & message) {
+          using Progress = uamc_interfaces::msg::RouteProgress;
+          const bool bound = message.header.frame_id == "map" &&
+            message.course_revision == route_->course->revision() && message.route_id == route_id_;
+          const auto position = std::isfinite(message.route_s_m) && message.route_s_m >= 0.0 &&
+            message.route_s_m <= route_->path->length() ?
+            route_->path->edge_offset_of_s(message.route_s_m) : std::nullopt;
+          const bool usable = bound && message.status == Progress::LOCALISED && position &&
+            std::to_string(position->first) == message.edge_id && std::isfinite(message.s_m) &&
+            std::abs(position->second - message.s_m) < 1e-6;
+          const bool feed = bound && (usable || message.status == Progress::UNINITIALISED ||
+            message.status == Progress::ACQUIRING);
+          const auto ros_now = now().nanoseconds();
+          if (source_gap(route_progress_.stamp, message.header.stamp, sensor_timeout_)) {
+            invalidate_finish_dwell();
+          }
+          recheck_finish_dwell(ros_now);
+          auto & input = *references_.find(uamc::task::Source::CourseReference);
+          route_progress_.update(message, message.header.stamp);
+          route_feed_.update(feed, message.header.stamp);
+          input.sample.update(usable, message.header.stamp);
+          const bool accepted = input.sample.stamp == message.header.stamp &&
+            input.sample.value.value_or(false);
+          if (accepted) {input.remember(stamp_ns(message.header.stamp));}
+          recheck_finish_dwell(ros_now);
+          if (accepted) {observe_candidate_sources();}
+        });
+    } else {
       throw std::invalid_argument(
         std::string("Unsupported reference source: ") + uamc::task::to_string(source));
     }
-    references_.declare(source, "Lane");
   }
-  lane_sub_ = create_subscription<Lane>("/perception/lane", 5, [this](const Lane & message) {
-    auto & lane = *references_.find(uamc::task::Source::LaneTracker);
-    update_finish_input(lane.sample, message.valid && message.path.header.frame_id == "base_link",
-      message.path.header.stamp, sensor_timeout_);
-    if (lane.sample.stamp == message.path.header.stamp && lane.sample.value.value_or(false)) {
-      lane.remember(stamp_ns(message.path.header.stamp));
-      observe_candidate_sources();
-    }
-  });
+  if (references_.find(uamc::task::Source::LaneTracker)) {
+    lane_sub_ = create_subscription<Lane>("/perception/lane", 5, [this](const Lane & message) {
+      auto & lane = *references_.find(uamc::task::Source::LaneTracker);
+      update_finish_input(lane.sample, message.valid && message.path.header.frame_id == "base_link",
+        message.path.header.stamp, sensor_timeout_);
+      if (lane.sample.stamp == message.path.header.stamp && lane.sample.value.value_or(false)) {
+        lane.remember(stamp_ns(message.path.header.stamp));
+        observe_candidate_sources();
+      }
+    });
+  }
   scan_sub_ = create_subscription<Scan>("/scan", rclcpp::SensorDataQoS(),
     [this](const Scan & message) {
       update_finish_input(scan_, !message.ranges.empty(), message.header.stamp, sensor_timeout_);
@@ -378,6 +422,8 @@ void MotionAuthority::register_service(const uamc_interfaces::msg::RunIdentity &
     auto * armed = std::get_if<Armed>(&phase_);
     if (!armed || identity.arm_id != armed->arm_id || identity.run_id.empty()) {
       reply.reason = "Start requires a current unused arm";
+    } else if (route_ && !references_.any_current(ros_now, sensor_timeout_)) {
+      reply.reason = "Course reference is not localised";
     } else if (!blocked.empty() || motion_.value->speed_mps > standstill_speed_) {
       reply.reason = blocked.empty() ? "Measured standstill required to Start" : blocked;
     } else {

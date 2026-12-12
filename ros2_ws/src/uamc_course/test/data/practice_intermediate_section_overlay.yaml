@@ -97,6 +97,14 @@ parking_bays:
      length_m: 0.765, width_m: 0.35, entry: reverse}
 
 zones:
+  # Sim-only junction exit on the northbound movement. The edge binds the
+  # conflict area to the signal movement selected by the planned route.
+  - id: z_junction_north_exit
+    kind: junction_exit
+    edges: [1072]
+    polygon: [[15.05, 4.05], [15.55, 4.05], [15.55, 4.50], [15.05, 4.50]]
+    rules:
+      - {type: require_clear}
   - id: z_rb1_ring
     kind: roundabout_ring
     polygon: [[15.0, 9.5], [17.2, 9.5], [17.2, 11.7], [15.0, 11.7]]

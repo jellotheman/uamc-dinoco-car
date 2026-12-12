@@ -442,9 +442,12 @@ TEST(StopLineHandler, OnACourseTheRouteGivesTheLineWhenTheCameraSeesNone)
   EXPECT_EQ(handler.phase(), BasicPhase::ApproachStop);
   EXPECT_EQ(proposal.fault, nullptr);
   EXPECT_STREQ(proposal.narrative.activity, "approach_stop");
-  // Within the stop distance (0.54 m less the 0.15 m margin, so 0.39 m by the route): the
-  // route alone stops the car.
-  proposal = handler.propose(on_route_at(4.62), evidence);
+  // The route margin makes the target 0.55 m away when the line is 0.70 m away:
+  // still approach, then stop when the adjusted target reaches 0.53 m.
+  proposal = handler.propose(on_route_at(4.30), evidence);
+  EXPECT_EQ(handler.phase(), BasicPhase::ApproachStop);
+  EXPECT_EQ(proposal.fault, nullptr);
+  proposal = handler.propose(on_route_at(4.32), evidence);
   EXPECT_EQ(handler.phase(), BasicPhase::StopIntersection);
   EXPECT_EQ(proposal.fault, nullptr);
 }

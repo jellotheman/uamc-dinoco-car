@@ -64,3 +64,10 @@ def test_both_sources_on_one_landmark_topic_is_refused():
         truth_config.check_landmark_topics('/perception/landmarks', True)
     truth_config.check_landmark_topics('/perception/landmarks', False)
     truth_config.check_landmark_topics('/sim/truth_landmarks', True)
+
+
+def test_area_range_override_is_recorded_without_changing_defaults():
+    params = truth_config.from_arguments({'truth_area_range_m': '2.5'})
+    assert params['area_range_m'] == 2.5
+    assert truth_config.session_record(params)['parameters']['area_range_m'] == 2.5
+    assert truth_config.from_arguments({})['area_range_m'] == 1.5

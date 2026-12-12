@@ -27,6 +27,7 @@ add_library(practice_driving STATIC
   src/qualification_policy.cpp
   src/reference_adapter.cpp
   src/route_driver.cpp
+  src/signal_handler.cpp
   src/stop_target.cpp
   src/task_policy.cpp
   src/terminal_driver.cpp)
@@ -60,6 +61,10 @@ if(BUILD_TESTING)
   target_link_libraries(arbiter_test practice_driving)
   ament_add_gtest(stop_target_test test/test_stop_target.cpp)
   target_link_libraries(stop_target_test practice_driving)
+  ament_add_gtest(signal_observations_test test/test_signal_observations.cpp)
+  target_link_libraries(signal_observations_test practice_mission_node)
+  ament_add_gtest(signal_handler_test test/test_signal_handler.cpp)
+  target_link_libraries(signal_handler_test practice_driving)
   target_compile_definitions(stop_target_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
   ament_add_gtest(basic_handlers_test test/test_basic_handlers.cpp)
   target_link_libraries(basic_handlers_test practice_driving)
@@ -88,6 +93,7 @@ if(BUILD_TESTING)
   ament_add_ros_isolated_gtest(practice_mission_node_test test/test_practice_mission_run.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   target_link_libraries(practice_mission_node_test practice_mission_node)
+  target_compile_definitions(practice_mission_node_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
   ament_add_ros_isolated_gtest(basic_mission_bypass_test test/test_basic_mission_bypass.cpp
     ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
   target_link_libraries(basic_mission_bypass_test practice_mission_node)

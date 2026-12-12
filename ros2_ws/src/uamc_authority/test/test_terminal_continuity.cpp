@@ -11,6 +11,8 @@
 
 #include "gtest/gtest.h"
 #include "motion_authority.hpp"
+#include "uamc_course/course_route.hpp"
+#include "uamc_perception/sample.hpp"
 #include "rosgraph_msgs/msg/clock.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
@@ -24,6 +26,7 @@
 #include "uamc_interfaces/msg/lane_observation.hpp"
 #include "uamc_interfaces/msg/motion_feedback.hpp"
 #include "uamc_interfaces/msg/recorder_status.hpp"
+#include "uamc_interfaces/msg/route_progress.hpp"
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
 #include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_interfaces/srv/change_authority.hpp"
@@ -114,6 +117,7 @@ protected:
   virtual double sensor_timeout() const {return 0.15;}
   virtual bool use_sim_clock() const {return false;}
   virtual bool basic_task() const {return false;}
+  virtual bool signal_task() const {return false;}
   virtual bool activate_run() const {return true;}
   virtual bool auto_setup_phase() const {return true;}
 
@@ -131,7 +135,12 @@ protected:
       {"footprint_half_width", 0.125}, {"standstill_dwell_s", standstill_dwell()},
       {"command_timeout_s", command_timeout()},
       {"sensor_timeout_s", sensor_timeout()}, {"use_sim_time", use_sim_clock()},
-      {"task", basic_task() ? "basic_heat" : "obstacle_stop"}
+      {"task", signal_task() ? "signal_junction" : basic_task() ? "basic_heat" : "obstacle_stop"},
+      {"route_id", "route"},
+      {"graph_file", std::string(UAMC_COURSE_DATA_DIR) + "/Competition_track_graph.graphml"},
+      {"overlay_file", std::string(UAMC_COURSE_DATA_DIR) + "/practice_intermediate_section_overlay.yaml"},
+      {"route_start_id", "start_route"}, {"route_via", std::vector<std::string>{"318", "333"}},
+      {"route_to", "227"}, {"route_min_radius_m", 0.411}, {"route_spacing_m", 0.05}
     });
     options.use_clock_thread(false);
     authority_ = uamc::make_motion_authority(options);
@@ -143,6 +152,20 @@ protected:
 
     if (use_sim_clock()) {
       clock_ = node_->create_publisher<rosgraph_msgs::msg::Clock>("/clock", rclcpp::ClockQoS());
+    }
+    route_ = node_->create_publisher<uamc_interfaces::msg::RouteProgress>("/localization/route_progress", 5);
+    if (signal_task()) {
+      uamc_course::RouteSetup setup;
+      setup.graph_file = std::string(UAMC_COURSE_DATA_DIR) + "/Competition_track_graph.graphml";
+      setup.overlay_file = std::string(UAMC_COURSE_DATA_DIR) + "/practice_intermediate_section_overlay.yaml";
+      setup.start_id = "start_route";
+      setup.via = {"318", "333"};
+      setup.to = "227";
+      setup.reference.min_radius_m = 0.411;
+      setup.reference.spacing_m = 0.05;
+      signal_route_ = uamc_course::build_course_route(setup);
+      signal_state_ = node_->create_publisher<TaskState>("/mission/task_state", 10);
+      request_source_ = "course_reference";
     }
     lane_ = node_->create_publisher<Lane>("/perception/lane", 5);
     scan_ = node_->create_publisher<Scan>("/scan", rclcpp::SensorDataQoS());
@@ -221,6 +244,19 @@ protected:
       executor_->spin_some();
     }
     last_readiness_stamp_ = now;
+    if (signal_task() && signal_refresh_) {
+      uamc_interfaces::msg::RouteProgress progress;
+      progress.header.stamp = now;
+      progress.header.frame_id = "map";
+      progress.course_revision = "r2";
+      progress.route_id = "route";
+      progress.route_s_m = signal_s_m_;
+      progress.status = progress.LOCALISED;
+      const auto edge = signal_route_->path->edge_offset_of_s(signal_s_m_);
+      progress.edge_id = std::to_string(edge->first);
+      progress.s_m = edge->second;
+      route_->publish(progress);
+    }
     if (course_) {
       CourseFeatures camera;
       camera.header.stamp = now;
@@ -265,6 +301,25 @@ protected:
     intent.identity.arm_id = arm_;
     intent.identity.run_id = "test_run";
     intent.hold = hold;
+    if (signal_state_) {
+      intent.speed_cap_mps = hold ? 0.0 : 0.12;
+      if (uamc::stamp_ns(signal_epoch_) == 0) {signal_epoch_ = now;}
+      TaskState task;
+      task.header.stamp = now;
+      task.header.frame_id = "base_link";
+      task.identity = intent.identity;
+      task.task_id = "signal_junction";
+      task.handler = "signal";
+      task.hold = hold;
+      task.epoch = 1;
+      task.epoch_since = signal_epoch_;
+      task.progress_m = signal_s_m_;
+      task.finish_status = TaskState::FINISH_IN_BAND;
+      task.sources.resize(1);
+      task.sources[0].name = "course_reference";
+      task.sources[0].source.stamp = now;
+      signal_state_->publish(task);
+    }
     if (basic_) {
       intent.speed_cap_mps = hold ? 0.0 : 0.12;
       publish_basic_state(intent);
@@ -405,6 +460,7 @@ protected:
   rclcpp::Node::SharedPtr authority_;
   std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
   rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr clock_;
+  rclcpp::Publisher<uamc_interfaces::msg::RouteProgress>::SharedPtr route_;
   rclcpp::Publisher<Lane>::SharedPtr lane_;
   rclcpp::Publisher<Scan>::SharedPtr scan_;
   rclcpp::Publisher<Backend>::SharedPtr backend_;
@@ -414,6 +470,11 @@ protected:
   rclcpp::Publisher<Request>::SharedPtr request_;
   rclcpp::Publisher<Assessment>::SharedPtr assessment_;
   rclcpp::Publisher<TaskState>::SharedPtr basic_;
+  rclcpp::Publisher<TaskState>::SharedPtr signal_state_;
+  std::optional<uamc_course::CourseRoute> signal_route_;
+  builtin_interfaces::msg::Time signal_epoch_;
+  bool signal_refresh_{false};
+  double signal_s_m_{0.0};
   rclcpp::Publisher<CourseFeatures>::SharedPtr course_;
   rclcpp::Subscription<Status>::SharedPtr status_sub_;
   rclcpp::Subscription<Authorized>::SharedPtr authorized_sub_;
@@ -439,6 +500,78 @@ protected:
   bool finish_observed_{};
   std::string arm_;
 };
+
+class SignalAuthority : public TerminalContinuity
+{
+protected:
+  bool signal_task() const override {return true;}
+  bool auto_setup_phase() const override {return false;}
+
+  void publish_route(uint8_t status, const std::string & edge = "1288")
+  {
+    uamc_interfaces::msg::RouteProgress progress;
+    progress.header.stamp = node_->now();
+    progress.header.frame_id = "map";
+    progress.course_revision = "r2";
+    progress.route_id = "route";
+    progress.edge_id = edge;
+    progress.status = status;
+    route_->publish(progress);
+    executor_->spin_some();
+  }
+};
+
+TEST_F(SignalAuthority, UninitialisedFeedAllowsArmButNotStart)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  refresh();
+  publish_route(Progress::UNINITIALISED);
+  pump_for(70ms);
+  ASSERT_TRUE(status_.ready) << status_.reason;
+  const auto arm = call(Control::Request::ARM, status_.revision);
+  ASSERT_TRUE(arm.accepted) << arm.reason;
+  arm_ = arm.arm_id;
+  EXPECT_FALSE(call(Control::Request::REGISTER).accepted);
+  refresh();
+  publish_route(Progress::LOCALISED);
+  EXPECT_TRUE(call(Control::Request::REGISTER).accepted);
+  EXPECT_FALSE(status_.permitted);
+}
+
+TEST_F(SignalAuthority, ARouteEdgeThatDoesNotMatchProgressCannotStart)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  refresh();
+  publish_route(Progress::UNINITIALISED);
+  pump_for(70ms);
+  ASSERT_TRUE(status_.ready) << status_.reason;
+  const auto arm = call(Control::Request::ARM, status_.revision);
+  ASSERT_TRUE(arm.accepted) << arm.reason;
+  arm_ = arm.arm_id;
+  // Edge 1069 is on this route at the junction, but route_s=0 is at the start.
+  refresh();
+  publish_route(Progress::LOCALISED, "1069");
+  EXPECT_FALSE(call(Control::Request::REGISTER).accepted);
+}
+
+TEST_F(SignalAuthority, CurrentRouteRenewalsPreserveFinishDwell)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  refresh();
+  publish_route(Progress::UNINITIALISED);
+  pump_for(70ms);
+  ASSERT_TRUE(status_.ready) << status_.reason;
+  const auto arm = call(Control::Request::ARM, status_.revision);
+  ASSERT_TRUE(arm.accepted) << arm.reason;
+  arm_ = arm.arm_id;
+  publish_route(Progress::LOCALISED);
+  ASSERT_TRUE(call(Control::Request::REGISTER).accepted);
+  signal_s_m_ = signal_route_->path->length() - 0.1;
+  signal_refresh_ = true;
+  hold_for(500ms);
+  const auto complete = call(Control::Request::COMPLETE, status_.revision);
+  EXPECT_TRUE(complete.accepted) << complete.reason;
+}
 
 class BasicTerminalContinuity : public TerminalContinuity
 {
@@ -963,6 +1096,19 @@ protected:
   {
     const auto now = node_->now();
     last_readiness_stamp_ = now;
+    if (signal_task() && signal_refresh_) {
+      uamc_interfaces::msg::RouteProgress progress;
+      progress.header.stamp = now;
+      progress.header.frame_id = "map";
+      progress.course_revision = "r2";
+      progress.route_id = "route";
+      progress.route_s_m = signal_s_m_;
+      progress.status = progress.LOCALISED;
+      const auto edge = signal_route_->path->edge_offset_of_s(signal_s_m_);
+      progress.edge_id = std::to_string(edge->first);
+      progress.s_m = edge->second;
+      route_->publish(progress);
+    }
     if (course_) {
       CourseFeatures camera;
       camera.header.stamp = now;

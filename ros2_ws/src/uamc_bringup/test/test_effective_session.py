@@ -1236,3 +1236,60 @@ def test_the_simulator_is_the_default_environment_and_qualification_is_its_origi
     assert not executables & {'vehicle_link', 'usb_cam_node_exe', 'rplidar_node'}
     assert any(isinstance(action, IncludeLaunchDescription) for action in actions)
     assert 'calibration' not in settings and 'arguments' not in settings
+
+
+def test_signal_task_binds_mission_and_authority_to_the_matcher_route(practice, monkeypatch):
+    from ament_index_python.packages import get_package_prefix
+    bringup, context, _ = practice
+    fixture_prefix = bringup.get_package_prefix
+    monkeypatch.setattr(bringup, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else fixture_prefix(name)))
+    context.launch_configurations.update(
+        obstacle='absent', course='intermediate', task='signal_junction')
+    with patch.object(bringup, 'Node', wraps=bringup.Node) as nodes:
+        bringup.assemble(context)
+    by_executable = {call.kwargs['executable']: call.kwargs for call in nodes.call_args_list}
+    matcher_params, = by_executable['course_matcher']['parameters']
+    assert matcher_params['route_to'] == '330'
+    assert matcher_params['route_via'] == ['56']
+    for executable in ('practice_mission', 'motion_authority'):
+        params = by_executable[executable]['parameters']
+        merged = {key: value for group in params if isinstance(group, dict) for key, value in group.items()}
+        for key in ('graph_file', 'overlay_file', 'route_start_id', 'route_via', 'route_to',
+                    'route_min_radius_m', 'route_spacing_m'):
+            assert merged[key] == matcher_params[key]
+
+
+def test_signal_scenario_is_recorded_and_configures_the_observer(practice, simulator, tmp_path, monkeypatch):
+    from ament_index_python.packages import get_package_prefix
+    bringup, context, directory = practice
+    fixture_prefix = bringup.get_package_prefix
+    monkeypatch.setattr(bringup, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else fixture_prefix(name)))
+    context.launch_configurations.update(obstacle='absent', course='intermediate',
+                                         task='signal_junction', signal_case='blocked')
+    actions = bringup.assemble(context)
+    settings_path, = (directory / 'recordings').glob('*/session.json')
+    settings = json.loads(settings_path.read_text())
+    assert settings['signal_case'] == 'blocked'
+    assert settings['truth_observer']['parameters']['occupied_zones'] == ['z_junction_north_exit']
+    view = json.loads((settings_path.parent / settings['course_view']).read_text())
+    assert view['scene_manifest']['signals']['tl_junction']['phases'][0]['state'] == 'green'
+    from ament_index_python.packages import get_package_share_path
+    simulation, = (action for action in actions if isinstance(action, IncludeLaunchDescription))
+    launch, sim_context = simulator
+    monkeypatch.setattr(launch, 'get_package_share_path',
+                        lambda name: SIM if name == 'uamc_sim' else get_package_share_path(name))
+    monkeypatch.setattr(launch, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else str(tmp_path)))
+    kept = []
+    monkeypatch.setattr(launch, 'TemporaryDirectory', lambda **kwargs: kept.append(
+        TemporaryDirectory(dir=tmp_path, **kwargs)) or kept[-1])
+    sim_context.launch_configurations.update(dict(simulation.launch_arguments))
+    sim_context.launch_configurations.update(obstacle='absent', camera='true', lidar='true', course='intermediate')
+    _, sim_nodes, _ = simulator_artifacts(launch, sim_context)
+    observer, = sim_nodes['truth_observer']['parameters']
+    assert observer['occupied_zones'] == ['z_junction_north_exit']
+    assert observer['route_via'] == ['56'] and observer['route_to'] == '330'
+    scheduler, = sim_nodes['sim_light_scheduler']['parameters']
+    assert json.loads(Path(scheduler['scene_manifest']).read_text())['signals']['tl_junction']['phases'][0]['state'] == 'green'

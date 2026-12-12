@@ -32,7 +32,7 @@ from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_param
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
 from uamc_bringup import topics as topic_groups
-from uamc_sim import truth_config
+from uamc_sim import truth_config, signal_scenarios
 from uamc_sim.course_route import route_parameters
 from uamc_sim.course_world import (
     course_view_for, load_installed_scene, load_manifest, manifest_path, start_pose)
@@ -235,14 +235,14 @@ def assemble_physical(context, value, selections):
 COURSE_VIEW_FILE = 'course_view.json'
 
 
-def course_scene(name, sim_share, lane_paint):
+def course_scene(name, sim_share, lane_paint, task_id=None, signal_case='normal'):
     """The scene entry of a course session: the manifest's start as the spawn (D12) and the
     course's identity. It has no lane segments or obstacle placements; the simulator draws the
     scene from the course snapshot."""
     # What the operator view draws and the scorer reads (the manifest, the planned route) is built
     # here, with the scene, and written beside the session once its directory exists (it is not
     # part of the validated session settings).
-    view, manifest, snapshot = course_view_for(name, sim_share)
+    view, manifest, snapshot = course_view_for(name, sim_share, task_id=task_id, signal_case=signal_case)
     start = start_pose(snapshot, manifest)
     return view, {
         'scene_revision': manifest['scene_revision'], 'world': manifest['world'],
@@ -297,6 +297,9 @@ def assemble(context):
     owner_prefix = shlex.join(own_child)
     task = value('task', 'obstacle_stop')
     task = tasks.canonical(task)  # "qualification" is the Qualification task's other name
+    signal_case = value('signal_case', 'normal')
+    if signal_case not in signal_scenarios.CASES or (signal_case != 'normal' and task != 'signal_junction'):
+        raise ValueError('signal_case requires the simulation signal junction task')
     selections = {
         'task': task, 'obstacle': value('obstacle'), 'tracker': value('tracker', DEFAULT_TRACKER),
         'bypass_tracker': value('bypass_tracker', DEFAULT_BYPASS_TRACKER),
@@ -321,7 +324,8 @@ def assemble(context):
         scene_name = manifest_path(course_name, sim_share).name
         # The lane paint widths are the practice lane's (the car's perception reads them).
         course_view, course = course_scene(
-            course_name, sim_share, load_manifest('qualification', sim_share)['lane_paint'])
+            course_name, sim_share, load_manifest('qualification', sim_share)['lane_paint'],
+            task_id=task, signal_case=signal_case)
         scene = None
     else:
         # Qualification and Basic Heat run on their practice courses: the scene is derived from the
@@ -406,8 +410,14 @@ def assemble(context):
     if course:
         # D11: the run says it has a truth observer, with its stated noise, so nobody can mistake
         # its observations for perception evidence.
-        settings['truth_observer'] = truth_config.session_record(truth_config.from_arguments(
-            {name: value(name, '') for name in truth_config.ARGUMENTS}))
+        observer_args = {name: value(name, '') for name in truth_config.ARGUMENTS}
+        if task == 'signal_junction' and not observer_args['truth_area_range_m']:
+            observer_args['truth_area_range_m'] = '2.5'
+        observer = signal_scenarios.observer_for_case(truth_config.from_arguments(observer_args), signal_case)
+        if task == 'signal_junction':
+            observer['landmarks_on_arm'] = True
+            settings['signal_case'] = signal_case
+        settings['truth_observer'] = truth_config.session_record(observer)
     # The operator view draws the course from this file, beside the session file, so a replay of the
     # recording draws it too (a course session's holds the planned route as well).
     (record_dir / COURSE_VIEW_FILE).write_text(json.dumps(course_view))
@@ -518,12 +528,14 @@ def assemble(context):
         output='screen',
         name='uamc_recorder', sigterm_timeout='12',
     )
+    binding = course_binding(effective, sim_share) if course else None
     drive = [
         Node(
             package=package, executable=executable, exec_name=executable,
             prefix=owner_prefix, output='screen',
-            parameters=[standard_parameters, mission_trackers] if executable == 'practice_mission'
-            else [standard_parameters],
+            parameters=[standard_parameters] +
+            ([binding] if binding and executable in ('practice_mission', 'motion_authority') else []) +
+            ([mission_trackers] if executable == 'practice_mission' else []),
         )
         for package, executable in (
             ('uamc_perception', 'lane_perception'),
@@ -549,7 +561,6 @@ def assemble(context):
         # The course matcher (T5) localizes the car on the declared route from `odom` and the
         # truth observer's landmark events; the task is Qualification, which declares no start,
         # so the scene manifest's start is given explicitly. Nothing in the motion path reads it.
-        binding = course_binding(effective, sim_share)
         children.append(Node(
             package='uamc_localization', executable='course_matcher', exec_name='course_matcher',
             prefix=owner_prefix, output='screen',
@@ -630,6 +641,8 @@ def generate_launch_description():
         *[DeclareLaunchArgument(name, default_value='', description=(
             f'Course scenes: truth observer {parameter} (blank keeps the default '
             f'{truth_config.DEFAULTS[parameter]})')) for name, parameter in truth_config.ARGUMENTS.items()],
+        DeclareLaunchArgument('signal_case', default_value='normal', choices=list(signal_scenarios.CASES),
+                              description='Sim-only signal-junction scenario'),
         DeclareLaunchArgument('crossing', default_value='', choices=['', 'occupied', 'occluded', 'clear'],
                               description='Basic crossing occupancy variant'),
         DeclareLaunchArgument('marks', default_value='', choices=['', 'colour', 'white'],

@@ -1,0 +1,83 @@
+from types import SimpleNamespace
+
+from uamc_bringup import scorer_core as core
+from uamc_bringup import signal_events  # registers the event
+
+
+def truth(t, y):
+    return SimpleNamespace(
+        header=SimpleNamespace(stamp=SimpleNamespace(sec=int(t), nanosec=int((t % 1) * 1e9))),
+        pose=SimpleNamespace(position=SimpleNamespace(x=0.0, y=y),
+                             orientation=SimpleNamespace(x=0.0, y=0.0, z=0.7071067811865475,
+                                                         w=0.7071067811865476)))
+
+
+def recording(samples):
+    return SimpleNamespace(
+        settings={'profile': {'footprint_front': 0.3, 'footprint_rear': 0.1,
+                              'footprint_half_width': 0.1, 'max_speed': 0.2,
+                              'max_steering': 0.4, 'wheelbase': 0.23}},
+        scene={'index': {'stop_lines': {'line': {'x': 0.0, 'y': 1.0, 'yaw': 1.5707963267948966}}}},
+        messages=lambda name: samples if name == '/sim/truth' else [])
+
+
+def test_signal_hold_uses_front_footprint_and_fails_crossing_the_line():
+    event = {'id': 'line', 'kind': 'signal_junction', 'hold_start_s': 1.0,
+             'hold_end_s': 2.0, 'max_truth_gap_s': 0.6, 'position_uncertainty_m': 0.01}
+    held = recording([truth(1.0, 0.5), truth(1.5, 0.5), truth(2.0, 0.5)])
+    assert core.evaluate_events([event], held).verdict()['pass']
+    crossed = recording([truth(1.0, 0.5), truth(1.5, 0.75), truth(2.0, 0.75)])
+    assert not core.evaluate_events([event], crossed).verdict()['pass']
+
+
+def test_green_case_requires_truth_footprint_to_cross_the_line():
+    event = {'id': 'line', 'kind': 'signal_junction', 'cross_required': True}
+    assert core.evaluate_events([event], recording([truth(1.0, 0.5), truth(2.0, 0.9)])).verdict()['pass']
+    assert not core.evaluate_events([event], recording([truth(1.0, 0.5), truth(2.0, 0.6)])).verdict()['pass']
+
+
+def test_stale_case_requires_an_earlier_signal_and_a_fresh_clear_zone():
+    def observation(t, **items):
+        return SimpleNamespace(header=header(t), meta=SimpleNamespace(valid=True), **items)
+    def header(t):
+        return SimpleNamespace(stamp=SimpleNamespace(sec=int(t), nanosec=int((t % 1) * 1e9)))
+    signal = SimpleNamespace(signal_id='head', movement_id='straight', state=3, confidence=1.0)
+    zone = SimpleNamespace(zone_id='exit', occupancy=1, coverage=1.0, confidence=1.0)
+    signals = [observation(1.0, signals=[signal])]
+    zones = [observation(3.0, zones=[zone])]
+    fake = SimpleNamespace(messages=lambda name: signals if name == '/perception/signals' else zones)
+    event = {'id': 'line', 'signal_id': 'head', 'movement_id': 'straight', 'exit_zone_id': 'exit',
+             'case': 'stale', 'hold_start_s': 3.0, 'sensor_timeout_s': 0.35}
+    ledger = core.Ledger()
+    signal_events.signal_observation_checks(event, fake, ledger)
+    assert ledger.verdict()['pass']
+    signals.append(observation(3.0, signals=[signal]))
+    ledger = core.Ledger()
+    signal_events.signal_observation_checks(event, fake, ledger)
+    assert not ledger.verdict()['pass']
+
+
+def test_entry_is_after_hold_and_permanent_hold_never_crosses():
+    assert not signal_events.valid_crossing('red_green', 2.5, 3.0)
+    assert signal_events.valid_crossing('red_green', 3.5, 3.0)
+    assert not signal_events.valid_crossing('red', 2.5, 3.0)
+    assert signal_events.valid_crossing('red', None, 3.0)
+    assert signal_events.valid_crossing('green', 2.5, None)
+    assert not signal_events.valid_crossing('green', None, None)
+
+
+def test_entry_requires_green_and_clear_at_crossing_not_a_later_green():
+    def observation(t, **items):
+        return SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(sec=t, nanosec=0)),
+                               meta=SimpleNamespace(valid=True), **items)
+    light = SimpleNamespace(signal_id='head', movement_id='straight', state=1, confidence=1.0)
+    green = SimpleNamespace(signal_id='head', movement_id='straight', state=3, confidence=1.0)
+    zone = SimpleNamespace(zone_id='exit', occupancy=1, coverage=1.0, confidence=1.0)
+    messages = {'/perception/signals': [observation(2, signals=[light]), observation(4, signals=[green])],
+                '/perception/zones': [observation(2, zones=[zone])]}
+    fake = SimpleNamespace(messages=lambda name: messages[name])
+    event = {'id': 'entry', 'signal_id': 'head', 'movement_id': 'straight', 'exit_zone_id': 'exit',
+             'case': 'green', 'hold_start_s': 2.0, 'sensor_timeout_s': 0.35}
+    ledger = core.Ledger()
+    signal_events.signal_observation_checks(event, fake, ledger)
+    assert not ledger.verdict()['pass']

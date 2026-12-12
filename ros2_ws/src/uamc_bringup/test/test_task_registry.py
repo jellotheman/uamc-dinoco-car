@@ -6,9 +6,9 @@ from ament_index_python.packages import get_package_share_directory
 from uamc_task import tasks
 
 
-def test_the_registry_lists_the_two_tasks_with_their_launch_names():
-    assert tasks.known_ids() == ('obstacle_stop', 'basic_heat')
-    assert tasks.launch_names() == ('obstacle_stop', 'qualification', 'basic_heat')
+def test_the_registry_lists_tasks_with_their_launch_names():
+    assert tasks.known_ids() == ('obstacle_stop', 'basic_heat', 'signal_junction')
+    assert tasks.launch_names() == ('obstacle_stop', 'qualification', 'basic_heat', 'signal_junction')
 
 
 def test_an_alias_resolves_to_the_task_id_and_unknown_names_pass_through():
@@ -22,6 +22,7 @@ def test_the_flags_replace_the_task_name_checks():
     assert tasks.course_marks('basic_heat') and not tasks.course_marks('obstacle_stop')
     assert tasks.physical('qualification') and tasks.physical('obstacle_stop')
     assert not tasks.physical('basic_heat')
+    assert not tasks.physical('signal_junction')
     assert not tasks.course_marks('unknown') and not tasks.physical('unknown')
 
 
@@ -30,3 +31,4 @@ def test_the_registry_file_names_the_handlers_of_each_task():
     entries = {entry['id']: entry for entry in json.loads(path.read_text())['tasks']}
     assert entries['obstacle_stop']['handlers'] == ['obstacle_stop']
     assert entries['basic_heat']['handlers'] == ['stop_line', 'crosswalk', 'bypass', 'finish_marker']
+    assert entries['signal_junction']['handlers'] == ['signal', 'route_finish']

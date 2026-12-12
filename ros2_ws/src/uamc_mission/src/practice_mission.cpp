@@ -22,6 +22,14 @@
 #include "uamc_interfaces/msg/drive_intent_v2.hpp"
 #include "uamc_interfaces/msg/drive_request_v2.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
+#include "uamc_interfaces/msg/route_progress.hpp"
+#include "uamc_interfaces/msg/signal_observation.hpp"
+#include "uamc_interfaces/msg/zone_observation.hpp"
+#include "uamc_course/course_route.hpp"
+#include "uamc_mission/signal_handler.hpp"
+#include "uamc_mission/signal_observations.hpp"
+#include "uamc_mission/route_progress_cursor.hpp"
+#include "uamc_mission/task_runner.hpp"
 #include "uamc_interfaces/msg/mission_status_v2.hpp"
 #include "uamc_interfaces/msg/motion_feedback.hpp"
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
@@ -94,10 +102,23 @@ public:
     namespace kinds = uamc::task::handler_kind;
     const bool qualification_rules = task_->has_handler(kinds::ObstacleStop);
     const bool course_rules = task_->has_handler(kinds::StopLine) || task_->has_handler(kinds::Bypass);
-    if (qualification_rules == course_rules) {
+    const bool signal_rules = task_->has_handler(kinds::Signal);
+    if (static_cast<int>(qualification_rules) + static_cast<int>(course_rules) +
+      static_cast<int>(signal_rules) != 1) {
       throw std::invalid_argument("Practice task handlers match neither course policy");
     }
     const bool has_bypass = task_->has_handler(kinds::Bypass);
+    if (signal_rules) {
+      const auto setup = uamc_course::declare_route_setup(*this);
+      if (!setup) {throw std::invalid_argument("Signal task requires a course route");}
+      route_ = uamc_course::build_course_route(*setup);
+      route_id_ = declare_parameter("route_id", std::string("route"));
+      signal_binding_ = signal_route(*route_->course, *route_->path, route_->edges);
+      if (route_id_.empty() || !signal_binding_) {
+        throw std::invalid_argument("Signal task route has no unambiguous signal and exit");
+      }
+      course_ = CourseContext(route_->course);
+    }
     // One publisher of the task state and the decision record for either task.
     task_states_.emplace(*this, task_->id, course_);
     state_.phase = "idle";
@@ -153,14 +174,43 @@ public:
     }
     // One transform buffer serves every odom-frame tracker; a body-frame tracker never reads it.
     OdomFromBodyLookup lookup;
-    if (tracker_->reference_frame() == ReferenceFrame::Odom ||
+    if (signal_rules || tracker_->reference_frame() == ReferenceFrame::Odom ||
       (bypass_tracker_ && bypass_tracker_->reference_frame() == ReferenceFrame::Odom))
     {
       transforms_ = std::make_unique<tf2_ros::Buffer>(get_clock());
-      listener_ = std::make_unique<tf2_ros::TransformListener>(*transforms_);
+      // The signal task reads transforms on the mission's executor; other tasks keep their own thread.
+      listener_ = signal_rules ?
+        std::make_unique<tf2_ros::TransformListener>(*transforms_, this, false) :
+        std::make_unique<tf2_ros::TransformListener>(*transforms_);
       lookup = [this](std::int64_t stamp_ns) {return odom_from_body(stamp_ns);};
     }
     adapter_.emplace(tracker_->reference_frame(), timeout_, lookup);
+    if (signal_rules) {
+      route_finish_tolerance_m_ = declare_parameter("route_finish_tolerance_m", 0.20);
+      footprint_front_m_ = declare_parameter<double>("footprint_front");
+      footprint_rear_m_ = declare_parameter<double>("footprint_rear");
+      if (!std::isfinite(footprint_front_m_) || footprint_front_m_ <= 0.0 ||
+        !std::isfinite(footprint_rear_m_) || footprint_rear_m_ <= 0.0 ||
+        !std::isfinite(route_finish_tolerance_m_) || route_finish_tolerance_m_ <= 0.0 ||
+        route_finish_tolerance_m_ >= route_->path->length()) {
+        throw std::invalid_argument("Invalid signal footprint");
+      }
+      route_sub_ = create_subscription<uamc_interfaces::msg::RouteProgress>(
+        "/localization/route_progress", 5,
+        [this](const uamc_interfaces::msg::RouteProgress & message) {
+          route_progress_.update(message, message.header.stamp);
+        });
+      signal_sub_ = create_subscription<uamc_interfaces::msg::SignalObservation>(
+        "/perception/signals", 5,
+        [this](const uamc_interfaces::msg::SignalObservation & message) {
+          signals_.update(message, message.header.stamp);
+        });
+      zones_sub_ = create_subscription<uamc_interfaces::msg::ZoneObservation>(
+        "/perception/zones", 5,
+        [this](const uamc_interfaces::msg::ZoneObservation & message) {
+          zones_.update(message, message.header.stamp);
+        });
+    }
     if (course_rules) {
       bypass_adapter_.emplace(bypass_tracker_->reference_frame(), timeout_, lookup);
       basic_course_ = std::make_unique<BasicCourse>(
@@ -401,6 +451,21 @@ private:
     task_states_->start();
     if (basic_course_) {
       basic_course_->start();
+    } else if (route_) {
+      const auto factory = [this](std::string_view kind, double) -> std::unique_ptr<RuleHandler<SignalEvidence>> {
+          if (kind == uamc::task::handler_kind::RouteFinish) {
+            return std::make_unique<RouteFinishHandler>(
+              route_->path->length(), route_finish_tolerance_m_, drive_limits_.cruise_speed_mps);
+          }
+          if (kind != uamc::task::handler_kind::Signal) {return nullptr;}
+          return std::make_unique<SignalHandler>(signal_binding_->line,
+            footprint_front_m_ + drive_limits_.stop_target_m, drive_limits_.cruise_speed_mps,
+            footprint_front_m_, static_cast<std::int64_t>(timeout_ * 1e9),
+            signal_binding_->exit_clear_s_m, footprint_rear_m_);
+        };
+      signal_runner_ = std::make_unique<TaskRunner<SignalEvidence>>(
+        task_->title, task_->handlers, factory, drive_limits_.cruise_speed_mps,
+        drive_limits_.standstill_speed_mps, drive_limits_.standstill_dwell_s);
     } else {
       qualification_.emplace(drive_limits_, task_->handlers);
     }
@@ -442,6 +507,8 @@ private:
   {
     if (basic_course_) {
       basic_course_->observe_motion(motion, continuous);
+    } else if (signal_runner_) {
+      signal_runner_->observe_motion(motion, continuous);
     } else {
       qualification_->observe_motion(motion, continuous);
     }
@@ -476,6 +543,7 @@ private:
   void drive(const rclcpp::Time & ros_now)
   {
     const auto now_ns = ros_now.nanoseconds();
+    if (signal_runner_) {drive_signal(ros_now); return;}
     std::optional<double> desired;
     bool tracker_failed = false;
     if (lane_.current(now_ns, timeout_)) {
@@ -572,11 +640,99 @@ private:
     drive_terminal(decision);
   }
 
+  void drive_signal(const rclcpp::Time & time)
+  {
+    const auto now_ns = time.nanoseconds();
+    const auto & progress = route_progress_.value;
+    const auto cursor = progress && route_progress_.current(now_ns, timeout_) &&
+      progress->course_revision == route_->course->revision() && progress->route_id == route_id_ &&
+      progress->header.frame_id == "map" && std::isfinite(progress->route_s_m) ?
+      route_cursor_from_progress(*progress) : std::nullopt;
+    std::optional<double> steering;
+    std::string track_reason = "Route position unavailable or not localised";
+    if (cursor && cursor->localised()) {
+      try {
+        const auto tf = transforms_->lookupTransform("odom", "map",
+          tf2::TimePoint(std::chrono::nanoseconds(stamp_ns(route_progress_.stamp))));
+        const OdomFromCourse from_course{tf.transform.translation.x, tf.transform.translation.y,
+          yaw_of(tf.transform.rotation)};
+        const auto reference = adapter_->adapt_course(*route_->path, cursor->route_s_m, 0.80,
+          from_course, stamp_ns(route_progress_.stamp), now_ns);
+        if (reference.path) {
+          auto state = body_state(now_ns);
+          if (tracker_->reference_frame() == ReferenceFrame::Odom && !odometry_) {
+            track_reason = "No odometry received";
+          } else if (tracker_->reference_frame() == ReferenceFrame::Odom) {
+            const auto & pose = odometry_->pose.pose;
+            state.x = pose.position.x;
+            state.y = pose.position.y;
+            state.yaw = yaw_of(pose.orientation);
+            state.speed_mps = odometry_->twist.twist.linear.x;
+            state.yaw_rate_rps = odometry_->twist.twist.angular.z;
+            state.odometry_trusted = current_stamp(odometry_->header.stamp, now_ns, timeout_);
+          }
+          if (tracker_->reference_frame() != ReferenceFrame::Odom || odometry_) {
+            const auto tracked = tracker_->track(*reference.path, drive_limits_.cruise_speed_mps, state);
+            if (tracked.steering) {steering = tracked.steering->steering_rad;}
+            else if (tracked.failure) {track_reason = tracked.failure->reason;}
+          }
+        } else if (reference.failure) {
+          track_reason = reference.failure->reason;
+        }
+      } catch (const tf2::TransformException & error) {
+        track_reason = error.what();
+      }
+    }
+    SignalEvidence evidence;
+    if (signals_.value && zones_.value) {
+      evidence = signal_observations(*signals_.value, *zones_.value, signal_binding_->signal_id,
+        signal_binding_->movement_id, signal_binding_->exit_zone_id);
+    }
+    const auto tick = signal_runner_->tick(now_ns, cursor,
+      cursor ? cursor->route_s_m : 0.0, evidence, fresh_motion(now_ns), steering.value_or(0.0));
+    auto decision = tick.outcome;
+    if (!steering && decision.state == TaskState::Travel) {
+      decision.state = TaskState::Hold;
+      decision.speed_mps = 0.0;
+    }
+    state_.phase = tick.arbiter.narrative.activity;
+    state_.reason = steering ? tick.arbiter.narrative.reason : "Cannot track course: " + track_reason;
+    if (cursor) {state_.progress_m = std::max(state_.progress_m, cursor->route_s_m);}
+    publish_command(time, decision, steering.value_or(0.0));
+    TaskStateMsg task;
+    task.identity = state_.identity;
+    task.handler = tick.arbiter.narrator;
+    task.phase = state_.phase;
+    task.state = decision.state == TaskState::Travel ? TaskStateMsg::STATE_TRAVEL :
+      decision.state == TaskState::Finish ? TaskStateMsg::STATE_FINISH :
+      decision.state == TaskState::Fault ? TaskStateMsg::STATE_FAULT : TaskStateMsg::STATE_HOLD;
+    task.phase_id = tick.arbiter.narrator == "route_finish" ? 1 : 0;
+    task.finish_status = tick.arbiter.hold == HoldDirective::FinishWhenStopped ?
+      TaskStateMsg::FINISH_IN_BAND : TaskStateMsg::FINISH_NOT_REACHED;
+    task.hold = decision.state != TaskState::Travel;
+    task.progress_m = state_.progress_m;
+    task.route_valid = cursor && cursor->localised();
+    if (progress && cursor) {
+      task.route_edge_id = progress->edge_id;
+      task.route_s_m = cursor->route_s_m;
+    }
+    task.sources.resize(1);
+    task.sources[0].name = uamc::task::to_string(uamc::task::Source::CourseReference);
+    task.sources[0].source.stamp = route_progress_.stamp;
+    task.reason = state_.reason;
+    task_states_->publish(time, std::move(task), tick.arbiter, uamc::task::Source::CourseReference);
+    if (decision.state == TaskState::Finish) {
+      request_terminal(Terminal::Complete, "Route end reached at measured standstill");
+    } else if (decision.fault) {
+      request_terminal(Terminal::Fault, "Required signal task evidence lost");
+    }
+  }
+
   std::optional<MeasuredMotion> fresh_motion(std::int64_t now_ns) const
   {
     if (!motion_.current(now_ns, timeout_) || !motion_.value->valid ||
       !std::isfinite(motion_.value->speed_mps) ||
-      (basic_course_ && (motion_.value->header.frame_id != "base_link" ||
+      ((basic_course_ || route_) && (motion_.value->header.frame_id != "base_link" ||
       motion_.value->speed_mps < 0.0)))
     {
       return std::nullopt;
@@ -658,11 +814,11 @@ private:
     request.command.header.frame_id = "base_link";
     request.command.drive.speed = speed;
     request.command.drive.steering_angle = steering;
-    request.source = uamc::task::to_string(kLaneSource);
+    request.source = uamc::task::to_string(route_ ? uamc::task::Source::CourseReference : kLaneSource);
     request.identity.session_id = state_.identity.session_id;
     request.identity.arm_id = state_.identity.arm_id;
     request.identity.run_id = state_.identity.run_id;
-    request.lane_source.stamp = lane_.stamp;
+    request.lane_source.stamp = route_ ? route_progress_.stamp : lane_.stamp;
     requests_->publish(request);
   }
 
@@ -775,12 +931,26 @@ private:
     remove_pending_terminal();
     goal_.reset();
     qualification_.reset();
+    signal_runner_.reset();
     if (basic_course_) {
       basic_course_->end();
     }
     terminal_driver_.reset();
   }
 
+  std::optional<uamc_course::CourseRoute> route_;
+  std::optional<SignalRoute> signal_binding_;
+  std::string route_id_;
+  double footprint_front_m_{0.0};
+  double footprint_rear_m_{0.0};
+  double route_finish_tolerance_m_{0.20};
+  Sample<uamc_interfaces::msg::RouteProgress> route_progress_;
+  Sample<uamc_interfaces::msg::SignalObservation> signals_;
+  Sample<uamc_interfaces::msg::ZoneObservation> zones_;
+  std::unique_ptr<TaskRunner<SignalEvidence>> signal_runner_;
+  rclcpp::Subscription<uamc_interfaces::msg::RouteProgress>::SharedPtr route_sub_;
+  rclcpp::Subscription<uamc_interfaces::msg::SignalObservation>::SharedPtr signal_sub_;
+  rclcpp::Subscription<uamc_interfaces::msg::ZoneObservation>::SharedPtr zones_sub_;
   CourseContext course_;
   const uamc::task::TaskDefinition * task_{nullptr};
   Status state_;

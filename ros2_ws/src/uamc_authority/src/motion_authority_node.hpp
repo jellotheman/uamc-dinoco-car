@@ -24,6 +24,8 @@
 #include "uamc_interfaces/msg/lane_observation.hpp"
 #include "uamc_interfaces/msg/motion_feedback.hpp"
 #include "uamc_interfaces/msg/recorder_status.hpp"
+#include "uamc_interfaces/msg/route_progress.hpp"
+#include "uamc_course/course_route.hpp"
 #include "uamc_interfaces/msg/run_identity.hpp"
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
 #include "uamc_interfaces/msg/task_state.hpp"
@@ -207,6 +209,7 @@ private:
   // Continuous measured proof for completion.
   bool finish_awaited(const Active & active, int64_t ros_now) const;
   bool finish_marker(const Active & active, int64_t ros_now) const;
+  bool finish_route(const Active & active, int64_t ros_now) const;
   void receive_motion(const Motion & message);
   void invalidate_finish_dwell();
   void recheck_finish_dwell(int64_t ros_now);
@@ -249,6 +252,11 @@ private:
   // The task definition's finish rule with its band as configured for this session.
   uamc::task::FinishRule finish_rule_;
   ReferenceSources references_;
+  std::optional<uamc_course::CourseRoute> route_;
+  std::string route_id_;
+  Sample<bool> route_feed_;
+  Sample<uamc_interfaces::msg::RouteProgress> route_progress_;
+  double route_finish_tolerance_m_{0.20};
   Sample<bool> scan_;
   std::deque<int64_t> scan_history_;
   std::deque<int64_t> course_history_;
@@ -258,6 +266,7 @@ private:
   Sample<CourseFeatures> course_;
   Sample<Assessment> starting_;
 
+  rclcpp::Subscription<uamc_interfaces::msg::RouteProgress>::SharedPtr route_sub_;
   rclcpp::Subscription<Lane>::SharedPtr lane_sub_;  // the `Source::LaneTracker` reference
   rclcpp::Subscription<Scan>::SharedPtr scan_sub_;
   rclcpp::Subscription<Backend>::SharedPtr backend_sub_;

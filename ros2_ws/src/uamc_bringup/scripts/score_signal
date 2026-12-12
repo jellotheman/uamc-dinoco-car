@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Score a signal-junction simulation recording against its recorded course and truth."""
+from argparse import ArgumentParser
+from itertools import pairwise
+import json
+import math
+from pathlib import Path
+
+from uamc_bringup import signal_events
+from uamc_bringup.scorer_core import Ledger, bracket, evaluate_events, footprint, open_recording, stamp, yaw
+
+
+def binding(scene):
+    snapshot = scene['snapshot']
+    edges = snapshot['planned_route']['edges']
+    pairs = set(pairwise(edges))
+    matches = [(signal, movement, zone) for signal in snapshot['signals']
+               for movement in signal['movements']
+               if (movement['from_edge'], movement['to_edge']) in pairs
+               for zone in snapshot['zones'] if zone['kind'] == 'junction_exit'
+               and movement['to_edge'] in zone['edges']]
+    if len(matches) != 1:
+        raise ValueError(f'Expected one signal route binding, found {len(matches)}')
+    signal, movement, zone = matches[0]
+    return signal['stop_line'], signal['id'], movement['id'], zone['id']
+
+
+def first_crossing(recording, line_id, begin, end):
+    line = recording.scene['index']['stop_lines'][line_id]
+    direction = math.cos(line['yaw']), math.sin(line['yaw'])
+    profile = recording.settings['profile']
+    for message in sorted(recording.messages('/sim/truth'), key=lambda m: stamp(m.header)):
+        at = stamp(message.header)
+        if at < begin or at > end:
+            continue
+        pose = message.pose
+        polygon = footprint((pose.position.x, pose.position.y, yaw(pose.orientation)),
+                            profile['footprint_front'], profile['footprint_rear'], profile['footprint_half_width'])
+        if min((line['x'] - x) * direction[0] + (line['y'] - y) * direction[1]
+               for x, y in polygon) < 0.0:
+            return stamp(message.header)
+    return None
+
+
+def score(directory, trace):
+    recording = open_recording(directory)
+    case = trace['case']
+    if recording.settings.get('signal_case') != case or not trace.get('probe_pass'):
+        raise ValueError('Probe and recorded signal scenario do not match')
+    line_id, signal_id, movement_id, zone_id = binding(recording.scene)
+    event = {'id': line_id, 'kind': 'signal_junction', 'case': case,
+             'signal_id': signal_id, 'movement_id': movement_id, 'exit_zone_id': zone_id,
+             'sensor_timeout_s': recording.settings['limits']['sensor_timeout_s'],
+             'max_truth_gap_s': 0.2, 'position_uncertainty_m': 0.01,
+             'cross_required': case in ('green', 'red_green')}
+    for key in ('hold_start_s', 'hold_end_s', 'result_s'):
+        if key in trace:
+            event[key] = trace[key]
+    ledger = evaluate_events([event], recording, Ledger())
+    truth_times = sorted((stamp(m.header),) for m in recording.messages('/sim/truth'))
+    try:
+        intervals = bracket(truth_times, trace['start_s'], trace['result_s'])
+        continuous = bool(intervals) and all(0 < b[0] - a[0] <= event['max_truth_gap_s']
+                                             for a, b in intervals)
+    except (IndexError, ValueError):
+        continuous = False
+    ledger.check('run', 'truth_covers_run', continuous)
+    crossed = first_crossing(recording, line_id, trace['start_s'], trace['result_s'])
+    ledger.check('run', 'crossing_matches_scenario',
+                 signal_events.valid_crossing(case, crossed, trace.get('hold_end_s')))
+    if case != 'green':
+        signal_events.signal_observation_checks(event, recording, ledger)
+    if case in ('green', 'red_green') and crossed is not None:
+        signal_events.signal_observation_checks({**event, 'id': line_id + '#entry',
+                                                 'case': 'green', 'hold_start_s': crossed}, recording, ledger)
+    expected = 1 if case in ('green', 'red_green') else 2
+    results = [m for m in recording.messages('/mission/result') if m.identity.run_id == trace['run_id']]
+    ledger.check('run', 'matching_terminal_result', len(results) == 1 and results[0].outcome == expected)
+    return {'case': case, 'session_id': recording.settings['session_id'], **ledger.verdict()}
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('--probe', type=Path, required=True)
+    args = parser.parse_args()
+    report = score(args.directory, json.loads(args.probe.read_text()))
+    print(json.dumps(report, indent=2, allow_nan=False))
+    return int(not report['pass'])
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

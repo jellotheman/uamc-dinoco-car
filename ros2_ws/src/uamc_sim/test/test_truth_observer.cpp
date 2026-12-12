@@ -158,6 +158,26 @@ TEST(Visibility, SignalHeadNeedsViewRangeAndFace)
   EXPECT_TRUE(observer.observe({1.5, 0.0, kPi}).signal_heads.empty());  // facing away
 }
 
+TEST(Visibility, JunctionSignalAndExitAreVisibleAtTheHeldPoseAndOnEntry)
+{
+  // A representative junction: stop line y=2.94, head 0.35 m forward;
+  // the exit polygon is the northbound area beyond the junction.
+  TruthScene scene;
+  scene.camera = default_camera();
+  scene.heads.push_back({"tl", {14.99, 3.29, 1.598}, {"north"}});
+  scene.zones.push_back({"exit", {{15.05, 4.05, 0.0}, {15.55, 4.05, 0.0},
+    {15.55, 4.50, 0.0}, {15.05, 4.50, 0.0}, {15.30, 4.275, 0.0}}});
+  auto config = quiet();
+  config.area_range_m = 2.5;
+  TruthObserver observer(scene, config);
+  const auto held = observer.observe({15.296, 2.240, 1.536});
+  ASSERT_EQ(held.signal_heads.size(), 1u);
+  ASSERT_EQ(held.zones.size(), 1u);
+  EXPECT_DOUBLE_EQ(held.zones.front().coverage, 1.0);
+  const auto entering = observer.observe({15.299, 2.640, 1.581});
+  EXPECT_EQ(entering.signal_heads.size(), 1u);
+}
+
 TEST(Visibility, BayAndZoneCoverageIsTheFractionSeenAndOccupancyIsAHook)
 {
   TruthScene scene;
@@ -349,6 +369,21 @@ TEST(Landmarks, StopLineIsObservedThenCrossedOnceWithItsRoutePosition)
   EXPECT_TRUE(events[1].along_route_valid);
   EXPECT_EQ(events[1].edge_id, "1069");
   EXPECT_NEAR(events[1].s_m, 4.0, 1e-12);  // no noise configured
+}
+
+TEST(Landmarks, NewVisibilityEpochReobservesWithoutRearmingACrossing)
+{
+  TruthObserver observer(line_scene(), quiet());
+  ASSERT_EQ(observer.observe({0.0, 0.0, 0.0}).landmarks.size(), 1u);
+  EXPECT_TRUE(observer.observe({0.0, 0.0, 0.0}).landmarks.empty());
+  observer.begin_visibility_epoch();
+  const auto observed = observer.observe({0.0, 0.0, 0.0}).landmarks;
+  ASSERT_EQ(observed.size(), 1u);
+  EXPECT_FALSE(observed.front().crossed);
+  EXPECT_EQ(drive(observer, 0.0, 1.02, 0.0, 0.0).crossed, 1);
+  observer.begin_visibility_epoch();
+  EXPECT_EQ(drive(observer, 1.02, 0.96, 0.0, 0.0).crossed, 0);
+  EXPECT_EQ(drive(observer, 0.96, 1.1, 0.0, 0.0).crossed, 0);
 }
 
 TEST(Landmarks, CrossingIsDetectedWhereTheRearAxleReachesTheLine)
@@ -661,3 +696,34 @@ TEST(Route, ALoopRouteReportsEachLandmarkOnThePassTheCarIsOn)
   EXPECT_GT(passes[1] - passes[0], 10.0);
 }
 
+
+TEST(SignalFault, StaleStopsOnlyAfterDeliveringVisibleSignals)
+{
+  uamc_sim::SignalPublishGate gate("stale");
+  EXPECT_TRUE(gate.publish(false));
+  EXPECT_TRUE(gate.publish(true));
+  EXPECT_TRUE(gate.publish(true));
+  EXPECT_TRUE(gate.publish(true));
+  EXPECT_FALSE(gate.publish(true));
+  EXPECT_FALSE(gate.force_unknown());
+  uamc_sim::SignalPublishGate unknown("unknown");
+  EXPECT_TRUE(unknown.publish(true));
+  EXPECT_TRUE(unknown.force_unknown());
+}
+
+TEST(Visibility, RecordedGreenHoldAndEntryKeepTheConfiguredHeadVisible)
+{
+  const auto config = YAML::LoadFile(std::string(UAMC_SIM_CONFIG_DIR) + "/course_intermediate.json");
+  const double forward = config["signals"]["tl_junction"]["head_forward_m"].as<double>();
+  // Course-index line and normal, and the pose recorded in the first green attempt.
+  const double yaw = 1.5978167759821658;
+  const double x = 15.292975538049541 - 0.30 * std::sin(yaw) + forward * std::cos(yaw);
+  const double y = 2.939905092166942 + 0.30 * std::cos(yaw) + forward * std::sin(yaw);
+  TruthScene scene;
+  scene.camera = default_camera();
+  scene.heads.push_back({"tl", {x, y, yaw}, {"north"}});
+  TruthObserver observer(scene, quiet());
+  EXPECT_EQ(observer.observe({15.35030, 2.23000, 1.44862}).signal_heads.size(), 1u);
+  EXPECT_EQ(observer.observe({15.35030, 2.53837, 1.44862}).signal_heads.size(), 1u);
+  EXPECT_EQ(observer.observe({15.35030, 2.64000, 1.44862}).signal_heads.size(), 1u);
+}
