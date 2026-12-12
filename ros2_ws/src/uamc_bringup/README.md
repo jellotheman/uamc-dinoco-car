@@ -104,8 +104,9 @@ compare as they always did.
 
 Basic recordings keep the selected task, scenario and permissions in the
 session settings. The `parameters` field records the effective common node
-parameters. The recorder also requires the course features, crossing occupancy
-and Basic mission progress topics.
+parameters. The recorder also requires the course features, the conflict-area zones
+(`/perception/zones`; `/perception/crossing_occupancy` before T8f-c) and Basic mission
+progress topics.
 
 ## Course session (sim only)
 

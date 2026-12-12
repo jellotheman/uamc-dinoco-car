@@ -111,7 +111,7 @@ TEST(StopLineHandler, ReachingTheLineStopsAndWaitsForClearanceAfterTheHoldBegan)
   StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.6);
   evidence.stop_line_m = 0.54;
-  evidence.intersection = CourseCondition::Clear;
+  evidence.intersection = Coverage::Clear;
   evidence.intersection_stamp_ns = T0 - 1;
   // No hold yet: the clearance cannot be fresher than a hold that has not begun.
   auto proposal = handler.propose(at(T0, evidence), evidence);
@@ -142,7 +142,7 @@ TEST(StopLineHandler, AHeldReleaseDoesNotMoveOn)
   StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.6);
   evidence.stop_line_m = 0.54;
-  evidence.intersection = CourseCondition::Clear;
+  evidence.intersection = Coverage::Clear;
   evidence.intersection_stamp_ns = T0 + 50;
   handler.propose(at(T0 + 200, evidence, T0), evidence);
   EXPECT_FALSE(handler.settle(at(T0 + 200, evidence, T0), evidence, holding()).narrative);
@@ -158,7 +158,7 @@ TEST(StopLineHandler, WithoutRightOfWayItWaitsWhateverTheClearance)
   StopLineHandler handler(run, 0.0);
   auto evidence = evidence_at(0.6);
   evidence.stop_line_m = 0.54;
-  evidence.intersection = CourseCondition::Clear;
+  evidence.intersection = Coverage::Clear;
   evidence.intersection_stamp_ns = T0 + 50;
   const auto proposal = handler.propose(at(T0 + 200, evidence, T0), evidence);
   EXPECT_EQ(proposal.hold, HoldDirective::Wait);
@@ -199,7 +199,7 @@ TEST(CrosswalkHandler, WaitsIfTheIntersectionClearanceIsLostBeforeEntry)
   CrosswalkHandler handler(run, 0.6);
   auto evidence = evidence_at(0.9);
   evidence.stop_line_m = 0.30;
-  evidence.intersection = CourseCondition::Blocked;
+  evidence.intersection = Coverage::Occupied;
   const auto proposal = handler.propose(at(T0, evidence), evidence);
   EXPECT_EQ(proposal.hold, HoldDirective::Wait);
   EXPECT_STREQ(proposal.narrative.activity, "enter_intersection");
@@ -212,14 +212,14 @@ TEST(CrosswalkHandler, YieldsOutsideABlockedCrosswalkThenReleasesAfterTheHold)
   CrosswalkHandler handler(run, 0.6);
   auto evidence = evidence_at(1.76);
   evidence.crosswalk_m = 0.54;
-  evidence.crosswalk = CourseCondition::Blocked;
+  evidence.crosswalk = Coverage::Occupied;
   evidence.crosswalk_stamp_ns = T0;
   auto proposal = handler.propose(at(T0, evidence, T0), evidence);
   EXPECT_EQ(handler.phase(), BasicPhase::YieldCrosswalk);
   EXPECT_EQ(proposal.hold, HoldDirective::Wait);
   EXPECT_STREQ(proposal.narrative.reason, "Waiting outside occupied crosswalk");
 
-  evidence.crosswalk = CourseCondition::Clear;
+  evidence.crosswalk = Coverage::Clear;
   evidence.crosswalk_stamp_ns = T0 + 10;
   proposal = handler.propose(at(T0 + 20, evidence, T0), evidence);
   EXPECT_EQ(proposal.hold, HoldDirective::ReleaseWhenStopped);
@@ -245,7 +245,7 @@ BasicEvidence bypass_ready(double progress)
 {
   auto evidence = evidence_at(progress);
   evidence.obstacle_contact_m = 0.48;
-  evidence.bypass = CourseCondition::Clear;
+  evidence.bypass = Coverage::Clear;
   evidence.bypass_stamp_ns = T0 + 10;
   evidence.bypass_length_m = 2.57;
   evidence.bypass_steering_rad = 0.15;
@@ -273,13 +273,13 @@ TEST(BypassHandler, OwnsThePathOnlyWhenItDrivesTheBypassReference)
   BypassRun bypass;
   auto & handler = bypass.handler;
   auto evidence = bypass_ready(2.8);
-  evidence.bypass = CourseCondition::Uncertain;
+  evidence.bypass = Coverage::Unknown;
   auto proposal = handler.propose(at(T0 + 20, evidence, T0), evidence);
   EXPECT_EQ(handler.phase(), BasicPhase::WaitBypass);
   EXPECT_EQ(proposal.hold, HoldDirective::Wait);
   EXPECT_FALSE(proposal.owns_path);
 
-  evidence.bypass = CourseCondition::Clear;
+  evidence.bypass = Coverage::Clear;
   proposal = handler.propose(at(T0 + 20, evidence, T0), evidence);
   EXPECT_EQ(proposal.hold, HoldDirective::ReleaseWhenStopped);
   EXPECT_TRUE(proposal.owns_path);

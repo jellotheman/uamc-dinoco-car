@@ -13,10 +13,13 @@ COURSE_TOPICS = ('/sim/signal_truth', *truth_config.TOPICS, *truth_config.LOCALI
 # What the mission publishes about the task and its per-tick decisions; a course scorer reads them.
 TASK_TOPICS = ('/mission/task_state', '/mission/decision_record')
 
-# The Basic mission's diagnostics (course marks seen by the camera, the crossing check).
-BASIC_DIAGNOSTICS = ('/perception/course_features', '/perception/crossing_occupancy')
-# A replay of an older recording may also hold the archived Basic state, kept before TaskState.
-ARCHIVED_BASIC_DIAGNOSTICS = (*BASIC_DIAGNOSTICS, '/mission/basic_state')
+# The Basic mission's diagnostics (course marks seen by the camera, the LiDAR check of the two
+# conflict areas, published as zones).
+BASIC_DIAGNOSTICS = ('/perception/course_features', '/perception/zones')
+# A replay of an older recording may also hold the archived crossing check (CrossingOccupancy,
+# before T8f-c) and the archived Basic state (before TaskState).
+ARCHIVED_BASIC_DIAGNOSTICS = (
+    *BASIC_DIAGNOSTICS, '/perception/crossing_occupancy', '/mission/basic_state')
 
 # What a course scorer reads of a course session.
 SCORER_COURSE_TOPICS = (*COURSE_TOPICS, *TASK_TOPICS)

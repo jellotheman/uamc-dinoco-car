@@ -259,13 +259,17 @@ def score_basic(settings, measurement, samples, trace):
 BASIC_STATE = '/mission/basic_state'  # archived recordings (before the generic task state)
 TASK_STATE = '/mission/task_state'
 FEATURES = '/perception/course_features'
-OCCUPANCY = '/perception/crossing_occupancy'
+ZONES = '/perception/zones'
+ARCHIVED_OCCUPANCY = '/perception/crossing_occupancy'  # archived recordings (before T8f-c)
+# The LiDAR check of the two conflict areas, from whichever of the two topics the recording has
+# (`crossing_checks`); not a topic of its own.
+OCCUPANCY = 'crossing_check'
 CONTROL_EVENTS = '/authority/control/_service_event'
 REGISTER_EVENTS = '/authority/register_run/_service_event'
 START_EVENTS = '/mission/drive_practice/_action/send_goal/_service_event'
 CANCEL_EVENTS = '/mission/drive_practice/_action/cancel_goal/_service_event'
 EXTRA_TOPICS = {
-    BASIC_STATE, TASK_STATE, FEATURES, OCCUPANCY, CONTROL_EVENTS, REGISTER_EVENTS, START_EVENTS, CANCEL_EVENTS, '/scan', '/clock',
+    BASIC_STATE, TASK_STATE, FEATURES, ZONES, ARCHIVED_OCCUPANCY, CONTROL_EVENTS, REGISTER_EVENTS, START_EVENTS, CANCEL_EVENTS, '/scan', '/clock',
     '/mission/intent', '/authority/status', '/sim/cmd_vel', '/perception/stopping',
 }
 
@@ -318,6 +322,39 @@ class BasicStateView:
 
 def stamp_s(message):
     return stamp_ns(message.header.stamp) / 1e9
+
+
+class CrossingView:
+    """A recorded /perception/zones observation read as the crossing check the proofs were written
+    against (the archived CrossingOccupancy fields). The two conflict areas are the zones the
+    session's Basic scene names (`conflict_zones`); an area the check did not observe is absent
+    from the message. `meta.inputs` holds the camera image, then the scan.
+    """
+    UNKNOWN, CLEAR, OCCUPIED = 0, 1, 2
+
+    def __init__(self, message, zone_ids):
+        self.header = message.header
+        inputs = message.meta.inputs
+        self.valid = message.meta.valid and len(inputs) == 2
+        self.camera_stamp = inputs[0].stamp if len(inputs) == 2 else message.header.stamp
+        self.reason = message.meta.reason
+        zones = {zone.zone_id: zone for zone in message.zones}
+        for region in ('intersection', 'crosswalk'):
+            zone = zones.get(zone_ids[region])
+            setattr(self, f'{region}_observed', zone is not None)
+            setattr(self, f'{region}_coverage', zone.occupancy if zone is not None else self.UNKNOWN)
+
+
+def crossing_checks(decoded, receipt_times, settings):
+    """Put the recording's crossing checks under OCCUPANCY: the zones of a recording made since
+    T8f-c, or the archived CrossingOccupancy messages of an older one (read as they are)."""
+    if decoded[ZONES]:
+        ids = settings['scene']['basic']['conflict_zones']
+        decoded[OCCUPANCY] = [CrossingView(m, ids) for m in decoded[ZONES]]
+        receipt_times[OCCUPANCY] = receipt_times.get(ZONES, [])
+    else:
+        decoded[OCCUPANCY] = decoded[ARCHIVED_OCCUPANCY]
+        receipt_times[OCCUPANCY] = receipt_times.get(ARCHIVED_OCCUPANCY, [])
 
 
 def limits_for_score(settings):
@@ -933,6 +970,7 @@ def score(directory, probe_path):
     )
     # Wrap once, so the receipt times (keyed by object) still find each state.
     decoded[TASK_STATE] = [BasicStateView(m) for m in decoded[TASK_STATE]]
+    crossing_checks(decoded, receipt_times, settings)
     probe = validate_probe(directory, settings, probe_path)
     trace = dict(probe)
     measurement = limits_for_score(settings)

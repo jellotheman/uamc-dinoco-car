@@ -382,3 +382,15 @@ to their own inputs. See the [interface control document](../../../docs/design/i
 `stopping_assessment` answers a `/drive/request` whose `source` is a reference source
 the `task` parameter's definition ([`uamc_task`](../uamc_task/README.md)) declares,
 not only `lane_tracker`.
+
+## Conflict-area check (Basic)
+
+With `observe_course_marks`, `stopping_assessment` pairs each course-feature image with a scan
+(within `course_pair_max_skew_s`) and checks the LiDAR region beyond each mark the camera saw:
+the intersection beyond the stop line (`course_intersection_length_m` deep) and the crosswalk
+(`course_crosswalk_length_m`), both `course_conflict_region_width_m` wide. It publishes the result
+as `ZoneObservation` on `/perception/zones` (T8f-c, the one conflict-area message): one
+`ZoneState` per observed area, under the IDs `course_intersection_zone_id` and
+`course_crosswalk_zone_id` (required, no default; the Basic scene's `conflict_zones` names them),
+`meta.source = lidar`, `meta.inputs` = the image, then the scan. Before T8f-c it published
+`CrossingOccupancy` on `/perception/crossing_occupancy`; old recordings keep it.

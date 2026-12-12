@@ -236,7 +236,8 @@ def _select_basic_scene(scene, profile, limits, overrides):
         'conflict_region_width_m', 'mark_width_m', 'mark_length_m', 'pair_max_skew_s',
     }
     _keys(basic, set(coordinates) | dimensions | _BASIC_PERMISSIONS |
-          {'crossing', 'crossing_occupant', 'crossing_occluder', 'marks', 'white_crosswalk'},
+          {'crossing', 'crossing_occupant', 'crossing_occluder', 'marks', 'white_crosswalk',
+           'conflict_zones'},
           f'{source}.basic')
     for key in coordinates:
         _number(basic[key], f'{source}.basic.{key}')
@@ -255,6 +256,7 @@ def _select_basic_scene(scene, profile, limits, overrides):
     if basic['marks'] not in ('colour', 'white'):
         raise ValueError(f'{source}.basic.marks: expected colour or white')
     _validate_white_crosswalk(basic, source)
+    _validate_conflict_zones(basic, source)
     occupant = basic['crossing_occupant']
     _validate_box(occupant, f'{source}.basic.crossing_occupant')
     _validate_crossing_occluder(basic, profile, source)
@@ -327,6 +329,18 @@ def _validate_white_crosswalk(basic, source):
             f'{field}: expected at least 3 separate stripes inside the {length:.2f} m crossing')
 
 
+def _validate_conflict_zones(basic, source):
+    # The IDs the LiDAR region check publishes the two conflict areas under in /perception/zones
+    # (ZoneObservation), and the mission and the scorer read them by.
+    field = f'{source}.basic.conflict_zones'
+    zones = basic['conflict_zones']
+    _keys(zones, {'intersection', 'crosswalk'}, field)
+    for key in ('intersection', 'crosswalk'):
+        _text(zones[key], f'{field}.{key}')
+    if zones['intersection'] == zones['crosswalk']:
+        raise ValueError(f'{field}: the two conflict areas need different IDs')
+
+
 def _validate_crossing_occluder(basic, profile, source):
     field = f'{source}.basic.crossing_occluder'
     box = basic['crossing_occluder']
@@ -380,6 +394,8 @@ def _basic_parameters(basic):
         'course_intersection_length_m': float(basic['intersection_exit_x_m'] - basic['stop_line_x_m']),
         'course_crosswalk_length_m': float(basic['crosswalk_exit_x_m'] - basic['crosswalk_x_m']),
         'course_conflict_region_width_m': basic['conflict_region_width_m'],
+        'course_intersection_zone_id': basic['conflict_zones']['intersection'],
+        'course_crosswalk_zone_id': basic['conflict_zones']['crosswalk'],
         **{f'basic_{key}': basic[key] for key in sorted(_BASIC_MISSION_DOUBLES | _BASIC_PERMISSIONS)},
     }
 

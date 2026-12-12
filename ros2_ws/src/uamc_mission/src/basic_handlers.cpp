@@ -21,9 +21,9 @@ bool finite_value(std::optional<double> value)
 }
 
 bool clear_after_hold(
-  CourseCondition condition, std::int64_t stamp, std::optional<std::int64_t> hold_started)
+  Coverage condition, std::int64_t stamp, std::optional<std::int64_t> hold_started)
 {
-  return condition == CourseCondition::Clear && hold_started && stamp >= *hold_started;
+  return condition == Coverage::Clear && hold_started && stamp >= *hold_started;
 }
 }  // namespace
 
@@ -182,7 +182,7 @@ Proposal CrosswalkHandler::propose(const HandlerInput & input, const BasicEviden
         }
         if (!clear_after_hold(evidence.crosswalk, evidence.crosswalk_stamp_ns, input.hold_started_ns)) {
           return wait(kind, phase, "yield_crosswalk",
-            evidence.crosswalk == CourseCondition::Blocked ? "Waiting outside occupied crosswalk" :
+            evidence.crosswalk == Coverage::Occupied ? "Waiting outside occupied crosswalk" :
             "Waiting outside crosswalk for fresh clearance");
         }
         awaiting_release_ = true;
@@ -257,7 +257,7 @@ Proposal BypassHandler::propose(const HandlerInput & input, const BasicEvidence 
           !finite_value(evidence.bypass_length_m) || *evidence.bypass_length_m <= 0.0 ||
           *evidence.bypass_length_m > 3.0 || !finite_value(evidence.bypass_steering_rad))
         {
-          return wait(kind, phase, "wait_bypass", evidence.bypass == CourseCondition::Blocked ?
+          return wait(kind, phase, "wait_bypass", evidence.bypass == Coverage::Occupied ?
             "Bypass departure or return is occupied" : "Waiting for observed-clear bypass and return");
         }
         awaiting_departure_ = true;
@@ -394,10 +394,10 @@ std::unique_ptr<BasicHandler> make_basic_handler(
 }
 
 bool BasicRunState::prior_conflict_denied(
-  std::optional<double> mark, CourseCondition condition, double progress_m)
+  std::optional<double> mark, Coverage condition, double progress_m)
 {
   if (finite_value(mark) || progress_m < prior_conflict_visibility_m) {
-    prior_conflict_denied_flag = condition != CourseCondition::Clear || !finite_value(mark);
+    prior_conflict_denied_flag = condition != Coverage::Clear || !finite_value(mark);
   }
   return prior_conflict_denied_flag;
 }

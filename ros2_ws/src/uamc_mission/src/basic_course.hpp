@@ -12,7 +12,7 @@
 #include "tf2_ros/transform_listener.h"
 #include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_interfaces/msg/course_features.hpp"
-#include "uamc_interfaces/msg/crossing_occupancy.hpp"
+#include "uamc_interfaces/msg/zone_observation.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
 #include "uamc_interfaces/msg/mission_status_v2.hpp"
 #include "uamc_interfaces/msg/stopping_assessment_v2.hpp"
@@ -73,7 +73,7 @@ public:
 private:
   using State = uamc_interfaces::msg::TaskState;
   using Features = uamc_interfaces::msg::CourseFeatures;
-  using Occupancy = uamc_interfaces::msg::CrossingOccupancy;
+  using Zones = uamc_interfaces::msg::ZoneObservation;
   using Scan = sensor_msgs::msg::LaserScan;
 
   // Clearance-checked bypass departure candidate. `checked_alignment` is the
@@ -127,7 +127,10 @@ private:
   tf2_ros::Buffer transforms_;
   tf2_ros::TransformListener listener_;
   Sample<Features::ConstSharedPtr> course_;
-  Sample<Occupancy::ConstSharedPtr> occupancy_;
+  Sample<Zones::ConstSharedPtr> zones_;
+  // The IDs of the two conflict areas in /perception/zones (the session names them).
+  std::string intersection_zone_;
+  std::string crosswalk_zone_;
   Sample<Scan::ConstSharedPtr> scan_;
   Sample<Assessment> straight_;
   std::deque<LaneSample> lane_history_;
@@ -141,7 +144,7 @@ private:
   std::optional<double> bypass_started_m_;  // Bypass departure anchor, set once when the policy departs.
 
   rclcpp::Subscription<Features>::SharedPtr course_sub_;
-  rclcpp::Subscription<Occupancy>::SharedPtr occupancy_sub_;
+  rclcpp::Subscription<Zones>::SharedPtr zones_sub_;
   rclcpp::Subscription<Scan>::SharedPtr scan_sub_;
 };
 }  // namespace uamc

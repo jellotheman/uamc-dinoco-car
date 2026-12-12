@@ -57,7 +57,7 @@ public:
   void park_at_crosswalk()
   {
     park_at_stop_line();
-    evidence.intersection = CourseCondition::Clear;
+    evidence.intersection = Coverage::Clear;
     ASSERT_EQ(dwell().phase, BasicPhase::ApproachCrosswalk);
     evidence.stop_line_m.reset();
     evidence.progress_m = 1.52;
@@ -65,14 +65,14 @@ public:
     EXPECT_EQ(tick(0.12).task.state, TaskState::Travel);
     evidence.progress_m = 1.76;
     evidence.crosswalk_m = 0.54;
-    evidence.crosswalk = CourseCondition::Blocked;
+    evidence.crosswalk = Coverage::Occupied;
     EXPECT_EQ(tick(0.05).phase, BasicPhase::YieldCrosswalk);
   }
 
   void park_at_obstruction()
   {
     park_at_crosswalk();
-    evidence.crosswalk = CourseCondition::Clear;
+    evidence.crosswalk = Coverage::Clear;
     ASSERT_EQ(dwell().phase, BasicPhase::ApproachObstruction);
     evidence.crosswalk_m.reset();
     evidence.progress_m = 2.55;
@@ -113,9 +113,9 @@ TEST(BasicPolicy, StopDwellCannotReplaceRightOfWayOrConflictClearance)
   BasicRun allowed;
   allowed.park_at_stop_line();
   EXPECT_EQ(allowed.dwell().task.state, TaskState::Hold);
-  allowed.evidence.intersection = CourseCondition::Blocked;
+  allowed.evidence.intersection = Coverage::Occupied;
   EXPECT_EQ(allowed.tick().task.state, TaskState::Hold);
-  allowed.evidence.intersection = CourseCondition::Clear;
+  allowed.evidence.intersection = Coverage::Clear;
   allowed.clearance_stamp_override = 1'050'000'000;
   EXPECT_EQ(allowed.tick().task.state, TaskState::Hold);
   allowed.clearance_stamp_override.reset();
@@ -125,7 +125,7 @@ TEST(BasicPolicy, StopDwellCannotReplaceRightOfWayOrConflictClearance)
   limits.intersection_allowed = false;
   BasicRun withheld(limits);
   withheld.park_at_stop_line();
-  withheld.evidence.intersection = CourseCondition::Clear;
+  withheld.evidence.intersection = Coverage::Clear;
   auto decision = withheld.dwell();
   EXPECT_EQ(decision.task.state, TaskState::Hold);
   EXPECT_EQ(decision.phase, BasicPhase::StopIntersection);
@@ -137,16 +137,16 @@ TEST(BasicPolicy, CrossingRequiresFreshClearanceAndContinuousMeasuredStandstill)
   BasicRun run;
   run.park_at_crosswalk();
   EXPECT_EQ(run.dwell().task.state, TaskState::Hold);
-  run.evidence.crosswalk = CourseCondition::Uncertain;
+  run.evidence.crosswalk = Coverage::Unknown;
   EXPECT_EQ(run.tick().task.state, TaskState::Hold);
-  run.evidence.crosswalk = CourseCondition::Clear;
+  run.evidence.crosswalk = Coverage::Clear;
   EXPECT_EQ(run.tick(0.025).task.state, TaskState::Hold);
   EXPECT_EQ(run.tick().task.state, TaskState::Hold);
   EXPECT_EQ(run.tick(0.0, 500'000'000).task.state, TaskState::Hold);
   EXPECT_EQ(run.dwell().phase, BasicPhase::ApproachObstruction);
 
   // A newly occupied crossing cannot be entered on the earlier release.
-  run.evidence.crosswalk = CourseCondition::Blocked;
+  run.evidence.crosswalk = Coverage::Occupied;
   EXPECT_EQ(run.tick().task.state, TaskState::Hold);
 }
 
@@ -160,7 +160,7 @@ TEST(BasicPolicy, ExpiredScanDuringHealthyWaitLatchesFaultAcrossRestoredEvidence
   EXPECT_EQ(fault.phase, BasicPhase::Fault);
   EXPECT_EQ(fault.task.fault, TaskFault::RequiredEvidenceLost);
   run.evidence.scan_current = true;
-  run.evidence.crosswalk = CourseCondition::Clear;
+  run.evidence.crosswalk = Coverage::Clear;
   const auto restored = run.dwell();
   EXPECT_EQ(restored.phase, BasicPhase::Fault);
   EXPECT_EQ(restored.task.state, TaskState::Fault);
@@ -177,7 +177,7 @@ TEST(BasicPolicy, ExpiredPairedCrossingObservationFaultsWithRawSensorsPresent)
   EXPECT_EQ(missing.task.state, TaskState::Fault);
   EXPECT_STREQ(missing.reason, "Required crossing occupancy observation lost");
   run.evidence.regional_scan_current = true;
-  run.evidence.crosswalk = CourseCondition::Clear;
+  run.evidence.crosswalk = Coverage::Clear;
   EXPECT_EQ(run.dwell().task.state, TaskState::Fault);
 }
 
@@ -185,9 +185,9 @@ TEST(BasicPolicy, ABypassRequiresBothPermissionAndCoverageOfTheCandidate)
 {
   BasicRun allowed;
   allowed.park_at_obstruction();
-  allowed.evidence.bypass = CourseCondition::Blocked;
+  allowed.evidence.bypass = Coverage::Occupied;
   EXPECT_EQ(allowed.dwell().task.state, TaskState::Hold);
-  allowed.evidence.bypass = CourseCondition::Clear;
+  allowed.evidence.bypass = Coverage::Clear;
   allowed.evidence.bypass_length_m.reset();
   EXPECT_EQ(allowed.tick().task.state, TaskState::Hold);
   allowed.evidence.bypass_length_m = 2.57;
@@ -197,7 +197,7 @@ TEST(BasicPolicy, ABypassRequiresBothPermissionAndCoverageOfTheCandidate)
   limits.bypass_allowed = false;
   BasicRun prohibited(limits);
   prohibited.park_at_obstruction();
-  prohibited.evidence.bypass = CourseCondition::Clear;
+  prohibited.evidence.bypass = Coverage::Clear;
   const auto decision = prohibited.dwell();
   EXPECT_EQ(decision.phase, BasicPhase::WaitBypass);
   EXPECT_EQ(decision.task.state, TaskState::Hold);
@@ -208,7 +208,7 @@ TEST(BasicPolicy, FinishesAfterTheActualEventsAndAFreshlyObservedLaneReturn)
 {
   BasicRun run;
   run.park_at_obstruction();
-  run.evidence.bypass = CourseCondition::Clear;
+  run.evidence.bypass = Coverage::Clear;
   const auto depart = run.dwell();
   ASSERT_EQ(depart.phase, BasicPhase::Bypass);
 
@@ -243,15 +243,15 @@ TEST(BasicPolicy, ABypassDepartureHoldsUntilTheRealignedCandidateIsRechecked)
   run.park_at_obstruction();
   // The checked candidate is clear, but the departure still holds for the
   // measured standstill dwell before it may release.
-  run.evidence.bypass = CourseCondition::Clear;
+  run.evidence.bypass = Coverage::Clear;
   EXPECT_EQ(run.tick().task.state, TaskState::Hold);
   // A lane realignment restarts the clearance check: the realigned candidate
   // against the same obstacle is not clear, so the departure stays held.
-  run.evidence.bypass = CourseCondition::Blocked;
+  run.evidence.bypass = Coverage::Occupied;
   EXPECT_EQ(run.tick().task.state, TaskState::Hold);
   EXPECT_EQ(run.tick().phase, BasicPhase::WaitBypass);
   // Fresh clearance of the realigned path releases the departure again.
-  run.evidence.bypass = CourseCondition::Clear;
+  run.evidence.bypass = Coverage::Clear;
   EXPECT_EQ(run.dwell().phase, BasicPhase::Bypass);
 }
 
@@ -259,7 +259,7 @@ TEST(BasicPolicy, LaneDriftMidBypassFaultsThroughTheLostTrackingEvidence)
 {
   BasicRun run;
   run.park_at_obstruction();
-  run.evidence.bypass = CourseCondition::Clear;
+  run.evidence.bypass = Coverage::Clear;
   ASSERT_EQ(run.dwell().phase, BasicPhase::Bypass);
   run.evidence.progress_m = 3.30;
   EXPECT_EQ(run.tick(0.06).phase, BasicPhase::Bypass);
@@ -290,7 +290,7 @@ TEST(BasicPolicy, StandstillBeyondTheFinishWindowCannotComplete)
 {
   BasicRun run;
   run.park_at_obstruction();
-  run.evidence.bypass = CourseCondition::Clear;
+  run.evidence.bypass = Coverage::Clear;
   ASSERT_EQ(run.dwell().phase, BasicPhase::Bypass);
   run.evidence.progress_m = 5.38;
   run.evidence.lane_aligned = true;
@@ -313,7 +313,7 @@ TEST(BasicPolicy, RecordsTheLiveHandlersProposalAndTheArbitration)
   EXPECT_TRUE(approach.arbiter.path_owner.empty());
 
   run.park_at_obstruction();
-  run.evidence.bypass = CourseCondition::Clear;
+  run.evidence.bypass = Coverage::Clear;
   const auto depart = run.dwell();
   ASSERT_EQ(depart.phase, BasicPhase::Bypass);
   EXPECT_STREQ(depart.handler, "bypass");
@@ -353,7 +353,7 @@ TEST(BasicPolicy, TheListOrderIsTheCourseSequenceAndEachHandlerStartsInItsOwnFir
   EXPECT_STREQ(run.tick(0.16).handler, "stop_line");
   run.park_at_crosswalk();
   EXPECT_STREQ(run.tick().handler, "crosswalk");
-  run.evidence.crosswalk = CourseCondition::Clear;
+  run.evidence.crosswalk = Coverage::Clear;
   const auto handed_on = run.dwell();
   EXPECT_EQ(handed_on.phase, BasicPhase::ApproachObstruction);
   EXPECT_STREQ(handed_on.handler, "bypass");
@@ -370,7 +370,7 @@ TEST(BasicPolicy, AListThatEndsBeforeTheFinishFaultsInsteadOfDriving)
 {
   BasicRun run({}, {"stop_line"});
   run.park_at_stop_line();
-  run.evidence.intersection = CourseCondition::Clear;
+  run.evidence.intersection = Coverage::Clear;
   const auto handed_on = run.dwell();
   EXPECT_EQ(handed_on.phase, BasicPhase::Fault);
   EXPECT_EQ(run.tick().task.state, TaskState::Fault);

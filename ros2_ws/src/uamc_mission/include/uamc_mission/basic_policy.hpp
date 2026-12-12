@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "uamc_assessment/assessment.hpp"
 #include "uamc_mission/arbiter.hpp"
 #include "uamc_mission/route_cursor.hpp"
 #include "uamc_mission/rule_handler.hpp"
@@ -15,6 +16,10 @@
 namespace uamc
 {
 class BasicHandler;
+
+// Whether a conflict area or the bypass path is clear: the one unknown/clear/occupied
+// definition (uamc_assessment), whose values the ZoneState and TaskState constants pin.
+using uamc_assessment::Coverage;
 
 enum class BasicPhase
 {
@@ -72,12 +77,12 @@ struct BasicEvidence
   std::optional<double> stop_line_m;
   std::optional<double> crosswalk_m;
   std::optional<double> finish_marker_m;
-  CourseCondition intersection{CourseCondition::Uncertain};
-  CourseCondition crosswalk{CourseCondition::Uncertain};
+  Coverage intersection{Coverage::Unknown};
+  Coverage crosswalk{Coverage::Unknown};
   std::int64_t intersection_stamp_ns{};
   std::int64_t crosswalk_stamp_ns{};
   std::optional<double> obstacle_contact_m;
-  CourseCondition bypass{CourseCondition::Uncertain};
+  Coverage bypass{Coverage::Unknown};
   std::int64_t bypass_stamp_ns{};
   std::optional<double> bypass_length_m;
   std::optional<double> bypass_steering_rad;
@@ -115,7 +120,7 @@ struct BasicRunState
   : limits(basic_limits) {}
 
   // Whether the conflict area just left is still not clear while its mark is in view.
-  bool prior_conflict_denied(std::optional<double> mark, CourseCondition condition, double progress_m);
+  bool prior_conflict_denied(std::optional<double> mark, Coverage condition, double progress_m);
   double approach_speed(double distance, double target) const;
 
   BasicLimits limits;

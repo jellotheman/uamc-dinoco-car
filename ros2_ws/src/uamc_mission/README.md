@@ -243,6 +243,12 @@ persistent failure is still lost evidence. Qualification loads no bypass
 tracker. This simulation setting does not validate other geometry or physical
 operation.
 
+The intersection and crosswalk right of way come from `/perception/zones` (`ZoneObservation`,
+T8f-c): the zones named by `course_intersection_zone_id` and `course_crosswalk_zone_id` (required
+for Basic, no default; the session's Basic scene names them), paired with the course-feature image
+in `meta.inputs[0]`. An absent zone is an area not observed. Clear, occupied and unknown are the
+one `uamc_assessment::Coverage` (mission's own `CourseCondition` is gone).
+
 The first bypass state preserves the checked lane image and scan for departure
 proof. Later bypass states reference independently current course-feature and
 scan observations; their coverage is still the departure assessment, not a new

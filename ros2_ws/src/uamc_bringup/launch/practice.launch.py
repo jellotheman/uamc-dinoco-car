@@ -485,7 +485,10 @@ def assemble(context):
             'start_yaw_rad': float(effective.scene['spawn']['yaw']),
             'required_topics': [
                 topic for topic in record_topics
-                if topic not in OPTIONAL_RECORD_TOPICS and topic != value('omit_record_topic')
+                # A Basic session needs its diagnostics, /perception/zones included (optional in
+                # a course session, where only the truth observer publishes it).
+                if (topic not in OPTIONAL_RECORD_TOPICS or (basic and topic in BASIC_DIAGNOSTICS))
+                and topic != value('omit_record_topic')
             ] + ([value('omit_record_topic')] if value('omit_record_topic') else []),
         }],
     )

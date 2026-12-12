@@ -750,7 +750,7 @@ def test_basic_launch_binds_scene_task_permissions_and_recorder(practice, crossi
         assert by_name[executable] == settings['parameters']
     assert by_name['session_monitor']['task'] == 'basic_heat'
     assert by_name['session_monitor']['settings_path'] == str(settings_path)
-    basic_topics = ['/perception/course_features', '/perception/crossing_occupancy']
+    basic_topics = ['/perception/course_features', '/perception/zones']
     assert '/mission/task_state' in launch.RECORD_TOPICS
     assert '/mission/decision_record' in launch.RECORD_TOPICS
     assert '/mission/basic_state' not in launch.RECORD_TOPICS
@@ -824,7 +824,7 @@ def test_basic_replay_selects_recorded_diagnostics_and_remaps_recomputation(inpu
     ]
     playback = player.call_args.kwargs['cmd']
     topics = playback[playback.index('--topics') + 1:playback.index('--remap')]
-    assert topics == [*launch.HISTORICAL_TOPICS, '/perception/course_features',
+    assert topics == [*launch.HISTORICAL_TOPICS, '/perception/course_features', '/perception/zones',
                       '/perception/crossing_occupancy', '/mission/basic_state']
     assert '/sim/cmd_vel' not in topics
     assert '--services' not in playback
@@ -862,7 +862,7 @@ def test_basic_replay_accepts_the_pre_rename_mark_key(inputs, replay):
     ]
     playback = player.call_args.kwargs['cmd']
     topics = playback[playback.index('--topics') + 1:playback.index('--remap')]
-    assert topics == [*launch.HISTORICAL_TOPICS, '/perception/course_features',
+    assert topics == [*launch.HISTORICAL_TOPICS, '/perception/course_features', '/perception/zones',
                       '/perception/crossing_occupancy', '/mission/basic_state']
     assert '/sim/cmd_vel' not in topics
     assert '--services' not in playback

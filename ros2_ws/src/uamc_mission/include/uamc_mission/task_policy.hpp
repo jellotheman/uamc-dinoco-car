@@ -52,8 +52,6 @@ struct TaskDirective
   double steering_rad;
 };
 
-enum class CourseCondition {Clear, Blocked, Uncertain};
-
 class TaskPolicy
 {
 public:
