@@ -214,6 +214,22 @@ std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Ove
     check_edge(f.edge, what);
     check_offset(f.edge, f.offset_m, 0.0, what);
   }
+  // A finish line ends the run: on its own edge it lies beyond every stop line and beyond the far
+  // end of every crosswalk (T8f-d).
+  for (const auto & f : overlay.finish_lines) {
+    for (const auto & s : overlay.stop_lines) {
+      if (s.edge == f.edge && s.offset_m >= f.offset_m) {
+        problem("overlay.item_order", "finish line '" + f.id + "' must lie after stop line '" +
+          s.id + "' on edge " + std::to_string(f.edge));
+      }
+    }
+    for (const auto & c : overlay.crosswalks) {
+      if (c.edge == f.edge && c.offset_m + c.length_m >= f.offset_m) {
+        problem("overlay.item_order", "finish line '" + f.id + "' must lie after the far end of crosswalk '" +
+          c.id + "' on edge " + std::to_string(f.edge));
+      }
+    }
+  }
   for (const auto & s : overlay.signs) {
     const std::string what = "sign '" + s.id + "'";
     check_edge(s.edge, what);

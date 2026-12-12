@@ -748,6 +748,30 @@ TEST(OverlayValidation, FinishLinesShareTheIdNamespaceAndMustFitTheirEdge)
   }
 }
 
+TEST(OverlayValidation, AFinishLineMustLieAfterTheStopLinesAndCrosswalksOnItsEdge)
+{
+  const auto graph = parse_graphml(
+    tiny_graphml({{"1", {0, 0}}, {"2", {10, 0}}, {"3", {20, 0}}}, {{"1", "2", "1"}, {"2", "3", "2"}}),
+    "tiny");
+  const auto build = [&](const std::string & finish_edge, const std::string & finish_offset) {
+      return CourseSnapshot::build(
+        graph, overlay_from(
+          "stop_lines:\n  - {id: sl, edge: 1, offset_m: 2.0, kind: stop}\n"
+          "crosswalks:\n  - {id: cw, edge: 1, offset_m: 4.0, length_m: 1.0}\n"
+          "finish_lines:\n  - {id: f, edge: " + finish_edge + ", offset_m: " + finish_offset + "}\n"));
+    };
+  EXPECT_NO_THROW(build("1", "5.5"));
+  EXPECT_NO_THROW(build("2", "0.5"));  // another edge: no order to check
+  for (const char * offset : {"1.0", "4.5", "5.0"}) {  // before the stop line / inside / at the far end
+    try {
+      build("1", offset);
+      FAIL() << offset;
+    } catch (const CourseError & error) {
+      EXPECT_TRUE(error.has_code("overlay.item_order")) << offset;
+    }
+  }
+}
+
 TEST(OverlayValidation, UnresolvedReferencesAreAllListed)
 {
   const auto overlay = overlay_from(
