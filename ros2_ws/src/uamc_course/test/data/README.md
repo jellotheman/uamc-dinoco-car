@@ -11,3 +11,12 @@
 - `practice_intermediate_section_overlay.yaml`: **practice data** written by
   the team for a section of that graph (junction, roundabout, two bays).
   It is not organiser data and not measured on an arena.
+- `practice_basic_graph.graphml` + `practice_basic_overlay.yaml` and
+  `practice_qualification_graph.graphml` + `practice_qualification_overlay.yaml` (T8f-d):
+  **practice data**, the two small rehearsal courses the simulator and the scorers use for
+  Basic Heat (one straight lane from x = -0.5 to 7.15 m with a stop line at x = 1.15, a crosswalk at
+  x = 2.30 (0.27 m) and a finish line at x = 6.00) and Qualification (a straight, a left arc of
+  radius 1.5 m and 0.75 rad drawn as 38 chords of at most 0.02 rad, a straight). Written by the
+  team, not organiser data; the graphs are not the TechFest graph (their node 1 is the lane's
+  start, edge IDs 1, 2, ...). `uamc_sim/config/course_basic.json` and `course_qualification.json`
+  say how they are drawn.

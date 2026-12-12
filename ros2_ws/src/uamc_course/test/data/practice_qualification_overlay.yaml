@@ -1,0 +1,14 @@
+# PRACTICE DATA, written by the team (T8f-d). The Qualification rehearsal course: a
+# straight, a left arc (radius 1.5 m, 0.75 rad, drawn as 38 chords of at most 0.02 rad) and a
+# second straight (practice_qualification_graph.graphml), the lane the Qualification scene
+# drew before the course moved onto the overlay. The start is the origin, 0.5 m into the lane.
+# Not organiser data.
+course:
+  id: practice-qualification
+  revision: "r1"
+  source: team practice data (not organiser data)
+  traffic_side: keep_right
+  graph_sha256: dbebf4a8b594fd6691699a04ebd94c0cdf9a88d58ca248b847ef2a3d330fdb83
+
+starts:
+  - {id: start_qualification, node: "1", dx_m: 0.5, dy_m: 0.0}

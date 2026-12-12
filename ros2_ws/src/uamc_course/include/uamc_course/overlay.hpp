@@ -64,6 +64,15 @@ struct Crosswalk
   double length_m = 0.0;  ///< extent along the travel direction; may run on past the edge's end
 };
 
+/// Where a task ends: a line across the lane at `offset_m` along `edge` (the near edge in the travel
+/// direction). The finish of Basic Heat and of the practice courses is this item, nothing else.
+struct FinishLine
+{
+  std::string id;
+  EdgeId edge = 0;
+  double offset_m = 0.0;
+};
+
 struct Sign
 {
   std::string id;
@@ -158,6 +167,7 @@ struct Overlay
   std::vector<StopLine> stop_lines;
   std::vector<Signal> signals;
   std::vector<Crosswalk> crosswalks;
+  std::vector<FinishLine> finish_lines;
   std::vector<Sign> signs;
   std::vector<ParkingBay> parking_bays;
   std::vector<Roundabout> roundabouts;

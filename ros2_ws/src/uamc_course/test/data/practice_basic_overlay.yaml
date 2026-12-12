@@ -1,0 +1,33 @@
+# PRACTICE DATA, written by the team (T8f-d). The Basic Heat rehearsal course:
+# one straight lane along +x from x = -0.5 to 7.15 m (practice_basic_graph.graphml),
+# the stop line, the crosswalk and the finish line as overlay items. Positions are
+# the ones the simulator's Basic marks were drawn at before the course moved onto the
+# overlay (stop line x 1.15, crosswalk near edge x 2.30 and 0.27 m long, finish
+# x 6.00); the start is the origin, 0.5 m into the lane. Not organiser data.
+course:
+  id: practice-basic
+  revision: "r1"
+  source: team practice data (not organiser data)
+  traffic_side: keep_right
+  graph_sha256: a33d429aabd5fa2b058a8fadc008564606deed42fd4928733119af07f29eeed4
+
+starts:
+  - {id: start_basic, node: "1", dx_m: 0.5, dy_m: 0.0}
+
+stop_lines:
+  - {id: basic_stop_line, edge: 1, offset_m: 1.65, kind: stop}
+
+crosswalks:
+  - {id: basic_crosswalk, edge: 1, offset_m: 2.80, length_m: 0.27}
+
+finish_lines:
+  - {id: basic_finish, edge: 1, offset_m: 6.50}
+
+# The stop line's conflict area (the intersection the car must not enter without a clear
+# view): from the line to the intersection exit, as wide as the clear lane.
+zones:
+  - id: basic_intersection
+    kind: conflict_area
+    polygon: [[1.15, -0.175], [1.55, -0.175], [1.55, 0.175], [1.15, 0.175]]
+    rules:
+      - {type: conflict_area, params: {}}

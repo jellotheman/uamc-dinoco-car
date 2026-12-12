@@ -24,7 +24,7 @@ struct StartPose
   double yaw_rad = 0.0;
 };
 
-enum class LandmarkKind { StopLine, Crosswalk, Sign, ParkingBay };
+enum class LandmarkKind { StopLine, Crosswalk, Sign, ParkingBay, FinishLine };
 
 const char * to_string(LandmarkKind kind);
 
@@ -87,7 +87,7 @@ public:
   const std::vector<Edge> & edges() const {return graph_.edges;}
   const Overlay & overlay() const {return overlay_;}
   const std::vector<StartPose> & starts() const {return starts_;}
-  /// Every overlay stop line, crosswalk, sign and parking bay, in that order.
+  /// Every overlay stop line, crosswalk, sign, parking bay and finish line, in that order.
   const std::vector<Landmark> & landmarks() const {return landmarks_;}
   const std::vector<Junction> & junctions() const {return junctions_;}
   /// One circle per overlay roundabout, in overlay order.

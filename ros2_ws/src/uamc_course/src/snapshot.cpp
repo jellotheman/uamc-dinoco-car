@@ -19,6 +19,7 @@ const char * to_string(LandmarkKind kind)
     case LandmarkKind::Crosswalk: return "crosswalk";
     case LandmarkKind::Sign: return "sign";
     case LandmarkKind::ParkingBay: return "parking_bay";
+    case LandmarkKind::FinishLine: return "finish_line";
   }
   return "";
 }
@@ -207,6 +208,11 @@ std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Ove
     if (!(c.length_m > 0.0) || !std::isfinite(c.length_m)) {
       problem("overlay.value", what + " needs a positive length_m");
     }
+  }
+  for (const auto & f : overlay.finish_lines) {
+    const std::string what = "finish line '" + f.id + "'";
+    check_edge(f.edge, what);
+    check_offset(f.edge, f.offset_m, 0.0, what);
   }
   for (const auto & s : overlay.signs) {
     const std::string what = "sign '" + s.id + "'";
@@ -428,6 +434,10 @@ std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Ove
     landmark.y = item.y;
     landmark.yaw_rad = item.yaw_rad;
     snapshot->landmarks_.push_back(landmark);
+  }
+  // Last, so the order of the older kinds is unchanged.
+  for (const auto & item : overlay.finish_lines) {
+    snapshot->landmarks_.push_back(on_edge(item.id, LandmarkKind::FinishLine, item.edge, item.offset_m));
   }
 
   // A junction is three or more nodes at one place (to a millimetre).

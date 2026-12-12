@@ -722,6 +722,32 @@ TEST(OverlayValidation, DuplicateIdsAcrossTheWholeOverlayAreRejected)
   }
 }
 
+TEST(OverlayValidation, FinishLinesShareTheIdNamespaceAndMustFitTheirEdge)
+{
+  try {
+    overlay_from(
+      "stop_lines:\n  - {id: x, edge: 1, offset_m: 0.1, kind: stop}\n"
+      "finish_lines:\n  - {id: x, edge: 1, offset_m: 0.1}\n");
+    FAIL();
+  } catch (const CourseError & error) {
+    EXPECT_TRUE(error.has_code("overlay.duplicate_id"));
+  }
+  const auto graph = parse_graphml(
+    tiny_graphml({{"1", {0, 0}}, {"2", {2, 0}}}, {{"1", "2", "1"}}), "tiny");
+  const auto build = [&](const std::string & line) {
+      return CourseSnapshot::build(graph, overlay_from("finish_lines:\n  - " + line + "\n"));
+    };
+  EXPECT_NO_THROW(build("{id: f, edge: 1, offset_m: 1.5}"));
+  for (const char * bad : {"{id: f, edge: 1, offset_m: 2.5}", "{id: f, edge: 9, offset_m: 0.5}"}) {
+    try {
+      build(bad);
+      FAIL() << bad;
+    } catch (const CourseError & error) {
+      EXPECT_TRUE(error.has_code("overlay.offset_range") || error.has_code("overlay.unknown_edge"));
+    }
+  }
+}
+
 TEST(OverlayValidation, UnresolvedReferencesAreAllListed)
 {
   const auto overlay = overlay_from(
@@ -790,6 +816,71 @@ TEST(EdgeIdText, ParsesWholeNumbersInRangeAndNothingElse)
     EXPECT_FALSE(parse_edge_id(bad)) << bad;
   }
   EXPECT_EQ(edge_id_text(1069), "1069");
+}
+
+// ---------------------------------------------------------------- practice courses (T8f-d)
+
+TEST(PracticeCourses, BasicIsOneStraightLaneWithItsMarksAsOverlayItems)
+{
+  const auto course = CourseSnapshot::build(
+    load_graphml_file(data_path("practice_basic_graph.graphml")),
+    load_overlay_file(data_path("practice_basic_overlay.yaml")));
+  ASSERT_EQ(course->edges().size(), 1U);
+  EXPECT_NEAR(course->edges()[0].length_m, 7.65, 1e-12);
+  EXPECT_EQ(course->traffic_side(), TrafficSide::KeepRight);
+  const StartPose * start = course->find_start("start_basic");
+  ASSERT_NE(start, nullptr);
+  EXPECT_DOUBLE_EQ(start->x, 0.0);
+  EXPECT_DOUBLE_EQ(start->y, 0.0);
+  EXPECT_DOUBLE_EQ(start->yaw_rad, 0.0);
+  // The marks sit where the Basic scene drew them: world x 1.15, 2.30 and 6.00.
+  const Landmark * line = course->find_landmark("basic_stop_line");
+  ASSERT_NE(line, nullptr);
+  EXPECT_EQ(line->kind, LandmarkKind::StopLine);
+  EXPECT_NEAR(line->x, 1.15, 1e-12);
+  const Landmark * crosswalk = course->find_landmark("basic_crosswalk");
+  ASSERT_NE(crosswalk, nullptr);
+  EXPECT_NEAR(crosswalk->x, 2.30, 1e-12);
+  EXPECT_NEAR(course->overlay().crosswalks[0].length_m, 0.27, 1e-12);
+  const Landmark * finish = course->find_landmark("basic_finish");
+  ASSERT_NE(finish, nullptr);
+  EXPECT_EQ(finish->kind, LandmarkKind::FinishLine);
+  EXPECT_STREQ(to_string(finish->kind), "finish_line");
+  EXPECT_NEAR(finish->x, 6.00, 1e-12);
+  EXPECT_NEAR(finish->y, 0.0, 1e-12);
+  EXPECT_NEAR(finish->yaw_rad, 0.0, 1e-12);
+}
+
+TEST(PracticeCourses, QualificationIsAStraightAnArcOfChordsAndAStraight)
+{
+  const auto course = CourseSnapshot::build(
+    load_graphml_file(data_path("practice_qualification_graph.graphml")),
+    load_overlay_file(data_path("practice_qualification_overlay.yaml")));
+  const auto & edges = course->edges();
+  ASSERT_EQ(edges.size(), 40U);  // straight, 38 chords, straight
+  const auto yaw_of = [&](const Edge & edge) {
+      const Node * a = course->find_node(edge.from);
+      const Node * b = course->find_node(edge.to);
+      return std::atan2(b->y - a->y, b->x - a->x);
+    };
+  double length = 0.0;
+  double largest_turn = 0.0;
+  for (std::size_t i = 0; i < edges.size(); ++i) {
+    length += edges[i].length_m;
+    if (i + 1 < edges.size()) {EXPECT_EQ(edges[i].to, edges[i + 1].from);}  // one chain
+    if (i > 0) {largest_turn = std::max(largest_turn, std::abs(yaw_of(edges[i]) - yaw_of(edges[i - 1])));}
+  }
+  EXPECT_LE(largest_turn, 0.02 + 1e-9);
+  // The arc: radius 1.5 m about (1.5, 1.5), 0.75 rad, ending where the Qualification scene's arc ended.
+  const Node * arc_end = course->find_node(edges[38].to);
+  EXPECT_NEAR(std::hypot(arc_end->x - 1.5, arc_end->y - 1.5), 1.5, 1e-9);
+  EXPECT_NEAR(arc_end->x, 2.5224581400350012, 1e-9);
+  EXPECT_NEAR(arc_end->y, 0.40246669668926865, 1e-9);
+  EXPECT_NEAR(yaw_of(edges[39]), 0.75, 1e-9);
+  EXPECT_NEAR(length, 2.0 + 1.125 + 2.55, 1e-3);
+  const StartPose * start = course->find_start("start_qualification");
+  ASSERT_NE(start, nullptr);
+  EXPECT_DOUBLE_EQ(start->x, 0.0);
 }
 
 }  // namespace

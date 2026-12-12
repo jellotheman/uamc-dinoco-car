@@ -86,6 +86,18 @@ TEST(SnapshotJson, CarriesTheCourseGeometryItDerives)
   EXPECT_NE(json.find("\"radius_m\":"), std::string::npos);
 }
 
+TEST(SnapshotJson, WritesFinishLinesAndTheirLandmarks)
+{
+  const auto course = CourseSnapshot::build(
+    load_graphml_file(data_path("practice_basic_graph.graphml")),
+    load_overlay_file(data_path("practice_basic_overlay.yaml")));
+  const std::string json = snapshot_to_json(*course);
+  EXPECT_TRUE(balanced(json));
+  EXPECT_NE(json.find("\"finish_lines\":[{\"id\":\"basic_finish\",\"edge\":1,\"offset_m\":6.5}]"),
+    std::string::npos);
+  EXPECT_NE(json.find("{\"id\":\"basic_finish\",\"kind\":\"finish_line\",\"edge\":1,"), std::string::npos);
+}
+
 TEST(SnapshotJson, EscapesStrings)
 {
   Overlay overlay;

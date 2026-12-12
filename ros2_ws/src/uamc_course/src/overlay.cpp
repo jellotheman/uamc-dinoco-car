@@ -199,8 +199,8 @@ Overlay parse_overlay(const std::string & text, const std::string & label)
     throw CourseError({{"overlay.structure", label + ": top level must be a mapping"}});
   }
   reader.map_with_keys(
-    root, "overlay", {"course", "starts", "stop_lines", "signals", "crosswalks", "signs",
-      "parking_bays", "roundabouts", "zones", "closures"});
+    root, "overlay", {"course", "starts", "stop_lines", "signals", "crosswalks", "finish_lines",
+      "signs", "parking_bays", "roundabouts", "zones", "closures"});
 
   // course header
   const YAML::Node course = root["course"];
@@ -281,6 +281,15 @@ Overlay parse_overlay(const std::string & text, const std::string & label)
       reader.required(n, "offset_m", path, c.offset_m);
       reader.required(n, "length_m", path, c.length_m);
       overlay.crosswalks.push_back(std::move(c));
+    });
+
+  each_item(root, "finish_lines", reader, [&](const YAML::Node & n, const std::string & path) {
+      if (!reader.map_with_keys(n, path, {"id", "edge", "offset_m"})) {return;}
+      FinishLine f;
+      reader.required(n, "id", path, f.id);
+      reader.required(n, "edge", path, f.edge);
+      reader.required(n, "offset_m", path, f.offset_m);
+      overlay.finish_lines.push_back(std::move(f));
     });
 
   each_item(root, "signs", reader, [&](const YAML::Node & n, const std::string & path) {
@@ -400,6 +409,7 @@ Overlay parse_overlay(const std::string & text, const std::string & label)
     for (const auto & m : i.movements) {claim(m.id, "signal movement");}
   }
   for (const auto & i : overlay.crosswalks) {claim(i.id, "crosswalk");}
+  for (const auto & i : overlay.finish_lines) {claim(i.id, "finish line");}
   for (const auto & i : overlay.signs) {claim(i.id, "sign");}
   for (const auto & i : overlay.parking_bays) {claim(i.id, "parking bay");}
   for (const auto & i : overlay.roundabouts) {
