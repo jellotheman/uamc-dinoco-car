@@ -2,7 +2,9 @@
 #define UAMC_MISSION__SIGNAL_OBSERVATIONS_HPP_
 
 #include <cmath>
+#include <map>
 #include <string>
+#include <vector>
 
 #include "uamc_interfaces/msg/bay_observation.hpp"
 #include "uamc_interfaces/msg/signal_observation.hpp"
@@ -12,12 +14,6 @@
 
 namespace uamc
 {
-struct ZoneEvidence
-{
-  uamc_assessment::Coverage coverage{uamc_assessment::Coverage::Unknown};
-  std::int64_t stamp_ns{0};
-};
-
 // One zone, fully observed (coverage exactly 1) with a valid confidence: clear or occupied. A
 // missing, invalid, partly seen or ambiguous zone is unknown. Freshness is the handler's check.
 inline ZoneEvidence zone_observation(
@@ -84,14 +80,13 @@ inline RouteEvidence signal_observations(
   return result;
 }
 
-// The ring zone for the roundabout task, resolved the same way as a junction exit.
-inline RouteEvidence ring_observations(
-  const uamc_interfaces::msg::ZoneObservation & zones, const std::string & ring_id)
+// The zones a route task's yield handlers bind (the roundabout ring, the crosswalks), each
+// resolved the same way as a junction exit.
+inline std::map<std::string, ZoneEvidence> zone_observations(
+  const uamc_interfaces::msg::ZoneObservation & zones, const std::vector<std::string> & zone_ids)
 {
-  RouteEvidence result;
-  const auto ring = zone_observation(zones, ring_id);
-  result.ring = ring.coverage;
-  result.ring_stamp_ns = ring.stamp_ns;
+  std::map<std::string, ZoneEvidence> result;
+  for (const auto & id : zone_ids) {result[id] = zone_observation(zones, id);}
   return result;
 }
 

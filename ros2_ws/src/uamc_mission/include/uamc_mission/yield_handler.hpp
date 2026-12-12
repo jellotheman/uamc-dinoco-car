@@ -1,0 +1,65 @@
+#ifndef UAMC_MISSION__YIELD_HANDLER_HPP_
+#define UAMC_MISSION__YIELD_HANDLER_HPP_
+
+#include <cstdint>
+#include <string>
+
+#include "uamc_mission/rule_handler.hpp"
+#include "uamc_mission/signal_handler.hpp"
+#include "uamc_mission/stop_target.hpp"
+
+namespace uamc
+{
+// What one binding of the yield rule is called in the record: the handler (its task-definition
+// kind ID), its phase, and what it says while it waits and while it goes.
+struct YieldWording
+{
+  const char * id;
+  const char * phase;
+  Narrative waiting;
+  Narrative going;
+};
+
+// The one yield-to-zone rule of the route tasks (D9, REQ-ROUTE-03 at a roundabout entry, REQ-BASIC-02
+// at a crosswalk on a route; T10, T12). Both bindings give it a line on the route (the yield line, the
+// crosswalk's near edge) and the overlay zone the conflict is observed in (the ring, the crossing):
+//
+//   - before the hold point (the stop distance before the line, less the route margin) it only
+//     approaches, at cruise;
+//   - at the hold point it holds while the zone is occupied, unknown, partly seen or stale, and
+//     goes on a fresh clear observation without stopping;
+//   - once it has gone, a zone it no longer sees whole (a crosswalk starts at the line, so the
+//     camera loses the near part of it in the last 0.1 m) does not stop the car again, but a fresh
+//     observation of the zone occupied does, and it then needs a fresh clear one to go;
+//   - once the front reaches the line it never holds again, and hands on.
+// It holds for a route position while the route is not localised. Pure logic, stepped with injected
+// time.
+class YieldHandler : public RuleHandler<RouteEvidence>
+{
+public:
+  YieldHandler(const YieldWording & wording, ExpectedStop line, std::string zone_id,
+    double stop_distance_m, double cruise_mps, double footprint_front_m,
+    std::int64_t evidence_timeout_ns)
+  : wording_(wording), line_(line), zone_id_(std::move(zone_id)), stop_distance_m_(stop_distance_m),
+    cruise_mps_(cruise_mps), footprint_front_m_(footprint_front_m),
+    evidence_timeout_ns_(evidence_timeout_ns) {}
+  const char * id() const override {return wording_.id;}
+  HandlerKind kind() const override {return HandlerKind::Constraint;}
+  Proposal propose(const HandlerInput & input, const RouteEvidence & evidence) override;
+  bool done() const override {return entered_;}
+
+private:
+  YieldWording wording_;
+  ExpectedStop line_;
+  std::string zone_id_;
+  double stop_distance_m_;
+  double cruise_mps_;
+  double footprint_front_m_;
+  std::int64_t evidence_timeout_ns_;
+  // Released at the hold point on a fresh clear zone, and not since held for it.
+  bool released_{false};
+  bool entered_{false};
+};
+}  // namespace uamc
+
+#endif  // UAMC_MISSION__YIELD_HANDLER_HPP_

@@ -86,7 +86,7 @@ TEST(SignalHandler, GreenAndCameraLineCannotReleaseWithoutALocalisedRoute)
 TEST(SignalHandler, RedTurningGreenWaitsForMeasuredStandstillDwell)
 {
   TaskRunner<RouteEvidence> runner("signal", {"signal"},
-    [](std::string_view, double) {
+    [](std::string_view, double, std::size_t) {
       return std::make_unique<SignalHandler>(
         ExpectedStop{uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16, 0.30, 350'000'000, 2.0, 0.10);
     }, 0.16, 0.015, 0.45);

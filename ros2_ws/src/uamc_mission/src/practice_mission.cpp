@@ -27,8 +27,10 @@
 #include "uamc_interfaces/msg/signal_observation.hpp"
 #include "uamc_interfaces/msg/zone_observation.hpp"
 #include "uamc_course/course_route.hpp"
+#include "uamc_mission/crosswalk_route.hpp"
 #include "uamc_mission/parking_handler.hpp"
 #include "uamc_mission/roundabout_handler.hpp"
+#include "uamc_mission/route_steps.hpp"
 #include "uamc_mission/signal_handler.hpp"
 #include "uamc_mission/signal_observations.hpp"
 #include "uamc_mission/route_progress_cursor.hpp"
@@ -106,9 +108,11 @@ public:
     const bool qualification_rules = task_->has_handler(kinds::ObstacleStop);
     const bool course_rules = task_->has_handler(kinds::StopLine) || task_->has_handler(kinds::Bypass);
     const bool signal_rules = task_->has_handler(kinds::Signal);
-    // The route tasks (signal, roundabout, parking) drive the course reference with their own handlers.
+    // The route tasks (signal, roundabout, parking and the Intermediate run that composes them) drive
+    // the course reference with their own handlers.
     const bool parking_rules = task_->has_handler(kinds::Parking);
-    const bool route_rules = signal_rules || task_->has_handler(kinds::Roundabout) || parking_rules;
+    const bool roundabout_rules = task_->has_handler(kinds::Roundabout);
+    const bool route_rules = signal_rules || roundabout_rules || parking_rules;
     if (static_cast<int>(qualification_rules) + static_cast<int>(course_rules) +
       static_cast<int>(route_rules) != 1) {
       throw std::invalid_argument("Practice task handlers match neither course policy");
@@ -119,12 +123,19 @@ public:
       if (!setup) {throw std::invalid_argument("Route task requires a course route");}
       route_ = uamc_course::build_course_route(*setup);
       route_id_ = declare_parameter("route_id", std::string("route"));
+      // Each kind the task lists binds to its features on the route, from the snapshot.
       if (signal_rules) {
         signal_binding_ = signal_route(*route_->course, *route_->path, route_->edges);
-      } else if (!parking_rules) {
+      }
+      if (roundabout_rules) {
         roundabout_binding_ = roundabout_route(*route_->course, *route_->path, route_->edges);
       }
-      if (route_id_.empty() || (!signal_binding_ && !roundabout_binding_ && !parking_rules)) {
+      if (task_->has_handler(kinds::Crosswalk)) {
+        crosswalk_bindings_ = crosswalk_routes(*route_->course, *route_->path);
+      }
+      if (route_id_.empty() || (signal_rules && !signal_binding_) ||
+        (roundabout_rules && !roundabout_binding_))
+      {
         throw std::invalid_argument(
           "Route task route has no unambiguous signal and exit, or roundabout yield line and ring");
       }
@@ -209,6 +220,7 @@ public:
       if (parking_rules) {
         setup_parking();
       }
+      compose_route_sequence();
       route_sub_ = create_subscription<uamc_interfaces::msg::RouteProgress>(
         "/localization/route_progress", 5,
         [this](const uamc_interfaces::msg::RouteProgress & message) {
@@ -340,6 +352,42 @@ public:
   }
 
 private:
+  // The route task's handler sequence: each bound feature where it lies on the route, up to the
+  // task's finish (`route_sequence`), and the zones the yield handlers read.
+  void compose_route_sequence()
+  {
+    namespace kinds = uamc::task::handler_kind;
+    std::vector<RouteStep> steps;
+    if (signal_binding_) {steps.push_back({kinds::Signal, 0, signal_binding_->line.route_s_m});}
+    if (roundabout_binding_) {
+      steps.push_back({kinds::Roundabout, 0, roundabout_binding_->line.route_s_m});
+      yield_zone_ids_.push_back(roundabout_binding_->ring_zone_id);
+    }
+    for (std::size_t i = 0; i < crosswalk_bindings_.size(); ++i) {
+      steps.push_back({kinds::Crosswalk, i, crosswalk_bindings_[i].line.route_s_m});
+      yield_zone_ids_.push_back(crosswalk_bindings_[i].zone_id);
+    }
+    if (parking_binding_) {
+      // Where the parking handler begins: the front bumper by which the bay must have been seen.
+      const double inspect_m = parking_binding_->inspect_s_m + footprint_front_m_;
+      steps.push_back({kinds::Parking, 0, inspect_m});
+      // The run ends parked, so no crosswalk beyond the bay is yielded to: none may lie where the
+      // car drives forward past the bay to begin reversing.
+      for (const auto & crossing : crosswalk_bindings_) {
+        if (crossing.line.route_s_m > inspect_m &&
+          crossing.line.route_s_m <= parking_binding_->start_s_m + footprint_front_m_)
+        {
+          throw std::invalid_argument(
+            "Crosswalk '" + crossing.crosswalk_id + "' lies on the parking maneuver's approach");
+        }
+      }
+    }
+    if (task_->has_handler(kinds::RouteFinish)) {
+      steps.push_back({kinds::RouteFinish, 0, route_->path->length()});
+    }
+    route_sequence_ = route_sequence(task_->handlers, std::move(steps));
+  }
+
   // The parking task's assigned bay, maneuver tuning and its own reverse tracker (a pure pursuit
   // with a short lookahead; the reverse path is mirrored for it, see `parking_reference`).
   void setup_parking()
@@ -519,27 +567,40 @@ private:
     if (basic_course_) {
       basic_course_->start();
     } else if (route_) {
-      const auto factory = [this](std::string_view kind, double) -> std::unique_ptr<RuleHandler<RouteEvidence>> {
-          if (kind == uamc::task::handler_kind::RouteFinish) {
+      // Entry `step` of the route sequence is the handler of that step's feature.
+      const auto factory = [this](std::string_view kind, double, std::size_t step)
+        -> std::unique_ptr<RuleHandler<RouteEvidence>> {
+          namespace kinds = uamc::task::handler_kind;
+          if (step >= route_sequence_.size() || route_sequence_[step].kind != kind) {return nullptr;}
+          const auto timeout_ns = static_cast<std::int64_t>(timeout_ * 1e9);
+          const double stop_distance_m = footprint_front_m_ + drive_limits_.stop_target_m;
+          const double cruise = drive_limits_.cruise_speed_mps;
+          if (kind == kinds::RouteFinish) {
             return std::make_unique<RouteFinishHandler>(
-              route_->path->length(), route_finish_tolerance_m_, drive_limits_.cruise_speed_mps);
+              route_->path->length(), route_finish_tolerance_m_, cruise);
           }
-          if (kind == uamc::task::handler_kind::Parking && parking_binding_) {
+          if (kind == kinds::Parking) {
             return std::make_unique<ParkingHandler>(*parking_binding_, parking_config_);
           }
-          if (kind == uamc::task::handler_kind::Roundabout && roundabout_binding_) {
-            return std::make_unique<RoundaboutHandler>(roundabout_binding_->line,
-              footprint_front_m_ + drive_limits_.stop_target_m, drive_limits_.cruise_speed_mps,
-              footprint_front_m_, static_cast<std::int64_t>(timeout_ * 1e9));
+          if (kind == kinds::Roundabout) {
+            return std::make_unique<YieldHandler>(kRoundaboutYield, roundabout_binding_->line,
+              roundabout_binding_->ring_zone_id, stop_distance_m, cruise, footprint_front_m_, timeout_ns);
           }
-          if (kind != uamc::task::handler_kind::Signal || !signal_binding_) {return nullptr;}
-          return std::make_unique<SignalHandler>(signal_binding_->line,
-            footprint_front_m_ + drive_limits_.stop_target_m, drive_limits_.cruise_speed_mps,
-            footprint_front_m_, static_cast<std::int64_t>(timeout_ * 1e9),
-            signal_binding_->exit_clear_s_m, footprint_rear_m_);
+          if (kind == kinds::Crosswalk) {
+            const auto & crossing = crosswalk_bindings_.at(route_sequence_[step].binding);
+            return std::make_unique<YieldHandler>(kCrosswalkYield, crossing.line, crossing.zone_id,
+              stop_distance_m, cruise, footprint_front_m_, timeout_ns);
+          }
+          if (kind == kinds::Signal) {
+            return std::make_unique<SignalHandler>(signal_binding_->line, stop_distance_m, cruise,
+              footprint_front_m_, timeout_ns, signal_binding_->exit_clear_s_m, footprint_rear_m_);
+          }
+          return nullptr;
         };
+      std::vector<std::string> script;
+      for (const auto & step : route_sequence_) {script.push_back(step.kind);}
       route_runner_ = std::make_unique<TaskRunner<RouteEvidence>>(
-        task_->title, task_->handlers, factory, drive_limits_.cruise_speed_mps,
+        task_->title, std::move(script), factory, drive_limits_.cruise_speed_mps,
         drive_limits_.standstill_speed_mps, drive_limits_.standstill_dwell_s);
     } else {
       qualification_.emplace(drive_limits_, task_->handlers);
@@ -777,7 +838,9 @@ private:
     std::optional<AxlePose> car;
     if (parking_binding_) {
       if (bays_.value && bays_.current(now_ns, timeout_)) {
-        evidence = bay_observations(*bays_.value, parking_binding_->bay_id);
+        const auto bay = bay_observations(*bays_.value, parking_binding_->bay_id);
+        evidence.bay = bay.bay;
+        evidence.bay_stamp_ns = bay.bay_stamp_ns;
       }
       car = car_in_odom(now_ns);
       evidence.car = car;
@@ -815,11 +878,17 @@ private:
         track_reason = error.what();
       }
     }
+    // Each bound feature's evidence; a task fills only what its handlers bind.
     if (signal_binding_ && signals_.value && zones_.value) {
-      evidence = signal_observations(*signals_.value, *zones_.value, signal_binding_->signal_id,
-        signal_binding_->movement_id, signal_binding_->exit_zone_id);
-    } else if (roundabout_binding_ && zones_.value) {
-      evidence = ring_observations(*zones_.value, roundabout_binding_->ring_zone_id);
+      const auto signal = signal_observations(*signals_.value, *zones_.value,
+        signal_binding_->signal_id, signal_binding_->movement_id, signal_binding_->exit_zone_id);
+      evidence.signal = signal.signal;
+      evidence.signal_stamp_ns = signal.signal_stamp_ns;
+      evidence.exit = signal.exit;
+      evidence.exit_stamp_ns = signal.exit_stamp_ns;
+    }
+    if (zones_.value && !yield_zone_ids_.empty()) {
+      evidence.zones = zone_observations(*zones_.value, yield_zone_ids_);
     }
     const auto tick = route_runner_->tick(now_ns, cursor,
       cursor ? cursor->route_s_m : 0.0, evidence, fresh_motion(now_ns), steering.value_or(0.0));
@@ -1092,6 +1161,10 @@ private:
   std::optional<uamc_course::CourseRoute> route_;
   std::optional<SignalRoute> signal_binding_;
   std::optional<RoundaboutRoute> roundabout_binding_;
+  std::vector<CrosswalkRoute> crosswalk_bindings_;
+  // The route task's handlers in route order (T12), and the zones its yield handlers read.
+  std::vector<RouteStep> route_sequence_;
+  std::vector<std::string> yield_zone_ids_;
   std::optional<ParkingRoute> parking_binding_;
   ParkingConfig parking_config_;
   std::shared_ptr<Tracker> parking_tracker_;

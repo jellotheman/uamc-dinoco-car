@@ -4,6 +4,7 @@
 #include "uamc_course/overlay.hpp"
 #include "uamc_mission/roundabout_handler.hpp"
 #include "uamc_mission/task_runner.hpp"
+#include "uamc_mission/yield_handler.hpp"
 
 namespace uamc
 {
@@ -14,9 +15,11 @@ const std::string kData = UAMC_COURSE_DATA_DIR;
 using uamc_assessment::Coverage;
 constexpr std::int64_t kNow = 5'000'000'000;
 
-RoundaboutHandler make(std::int64_t timeout_ns = 350'000'000)
+// The roundabout's yield is the shared yield-to-zone rule with the ring zone (T12).
+YieldHandler make(std::int64_t timeout_ns = 350'000'000)
 {
-  return RoundaboutHandler({uamc_course::StopRule::Yield, 1.0}, 0.54, 0.16, 0.30, timeout_ns);
+  return YieldHandler(kRoundaboutYield, {uamc_course::StopRule::Yield, 1.0}, "z_ring", 0.54, 0.16, 0.30,
+           timeout_ns);
 }
 
 // The rear axle `along` metres on the route; the line is at 1.0 m.
@@ -28,8 +31,7 @@ HandlerInput at(double along, std::int64_t now = kNow)
 RouteEvidence ring(Coverage state, std::int64_t stamp = kNow)
 {
   RouteEvidence evidence;
-  evidence.ring = state;
-  evidence.ring_stamp_ns = stamp;
+  evidence.zones["z_ring"] = ZoneEvidence{state, stamp};
   return evidence;
 }
 }  // namespace
@@ -103,10 +105,8 @@ TEST(RoundaboutHandler, PastTheLineItNeverHoldsForTheRingAndHandsOn)
 TEST(RoundaboutHandler, EnteringAnEmptyRingNeverStopsTheRunner)
 {
   TaskRunner<RouteEvidence> runner("roundabout", {"roundabout"},
-    [](std::string_view, double) {
-      return std::make_unique<RoundaboutHandler>(
-        ExpectedStop{uamc_course::StopRule::Yield, 1.0}, 0.54, 0.16, 0.30, 350'000'000);
-    }, 0.16, 0.015, 0.45);
+    [](std::string_view, double, std::size_t) {return std::make_unique<YieldHandler>(make());},
+    0.16, 0.015, 0.45);
   auto now = kNow;
   for (const double along : {0.0, 0.2, 0.4, 0.6, 0.7}) {
     const auto tick = runner.tick(now, RouteCursor{0, 0.0, along, 2}, along,

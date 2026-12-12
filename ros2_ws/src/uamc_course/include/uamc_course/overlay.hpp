@@ -62,6 +62,10 @@ struct Crosswalk
   EdgeId edge = 0;
   double offset_m = 0.0;  ///< the near edge (in the travel direction); must lie on the edge
   double length_m = 0.0;  ///< extent along the travel direction; may run on past the edge's end
+  /// Optional zone the crossing is observed in (T12): a route task yields to the crosswalk through
+  /// this zone's occupancy, as a roundabout entry yields through its `ring_zone`. Empty: the
+  /// crosswalk is a landmark only (Basic observes its crossing with the camera and the scan).
+  std::string zone;
 };
 
 /// Where a task ends: a line across the lane at `offset_m` along `edge` (the near edge in the travel

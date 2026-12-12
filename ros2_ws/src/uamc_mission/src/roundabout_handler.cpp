@@ -1,7 +1,6 @@
 #include "uamc_mission/roundabout_handler.hpp"
 
 #include <algorithm>
-#include <cmath>
 
 namespace uamc
 {
@@ -27,33 +26,4 @@ std::optional<RoundaboutRoute> roundabout_route(
   return selected;
 }
 
-Proposal RoundaboutHandler::propose(const HandlerInput & input, const RouteEvidence & evidence)
-{
-  const bool route_valid = input.route && input.route->localised() &&
-    std::isfinite(input.along_track_m);
-  if (route_valid && input.along_track_m + footprint_front_m_ >= line_.route_s_m) {
-    entered_ = true;
-  }
-  const StopTargetLimits limits;
-  const auto target = decide_stop_target(std::nullopt, line_, input, limits);
-  const bool clear = evidence.ring == uamc_assessment::Coverage::Clear &&
-    evidence.ring_stamp_ns > 0 && evidence.ring_stamp_ns <= input.now_ns &&
-    input.now_ns - evidence.ring_stamp_ns <= evidence_timeout_ns_;
-  Proposal proposal;
-  proposal.handler = id();
-  proposal.kind = kind();
-  proposal.phase = "approach_roundabout";
-  if (!entered_ && (!route_valid || !target.distance_m ||
-    (!clear && *target.distance_m <= stop_distance_m_)))
-  {
-    proposal.hold = HoldDirective::Wait;
-    proposal.narrative = route_valid ?
-      Narrative{"waiting_ring", "Yielding to the ring"} :
-      Narrative{"waiting_route", "Waiting for route position"};
-  } else {
-    proposal.speed_cap_mps = cruise_mps_;
-    proposal.narrative = {"approach_roundabout", "Entering the roundabout"};
-  }
-  return proposal;
-}
 }  // namespace uamc

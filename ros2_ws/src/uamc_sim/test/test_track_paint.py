@@ -216,6 +216,25 @@ def test_overlay_crosswalks_are_the_painted_ones(snapshot, coverage):
         assert far - near == pytest.approx(cw['length_m'], abs=0.02), cw['id']
 
 
+def test_crosswalk_zones_are_derived_from_their_crosswalks(snapshot):
+    """T12: each crosswalk's zone is the crossing in the car's lane: from the near edge for the
+    crosswalk's length along travel, half the drawn lane width either side of the lane centre."""
+    zones = {zone['id']: zone for zone in snapshot['zones']}
+    for cw in snapshot['crosswalks']:
+        assert cw['zone'], cw['id']
+        zone = zones[cw['zone']]
+        assert zone['kind'] == 'crosswalk', cw['id']
+        mark = landmark(snapshot, cw['id'])
+        d = (math.cos(mark['yaw_rad']), math.sin(mark['yaw_rad']))
+        n = (-d[1], d[0])
+        half = course_world.CLEAR_LANE_M / 2
+        expected = {(round(mark['x'] + d[0] * along + n[0] * side, 3), round(mark['y'] + d[1] * along + n[1] * side, 3))
+                    for along in (0.0, cw['length_m']) for side in (-half, half)}
+        corners = {(round(x, 3), round(y, 3)) for x, y in zone['polygon']}
+        assert len(zone['polygon']) == 4, cw['id']
+        assert all(min(math.dist(corner, wanted) for corner in corners) <= 0.002 for wanted in expected), cw['id']
+
+
 def test_overlay_bays_are_painted_outlines(snapshot, coverage):
     for bay in snapshot['parking_bays']:
         c, s = math.cos(bay['yaw_rad']), math.sin(bay['yaw_rad'])

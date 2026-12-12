@@ -1,7 +1,9 @@
 #ifndef UAMC_MISSION__SIGNAL_HANDLER_HPP_
 #define UAMC_MISSION__SIGNAL_HANDLER_HPP_
 
+#include <map>
 #include <optional>
+#include <string>
 
 #include "uamc_assessment/assessment.hpp"
 #include "uamc_mission/parking_plan.hpp"
@@ -27,7 +29,16 @@ std::optional<SignalRoute> signal_route(
 
 enum class SignalAspect {Unknown, Red, Yellow, Green};
 
-// The evidence of a route task: signal and junction exit (signal task), ring zone (roundabout task).
+// One observed zone: Clear or Occupied only when it was fully observed with a valid confidence
+// (`zone_observation`), otherwise Unknown. Freshness is the handler's check, by `stamp_ns`.
+struct ZoneEvidence
+{
+  uamc_assessment::Coverage coverage{uamc_assessment::Coverage::Unknown};
+  std::int64_t stamp_ns{0};
+};
+
+// The evidence of a route task: signal and junction exit (signal), the yield zones (roundabout
+// ring, crosswalks) and the assigned bay (parking). A task fills what its handlers bind.
 struct RouteEvidence
 {
   std::optional<double> stop_line_m;
@@ -35,9 +46,8 @@ struct RouteEvidence
   std::int64_t signal_stamp_ns{0};
   uamc_assessment::Coverage exit{uamc_assessment::Coverage::Unknown};
   std::int64_t exit_stamp_ns{0};
-  // The roundabout task's ring zone (RoundaboutHandler); the signal task leaves it unknown.
-  uamc_assessment::Coverage ring{uamc_assessment::Coverage::Unknown};
-  std::int64_t ring_stamp_ns{0};
+  // The zones the yield handlers bind (YieldHandler: the ring, each crosswalk), by overlay zone ID.
+  std::map<std::string, ZoneEvidence> zones;
   // The parking task's assigned bay (ParkingHandler): Clear is free. Unknown covers an unseen,
   // stale or partly seen bay, which is judged by `bay_stamp_ns` like the other observations.
   uamc_assessment::Coverage bay{uamc_assessment::Coverage::Unknown};
@@ -47,6 +57,13 @@ struct RouteEvidence
   std::optional<AxlePose> car;
   std::optional<AxlePose> bay_centre;
   std::optional<double> speed_mps;
+
+  // The zone's evidence; Unknown and never observed when it is not here.
+  ZoneEvidence zone(const std::string & zone_id) const
+  {
+    const auto found = zones.find(zone_id);
+    return found == zones.end() ? ZoneEvidence{} : found->second;
+  }
 };
 
 class SignalHandler : public RuleHandler<RouteEvidence>

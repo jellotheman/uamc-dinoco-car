@@ -158,7 +158,7 @@ std::string snapshot_to_json(const CourseSnapshot & course)
     });
   list(j, "crosswalks", o.crosswalks, [&](const Crosswalk & c) {
       j.field("id", c.id).field("edge", static_cast<int>(c.edge))
-      .field("offset_m", c.offset_m).field("length_m", c.length_m);
+      .field("offset_m", c.offset_m).field("length_m", c.length_m).field("zone", c.zone);
     });
   list(j, "finish_lines", o.finish_lines, [&](const FinishLine & f) {
       j.field("id", f.id).field("edge", static_cast<int>(f.edge)).field("offset_m", f.offset_m);

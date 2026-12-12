@@ -28,12 +28,15 @@ add_library(practice_driving STATIC
   src/parking_plan.cpp
   src/qualification_policy.cpp
   src/reference_adapter.cpp
+  src/crosswalk_route.cpp
   src/roundabout_handler.cpp
   src/route_driver.cpp
+  src/route_steps.cpp
   src/signal_handler.cpp
   src/stop_target.cpp
   src/task_policy.cpp
-  src/terminal_driver.cpp)
+  src/terminal_driver.cpp
+  src/yield_handler.cpp)
 target_compile_features(practice_driving PUBLIC cxx_std_17)
 target_include_directories(practice_driving PUBLIC include)
 target_link_libraries(practice_driving PUBLIC uamc_assessment::uamc_assessment
@@ -71,6 +74,11 @@ if(BUILD_TESTING)
   ament_add_gtest(roundabout_handler_test test/test_roundabout_handler.cpp)
   target_link_libraries(roundabout_handler_test practice_driving)
   target_compile_definitions(roundabout_handler_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
+  ament_add_gtest(yield_handler_test test/test_yield_handler.cpp)
+  target_link_libraries(yield_handler_test practice_driving)
+  target_compile_definitions(yield_handler_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
+  ament_add_gtest(route_steps_test test/test_route_steps.cpp)
+  target_link_libraries(route_steps_test practice_driving)
   target_compile_definitions(stop_target_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
   ament_add_gtest(parking_handler_test test/test_parking_handler.cpp)
   target_link_libraries(parking_handler_test practice_driving)

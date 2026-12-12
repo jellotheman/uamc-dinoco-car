@@ -39,9 +39,11 @@ class TaskRunner
 {
 public:
   using Handler = RuleHandler<Evidence>;
-  // Makes the handler of one kind ID, starting at along-track position `start_m`. Null for a kind
-  // this task's handlers do not include.
-  using Factory = std::function<std::unique_ptr<Handler>(std::string_view kind, double start_m)>;
+  // Makes the handler of one kind ID for entry `step` of the task's list, starting at along-track
+  // position `start_m`. Null for a kind this task's handlers do not include. `step` lets a list
+  // that names a kind more than once (a route task's crosswalks) bind each entry to its own feature.
+  using Factory = std::function<std::unique_ptr<Handler>(
+        std::string_view kind, double start_m, std::size_t step)>;
 
   struct Tick
   {
@@ -65,9 +67,9 @@ public:
     if (script_.empty()) {
       throw std::invalid_argument("The " + title_ + " task has no rule handlers");
     }
-    for (const auto & kind : script_) {
-      if (!factory_(kind, 0.0)) {
-        throw std::invalid_argument("Unknown " + title_ + " rule handler kind: " + kind);
+    for (std::size_t step = 0; step < script_.size(); ++step) {
+      if (!factory_(script_[step], 0.0, step)) {
+        throw std::invalid_argument("Unknown " + title_ + " rule handler kind: " + script_[step]);
       }
     }
     activate_next(0.0);
@@ -146,7 +148,8 @@ private:
     if (next_handler_ >= script_.size()) {
       return false;
     }
-    stack_.add(factory_(script_[next_handler_++], start_m));
+    stack_.add(factory_(script_[next_handler_], start_m, next_handler_));
+    ++next_handler_;
     return true;
   }
 

@@ -67,7 +67,7 @@ std::unique_ptr<RuleHandler<QualificationEvidence>> make_qualification_handler(
 QualificationPolicy::QualificationPolicy(
   DriveLimits limits, const std::vector<std::string> & handler_kinds)
 : runner_("Qualification", handler_kinds,
-    [limits](std::string_view kind, double) {return make_qualification_handler(kind, limits);},
+    [limits](std::string_view kind, double, std::size_t) {return make_qualification_handler(kind, limits);},
     limits.cruise_speed_mps, limits.standstill_speed_mps, limits.standstill_dwell_s)
 {
 }

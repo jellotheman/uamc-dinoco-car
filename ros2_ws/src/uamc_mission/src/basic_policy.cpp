@@ -54,7 +54,8 @@ FinishStatus finish_status(
 BasicPolicy::BasicPolicy(BasicLimits limits, std::vector<std::string> handler_kinds)
 : run_(limits),
   runner_("Basic", std::move(handler_kinds),
-    [this](std::string_view kind, double start_m) -> std::unique_ptr<RuleHandler<BasicEvidence>> {
+    [this](std::string_view kind, double start_m, std::size_t)
+    -> std::unique_ptr<RuleHandler<BasicEvidence>> {
       return make_basic_handler(kind, run_, start_m);
     },
     limits.cruise_speed_mps, limits.standstill_speed_mps, limits.standstill_dwell_s)

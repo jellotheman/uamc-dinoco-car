@@ -53,8 +53,10 @@ struct FakeRun
 {
   explicit FakeRun(std::vector<std::string> script)
   : runner("Fake", std::move(script),
-      [this](std::string_view kind, double start_m) -> std::unique_ptr<RuleHandler<FakeEvidence>> {
+      [this](std::string_view kind, double start_m, std::size_t step)
+      -> std::unique_ptr<RuleHandler<FakeEvidence>> {
         if (kind != "a" && kind != "b") {return nullptr;}
+        steps.push_back(step);
         return std::make_unique<FakeHandler>(std::string(kind), start_m, starts);
       },
       0.16, 0.015, 0.45) {}
@@ -68,6 +70,7 @@ struct FakeRun
   }
 
   std::vector<double> starts;
+  std::vector<std::size_t> steps;
   std::int64_t now_ns{0};
   TaskRunner<FakeEvidence> runner;
 };
@@ -92,6 +95,18 @@ TEST(TaskRunner, ActivatesTheNextHandlerWhereTheLastHandedOn)
   EXPECT_STREQ(run.runner.live().id(), "b");
   // Validation built one of each kind at 0, then "a" at 0 and "b" where "a" handed on.
   EXPECT_EQ(run.starts, (std::vector<double>{0.0, 0.0, 0.0, 1.25}));
+}
+
+TEST(TaskRunner, TheFactoryIsToldWhichEntryOfTheListItMakes)
+{
+  // A route task lists one kind more than once (a crosswalk before and after the junction): the
+  // factory binds each entry to its own feature by the entry's place in the list.
+  FakeRun run({"a", "b", "a"});
+  run.tick(1.0, {true});
+  run.tick(2.0, {true});
+  ASSERT_STREQ(run.runner.live().id(), "a");
+  // Validation asked for every entry, then the run activated them one after another.
+  EXPECT_EQ(run.steps, (std::vector<std::size_t>{0, 1, 2, 0, 1, 2}));
 }
 
 TEST(TaskRunner, AnExhaustedListFaultsTheRunForGood)

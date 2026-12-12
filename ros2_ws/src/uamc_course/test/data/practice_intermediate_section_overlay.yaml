@@ -49,13 +49,15 @@ signals:
       - {id: tl_junction_to_54, from_edge: 1079, to_edge: 1070}
       - {id: tl_junction_to_56, from_edge: 1081, to_edge: 1072}
 
-# Crosswalks as drawn (offset = near edge in the keep-left travel direction).
+# Crosswalks as drawn (offset = near edge in the keep-left travel direction). Each names the zone
+# its crossing is observed in (T12), which a route task yields to (see the crosswalk zones below).
 crosswalks:
-  - {id: cw_junction_south, edge: 1286, offset_m: 0.24, length_m: 0.35}
+  - {id: cw_junction_south, edge: 1286, offset_m: 0.24, length_m: 0.35, zone: z_cw_junction_south}
   # East road, southbound past the junction (stripes y 2.406 to 2.756).
-  - {id: cw_east_road, edge: 1281, offset_m: 0.15, length_m: 0.35}
-  # Bottom road west of the bays (stripes x 8.252 to 8.602); the route ends inside it.
-  - {id: cw_bottom_road, edge: 1255, offset_m: 0.32, length_m: 0.35}
+  - {id: cw_east_road, edge: 1281, offset_m: 0.15, length_m: 0.35, zone: z_cw_east_road}
+  # Bottom road west of the bays (stripes x 8.252 to 8.602); the route ends inside it, beyond the
+  # parking bays, so the Intermediate task (which finishes parked) never reaches it.
+  - {id: cw_bottom_road, edge: 1255, offset_m: 0.32, length_m: 0.35, zone: z_cw_bottom_road}
 
 signs:
   # The ring entry from node 342 yields (its line, its roundabout entry and the ring zone say so);
@@ -121,6 +123,28 @@ zones:
     polygon: [[15.5, 10.0], [16.2, 10.0], [16.2, 10.9], [15.5, 10.9]]
     rules:
       - {type: yield_to_circulating, params: {approach: entry}}
+  # Crosswalk zones (T12): the crossing in the car's own lane, derived from each crosswalk's
+  # geometry: from its near edge for its length_m along the travel direction, 0.175 m either side of
+  # the lane centre (the 0.35 m lane the sim world draws the crosswalk across). uamc_sim
+  # test_track_paint.py checks each polygon against its crosswalk. The oncoming half of the road is
+  # not included: the forward camera cannot see it whole from where the car holds (open, car work).
+  # The sim truth observer reports them clear, or occupied until a time (a pedestrian who crosses
+  # and leaves; T12 scenarios).
+  - id: z_cw_junction_south
+    kind: crosswalk
+    polygon: [[15.475, 2.54], [15.475, 2.89], [15.125, 2.89], [15.125, 2.54]]
+    rules:
+      - {type: yield_to_pedestrians}
+  - id: z_cw_east_road
+    kind: crosswalk
+    polygon: [[16.905, 2.76], [16.905, 2.41], [17.255, 2.41], [17.255, 2.76]]
+    rules:
+      - {type: yield_to_pedestrians}
+  - id: z_cw_bottom_road
+    kind: crosswalk
+    polygon: [[8.6, 1.075], [8.25, 1.075], [8.25, 0.725], [8.6, 0.725]]
+    rules:
+      - {type: yield_to_pedestrians}
   # Generic examples for the coming red bus lane and fog rules.
   - id: z_bus_lane_example
     kind: bus_lane

@@ -274,12 +274,13 @@ Overlay parse_overlay(const std::string & text, const std::string & label)
     });
 
   each_item(root, "crosswalks", reader, [&](const YAML::Node & n, const std::string & path) {
-      if (!reader.map_with_keys(n, path, {"id", "edge", "offset_m", "length_m"})) {return;}
+      if (!reader.map_with_keys(n, path, {"id", "edge", "offset_m", "length_m", "zone"})) {return;}
       Crosswalk c;
       reader.required(n, "id", path, c.id);
       reader.required(n, "edge", path, c.edge);
       reader.required(n, "offset_m", path, c.offset_m);
       reader.required(n, "length_m", path, c.length_m);
+      reader.optional(n, "zone", path, c.zone);
       overlay.crosswalks.push_back(std::move(c));
     });
 

@@ -407,7 +407,7 @@ TEST(Overlay, PracticeSectionLoadsAndResolves)
   EXPECT_EQ(overlay.roundabouts[0].entries.size(), 3U);
   EXPECT_EQ(overlay.parking_bays.size(), 3U);  // bay_s2 is the parking task's, between bay_s1 and bay_s3
   EXPECT_EQ(overlay.parking_bays[1].entry, "reverse");
-  ASSERT_EQ(overlay.zones.size(), 5U);
+  ASSERT_EQ(overlay.zones.size(), 8U);  // T12 added one per crosswalk
   const auto find_zone = [&](const std::string & id) {
       return std::find_if(overlay.zones.begin(), overlay.zones.end(),
         [&](const auto & zone) {return zone.id == id;});
@@ -423,6 +423,11 @@ TEST(Overlay, PracticeSectionLoadsAndResolves)
   const auto fog = find_zone("z_fog_example");
   ASSERT_NE(fog, overlay.zones.end());
   EXPECT_EQ(fog->polygon.size(), 4U);
+  for (const auto & crosswalk : overlay.crosswalks) {
+    const auto zone = find_zone(crosswalk.zone);
+    ASSERT_NE(zone, overlay.zones.end()) << crosswalk.id;
+    EXPECT_EQ(zone->kind, "crosswalk");
+  }
   EXPECT_TRUE(course->active_closed_edges().empty());
 }
 
@@ -817,6 +822,25 @@ TEST(OverlayValidation, ACrosswalkStartsOnItsEdgeAndMayRunOnPastItsEnd)
   EXPECT_EQ(issues.size(), 2U);
   EXPECT_TRUE(has_code(issues, "overlay.offset_range"));
   EXPECT_TRUE(has_code(issues, "overlay.value"));
+}
+
+TEST(OverlayValidation, ACrosswalkNamesTheZoneItsCrossingIsObservedIn)
+{
+  // T12: a route task yields to a crosswalk through its zone, named on the crosswalk the way a
+  // roundabout names its ring zone. The zone must exist.
+  const auto named = overlay_from(
+    "crosswalks:\n  - {id: cw, edge: 1073, offset_m: 0.1, length_m: 0.3, zone: z_cw}\n"
+    "zones:\n  - {id: z_cw, kind: crosswalk, polygon: [[0, 0], [1, 0], [1, 1]],\n"
+    "     rules: [{type: yield_to_pedestrians}]}\n");
+  ASSERT_EQ(named.crosswalks.size(), 1U);
+  EXPECT_EQ(named.crosswalks[0].zone, "z_cw");
+  EXPECT_TRUE(issues_of_build(real_graph(), named).empty());
+  const auto missing = overlay_from(
+    "crosswalks:\n  - {id: cw, edge: 1073, offset_m: 0.1, length_m: 0.3, zone: nozone}\n");
+  EXPECT_TRUE(has_code(issues_of_build(real_graph(), missing), "overlay.unknown_ref"));
+  // Without a zone the crosswalk is a landmark only (Basic's is observed by the camera and scan).
+  EXPECT_TRUE(overlay_from(
+    "crosswalks:\n  - {id: cw, edge: 1073, offset_m: 0.1, length_m: 0.3}\n").crosswalks[0].zone.empty());
 }
 
 TEST(OverlayValidation, GraphPinMismatchIsReported)

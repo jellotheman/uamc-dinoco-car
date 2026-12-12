@@ -447,4 +447,24 @@ TEST(ParkingRoute, PlacesTheInspectionAndTheStartAlongTheRouteFromTheOverlayBay)
     *course, "start_route", {"56"}, "330", uamc_course::ReferenceConfig{}, &other);
   EXPECT_FALSE(parking_route(*course, *junction_path, "bay_s2", footprint, tuning));
 }
+
+TEST(ParkingRoute, OnTheIntermediateRouteTheCarStopsToReverseShortOfTheCrosswalkBeyondTheBays)
+{
+  // T12: the Intermediate route runs on past the bays and ends inside cw_bottom_road. The run
+  // finishes parked, so that crosswalk is never yielded to: the forward stop before reversing must
+  // leave the front short of it (cw_bottom_road's near edge is at x 8.60, driving west).
+  const std::string data = UAMC_COURSE_DATA_DIR;
+  auto overlay = uamc_course::load_overlay_file(data + "/practice_intermediate_section_overlay.yaml");
+  const auto course = uamc_course::CourseSnapshot::build(
+    uamc_course::load_graphml_file(data + "/Competition_track_graph.graphml"), overlay);
+  const auto path = uamc_course::plan_route_reference(
+    *course, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{}, nullptr);
+  ASSERT_TRUE(path);
+  const ParkingFootprint footprint{0.30, 0.10, 0.125};
+  const auto route = parking_route(*course, *path, "bay_s2", footprint, ParkingTuning{});
+  ASSERT_TRUE(route);
+  const auto crosswalk = path->s_of_edge_offset(1255, 0.32);
+  ASSERT_EQ(crosswalk.size(), 1U);
+  EXPECT_LT(route->start_s_m + footprint.front_m, crosswalk[0] - 0.15);
+}
 }  // namespace uamc

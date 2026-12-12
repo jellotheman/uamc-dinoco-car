@@ -208,6 +208,9 @@ std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Ove
     if (!(c.length_m > 0.0) || !std::isfinite(c.length_m)) {
       problem("overlay.value", what + " needs a positive length_m");
     }
+    if (!c.zone.empty() && !zones.count(c.zone)) {
+      problem("overlay.unknown_ref", what + " refers to zone '" + c.zone + "', which is not defined");
+    }
   }
   for (const auto & f : overlay.finish_lines) {
     const std::string what = "finish line '" + f.id + "'";

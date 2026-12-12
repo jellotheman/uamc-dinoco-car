@@ -31,10 +31,23 @@ without action cancellation reports `ABORTED` with a `CANCELLED` result.
 
 `signal_junction` and `roundabout` drive the course reference (route progress, not the lane). Both
 run one `TaskRunner<RouteEvidence>`: `SignalHandler` holds at the stop line unless a fresh green and a
-fully observed clear exit say go; `RoundaboutHandler` (`roundabout_handler.hpp`) holds before the entry's
-yield line while the ring zone is occupied, unknown, stale or not fully observed, goes on a fresh clear
-observation, and never holds once the front is past the line. The ring arc and the exit are the route's
-own (`RouteFinishHandler` ends the run). Evidence comes from the truth observer today.
+fully observed clear exit say go. The roundabout entry and every route crosswalk share one rule,
+`YieldHandler` (`yield_handler.hpp`), configured with its wording (`kRoundaboutYield`,
+`kCrosswalkYield`), its line and the overlay zone it yields to: it holds at the hold point while the
+zone is occupied, unknown, stale or not fully observed, and releases on a fresh, fully observed clear
+there. Once released, only a fresh occupied observation holds it again, because the camera loses a
+zone that starts at the line during the last few centimetres. It never holds once the front is past the
+line. The ring arc and the exit are the route's own (`RouteFinishHandler` ends the run). Evidence comes
+from the truth observer today; `RouteEvidence::zones` carries each bound zone by ID.
+
+`intermediate` (T12, sim only) is one run on the connected route: crosswalks, signal, roundabout,
+parking. The task lists the kinds it handles, and mission binds each to its features on the route from
+the snapshot. `crosswalk_routes` makes one binding per crosswalk pass, each to the crosswalk's overlay
+`zone`; a crosswalk with no zone is refused. `route_sequence` orders the bindings by route position and
+ends at the finish (parking or `route_finish`), so a crosswalk beyond the bay (`cw_bottom_road`, where
+the route ends) is never yielded to. Mission also refuses a crosswalk on the parking manoeuvre's
+forward approach. The runner's factory gets the step index, so one kind can bind several features. The
+older route tasks compose the same scripts as before.
 
 ### Parking (sim only, T11)
 
