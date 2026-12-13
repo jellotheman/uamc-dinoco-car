@@ -129,7 +129,7 @@ Rejected:
 
 ## T0. Install and the identity baseline (no commit)
 
-Status: `[ ]`
+Status: `[x]` (INSTALL `/home/sreer/.cache/uamc-ros-ws/c9bd746db125/install`; logs `1443-B3b-T0-build`, `1450-B3b-rescore-before`: `total 22`; the 7 qual and basic outputs equal their B1 `score.json` (`cmp`). `rescore.sh` runs without `set -u`, which the ROS setup script cannot take; `compare.sh` holds the compare step)
 
 1. Build this worktree's incremental install at `c7a64bd`, before any edit:
 
@@ -204,7 +204,7 @@ Pass: `total 22 same 22`.
 
 ## T1. Route rules file, recorded and passed to the mission (bringup)
 
-Status: `[ ]` · Kind: neutral (new record, unchanged values).
+Status: `[x]` (`420b417`; red: 22 route rows of the new launch test failed and the new `test_effective_session` import failed (`1450-B3b-T1-red`, `-red2`); check `1452-B3b-T1-launch`: only the known red) · Kind: neutral (new record, unchanged values).
 
 **Files:** new `ros2_ws/src/uamc_bringup/config/route_rules.yaml`;
 `uamc_bringup/effective_session.py`; `launch/practice.launch.py`;
@@ -286,7 +286,7 @@ Commit: `feat(bringup): route rules file recorded in the session and passed to t
 
 ## T2. Mission reads the route rules with no code default (uamc_mission)
 
-Status: `[ ]` · Kind: neutral (same values, now required).
+Status: `[x]` (`a1dbb06`; red: the 3 new mission cases failed (`1457-B3b-T2-red`); check `1458-B3b-T2-mission`: only the known red) · Kind: neutral (same values, now required).
 
 **Files:** `src/practice_mission.cpp`; `include/uamc_mission/crosswalk_route.hpp`;
 `src/route_obstruction.hpp` (comment only); `test/test_practice_mission_run.cpp`;
@@ -349,7 +349,7 @@ Commit: `refactor(mission): route rules are session parameters with no code defa
 
 ## T3. Scorers read the recorded route rules (bringup scorers)
 
-Status: `[ ]` · Kind: neutral (identity rescore).
+Status: `[x]` (`47aa644`; red: 5 new cases failed (`1502-B3b-T3-red`); `1503-B3b-T3-pytest` 59 passed; `1503-B3b-T3-rescore` total 22 same 22; `1503-B3b-T3-bringup`: only the known red) · Kind: neutral (identity rescore).
 
 **Files:** `uamc_bringup/scorer_core.py`; `scripts/score_intermediate`;
 `test/test_scorer_core.py`; `test/test_route_events.py`;
@@ -434,7 +434,7 @@ Commit: `refactor(bringup): score_intermediate reads the recorded route rules (B
 
 ## T4. Route margin and stop distance (mission and scorers)
 
-Status: `[ ]` · Kind: neutral (same value, now a session parameter). It can
+Status: `[x]` (`1232da4`; red: 3 new scorer cases failed and the validation test failed at collection (`1507-B3b-T4-red`, `-red2`); the C++ cases were not run red, the missing constructor argument is a compile error; `1508-B3b-T4-pytest` 216 passed; `1509-B3b-T4-rescore` total 22 same 22; `1517-B3b-T4-mission2`: only the known red. `1513-B3b-T4-mission` also failed `roundabout_events_test` (its fixture had no `limits`; fixture fixed, `1517-B3b-T4-roundabout-alone` 8 passed)) · Kind: neutral (same value, now a session parameter). It can
 be reverted on its own.
 
 **Files:** `config/route_rules.yaml`; `effective_session.py`
