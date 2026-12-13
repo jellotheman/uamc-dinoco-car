@@ -114,6 +114,11 @@ public:
   /// Edge IDs of every closure with active == true.
   std::vector<EdgeId> active_closed_edges() const;
 
+  /// Every edge of a zone with a `lane_use` rule `allowed: bus_only` (the red bus lane), sorted and
+  /// without repeats. The car is never to drive on one: the route planner blocks them with the
+  /// closures, and the bypass and the scorers read the zones' polygons.
+  std::vector<EdgeId> bus_only_edges() const;
+
 private:
   CourseSnapshot() = default;
 

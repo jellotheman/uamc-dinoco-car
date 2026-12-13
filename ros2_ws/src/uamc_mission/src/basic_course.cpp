@@ -148,7 +148,7 @@ BasicCourse::BasicCourse(
   limits_.intersection_length_m = parameter("course_intersection_length_m");
   limits_.crosswalk_length_m = parameter("course_crosswalk_length_m");
   limits_.intersection_allowed = node.declare_parameter<bool>("basic_intersection_allowed");
-  limits_.bypass_allowed = node.declare_parameter<bool>("basic_bypass_allowed");
+  limits_.bypass_allowed = node.declare_parameter<bool>("basic_bypass_allowed") && !course.has_bus_lane();
   footprint_ = {
     node.declare_parameter<double>("footprint_front"), node.declare_parameter<double>("footprint_rear"),
     node.declare_parameter<double>("footprint_half_width")

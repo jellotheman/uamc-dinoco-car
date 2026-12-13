@@ -1,6 +1,7 @@
 #ifndef UAMC_MISSION__COURSE_CONTEXT_HPP_
 #define UAMC_MISSION__COURSE_CONTEXT_HPP_
 
+#include <algorithm>
 #include <memory>
 #include <string>
 
@@ -29,6 +30,25 @@ public:
   BypassSide bypass_side() const
   {
     return traffic_side() == uamc_course::TrafficSide::KeepLeft ? BypassSide::Right : BypassSide::Left;
+  }
+
+  // The course declares a bus lane (a zone with a bus-only `lane_use` rule). A bypass must never enter
+  // it. Basic knows its place on the course only through the camera, so it cannot tell where its
+  // bypass would go: on a course with a bus lane Basic holds instead of bypassing (T12). The route
+  // tasks know their pose on the map and hold only when their own bypass would overlap the lane.
+  bool has_bus_lane() const
+  {
+    if (!snapshot_) {
+      return false;
+    }
+    const auto & zones = snapshot_->overlay().zones;
+    return std::any_of(zones.begin(), zones.end(), [](const uamc_course::Zone & zone) {
+        return zone.kind == "bus_lane" || std::any_of(zone.rules.begin(), zone.rules.end(),
+          [](const uamc_course::ZoneRule & rule) {
+            const auto allowed = rule.params.find("allowed");
+            return rule.type == "lane_use" && allowed != rule.params.end() && allowed->second == "bus_only";
+          });
+      });
   }
 
 private:

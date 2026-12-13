@@ -488,5 +488,67 @@ TEST(ReferencePathRealGraph, ARoutePlannedByDijkstraBuildsOrRefusesByName)
   }
 }
 
+// The bus lane is never driven (T12): the planner treats every edge of a bus_only zone as closed, so
+// a route is planned around it, and a task whose only route needs one is refused, not driven.
+std::shared_ptr<const CourseSnapshot> bus_lane_course(const std::vector<EdgeId> & bus_edges)
+{
+  Overlay overlay = overlay_for(TrafficSide::KeepRight);
+  overlay.starts.push_back({"start", "A", 0.0, 0.0, 0.0});
+  Zone zone;
+  zone.id = "z_bus";
+  zone.kind = "bus_lane";
+  zone.edges = bus_edges;
+  zone.rules.push_back({"lane_use", {{"allowed", "bus_only"}, {"penalty", "infraction"}}});
+  overlay.zones.push_back(zone);
+  // A straight way A-B-C (edges 1, 2) and a detour A-D-E-C (edges 3, 4, 5).
+  return tiny_course(
+    {{"A", {0, 0}}, {"B", {2, 0}}, {"C", {4, 0}}, {"D", {0, 2}}, {"E", {4, 2}}},
+    {{"A", "B", "1", false}, {"B", "C", "2", false}, {"A", "D", "3", false}, {"D", "E", "4", false},
+      {"E", "C", "5", false}},
+    std::move(overlay));
+}
+
+TEST(BusLane, TheSnapshotListsTheEdgesOfEveryBusOnlyZone)
+{
+  EXPECT_EQ(bus_lane_course({2})->bus_only_edges(), (std::vector<EdgeId>{2}));
+  // A bus lane zone whose rule does not say bus_only (a different lane_use) blocks nothing.
+  Overlay overlay = overlay_for(TrafficSide::KeepRight);
+  Zone zone;
+  zone.id = "z_other";
+  zone.kind = "bus_lane";
+  zone.edges = {2};
+  zone.rules.push_back({"lane_use", {{"penalty", "infraction"}}});
+  overlay.zones.push_back(zone);
+  EXPECT_TRUE(tiny_course({{"A", {0, 0}}, {"B", {2, 0}}, {"C", {4, 0}}},
+    {{"A", "B", "1", false}, {"B", "C", "2", false}}, overlay)->bus_only_edges().empty());
+}
+
+TEST(BusLane, ThePlannerRoutesAroundABusOnlyEdge)
+{
+  std::vector<EdgeId> edges;
+  plan_route_reference(*bus_lane_course({2}), "start", {}, "C", ReferenceConfig{}, &edges);
+  EXPECT_EQ(edges, (std::vector<EdgeId>{3, 4, 5}));
+}
+
+TEST(BusLane, ATaskWhoseOnlyRouteNeedsABusOnlyEdgeIsRefused)
+{
+  // Edge 1 leads the straight way and the detour starts at A as well; closing 1 and 3 leaves none.
+  EXPECT_THROW(
+    plan_route_reference(*bus_lane_course({1, 3}), "start", {}, "C", ReferenceConfig{}),
+    std::runtime_error);
+}
+
+TEST(BusLane, ThePracticeOverlaysRedLaneEdgeIsNeverPlanned)
+{
+  const auto course = CourseSnapshot::build(
+    load_graphml_file(data_path("Competition_track_graph.graphml")),
+    load_overlay_file(data_path("practice_intermediate_section_overlay.yaml")));
+  EXPECT_EQ(course->bus_only_edges(), (std::vector<EdgeId>{1068}));
+  // Edge 1068 is the only way into node 50: the route provider alone finds it, planning refuses it.
+  EXPECT_TRUE(DijkstraRouteProvider().plan(*course, {"51", "50", {}, {}}).ok());
+  EXPECT_THROW(
+    plan_route_reference(*course, "start_junction", {}, "50", ReferenceConfig{}), std::runtime_error);
+}
+
 }  // namespace
 }  // namespace uamc_course

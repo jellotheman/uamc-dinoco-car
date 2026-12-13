@@ -1,5 +1,6 @@
 #include "uamc_course/snapshot.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <exception>
 #include <map>
@@ -550,6 +551,22 @@ std::vector<EdgeId> CourseSnapshot::active_closed_edges() const
     closed.insert(closed.end(), closure.edges.begin(), closure.edges.end());
   }
   return closed;
+}
+
+std::vector<EdgeId> CourseSnapshot::bus_only_edges() const
+{
+  std::set<EdgeId> edges;
+  for (const auto & zone : overlay_.zones) {
+    const bool bus_only = std::any_of(zone.rules.begin(), zone.rules.end(), [](const ZoneRule & rule) {
+        const auto allowed = rule.params.find("allowed");
+        return rule.type == "lane_use" && allowed != rule.params.end() && allowed->second == "bus_only";
+      });
+    if (bus_only) {
+      const auto & covered = zone_edges(zone.id);
+      edges.insert(covered.begin(), covered.end());
+    }
+  }
+  return {edges.begin(), edges.end()};
 }
 
 }  // namespace uamc_course

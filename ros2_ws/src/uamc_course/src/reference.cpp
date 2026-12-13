@@ -358,7 +358,12 @@ std::shared_ptr<const ArcLengthPath> plan_route_reference(
   request.from = start->node;
   request.via = via;
   request.to = to;
+  // Closures and the bus lane are blocked here, the one place the planner is given what it must not
+  // use: the car never drives on a bus-only edge, so a route that needs one is refused.
   for (const auto id : course.active_closed_edges()) {
+    request.blocked_edges.insert(id);
+  }
+  for (const auto id : course.bus_only_edges()) {
     request.blocked_edges.insert(id);
   }
   const auto planned = DijkstraRouteProvider().plan(course, request);
