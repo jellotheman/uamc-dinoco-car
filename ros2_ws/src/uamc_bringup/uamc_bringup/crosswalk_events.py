@@ -27,7 +27,7 @@ def crosswalk_rectangle(crosswalk):
             for along, across in ((-half_l, -half_w), (half_l, -half_w), (half_l, half_w), (-half_l, half_w))]
 
 
-def hold_short_crosswalk(snapshot, line_id, reach):
+def hold_short_crosswalk(snapshot, line_id, reach, s=None):
     """The crosswalk whose near edge a hold for the line `line_id` stays short of, or None (T12
     rules; the mission's `hold_short_of_crosswalks`, from the same overlay data): one the car's
     footprint could stand on while it holds, that is one starting before the stop point and ending
@@ -35,7 +35,7 @@ def hold_short_crosswalk(snapshot, line_id, reach):
     passes = {item['id']: item['s'] for item in snapshot['planned_route']['landmarks']}
     spans = sorted((s, s + crosswalk['length_m'], crosswalk['id']) for crosswalk in snapshot['crosswalks']
                    for s in passes.get(crosswalk['id'], []))
-    point, found = min(passes[line_id]), None
+    point, found = (min(passes[line_id]) if s is None else s), None
     while True:
         under = [span for span in spans if span[0] < point - 1e-6 and span[1] > point - reach]
         if not under:
@@ -51,10 +51,10 @@ def hold_reach(recording):
             profile['footprint_rear'])
 
 
-def hold_line(recording, line_id):
+def hold_line(recording, line_id, s=None):
     """The stop point of a hold for the line `line_id` as a line pose: the near edge of the
     crosswalk the hold stays short of, or None when that is the line itself."""
-    crosswalk_id = hold_short_crosswalk(recording.scene['snapshot'], line_id, hold_reach(recording))
+    crosswalk_id = hold_short_crosswalk(recording.scene['snapshot'], line_id, hold_reach(recording), s)
     return near_edge(recording.scene['index']['crosswalks'][crosswalk_id]) if crosswalk_id else None
 
 
@@ -108,13 +108,16 @@ def last_full_observation(recording, zone_id, before):
 @evaluator('route_crosswalk')
 def route_crosswalk(event, recording, ledger):
     event_id = event['id']
-    crosswalk = recording.scene['index']['crosswalks'][event_id]
+    feature = event.get('feature_id', event_id)
+    crosswalk = recording.scene['index']['crosswalks'][feature]
     line = near_edge(crosswalk)
     signal_events.signal_junction({**event, 'line_pose': line, 'cross_required': True}, recording, ledger)
-    crossed = signal_events.first_crossing(recording, event_id, event['start_s'], event['result_s'], line)
+    crossed = signal_events.first_crossing(recording, feature, event['start_s'], event['result_s'], line)
     profile = recording.settings['profile']
     truth = sorted((stamp(m.header), m.pose.position.x, m.pose.position.y, yaw(m.pose.orientation))
                    for m in recording.messages('/sim/truth'))
+    if 'feature_id' in event:
+        truth = [s for s in truth if event.get('start_s', -math.inf) <= s[0] <= event.get('result_s', math.inf)]
     zone = next(z for z in recording.scene['snapshot']['zones'] if z['id'] == event['zone_id'])
     polygon = [tuple(p) for p in zone['polygon']]
     until = occupied_until(recording.settings['truth_observer']['parameters'], event['zone_id'])

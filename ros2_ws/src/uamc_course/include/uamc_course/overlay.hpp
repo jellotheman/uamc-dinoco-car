@@ -111,6 +111,7 @@ struct RoundaboutPort
 {
   std::string id;
   EdgeId edge = 0;
+  std::string zone;  ///< entries only: the zone this entry yields to; empty: the roundabout's ring_zone
 };
 
 struct Roundabout

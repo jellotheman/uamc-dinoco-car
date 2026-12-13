@@ -64,6 +64,13 @@ TEST(SnapshotJson, WritesTheFinalTravelDirectionAndOverlayIds)
   EXPECT_NE(json.find("\"params\":{\"approach\":\"entry\"}"), std::string::npos);
 }
 
+TEST(SnapshotJson, WritesAnEntryZoneOnlyWhenTheEntryNamesOne)
+{
+  const std::string json = snapshot_to_json(*practice_course());
+  EXPECT_NE(json.find("\"id\":\"rb1_entry_318\",\"edge\":1374,\"zone\":\"z_rb1_ring\""), std::string::npos);
+  EXPECT_NE(json.find("\"id\":\"rb1_entry_342\",\"edge\":1366}"), std::string::npos);
+}
+
 TEST(SnapshotJson, CarriesTheCourseGeometryItDerives)
 {
   const auto course = practice_course();

@@ -1,4 +1,8 @@
+import copy
 from types import SimpleNamespace
+
+import pytest
+from route_fixtures import REAL_ROUTES, RING_TWICE, route_snapshot, VIA_342
 
 from uamc_bringup import roundabout_events as events
 from uamc_bringup import scorer_core as core
@@ -118,3 +122,80 @@ def test_wait_needs_an_occupied_hold_and_an_entry_only_after_the_ring_cleared():
     assert ledger.verdict()['pass'], ledger.verdict()
     early = line_recording(truth, [zones(0.5, 2), zones(1.0, 2), zones(3.5, 1)], edges)
     assert not core.evaluate_events([event(**wait)], early).verdict()['pass']
+
+
+def test_route_entry_refuses_a_route_that_enters_the_roundabout_twice():
+    with pytest.raises(ValueError, match=r'rb1.*2 times'):
+        events.route_entry(route_snapshot(RING_TWICE, 0.25))
+
+
+@pytest.mark.parametrize('name', sorted(REAL_ROUTES))
+def test_route_entry_is_unchanged_on_every_real_route(name):
+    snapshot = route_snapshot(REAL_ROUTES[name])
+    if name.startswith('roundabout') or name == 'intermediate':
+        roundabout, entry, line = events.route_entry(snapshot)
+        assert (roundabout['id'], entry['id'], line) == ('rb1', 'rb1_entry_318', 'sl_ring_318')
+    else:
+        with pytest.raises(ValueError, match='Expected one roundabout entry on the route, found 0'):
+            events.route_entry(snapshot)
+
+
+def test_route_entries_bind_each_entry_pass_with_its_own_exit():
+    found = events.route_entries(route_snapshot(RING_TWICE, 0.25))
+    assert [e['key'] for e in found] == ['sl_ring_318', 'sl_ring_318@2']
+    assert [e['exit_edge'] for e in found] == [1361, 1439]
+    assert [e['zone_id'] for e in found] == ['z_rb1_ring'] * 2
+    assert found[1]['s'] == pytest.approx(25.67, abs=0.01)
+
+
+@pytest.mark.parametrize('name', sorted(REAL_ROUTES))
+def test_route_entries_on_every_real_route_are_one_visit_as_before(name):
+    snapshot = route_snapshot(REAL_ROUTES[name])
+    if name.startswith('roundabout') or name == 'intermediate':
+        (only,) = events.route_entries(snapshot)
+        roundabout, entry, line = events.route_entry(snapshot)
+        assert (only['roundabout']['id'], only['entry']['id'], only['line_id'], only['visit']) == \
+            (roundabout['id'], entry['id'], line, 1)
+        assert only['exit_edge'] == {'roundabout_405': 1439, 'roundabout_397': 1430,
+                                     'roundabout_367': 1400, 'intermediate': 1361}[name]
+    else:
+        with pytest.raises(ValueError, match='Expected one roundabout entry on the route, found 0'):
+            events.route_entries(snapshot)
+
+
+def test_a_later_visit_on_the_wrong_exit_fails_and_the_first_still_passes():
+    truth = [pose(t / 2, 0.25 * (t / 2)) for t in range(0, 41)]
+    edges = [edge(0.5, '1374'), edge(3.9, '1361'), edge(10.5, '1374'), edge(13.9, '1361')]
+    recording = line_recording(truth, [zones(1.9, 1), zones(11.9, 1)], edges)
+    first = event(id='line', feature_id='line', crossed_s=2.0, start_s=0.0, result_s=10.0,
+                  exit_edge=1361, other_exit_edges=[1439, 1430, 1400])
+    second = event(id='line@2', feature_id='line', crossed_s=12.0, start_s=10.0, result_s=20.0,
+                   exit_edge=1439, other_exit_edges=[1361, 1430, 1400])
+    verdict = core.evaluate_events([first, second], recording).verdict()['events']
+    assert verdict['line']['checks']['left_on_assigned_exit'] is True
+    assert verdict['line@2']['checks']['left_on_assigned_exit'] is False
+
+
+def with_entry_zones(snapshot, zones):
+    changed = copy.deepcopy(snapshot)
+    for entry in changed['roundabouts'][0]['entries']:
+        if entry['id'] in zones:
+            entry['zone'] = zones[entry['id']]
+        else:
+            entry.pop('zone', None)
+    return changed
+
+
+def test_an_entry_zone_is_used_when_the_roundabout_names_one():
+    snapshot = with_entry_zones(route_snapshot(REAL_ROUTES['roundabout_405']), {'rb1_entry_318': 'z_other'})
+    assert events.route_entries(snapshot)[0]['zone_id'] == 'z_other'
+
+
+def test_an_older_recording_without_entry_zones_uses_the_ring_zone():
+    snapshot = with_entry_zones(route_snapshot(REAL_ROUTES['roundabout_405']), {})
+    assert events.route_entries(snapshot)[0]['zone_id'] == 'z_rb1_ring'
+
+
+def test_an_entry_without_a_zone_beside_one_that_has_one_is_refused():
+    with pytest.raises(ValueError, match='rb1_entry_342'):
+        events.route_entries(route_snapshot(VIA_342))

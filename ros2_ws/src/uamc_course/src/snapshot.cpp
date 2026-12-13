@@ -315,7 +315,13 @@ std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Ove
       problem("overlay.unknown_ref", what + " refers to ring zone '" + r.ring_zone +
         "', which is not defined");
     }
-    for (const auto & p : r.entries) {check_edge(p.edge, what + " entry '" + p.id + "'");}
+    for (const auto & p : r.entries) {
+      check_edge(p.edge, what + " entry '" + p.id + "'");
+      if (!p.zone.empty() && !zones.count(p.zone)) {
+        problem("overlay.unknown_ref", what + " entry '" + p.id + "' refers to zone '" + p.zone +
+          "', which is not defined");
+      }
+    }
     for (const auto & p : r.exits) {check_edge(p.edge, what + " exit '" + p.id + "'");}
   }
   for (const auto & z : overlay.zones) {

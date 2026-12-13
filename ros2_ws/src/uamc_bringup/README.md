@@ -56,7 +56,12 @@ adjacent/absent obstacle scenes are for verification. See the
 authority and recorder against the truth observer. `./scripts/test-sim.sh signal` and
 `./scripts/test-sim.sh roundabout` run the cases and score each recording with `score_signal` and
 `score_roundabout` (events keyed by overlay IDs; `roundabout_events.py` reuses the signal evaluator's
-yield-line checks). Neither is a car check.
+yield-line checks). Neither is a car check. `score_intermediate` and every scorer's stop line events judge each visit
+of a feature on the route (B6). The first visit keeps the feature's ID and
+later ones are `<id>@<n>`. A feature passed more than once is judged in
+per-visit time windows. `score_signal` and `score_roundabout` still refuse
+a route that passes their signal or roundabout twice. The scorer reads an entry's
+`zone` the same way, and falls back to `ring_zone` for older recordings.
 
 `task:=parking parking_case:=free|occupied|uncertain` is the sim-only T11 task: reverse into `bay_s2`
 between two parked box cars (the `occupied` case also parks one in the bay; `uncertain` makes the truth

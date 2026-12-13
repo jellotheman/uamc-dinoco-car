@@ -148,3 +148,10 @@ def test_the_hold_reach_follows_the_recorded_route_margin():
     assert events.hold_reach(rec) == 0.15 + 0.30 + 0.22 + 0.10
     rec.settings['route_rules'] = {'route_margin_m': 0.25}
     assert events.hold_reach(rec) == pytest.approx(0.25 + 0.30 + 0.22 + 0.10)
+
+
+def test_the_hold_short_crosswalk_of_a_later_pass_is_found_at_that_pass():
+    snapshot = {'planned_route': {'landmarks': [{'id': 'line', 's': [1.43, 9.43]}, {'id': 'late', 's': [9.04]}]},
+                'crosswalks': [{'id': 'late', 'length_m': 0.35}]}
+    assert events.hold_short_crosswalk(snapshot, 'line', REACH, s=9.43) == 'late'
+    assert events.hold_short_crosswalk(snapshot, 'line', REACH) is None

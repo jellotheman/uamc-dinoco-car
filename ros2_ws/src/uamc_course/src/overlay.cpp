@@ -345,10 +345,14 @@ Overlay parse_overlay(const std::string & text, const std::string & label)
         std::size_t index = 0;
         for (const auto & p : n[key]) {
           const std::string ppath = path + "." + key + "[" + std::to_string(index++) + "]";
-          if (!reader.map_with_keys(p, ppath, {"id", "edge"})) {continue;}
+          const bool entry = std::string(key) == "entries";
+          const bool keys_ok = entry ? reader.map_with_keys(p, ppath, {"id", "edge", "zone"}) :
+            reader.map_with_keys(p, ppath, {"id", "edge"});
+          if (!keys_ok) {continue;}
           RoundaboutPort port;
           reader.required(p, "id", ppath, port.id);
           reader.required(p, "edge", ppath, port.edge);
+          if (entry) {reader.optional(p, "zone", ppath, port.zone);}
           target.push_back(std::move(port));
         }
       }

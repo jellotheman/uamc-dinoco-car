@@ -6,6 +6,9 @@
 #include <string>
 #include <vector>
 
+#include "uamc_mission/route_binding.hpp"
+#include "uamc_mission/stop_target.hpp"
+
 namespace uamc
 {
 // One handler's place on a route task's route (T12): its kind ID, which of that kind's bindings it
@@ -30,6 +33,19 @@ struct RouteStep
 // line must be able to hold before the crosswalk's handler hands on at the crosswalk.
 std::vector<RouteStep> route_sequence(
   const std::vector<std::string> & task_kinds, std::vector<RouteStep> steps);
+// The steps of every bound visit of a signal, roundabout, crosswalk and stop line, in that order
+// (route_sequence sorts them), each line first held short of the crosswalks a hold at it would
+// stand on (`hold_short_of_crosswalks`; the bindings' lines are updated in place). `zone_ids` are
+// the zones the yield handlers read, in step order, each once.
+struct FeatureSteps
+{
+  std::vector<RouteStep> steps;
+  std::vector<std::string> zone_ids;
+};
+FeatureSteps feature_steps(
+  std::vector<SignalRoute> & signals, std::vector<RoundaboutRoute> & roundabouts,
+  std::vector<CrosswalkRoute> & crosswalks, std::vector<StopLineRoute> & stop_lines,
+  const std::vector<RouteSpan> & crossings, double reach_m);
 }  // namespace uamc
 
 #endif  // UAMC_MISSION__ROUTE_STEPS_HPP_

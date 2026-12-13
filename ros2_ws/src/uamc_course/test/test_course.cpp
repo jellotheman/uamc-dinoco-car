@@ -405,6 +405,9 @@ TEST(Overlay, PracticeSectionLoadsAndResolves)
   EXPECT_EQ(overlay.signals[0].movements.size(), 3U);
   EXPECT_EQ(overlay.roundabouts.size(), 1U);
   EXPECT_EQ(overlay.roundabouts[0].entries.size(), 3U);
+  EXPECT_EQ(overlay.roundabouts[0].entries[0].zone, "");             // rb1_entry_342
+  EXPECT_EQ(overlay.roundabouts[0].entries[1].zone, "");             // rb1_entry_398
+  EXPECT_EQ(overlay.roundabouts[0].entries[2].zone, "z_rb1_ring");   // rb1_entry_318
   EXPECT_EQ(overlay.parking_bays.size(), 3U);  // bay_s2 is the parking task's, between bay_s1 and bay_s3
   EXPECT_EQ(overlay.parking_bays[1].entry, "reverse");
   ASSERT_EQ(overlay.zones.size(), 11U);  // one per crosswalk, two stop-line conflict areas, the bypass stretch
@@ -611,6 +614,23 @@ const char * const LINES =
   "stop_lines:\n  - {id: sl_stop, edge: 1, offset_m: 0.5, kind: stop}\n"
   "  - {id: sl_yield, edge: 2, offset_m: 0.5, kind: yield}\n"
   "  - {id: sl_signal, edge: 3, offset_m: 0.5, kind: signal}\n";
+
+TEST(OverlayRules, ARoundaboutEntryMayNameItsOwnZone)
+{
+  const auto overlay = overlay_from(
+    "zones:\n  - {id: z, kind: roundabout_ring, polygon: [[0, 0], [1, 0], [1, 1]]}\n"
+    "roundabouts:\n  - {id: rb, ring_edges: [1362], entries: [{id: en, edge: 1366, zone: z}, {id: en2, edge: 1370}]}\n");
+  ASSERT_EQ(overlay.roundabouts.size(), 1U);
+  EXPECT_EQ(overlay.roundabouts[0].entries[0].zone, "z");
+  EXPECT_EQ(overlay.roundabouts[0].entries[1].zone, "");
+}
+
+TEST(OverlayValidation, AnEntryZoneThatIsNoZoneIsRefused)
+{
+  const auto overlay = overlay_from(
+    "roundabouts:\n  - {id: rb, ring_edges: [1362], entries: [{id: en, edge: 1366, zone: nozone}]}\n");
+  EXPECT_TRUE(has_code(issues_of_build(real_graph(), overlay), "overlay.unknown_ref"));
+}
 
 TEST(OverlayRules, AgreeingEncodingsBuild)
 {

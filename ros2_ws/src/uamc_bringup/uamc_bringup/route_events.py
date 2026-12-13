@@ -18,7 +18,7 @@ import math
 from uamc_bringup import crosswalk_events, signal_events
 from uamc_bringup.scorer_core import (
     car_corners, evaluator, min_separation, overlap, point, projection_distance, rectangle, stamp,
-    truth_samples)
+    truth_samples, visit_key)
 
 
 def standstill_runs(truth, speed_limit):
@@ -178,23 +178,44 @@ STOP_LINE_BEFORE_M = 2.0
 STOP_LINE_AFTER_M = 1.0
 
 
-def stop_line_events(recording, common):
-    """One `route_stop_line` event per `kind: stop` line of the course on the planned route, in route
-    order, each carrying the run's common fields narrowed to the time the car is at the line (a route
-    passes the same junction more than once, and a line is crossed in one direction only), and the
-    crosswalk edge its hold stays short of, if any: `crosswalk_events.hold_line`."""
+def visit_windows(recording, passes, start_s, result_s):
+    """(start_s, result_s) of each visit of a feature passed at the route positions `passes`
+    (ascending): visit 1 starts with the run, each later one when the car is STOP_LINE_BEFORE_M
+    before it (an empty window at the run's end if the car never got there), and each ends where
+    the next begins."""
+    if len(passes) < 2:
+        return [(start_s, result_s)]
+    times = route_times(recording, [s - STOP_LINE_BEFORE_M for s in passes[1:]])
+    starts = [start_s] + [result_s if t is None else min(max(t, start_s), result_s) for t in times]
+    return list(zip(starts, starts[1:] + [result_s]))
+
+
+def stop_line_events(recording, common, finish_s=None):
+    """One `route_stop_line` event per pass of a `kind: stop` line on the planned route before
+    `finish_s` (all when None), in route order, keyed by visit (`visit_key`), each with the run's
+    common fields narrowed to the time the car is at that pass, its route position `route_s_m`,
+    and the crosswalk edge its hold stays short of, if any. A line passed more than once also
+    carries `feature_id`."""
     snapshot = recording.scene['snapshot']
-    passes = {item['id']: item['s'] for item in snapshot['planned_route']['landmarks']}
-    lines = sorted((min(passes[line['id']]), line) for line in snapshot['stop_lines']
-                   if line['kind'] == 'stop' and line['id'] in passes)
-    before = route_times(recording, [s - STOP_LINE_BEFORE_M for s, _ in lines])
-    after = route_times(recording, [s + STOP_LINE_AFTER_M for s, _ in lines])
+    passes = {item['id']: sorted(item['s']) for item in snapshot['planned_route']['landmarks']}
+    rows = []
+    for line in snapshot['stop_lines']:
+        if line['kind'] != 'stop' or line['id'] not in passes:
+            continue
+        kept = [s for s in passes[line['id']] if finish_s is None or s < finish_s]
+        rows += [(s, visit, len(kept), line) for visit, s in enumerate(kept, 1)]
+    rows.sort(key=lambda row: row[0])
+    before = route_times(recording, [s - STOP_LINE_BEFORE_M for s, *_ in rows])
+    after = route_times(recording, [s + STOP_LINE_AFTER_M for s, *_ in rows])
     events = []
-    for (_, line), begin, end in zip(lines, before, after):
-        event = {**common, 'id': line['id'], 'kind': 'route_stop_line', 'zone_id': line['zone']}
+    for (s, visit, count, line), begin, end in zip(rows, before, after):
+        event = {**common, 'id': visit_key(line['id'], visit), 'kind': 'route_stop_line',
+                 'zone_id': line['zone'], 'route_s_m': s}
+        if count > 1:
+            event['feature_id'] = line['id']
         event['start_s'] = max(common['start_s'], begin if begin is not None else common['start_s'])
         event['result_s'] = min(common['result_s'], end if end is not None else common['result_s'])
-        hold_line = crosswalk_events.hold_line(recording, line['id'])
+        hold_line = crosswalk_events.hold_line(recording, line['id'], s)
         if hold_line:
             event['hold_line_pose'] = hold_line
         events.append(event)
@@ -207,10 +228,11 @@ def route_stop_line(event, recording, ledger):
     the crosswalk the hold stays short of) and not far from it, saw the junction zone clear while it
     stood, and crossed the line only after that."""
     event_id = event['id']
-    line = recording.scene['index']['stop_lines'][event_id]
+    feature = event.get('feature_id', event_id)
+    line = recording.scene['index']['stop_lines'][feature]
     hold_line = event.get('hold_line_pose') or line
     truth = truth_samples(recording, event['start_s'], event['result_s'])
-    crossed = signal_events.first_crossing(recording, event_id, event['start_s'], event['result_s'])
+    crossed = signal_events.first_crossing(recording, feature, event['start_s'], event['result_s'])
     ledger.check(event_id, 'front_crossed', crossed is not None)
     if crossed is None or len(truth) < 2:
         return

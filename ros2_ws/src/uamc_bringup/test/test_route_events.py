@@ -365,3 +365,49 @@ def test_the_parking_manoeuvre_inside_the_bay_area_is_not_a_departure():
     bay = {'parking_bays': [{**BAY, 'y': 2.5}]}
     assert departures(into_bay, **bay) == []
     assert len(departures(into_bay)) == 1  # the same drive with no bay there is a departure
+
+
+def test_visit_windows_split_the_run_at_each_later_pass():
+    rec = recording(drive([(t, 0.0, 0.5 * t) for t in range(0, 21)]))
+    assert events.visit_windows(rec, [3.0], 0.0, 20.0) == [(0.0, 20.0)]
+    assert events.visit_windows(rec, [3.0, 8.0], 0.0, 20.0) == [(0.0, 12), (12, 20.0)]
+    short = recording(drive([(t, 0.0, 0.5 * t) for t in range(0, 11)]))
+    assert events.visit_windows(short, [3.0, 8.0], 0.0, 20.0) == [(0.0, 20.0), (20.0, 20.0)]
+
+
+def test_each_pass_of_a_repeated_stop_line_is_its_own_event():
+    rec = recording(drive([(t, 0.0, 0.5 * t) for t in range(0, 21)]))
+    rec.scene['snapshot']['planned_route']['landmarks'] = [{'id': 'sl', 's': [3.0, 8.0]}]
+    found = events.stop_line_events(rec, {'start_s': 0.0, 'result_s': 20.0})
+    assert [(e['id'], e['feature_id'], e['start_s'], e['result_s'], e['route_s_m']) for e in found] == [
+        ('sl', 'sl', 2, 8, 3.0), ('sl@2', 'sl', 12, 18, 8.0)]
+
+
+def test_a_line_passed_once_keeps_todays_event():
+    rec = recording(drive([(t, 0.0, 0.5 * t) for t in range(0, 21)]))
+    rec.scene['snapshot']['planned_route']['landmarks'] = [{'id': 'sl', 's': [5.0]}]
+    (only,) = events.stop_line_events(rec, {'start_s': 0.0, 'result_s': 20.0})
+    assert only['id'] == 'sl' and 'feature_id' not in only
+
+
+def test_a_stop_line_beyond_the_finish_is_not_an_event():
+    rec = recording(drive([(t, 0.0, 0.5 * t) for t in range(0, 21)]))
+    rec.scene['snapshot']['planned_route']['landmarks'] = [{'id': 'sl', 's': [3.0, 8.0]}]
+    found = events.stop_line_events(rec, {'start_s': 0.0, 'result_s': 20.0}, finish_s=5.0)
+    assert [e['id'] for e in found] == ['sl'] and 'feature_id' not in found[0]
+
+
+def test_score_intermediate_lists_every_visit_in_route_order():
+    from route_fixtures import SIGNAL_TWICE, route_snapshot
+    scorer = intermediate_scorer()
+    snapshot = route_snapshot(SIGNAL_TWICE, 0.25)
+    rows = [(round(s, 2), kind, key, visit) for s, kind, key, _, visit in
+            scorer.route_visit_events(snapshot, snapshot['planned_route']['length_m'])]
+    assert rows == [
+        (1.04, 'route_crosswalk', 'cw_junction_south', 1), (1.41, 'signal_junction', 'sl_junction_south', 1),
+        (8.22, 'roundabout', 'sl_ring_318', 1), (17.68, 'route_stop_line', 'sl_junction_north', 1),
+        (20.65, 'route_crosswalk', 'cw_east_road', 1), (23.33, 'route_stop_line', 'sl_bottom_road', 1),
+        (25.44, 'route_crosswalk', 'cw_junction_south@2', 2),
+        (25.81, 'signal_junction', 'sl_junction_south@2', 2)]
+    assert [row[2] for row in scorer.route_visit_events(snapshot, 20.0)] == [
+        'cw_junction_south', 'sl_junction_south', 'sl_ring_318', 'sl_junction_north']

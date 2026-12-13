@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <stdexcept>
 
 #include "uamc_task/task_definition.hpp"
@@ -69,6 +70,29 @@ std::vector<BypassStretch> bypass_stretches(
   std::sort(result.begin(), result.end(),
     [](const auto & a, const auto & b) {return a.begin_s_m < b.begin_s_m;});
   return result;
+}
+
+void refuse_crossings_in_bypass(
+  const std::vector<RouteStep> & steps, const std::vector<BypassStretch> & stretches)
+{
+  namespace kinds = uamc::task::handler_kind;
+  for (const auto & step : steps) {
+    if (step.kind != kinds::Signal && step.kind != kinds::Roundabout && step.kind != kinds::Crosswalk &&
+      step.kind != kinds::StopLine)
+    {
+      continue;
+    }
+    for (const auto & stretch : stretches) {
+      const auto inside = [&](double s) {return s >= stretch.begin_s_m && s <= stretch.end_s_m;};
+      if (!inside(step.s_m) && !inside(step.hold_s_m.value_or(step.s_m))) {continue;}
+      char where[96];
+      std::snprintf(where, sizeof(where), " at s %.2f lies inside bypass stretch '", step.s_m);
+      char span[64];
+      std::snprintf(span, sizeof(span), "' [%.2f, %.2f]", stretch.begin_s_m, stretch.end_s_m);
+      throw std::invalid_argument(step.kind + std::string(" step ") + std::to_string(step.binding) + where +
+        stretch.zone_id + span);
+    }
+  }
 }
 
 std::vector<KeepOutPolygon> bypass_keep_out(const uamc_course::CourseSnapshot & course)
