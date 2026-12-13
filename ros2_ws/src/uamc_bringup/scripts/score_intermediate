@@ -114,6 +114,7 @@ def score(directory, trace):
     parking = {**common, 'id': bay_id, 'kind': 'parking', 'case': 'free'}
     ledger = evaluate_events([*crosswalks, *stops, signal, ring, obstruction, parking], recording, Ledger())
     route_events.bus_lane_check(recording, ledger, begin, end)
+    route_events.lane_departure_check(recording, ledger, begin, end)
     signal_events.junction_checks(signal, trace, recording, ledger)
 
     truth_times = sorted((stamp(m.header),) for m in recording.messages('/sim/truth'))

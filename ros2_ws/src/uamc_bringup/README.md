@@ -83,6 +83,15 @@ the line is held short of, derived from the overlay like the mission's (`crosswa
 The bypass of the static obstruction (`route_obstruction`) must be back on the route's line within
 0.06 m (`RETURN_TOLERANCE_M` in `score_intermediate`), the mission's own alignment limit; it was
 0.08 m, a sim choice with no design basis (Q-6 of the post-T12 plan).
+Every course scorer (`score_signal`, `score_roundabout`, `score_parking`, `score_intermediate`) also
+counts lane departures from truth (`route_events.lane_departure_check`, the Brief's penalty, "wheels fully
+outside the lane"): each episode in which all four wheels (the modelled wheel positions and tyre width, not the
+footprint corners) are outside the clear lane width about the planned route's path. The count is the run's
+`lane_departures` metric and `no_lane_departure` passes at zero. Not counted: the bypass of the static
+obstruction (while the mission's `bypass` phase is active and the car is inside the `bypass_stretch` zone's
+stretch) and the parking manoeuvre (while the footprint overlaps a parking bay). Every B1 recording scores
+zero. Provisional: the lane is the clear width, the route path is taken as the lane centre, and the
+penalty size is the Brief's, not scored.
 Perception is the truth
 observer. `detector:=true observation:=true` (or `test-sim.sh --detector PARAMS --observation`) moves
 signs and lights to the camera node, while zones and bays stay with the truth observer; this has not

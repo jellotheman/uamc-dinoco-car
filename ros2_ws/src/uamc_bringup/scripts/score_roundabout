@@ -42,6 +42,7 @@ def score(directory, trace):
         'standstill_speed_mps': recording.settings['limits']['standstill_speed_mps']})
     ledger = evaluate_events([event, *stops], recording, Ledger())
     route_events.bus_lane_check(recording, ledger, trace['start_s'], trace['result_s'])
+    route_events.lane_departure_check(recording, ledger, trace['start_s'], trace['result_s'])
     truth_times = sorted((stamp(m.header),) for m in recording.messages('/sim/truth'))
     try:
         intervals = bracket(truth_times, trace['start_s'], trace['result_s'])

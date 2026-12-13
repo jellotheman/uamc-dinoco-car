@@ -36,7 +36,7 @@ ROUTE = [[0.0, 0.1 * i, HALF_PI, 0.1 * i] for i in range(0, 101)]
 
 def snapshot(**extra):
     base = {'traffic_side': 'keep_left', 'nodes': [], 'edges': [], 'zones': [],
-            'planned_route': {'path': ROUTE, 'landmarks': [{'id': 'sl', 's': [1.0]}]},
+            'parking_bays': [], 'planned_route': {'path': ROUTE, 'landmarks': [{'id': 'sl', 's': [1.0]}]},
             'stop_lines': [{'id': 'sl', 'kind': 'stop', 'zone': 'z_junction'}], 'crosswalks': []}
     base.update(extra)
     return base
@@ -47,7 +47,9 @@ def recording(truth, zone_rows=(), phases=(), **snapshot_extra):
         return {'/sim/truth': truth, '/perception/zones': list(zone_rows),
                 '/mission/status': list(phases)}.get(name, [])
     return SimpleNamespace(
-        settings={'profile': {'footprint_front': 0.3, 'footprint_rear': 0.1, 'footprint_half_width': 0.125},
+        settings={'profile': {'footprint_front': 0.3, 'footprint_rear': 0.1, 'footprint_half_width': 0.125,
+                              'wheelbase': 0.232, 'wheel_track': 0.165, 'tire_width': 0.038},
+                  'scene': {'clear_lane_width_m': 0.35},
                   'limits': {'standstill_dwell_s': 0.45, 'stop_target_m': 0.22}},
         scene={'index': {'stop_lines': {'sl': {'x': 0.0, 'y': 1.0, 'yaw': HALF_PI}}},
                'snapshot': snapshot(**snapshot_extra)},
@@ -271,3 +273,75 @@ def test_the_intermediate_scorer_holds_the_return_to_the_missions_own_tolerance(
     scorer = SourceFileLoader('score_intermediate', str(
         Path(__file__).resolve().parents[1] / 'scripts' / 'score_intermediate')).load_module()
     assert scorer.RETURN_TOLERANCE_M == 0.06
+
+
+# --- Lane departure (Brief p. 6: wheels fully outside the lane, each time) ---------------------------
+# The lane is the clear width (0.35 m) about the planned route's path (x = 0). All four wheels are
+# outside when the nearest wheel's tyre is more than 0.175 m from the path: a rear axle on x = 0.30 has
+# wheels at 0.2175 and 0.3825 m, tyres from 0.1985 m.
+
+BYPASS_ZONE = {'id': 'z_bypass', 'kind': 'bypass_stretch', 'edges': [1, 2], 'polygon': [],
+               'rules': [{'type': 'pass_static_obstruction', 'params': {}}]}
+BAY = {'id': 'bay', 'x': 1.0, 'y': 5.0, 'yaw_rad': HALF_PI, 'length_m': 0.765, 'width_m': 0.35}
+
+
+def drift(x_at):
+    """Northbound at 0.5 m/s, the rear axle at x = x_at(t), samples every 0.2 s over 10 s."""
+    return drive([(0.2 * k, x_at(0.2 * k), 0.1 * k) for k in range(0, 51)])
+
+
+def departures(truth, phases=(), **snapshot_extra):
+    return events.lane_departures(recording(truth, phases=phases, **snapshot_extra), 0.0, 10.0)
+
+
+def test_a_run_inside_its_lane_has_no_lane_departure():
+    assert departures(drift(lambda t: 0.1 if 3 <= t <= 6 else 0.0)) == []
+
+
+def test_a_wheel_on_the_line_is_not_fully_outside_it():
+    assert departures(drift(lambda t: 0.25)) == []  # inner front/rear wheels' tyres at 0.1485 m: inside
+
+
+def test_leaving_the_lane_once_is_one_departure_however_long_it_lasts():
+    found = departures(drift(lambda t: 0.30 if 3 <= t <= 6 else 0.0))
+    assert len(found) == 1 and 2.9 <= found[0][0] <= 3.3 and found[0][3] > 0.2  # (begin, end, x, y)
+
+
+def test_leaving_the_lane_twice_counts_twice():
+    assert len(departures(drift(lambda t: 0.30 if 2 <= t <= 3 or 6 <= t <= 7 else 0.0))) == 2
+
+
+def test_the_check_records_the_count_and_passes_only_without_a_departure():
+    for x_at, count in ((lambda t: 0.0, 0), (lambda t: 0.30 if 3 <= t <= 6 else 0.0, 1)):
+        ledger = core.Ledger()
+        events.lane_departure_check(recording(drift(x_at)), ledger, 0.0, 10.0)
+        run = ledger.verdict()['events']['run']
+        assert run['metrics']['lane_departures'] == count
+        assert run['checks']['no_lane_departure'] == (count == 0)
+
+
+def test_only_the_runs_own_window_counts():
+    truth = drift(lambda t: 0.30 if 3 <= t <= 6 else 0.0)
+    assert events.lane_departures(recording(truth), 7.0, 10.0) == []
+
+
+def test_the_bypass_beyond_the_lane_is_legal_only_while_the_bypass_is_active_inside_its_stretch():
+    # The bypass zone's stretch is route s 2 to 4 m (the car is at y = 0.5 t, so t 4 to 8).
+    stretch = {'zones': [BYPASS_ZONE], 'nodes': [{'id': 'a', 'x': 0.0, 'y': 2.0}, {'id': 'b', 'x': 0.0, 'y': 4.0}],
+               'edges': [{'id': 1, 'from': 'a', 'to': 'b'}, {'id': 2, 'from': 'a', 'to': 'b'}]}
+    active = [status(3.0, 'bypass'), status(9.5, 'lane_returned')]
+    inside = drift(lambda t: 0.30 if 5 <= t <= 7 else 0.0)
+    assert departures(inside, phases=active, **stretch) == []
+    assert len(departures(inside, phases=[status(3.0, 'approach_obstruction')], **stretch)) == 1  # no bypass
+    past_the_end = drift(lambda t: 0.30 if 7 <= t <= 9 else 0.0)  # leaves the stretch at t 8 still outside
+    found = departures(past_the_end, phases=active, **stretch)
+    assert len(found) == 1 and found[0][0] > 8.0  # only the part beyond the stretch counts
+
+
+def test_the_parking_manoeuvre_inside_the_bay_area_is_not_a_departure():
+    # The bay (x 0.825 to 1.175, y 2.1175 to 2.8825) stands to the right of the lane; the car is in it
+    # for t 4.4 to 5.6 (rear axle y 2.2 to 2.8).
+    into_bay = drift(lambda t: 1.0 if 4.4 <= t <= 5.6 else 0.0)
+    bay = {'parking_bays': [{**BAY, 'y': 2.5}]}
+    assert departures(into_bay, **bay) == []
+    assert len(departures(into_bay)) == 1  # the same drive with no bay there is a departure
