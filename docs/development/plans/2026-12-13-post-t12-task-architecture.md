@@ -455,3 +455,16 @@ and one incremental install is reused across sim modes.
   `intermediate` all cases and `crosswalk` scorer verdicts updated to expect
   a stop. New open item: a pedestrian waiting beside the crossing.
 - **Q-3 to Q-9:** open, to discuss.
+- **Q-5 (answered later on 2026-12-13):** build speed zones now. The user
+  knows where the arena's speed zone is, and it has a sign. Existing
+  support: the overlay already encodes a limit as a zone of kind `speed`
+  with a `speed_limit` rule and `speed_mps` (example `z_ring_speed`,
+  `practice_intermediate_section_overlay.yaml:208-214`). The snapshot
+  resolves it per edge (`snapshot.cpp:346-351`, `snapshot.hpp:110-112`),
+  and each course reference point carries `speed_hint_mps`
+  (`reference.hpp:26`). No mission or authority code reads it. Proposed
+  design: bind the route's speed spans at setup, add one always-active
+  speed handler whose cap the arbiter's minimum applies across steps,
+  enter at the front bumper, leave at the rear bumper, and keep the
+  authority `max_speed` as the ceiling. A limit above cruise raises
+  nothing until the user lifts the no-speed-increase rule.
