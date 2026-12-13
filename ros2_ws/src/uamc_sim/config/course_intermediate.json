@@ -27,15 +27,13 @@
   },
   "task_routes": {"signal_junction": {"via": ["56"], "to": "330"}},
   "roundabout": {
-    "comment": "The roundabout task (T10): the start before the ring entry from node 318 and that entry. The ring zone is the overlay's. The route to the case's exit is computed from the snapshot (roundabout_scenarios). In the wait case the ring zone is occupied until wait_until_s of sim time, long after the car holds at the yield line.",
-    "start": "start_ring_318",
+    "comment": "The roundabout task (T10): the ring entry from node 318 (the task starts before it, at the registry's start_ring_318; a `start` here would override that). The ring zone is the overlay's. The route to the case's exit is computed from the snapshot (roundabout_scenarios). In the wait case the ring zone is occupied until wait_until_s of sim time, long after the car holds at the yield line.",
     "entry": "rb1_entry_318",
     "ring_zone": "z_rb1_ring",
     "wait_until_s": 45.0
   },
   "parking": {
-    "comment": "The parking task (T11): the start on the bottom road east of the bays, driving west, and the bay to park in (bay_s2) between its two drawn neighbours. The route runs on past the bay to node 226 (via node 230, because a launch parameter cannot be an empty list). Each case parks a small box car in the neighbours (the bay too, in the occupied case) and the truth observer reports the bays the same way (parking_scenarios). The props are smaller than the bay and stand car_offset_m toward its far end, so the car can back in beside them; they stand in for the organiser's cars, which are not known.",
-    "start": "start_bays",
+    "comment": "The parking task (T11): the bay to park in (bay_s2; the task starts on the bottom road east of the bays, driving west, at the registry's start_bays; a `start` here would override that) between its two drawn neighbours. The route runs on past the bay to node 226 (via node 230, because a launch parameter cannot be an empty list). Each case parks a small box car in the neighbours (the bay too, in the occupied case) and the truth observer reports the bays the same way (parking_scenarios). The props are smaller than the bay and stand car_offset_m toward its far end, so the car can back in beside them; they stand in for the organiser's cars, which are not known.",
     "bay": "bay_s2",
     "neighbours": ["bay_s1", "bay_s3"],
     "route_via": ["230"],
@@ -44,7 +42,9 @@
     "car_offset_m": 0.12
   },
   "intermediate": {
-    "comment": "The Intermediate run (T12): the connected route above from its start, yielding at each crosswalk on it, through the signal, round the roundabout (exit at node 333) and into the parking block's bay (bay_s2, between two parked cars), where the run finishes; the route runs on past the bays only because the maneuver needs road beyond the bay, and its last crosswalk (cw_bottom_road) lies beyond the finish. In the crosswalk case someone is on this crosswalk until crosswalk_clear_s of sim time (a pedestrian who crosses and leaves), long after the car holds outside it (intermediate_scenarios).",
+    "comment": "The Intermediate run (T12): the connected route above from its start, yielding at each crosswalk on it, through the signal, round the roundabout (exit at node 333) and into the parking block's bay (bay_s2, between two parked cars), where the run finishes; the route runs on past the bays only because the maneuver needs road beyond the bay, and its last crosswalk (cw_bottom_road) lies beyond the finish. The matcher reports dead reckoning only after dead_reckoning_after_m of travel without a landmark: the connected route's longest stretch with no landmark is 12.2 m (the ring entry's yield line to the east road's crosswalk), past the matcher's 10 m default (sim, provisional). In the crosswalk case someone is on this crosswalk until crosswalk_clear_s of sim time (a pedestrian who crosses and leaves), long after the car holds outside it (intermediate_scenarios).",
+    "bay": "bay_s2",
+    "dead_reckoning_after_m": 13.0,
     "crosswalk": "cw_junction_south",
     "crosswalk_clear_s": 45.0,
     "obstruction": {

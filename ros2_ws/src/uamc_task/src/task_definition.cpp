@@ -184,7 +184,9 @@ std::string registry_json()
     out += ", \"handlers\": ";
     append_strings(out, task.handlers);
     out += std::string(", \"course_marks\": ") + (task.course_marks ? "true" : "false") +
-      ", \"physical\": " + (task.physical ? "true" : "false") + bay_pose(task) + "}" +
+      ", \"physical\": " + (task.physical ? "true" : "false") + ", \"route\": " +
+      (task.start_id.empty() ? "false" : "true") + ", \"start_id\": \"" + task.start_id + "\"" +
+      bay_pose(task) + "}" +
       (i + 1 < definitions.size() ? "," : "") + "\n";
   }
   return out + "  ]\n}\n";

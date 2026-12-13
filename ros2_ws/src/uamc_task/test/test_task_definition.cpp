@@ -176,6 +176,11 @@ TEST(TaskDefinition, EveryDefinitionAppearsInTheJsonTheLaunchReads)
   }
   EXPECT_NE(json.find("\"aliases\": [\"qualification\"]"), std::string::npos);
   EXPECT_NE(json.find("\"course_marks\": true"), std::string::npos);
+  // A route task (one that declares a start) says so, with its default start.
+  EXPECT_NE(json.find("\"id\": \"roundabout\", \"aliases\": [], \"handlers\": [\"roundabout\", \"route_finish\"], "
+      "\"course_marks\": false, \"physical\": false, \"route\": true, \"start_id\": \"start_ring_318\""),
+    std::string::npos);
+  EXPECT_NE(json.find("\"physical\": true, \"route\": false, \"start_id\": \"\""), std::string::npos);
   // The bay-pose criteria reach the launch layer, only for the tasks that finish on a bay.
   EXPECT_NE(json.find("\"bay_pose\": {\"min_clearance_m\": 0.01, \"max_heading_deg\": 8"),
     std::string::npos);

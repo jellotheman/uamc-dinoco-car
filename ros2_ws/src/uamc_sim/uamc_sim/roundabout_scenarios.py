@@ -6,6 +6,8 @@ exit" are the first, second and third exit edges the car meets on the ring.
 """
 from copy import deepcopy
 
+from uamc_sim.course_world import task_start
+
 CASES = ('empty', 'wait', 'exit1', 'exit2', 'exit3')
 EXIT_OF_CASE = {'empty': 1, 'wait': 1, 'exit1': 1, 'exit2': 2, 'exit3': 3}
 
@@ -58,7 +60,7 @@ def manifest_for_case(manifest, snapshot, case):
     edges = {edge['id']: edge for edge in snapshot['edges']}
     _, entry = _roundabout_of(snapshot, config['entry'])
     result = deepcopy(manifest)
-    result['start'] = config['start']
+    result['start'] = task_start(manifest, 'roundabout')
     result['route'] = {'via': [edges[entry['edge']]['from']], 'to': port['end_node']}
     return result
 

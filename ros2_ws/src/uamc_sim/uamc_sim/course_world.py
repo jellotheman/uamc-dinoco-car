@@ -142,12 +142,28 @@ def load_manifest(name, sim_share=None):
     return json.loads(manifest_path(name, sim_share).read_text())
 
 
+def task_start(manifest, task_id):
+    """The overlay start the task begins at (D12): the manifest's own block for the task (`start`,
+    an override for this course), else the task registry's `start_id`, else the manifest's `start`
+    (a task with no declared start, such as Qualification)."""
+    from uamc_task import tasks
+    return manifest.get(task_id, {}).get('start') or tasks.start_id(task_id) or manifest['start']
+
+
+def task_setting(manifest, task_id, key, default=None):
+    """A per-task value of the manifest, from the block named for the task (`parking`'s `bay`,
+    `intermediate`'s `dead_reckoning_after_m`); `default` when the course does not set it."""
+    return manifest.get(task_id, {}).get(key, default)
+
+
 def load_course_scene(name, sim_share, course_share, exporter, with_route=False, task_id=None,
                       signal_case='normal', roundabout_case='normal', parking_case='normal',
                       intermediate_case='normal'):
     """(manifest, snapshot, data_dir) of the named course scene: the manifest plus the snapshot
     its graph and overlay export to (with the manifest's planned route if `with_route`)."""
     manifest = load_manifest(name, sim_share)
+    if task_id:
+        manifest['start'] = task_start(manifest, task_id)
     if signal_case != 'normal':
         from uamc_sim.signal_scenarios import manifest_for_case
         manifest = manifest_for_case(manifest, signal_case)

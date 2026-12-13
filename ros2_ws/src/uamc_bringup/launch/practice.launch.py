@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 from datetime import datetime, timezone
 from uuid import uuid4
+from typing import Callable, NamedTuple
 import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_prefix, get_package_share_directory, get_package_share_path
@@ -35,7 +36,7 @@ from uamc_bringup import topics as topic_groups
 from uamc_sim import truth_config, signal_scenarios, roundabout_scenarios, parking_scenarios, intermediate_scenarios
 from uamc_sim.course_route import route_parameters
 from uamc_sim.course_world import (
-    course_view_for, load_installed_scene, load_manifest, manifest_path, start_pose)
+    course_view_for, load_installed_scene, load_manifest, manifest_path, start_pose, task_setting)
 from uamc_sim.practice_scene import derive_scene, practice_view
 from uamc_sim.domain import live_domain
 from uamc_task import tasks
@@ -233,8 +234,37 @@ def assemble_physical(context, value, selections):
 
 
 COURSE_VIEW_FILE = 'course_view.json'
-# Sim-only tasks that drive the course reference with the truth observer's landmark events.
-ROUTE_TASKS = ('signal_junction', 'roundabout', 'parking', 'intermediate')
+
+
+class CaseSetup(NamedTuple):
+    """How a route task's scenario is chosen and seen by the truth observer."""
+    argument: str       # the launch argument that selects the case, and the session's key for it
+    cases: tuple        # the cases the argument accepts besides `normal`
+    default: str        # the case `normal` means for the task itself
+    label: str          # names the task in the refusal of a case set for another task
+    observer: Callable  # (observer parameters, course manifest, snapshot, case) -> parameters
+
+
+# One row per task that has scenario cases (sim only). Which tasks drive the course reference is
+# the registry's `route` flag, not this table; the per-task values (start, bay, matcher gap) are the
+# registry's and the course manifest's.
+CASE_SETUP = {
+    'signal_junction': CaseSetup(
+        'signal_case', signal_scenarios.CASES, 'normal', 'signal junction',
+        lambda observer, manifest, snapshot, case: signal_scenarios.observer_for_case(observer, case)),
+    'roundabout': CaseSetup(
+        'roundabout_case', roundabout_scenarios.CASES, 'empty', 'roundabout',
+        lambda observer, manifest, snapshot, case: roundabout_scenarios.observer_for_case(
+            observer, manifest, case)),
+    'parking': CaseSetup(
+        'parking_case', parking_scenarios.CASES, 'free', 'parking',
+        lambda observer, manifest, snapshot, case: parking_scenarios.observer_for_case(
+            observer, manifest, case)),
+    'intermediate': CaseSetup(
+        'intermediate_case', intermediate_scenarios.CASES, 'nominal', 'intermediate',
+        lambda observer, manifest, snapshot, case: intermediate_scenarios.observer_for_case(
+            observer, manifest, snapshot, case)),
+}
 
 
 def course_scene(name, sim_share, lane_paint, task_id=None, signal_case='normal', roundabout_case='normal',
@@ -302,27 +332,14 @@ def assemble(context):
     owner_prefix = shlex.join(own_child)
     task = value('task', 'obstacle_stop')
     task = tasks.canonical(task)  # "qualification" is the Qualification task's other name
-    signal_case = value('signal_case', 'normal')
-    if signal_case not in signal_scenarios.CASES or (signal_case != 'normal' and task != 'signal_junction'):
-        raise ValueError('signal_case requires the simulation signal junction task')
-    roundabout_case = value('roundabout_case', 'normal')
-    if roundabout_case not in ('normal', *roundabout_scenarios.CASES) or (
-            roundabout_case != 'normal' and task != 'roundabout'):
-        raise ValueError('roundabout_case requires the simulation roundabout task')
-    if task == 'roundabout' and roundabout_case == 'normal':
-        roundabout_case = 'empty'
-    parking_case = value('parking_case', 'normal')
-    if parking_case not in ('normal', *parking_scenarios.CASES) or (
-            parking_case != 'normal' and task != 'parking'):
-        raise ValueError('parking_case requires the simulation parking task')
-    if task == 'parking' and parking_case == 'normal':
-        parking_case = 'free'
-    intermediate_case = value('intermediate_case', 'normal')
-    if intermediate_case not in ('normal', *intermediate_scenarios.CASES) or (
-            intermediate_case != 'normal' and task != 'intermediate'):
-        raise ValueError('intermediate_case requires the simulation intermediate task')
-    if task == 'intermediate' and intermediate_case == 'normal':
-        intermediate_case = 'nominal'
+    # The scenario case of each task's argument; a case set for another task is refused, and
+    # `normal` on the task itself means its default case.
+    cases = {}
+    for owner, setup in CASE_SETUP.items():
+        case = value(setup.argument, 'normal')
+        if case not in ('normal', *setup.cases) or (case != 'normal' and task != owner):
+            raise ValueError(f'{setup.argument} requires the simulation {setup.label} task')
+        cases[setup.argument] = setup.default if task == owner and case == 'normal' else case
     selections = {
         'task': task, 'obstacle': value('obstacle'), 'tracker': value('tracker', DEFAULT_TRACKER),
         'bypass_tracker': value('bypass_tracker', DEFAULT_BYPASS_TRACKER),
@@ -348,8 +365,7 @@ def assemble(context):
         # The lane paint widths are the practice lane's (the car's perception reads them).
         course_view, course = course_scene(
             course_name, sim_share, load_manifest('qualification', sim_share)['lane_paint'],
-            task_id=task, signal_case=signal_case, roundabout_case=roundabout_case,
-            parking_case=parking_case, intermediate_case=intermediate_case)
+            task_id=task, **cases)
         scene = None
     else:
         # Qualification and Basic Heat run on their practice courses: the scene is derived from the
@@ -435,25 +451,15 @@ def assemble(context):
         # D11: the run says it has a truth observer, with its stated noise, so nobody can mistake
         # its observations for perception evidence.
         observer_args = {name: value(name, '') for name in truth_config.ARGUMENTS}
-        if task in ROUTE_TASKS and not observer_args['truth_area_range_m']:
+        if tasks.route(task) and not observer_args['truth_area_range_m']:
             observer_args['truth_area_range_m'] = '2.5'
-        observer = signal_scenarios.observer_for_case(truth_config.from_arguments(observer_args), signal_case)
-        if task == 'roundabout':
-            observer = roundabout_scenarios.observer_for_case(
-                observer, load_manifest(course_name, sim_share), roundabout_case)
-            settings['roundabout_case'] = roundabout_case
-        if task == 'parking':
-            observer = parking_scenarios.observer_for_case(
-                observer, load_manifest(course_name, sim_share), parking_case)
-            settings['parking_case'] = parking_case
-        if task == 'intermediate':
-            observer = intermediate_scenarios.observer_for_case(
-                observer, load_manifest(course_name, sim_share), course_view['snapshot'], intermediate_case)
-            settings['intermediate_case'] = intermediate_case
-        if task in ROUTE_TASKS:
+        observer = truth_config.from_arguments(observer_args)
+        if setup := CASE_SETUP.get(task):
+            observer = setup.observer(
+                observer, load_manifest(course_name, sim_share), course_view['snapshot'], cases[setup.argument])
+            settings[setup.argument] = cases[setup.argument]
+        if tasks.route(task):
             observer['landmarks_on_arm'] = True
-        if task == 'signal_junction':
-            settings['signal_case'] = signal_case
         settings['truth_observer'] = truth_config.session_record(observer)
     # The operator view draws the course from this file, beside the session file, so a replay of the
     # recording draws it too (a course session's holds the planned route as well).
@@ -566,6 +572,10 @@ def assemble(context):
         name='uamc_recorder', sigterm_timeout='12',
     )
     binding = course_binding(effective, sim_share) if course else None
+    # The course manifest's per-task values (the block named for the task).
+    course_manifest = load_manifest(course_name, sim_share) if course else {}
+    parking_bay = task_setting(course_manifest, task, 'bay')
+    dead_reckoning_after_m = task_setting(course_manifest, task, 'dead_reckoning_after_m')
     drive = [
         Node(
             package=package, executable=executable, exec_name=executable,
@@ -573,8 +583,7 @@ def assemble(context):
             parameters=[standard_parameters] +
             ([binding] if binding and executable in ('practice_mission', 'motion_authority') else []) +
             ([mission_trackers] if executable == 'practice_mission' else []) +
-            ([{'parking_bay': load_manifest(course_name, sim_share)['parking']['bay']}]
-             if executable == 'practice_mission' and task in ('parking', 'intermediate') else []),
+            ([{'parking_bay': parking_bay}] if executable == 'practice_mission' and parking_bay else []),
         )
         for package, executable in (
             ('uamc_perception', 'lane_perception'),
@@ -598,16 +607,18 @@ def assemble(context):
     children = [simulation, recorder, monitor, adapter, odometry, *costmaps, *drive]
     if course:
         # The course matcher (T5) localizes the car on the declared route from `odom` and the
-        # truth observer's landmark events; the task is Qualification, which declares no start,
-        # so the scene manifest's start is given explicitly. Nothing in the motion path reads it.
-        # The connected Intermediate route's longest stretch with no landmark is 12.2 m (the ring
-        # entry's yield line to the east road's crosswalk), past the matcher's 10 m default before
-        # it reports dead reckoning, which motion authority refuses (T12; sim, provisional).
+        # truth observer's landmark events, and motion authority reads its route progress. It is
+        # given the effective start explicitly, the one the car spawns at (the task's start, or the
+        # course's for Qualification, which declares none), so the two cannot disagree.
+        # The matcher reports dead reckoning, which motion authority refuses, after
+        # `dead_reckoning_after_m` of travel past a landmark (default 10 m); a course sets it for a
+        # task whose route has a longer stretch with none (the manifest's Intermediate block).
         children.append(Node(
             package='uamc_localization', executable='course_matcher', exec_name='course_matcher',
             prefix=owner_prefix, output='screen',
             parameters=[{'use_sim_time': True, **binding, 'start_id': binding['route_start_id'],
-                         **({'dead_reckoning_after_m': 13.0} if task == 'intermediate' else {})}],
+                         **({'dead_reckoning_after_m': dead_reckoning_after_m}
+                            if dead_reckoning_after_m is not None else {})}],
         ))
     if detector:
         # Opt-in 2-D detector (T8a). It starts idle, with a logged reason, if no model is configured.
