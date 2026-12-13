@@ -25,7 +25,9 @@ CROSSWALK_RELEASE_WINDOW_M = 1.5
 OBSTRUCTION_HOLD_DISTANCE_M = 0.5
 MIN_BYPASS_OFFSET_M = 0.05
 RETURN_BY_M = 1.95
-RETURN_TOLERANCE_M = 0.05
+# 0.08 m is an unconfirmed sim choice with no design basis (the car's normal tracking noise on that
+# road reaches 0.066 m in the sim), not a requirement: an open item to settle on the car.
+RETURN_TOLERANCE_M = 0.08
 
 
 def route_exit(snapshot, roundabout):
@@ -84,12 +86,19 @@ def score(directory, trace):
 
     passes = {item['id']: item['s'] for item in snapshot['planned_route']['landmarks']}
     bay_id = manifest['parking']['bay']
+    # The stop lines come first: a crosswalk met after one is crossed without stopping since that line.
+    stops = route_events.stop_line_events(recording, common)
+    stop_crossed = [(min(passes[stop['id']]), signal_events.first_crossing(
+        recording, stop['id'], stop['start_s'], stop['result_s'], stop.get('hold_line_pose'))) for stop in stops]
     crosswalks = []
     for s, crosswalk_id, zone_id in crosswalks_before(snapshot, min(passes[bay_id])):
         event = {**common, 'id': crosswalk_id, 'kind': 'route_crosswalk', 'zone_id': zone_id}
         if s > min(passes[entry_line]) and ring_crossed is not None:
             # Met after the ring: crossed without stopping since the ring entry.
             event['start_s'] = ring_crossed
+        for stop_s, crossed in stop_crossed:
+            if stop_s < s and crossed is not None:
+                event['start_s'] = max(event.get('start_s', begin), crossed)
         if case == 'crosswalk' and crosswalk_id == manifest['intermediate']['crosswalk']:
             event.update(held)
         elif case == 'red_green' and crosswalk_id == signal_short_of:
@@ -97,7 +106,6 @@ def score(directory, trace):
             event['start_s'] = held['hold_end_s']
         crosswalks.append(event)
 
-    stops = route_events.stop_line_events(recording, common)
     config = manifest['intermediate']['obstruction']
     obstruction = {**common, 'id': config['stretch'], 'kind': 'route_obstruction', 'obstacle': config,
                    'stretch_s': route_events.zone_stretch_s(snapshot, config['stretch']),

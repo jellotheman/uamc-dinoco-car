@@ -324,6 +324,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(roundabout_events_test test/test_roundabout_events.py)
   ament_add_pytest_test(parking_events_test test/test_parking_events.py)
   ament_add_pytest_test(crosswalk_events_test test/test_crosswalk_events.py)
+  ament_add_pytest_test(route_events_test test/test_route_events.py)
   ament_add_pytest_test(scorer_regression_test test/test_scorer_regression.py)
   ament_add_pytest_test(tracker_benchmark_test test/test_tracker_benchmark.py)
   uamc_add_sharded_pytest(effective_session_test test/test_effective_session.py SHARDS 4

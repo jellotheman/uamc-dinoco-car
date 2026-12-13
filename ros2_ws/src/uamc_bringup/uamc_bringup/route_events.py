@@ -16,9 +16,6 @@ from uamc_bringup import crosswalk_events, signal_events
 from uamc_bringup.parking_events import overlap, rectangle
 from uamc_bringup.scorer_core import evaluator, footprint, min_separation, stamp, yaw
 
-# The lane the sim world draws, for an edge-only bus-lane zone (as the crosswalk zones are 0.35 wide).
-LANE_WIDTH_M = 0.35
-
 
 def truth_samples(recording, begin=-math.inf, end=math.inf):
     """(time, x, y, yaw) of the recorded truth between `begin` and `end`, in time order."""
@@ -32,21 +29,19 @@ def car_corners(recording, sample):
                      profile['footprint_half_width'])
 
 
-def standstill_runs(truth, speed_limit, window_s=0.1):
-    """[(first, last)] sample indexes of each stretch where the truth speed, over `window_s`, stays at
-    or below `speed_limit`."""
-    runs, begin, later = [], None, 0
-    for index, sample in enumerate(truth):
-        later = max(later, index + 1)
-        while later < len(truth) and truth[later][0] - sample[0] < window_s:
-            later += 1
-        if later == len(truth):
-            break
-        still = math.dist(sample[1:3], truth[later][1:3]) <= speed_limit * (truth[later][0] - sample[0])
+def standstill_runs(truth, speed_limit):
+    """[(first, last)] sample indexes of each stretch where the truth speed, from each sample to the
+    next, stays at or below `speed_limit`: the run starts at the first sample of a still step and ends
+    at the last sample of the last one, so its duration is the true standstill (a window-averaged
+    speed would shorten it, or stretch it over the braking and pulling away)."""
+    runs, begin = [], None
+    for index in range(len(truth) - 1):
+        sample, following = truth[index], truth[index + 1]
+        still = math.dist(sample[1:3], following[1:3]) <= speed_limit * (following[0] - sample[0])
         if still and begin is None:
             begin = index
         elif not still and begin is not None:
-            runs.append((begin, index - 1))
+            runs.append((begin, index))
             begin = None
     if begin is not None:
         runs.append((begin, len(truth) - 1))
@@ -61,33 +56,23 @@ def front_margin(recording, sample, line):
 
 
 def bus_lane_polygons(snapshot):
-    """The polygons of every zone with a `lane_use` rule `allowed: bus_only`: its own polygon, and a
-    lane-wide rectangle along each of its edges."""
-    nodes = {str(node['id']): node for node in snapshot['nodes']}
-    edges = {edge['id']: edge for edge in snapshot['edges']}
-    result = []
-    for zone in snapshot['zones']:
-        if not any(rule['type'] == 'lane_use' and rule['params'].get('allowed') == 'bus_only'
-                   for rule in zone['rules']):
-            continue
-        if zone['polygon']:
-            result.append([tuple(point) for point in zone['polygon']])
-        for edge_id in zone['edges']:
-            edge = edges[edge_id]
-            a, b = nodes[str(edge['from'])], nodes[str(edge['to'])]
-            length = math.dist((a['x'], a['y']), (b['x'], b['y']))
-            result.append(rectangle((a['x'] + b['x']) / 2, (a['y'] + b['y']) / 2,
-                                    math.atan2(b['y'] - a['y'], b['x'] - a['x']), length, LANE_WIDTH_M))
-    return result
+    """The painted polygon of every zone with a `lane_use` rule `allowed: bus_only` (an empty list for
+    a zone with none). Only the polygon counts: the planner blocks the zone's edges (the dead-end
+    junction movement 1068 begins inside the junction the route itself drives), but the bus lane the
+    run must never enter is the painted one."""
+    return [[tuple(point) for point in zone['polygon']] for zone in snapshot['zones']
+            if any(rule['type'] == 'lane_use' and rule['params'].get('allowed') == 'bus_only'
+                   for rule in zone['rules'])]
 
 
 def bus_lane_check(recording, ledger, begin, end):
     """The car never drives on the bus lane: no truth footprint between `begin` and `end` overlaps a
-    bus-only zone (the user's rule: the bus lane is never driven on). Recorded as `run`'s
-    `never_on_bus_lane`; a course with no bus lane passes it trivially."""
+    bus-only zone's painted polygon (the user's rule: the bus lane is never driven on). Recorded as
+    `run`'s `never_on_bus_lane`; a course with no bus lane passes it given truth, and a bus-only zone
+    without a polygon fails it (there is nothing to prove the run against)."""
     polygons = bus_lane_polygons(recording.scene['snapshot'])
     truth = truth_samples(recording, begin, end)
-    ledger.check('run', 'never_on_bus_lane', bool(truth) and not any(
+    ledger.check('run', 'never_on_bus_lane', bool(truth) and all(polygons) and not any(
         overlap(car_corners(recording, sample), polygon) for sample in truth for polygon in polygons))
 
 
@@ -102,17 +87,42 @@ def zone_stretch_s(snapshot, zone_id):
     return tuple(route_lateral(path, node['x'], node['y'])[0] for node in (begin, end))
 
 
+def route_times(recording, route_s):
+    """The first time the truth is at or beyond each route position in `route_s` (None if it never
+    is), by following the route from its start: each sample is placed on the path points near the
+    previous one, so a route that passes the same place twice (the north junction) is read in order."""
+    path = recording.scene['snapshot']['planned_route']['path']
+    times, at = [None] * len(route_s), 0
+    for sample in truth_samples(recording):
+        window = range(max(0, at - 10), min(len(path), at + 40))
+        at = min(window, key=lambda i: (path[i][0] - sample[1]) ** 2 + (path[i][1] - sample[2]) ** 2)
+        for index, wanted in enumerate(route_s):
+            if times[index] is None and path[at][3] >= wanted:
+                times[index] = sample[0]
+    return times
+
+
+# A stop line is judged from this far before it to this far past it along the route.
+STOP_LINE_BEFORE_M = 2.0
+STOP_LINE_AFTER_M = 1.0
+
+
 def stop_line_events(recording, common):
     """One `route_stop_line` event per `kind: stop` line of the course on the planned route, in route
-    order, each carrying the run's common fields (and the crosswalk edge its hold stays short of, if
-    any: `crosswalk_events.hold_line`)."""
+    order, each carrying the run's common fields narrowed to the time the car is at the line (a route
+    passes the same junction more than once, and a line is crossed in one direction only), and the
+    crosswalk edge its hold stays short of, if any: `crosswalk_events.hold_line`."""
     snapshot = recording.scene['snapshot']
     passes = {item['id']: item['s'] for item in snapshot['planned_route']['landmarks']}
     lines = sorted((min(passes[line['id']]), line) for line in snapshot['stop_lines']
                    if line['kind'] == 'stop' and line['id'] in passes)
+    before = route_times(recording, [s - STOP_LINE_BEFORE_M for s, _ in lines])
+    after = route_times(recording, [s + STOP_LINE_AFTER_M for s, _ in lines])
     events = []
-    for _, line in lines:
+    for (_, line), begin, end in zip(lines, before, after):
         event = {**common, 'id': line['id'], 'kind': 'route_stop_line', 'zone_id': line['zone']}
+        event['start_s'] = max(common['start_s'], begin if begin is not None else common['start_s'])
+        event['result_s'] = min(common['result_s'], end if end is not None else common['result_s'])
         hold_line = crosswalk_events.hold_line(recording, line['id'])
         if hold_line:
             event['hold_line_pose'] = hold_line

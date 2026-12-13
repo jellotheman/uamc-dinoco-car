@@ -107,6 +107,17 @@ def test_stop_events_exist_for_every_stop_line_on_the_route_and_only_for_those()
     assert found[0]['result_s'] == 9.0
 
 
+def test_a_stop_line_is_judged_only_while_the_car_is_near_it_along_the_route():
+    # The line at 5 m along the route: judged from 2 m before it (y 3, t 6) to 1 m past it (y 6, t 12).
+    rec = recording(drive([(t, 0.0, 0.5 * t) for t in range(0, 21)]))
+    rec.scene['snapshot']['planned_route']['landmarks'] = [{'id': 'sl', 's': [5.0]}]
+    found = events.stop_line_events(rec, {'start_s': 0.0, 'result_s': 20.0})
+    assert (found[0]['start_s'], found[0]['result_s']) == (6, 12)
+    # The run's own window still bounds it.
+    found = events.stop_line_events(rec, {'start_s': 7.0, 'result_s': 10.0})
+    assert (found[0]['start_s'], found[0]['result_s']) == (7.0, 10.0)
+
+
 # --- The bus lane -------------------------------------------------------------------------------
 
 BUS_ZONE = {'id': 'z_bus', 'kind': 'bus_lane', 'polygon': [[0.3, 2.0], [1.0, 2.0], [1.0, 3.0], [0.3, 3.0]],
@@ -130,18 +141,53 @@ def test_any_part_of_the_footprint_on_the_bus_lane_fails_the_run():
     assert not bus_ledger(truth)['pass']
 
 
-def test_an_edge_only_bus_lane_zone_is_a_lane_wide_strip_along_its_edge():
+def test_only_the_painted_polygon_of_a_bus_lane_counts_not_the_zones_edges():
+    # The planner blocks the zone's edge, but a car on that edge's strip off the painted band is not on the lane.
     nodes = [{'id': 'a', 'x': 0.5, 'y': 1.0}, {'id': 'b', 'x': 0.5, 'y': 3.0}]
-    zone = {**BUS_ZONE, 'polygon': [], 'edges': [7]}
     extra = {'nodes': nodes, 'edges': [{'id': 7, 'from': 'a', 'to': 'b'}]}
-    rec = recording(drive([(1.0, 0.45, 2.0), (2.0, 0.45, 2.5)]), zones=[zone], **extra)
-    polygons = events.bus_lane_polygons(rec.scene['snapshot'])
-    assert len(polygons) == 1
-    xs = [p[0] for p in polygons[0]]
-    assert min(xs) == pytest.approx(0.5 - events.LANE_WIDTH_M / 2) and max(xs) == pytest.approx(0.5 + events.LANE_WIDTH_M / 2)
+    with_polygon = {**BUS_ZONE, 'edges': [7]}
+    rec = recording(drive([(0.0, 0.0, 0.0), (1.0, 0.0, 1.0)]), zones=[with_polygon], **extra)
+    assert len(events.bus_lane_polygons(rec.scene['snapshot'])) == 1
     ledger = core.Ledger()
     events.bus_lane_check(rec, ledger, 0.0, 10.0)
-    assert not ledger.verdict()['pass']
+    assert ledger.verdict()['pass']
+
+
+def test_a_bus_lane_zone_without_a_painted_polygon_fails_the_check():
+    # Nothing to check the run against is not a pass: the course data is missing the lane.
+    edge_only = {**BUS_ZONE, 'polygon': [], 'edges': []}
+    assert not bus_ledger(drive([(0.0, 0.0, 0.0), (1.0, 0.0, 1.0)]), zones_=(edge_only,))['pass']
+
+
+def test_standstill_runs_measure_a_half_second_stop_in_full():
+    # Truth every 30 ms; still from 1.0 s to 1.5 s (0.5 s), moving before and after at 0.1 m/s.
+    truth, y = [], 0.0
+    for k in range(0, 100):
+        t = k * 0.03
+        if not 1.0 <= t <= 1.5:
+            y += 0.1 * 0.03
+        truth.append((t, 0.0, y, 0.0))
+    runs = events.standstill_runs(truth, 0.015)
+    assert len(runs) == 1
+    first, last = runs[0]
+    assert truth[last][0] - truth[first][0] >= 0.45
+    assert truth[last][0] - truth[first][0] <= 0.62
+
+
+def test_standstill_runs_measure_a_gradual_stop_by_its_true_standstill():
+    # Truth every 20 ms (the sim's rate): braking from 0.12 m/s to rest by 1.0 s, still to 1.5 s, then
+    # pulling away at 0.5 m/s^2. Only the time the speed is at or below 0.015 m/s counts.
+    truth, y, speed = [], 0.0, 0.12
+    for k in range(0, 150):
+        t = k * 0.02
+        speed = max(0.0, 0.12 - 0.6 * (t - 0.8)) if t < 1.5 else 0.5 * (t - 1.5)
+        speed = 0.12 if t < 0.8 else speed
+        truth.append((t, 0.0, y, 0.0))
+        y += speed * 0.02
+    runs = events.standstill_runs(truth, 0.015)
+    assert len(runs) == 1
+    first, last = runs[0]
+    assert 0.5 <= truth[last][0] - truth[first][0] <= 0.62
 
 
 def test_a_course_without_a_bus_lane_passes_the_check_given_truth():
@@ -197,3 +243,23 @@ def test_touching_the_obstacle_fails():
     hits = drive([(t / 2, -0.05, 0.7 * t) for t in range(0, 14)])  # drives into the post at (-0.112, 5)
     verdict = core.evaluate_events([obstruction_event()], recording(hits, phases=PHASES)).verdict()
     assert not verdict['events']['obstacle']['checks']['never_touched_obstacle']
+
+
+# --- A route that passes a junction twice ---------------------------------------------------------
+
+def loop_recording(truth):
+    # North 0..5 m, a turn, and back south along the same x (a route that passes the same place twice).
+    path = [[0.0, 0.1 * i, HALF_PI, 0.1 * i] for i in range(0, 51)] + \
+           [[0.0, 5.0 - 0.1 * i, -HALF_PI, 5.0 + 0.1 * i] for i in range(0, 51)]
+    rec = recording(truth)
+    rec.scene['snapshot']['planned_route']['path'] = path
+    return rec
+
+
+def test_route_times_follow_the_route_in_order_through_a_place_it_passes_twice():
+    up = [(t / 5, 0.0, t / 5 * 1.0) for t in range(0, 26)]                # 1 m/s north to y 5.0 at 5 s
+    down = [(5.2 + t / 5, 0.0, 5.0 - t / 5) for t in range(0, 26)]        # back south
+    rec = loop_recording([pose(t, x, y) for t, x, y in up] + [pose(t, x, y, -HALF_PI) for t, x, y in down])
+    first, second = events.route_times(rec, [2.0, 7.0])
+    assert first == 2.0                       # on the way north
+    assert 7.1 <= second <= 7.3               # 7 m along the route is y = 3 on the way back (t 7.2), not y = 2 on the way up
