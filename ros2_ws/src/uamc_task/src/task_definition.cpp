@@ -122,7 +122,8 @@ const std::vector<TaskDefinition> & task_definitions()
       intermediate.reference_sources = {Source::CourseReference};
       intermediate.state_sources = {Source::CourseReference};
       intermediate.handlers = {
-        handler_kind::Crosswalk, handler_kind::Signal, handler_kind::Roundabout, handler_kind::Parking};
+        handler_kind::Crosswalk, handler_kind::Signal, handler_kind::Roundabout, handler_kind::Bypass,
+        handler_kind::Parking};
       intermediate.practice_title = "Intermediate Heat practice";
       intermediate.setup_summary = "Crosswalks, signal, roundabout and parking";
       intermediate.start_id = "start_route";

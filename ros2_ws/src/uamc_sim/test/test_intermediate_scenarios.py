@@ -46,6 +46,27 @@ def test_the_bay_is_free_between_two_parked_cars_in_every_case(snapshot):
         assert 'unknown_bays' not in observer
 
 
+def test_every_case_has_the_static_obstruction_on_the_straight_stretch_off_the_bay_cars(snapshot):
+    manifest = load_manifest('intermediate')
+    config = manifest['intermediate']['obstruction']
+    zone = next(z for z in snapshot['zones'] if z['id'] == config['stretch'])
+    assert zone['kind'] == 'bypass_stretch'
+    nodes = {str(n['id']): n for n in snapshot['nodes']}
+    edges = {e['id']: e for e in snapshot['edges']}
+    # The post stands within the stretch's x range, inside the lane's swept corridor (a car half width
+    # 0.125 m) on the side opposite the oncoming one, and clear of the parked cars.
+    x0, x1 = (nodes[str(edges[zone['edges'][i]][end])]['x'] for i, end in ((0, 'from'), (-1, 'to')))
+    assert x1 + 0.5 < config['pose'][0] < x0 - 1.0
+    lane_y = nodes[str(edges[zone['edges'][2]]['from'])]['y']
+    assert 0.0 < lane_y - config['pose'][1] < 0.125
+    for case in intermediate_scenarios.CASES:
+        routed = intermediate_scenarios.manifest_for_case(manifest, snapshot, case)
+        assert routed['route_obstacles'] == [{key: config[key] for key in ('name', 'pose', 'size_m')}]
+        for car in routed['parked_cars']:
+            assert abs(car['pose'][0] - config['pose'][0]) > 1.0
+    assert 'route_obstacles' not in manifest
+
+
 def test_only_the_crosswalk_case_has_someone_on_a_crosswalk_and_they_leave(snapshot):
     manifest = load_manifest('intermediate')
     config = manifest['intermediate']

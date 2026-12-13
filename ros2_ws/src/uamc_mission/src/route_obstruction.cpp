@@ -1,0 +1,155 @@
+#include "route_obstruction.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+#include "tf2/LinearMath/Transform.h"
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
+#include "uamc_assessment/angle.hpp"
+
+namespace uamc
+{
+namespace
+{
+using uamc_assessment::Coverage;
+
+// The same tolerances as Basic's departure (`basic_course.cpp`): the checked path is rebuilt when the
+// car moved or the route alignment shifted beyond them.
+constexpr double DEPARTURE_DRIFT_M = 0.004;
+constexpr double REALIGN_LATERAL_M = 0.008;
+constexpr double REALIGN_HEADING_RAD = 0.04;
+// The window of route positions the car is looked for in (the route may pass a place twice).
+constexpr double PROJECTION_WINDOW_M = 1.0;
+constexpr const char * KEEP_OUT_REFUSAL = "Bypass would enter the bus lane, a crosswalk or a junction";
+}  // namespace
+
+RouteObstruction::RouteObstruction(
+  rclcpp::Node & node, tf2_ros::Buffer & transforms, const uamc_course::ArcLengthPath & path,
+  Config config, Steering steering)
+: path_(path), config_(std::move(config)), steering_(std::move(steering)), transforms_(transforms)
+{
+  scan_sub_ = node.create_subscription<sensor_msgs::msg::LaserScan>(
+    "/scan", rclcpp::SensorDataQoS(), [this](sensor_msgs::msg::LaserScan::ConstSharedPtr message) {
+      scan_.update(message, message->header.stamp);
+    });
+}
+
+void RouteObstruction::reset()
+{
+  still_since_ns_.reset();
+  candidate_.reset();
+}
+
+uamc_assessment::ScanTransform RouteObstruction::scan_transform(
+  const sensor_msgs::msg::LaserScan & scan) const
+{
+  const auto transform = transforms_.lookupTransform(
+    "base_link", scan.header.frame_id, rclcpp::Time(scan.header.stamp));
+  tf2::Transform base_from_scan;
+  tf2::fromMsg(transform.transform, base_from_scan);
+  const auto & origin = base_from_scan.getOrigin();
+  const auto & basis = base_from_scan.getBasis();
+  return {origin.x(), origin.y(), {{
+      {basis[0][0], basis[0][1], basis[0][2]},
+      {basis[1][0], basis[1][1], basis[1][2]},
+      {basis[2][0], basis[2][1], basis[2][2]}}}};
+}
+
+void RouteObstruction::observe(
+  std::int64_t now_ns, double route_s_m, const std::optional<MeasuredMotion> & motion,
+  const RouteBypassHandler & live, RouteEvidence & evidence)
+{
+  if (!motion || motion->speed_mps > config_.standstill_speed_mps) {
+    still_since_ns_.reset();
+  } else if (!still_since_ns_) {
+    still_since_ns_ = motion->stamp_ns;
+  }
+  if (live.phase() == RouteBypassPhase::Watch) {
+    candidate_.reset();
+  }
+  if (!scan_.current(now_ns, config_.sensor_timeout_s) || (*scan_.value)->header.frame_id.empty() ||
+    (*scan_.value)->ranges.empty())
+  {
+    return;
+  }
+  const auto & scan = **scan_.value;
+  double x, y, yaw;
+  uamc_assessment::ScanTransform base_from_scan;
+  try {
+    const auto car = transforms_.lookupTransform("map", "base_link", tf2::TimePointZero);
+    x = car.transform.translation.x;
+    y = car.transform.translation.y;
+    const auto & q = car.transform.rotation;
+    yaw = uamc_assessment::yaw_from_quaternion(q.x, q.y, q.z, q.w);
+    base_from_scan = scan_transform(scan);
+  } catch (const tf2::TransformException &) {
+    return;
+  }
+  const uamc_assessment::Scan ranges{scan.angle_min, scan.angle_increment, scan.range_min,
+    scan.range_max, scan.ranges};
+  const auto projection = path_.project(
+    x, y, std::max(0.0, route_s_m - PROJECTION_WINDOW_M), route_s_m + PROJECTION_WINDOW_M);
+  const double heading_error = uamc_assessment::wrap_angle(yaw - projection.psi);
+  const auto alignment = route_alignment(projection.d, heading_error);
+  evidence.scan_current = true;
+  evidence.route_aligned = std::abs(projection.d) <= config_.aligned_lateral_m &&
+    std::abs(heading_error) <= config_.aligned_heading_rad;
+  const auto straight = uamc_assessment::assess(
+    ranges, base_from_scan, config_.footprint, 0.0, config_.horizon_m);
+  if (straight.coverage == Coverage::Occupied && std::isfinite(straight.contact_travel_m) &&
+    straight.contact_travel_m > 0.0)
+  {
+    evidence.obstacle_contact_m = straight.contact_travel_m;
+  }
+  const std::int64_t scan_ns = stamp_ns(scan.header.stamp);
+  const bool at_standstill = still_since_ns_ && scan_ns >= *still_since_ns_;
+
+  if (live.phase() == RouteBypassPhase::Bypass) {
+    if (candidate_ && alignment) {
+      const double progress = std::max(0.0, route_s_m - live.departure_s_m());
+      evidence.bypass_length_m = candidate_->reference.path().back().progress_m;
+      evidence.bypass_steering_rad = steering_(
+        candidate_->reference.tracking_points(progress, *alignment), now_ns, true);
+    }
+    return;
+  }
+  if (!evidence.obstacle_contact_m || *evidence.obstacle_contact_m > config_.departure_contact_m ||
+    !at_standstill || !alignment)
+  {
+    return;
+  }
+  const auto drifted = [&](const LaneAlignment & checked) {
+      return std::abs(alignment->center_y_m - checked.center_y_m) > REALIGN_LATERAL_M ||
+             std::abs(alignment->yaw_rad - checked.yaw_rad) > REALIGN_HEADING_RAD;
+    };
+  if (candidate_ && (route_s_m - candidate_->origin_s_m > DEPARTURE_DRIFT_M || drifted(candidate_->checked))) {
+    candidate_.reset();
+  }
+  if (!candidate_) {
+    auto reference = BypassReference::make(*alignment, config_.max_curvature, config_.geometry);
+    if (!reference) {
+      return;
+    }
+    Candidate candidate{std::move(*reference), *alignment, route_s_m, {x, y, yaw}, std::nullopt};
+    if (bypass_enters(candidate.reference.path(), config_.footprint, candidate.pose, config_.keep_out)) {
+      candidate.refusal = KEEP_OUT_REFUSAL;
+    }
+    candidate_ = std::move(candidate);
+  }
+  evidence.bypass_refusal = candidate_->refusal.value_or(nullptr);
+  if (candidate_->refusal) {
+    return;
+  }
+  if (scan_ns != candidate_->scan_stamp_ns) {
+    candidate_->coverage = uamc_assessment::assess_path(
+      ranges, base_from_scan, config_.footprint, candidate_->reference.path()).coverage;
+    candidate_->scan_stamp_ns = scan_ns;
+  }
+  evidence.bypass = candidate_->coverage;
+  evidence.bypass_stamp_ns = candidate_->scan_stamp_ns;
+  evidence.bypass_length_m = candidate_->reference.path().back().progress_m;
+  evidence.bypass_steering_rad = steering_(
+    candidate_->reference.tracking_points(0.0, candidate_->checked), now_ns, false);
+}
+}  // namespace uamc

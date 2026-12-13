@@ -36,7 +36,7 @@ def test_the_registry_file_names_the_handlers_of_each_task():
     assert entries['obstacle_stop']['handlers'] == ['obstacle_stop']
     assert entries['basic_heat']['handlers'] == ['stop_line', 'crosswalk', 'bypass', 'finish_marker']
     assert entries['signal_junction']['handlers'] == ['signal', 'route_finish']
-    assert entries['intermediate']['handlers'] == ['crosswalk', 'signal', 'roundabout', 'parking']
+    assert entries['intermediate']['handlers'] == ['crosswalk', 'signal', 'roundabout', 'bypass', 'parking']
 
 
 def test_the_bay_pose_criteria_come_from_the_parking_task_definition():

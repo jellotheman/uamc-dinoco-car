@@ -99,6 +99,15 @@ def test_parked_cars_of_the_manifest_stand_as_static_boxes_in_a_course_scene(tmp
     assert not [m for m in plain.findall('model') if m.attrib['name'].startswith('parked_')]
 
 
+def test_route_obstacles_of_the_manifest_stand_as_static_boxes_in_a_course_scene(tmp_path):
+    boxes = [{'name': 'route_obstacle', 'pose': [4.0, 0.1, 0.0], 'size_m': [0.03, 0.014, 0.31]}]
+    world, _ = write(tmp_path, man={**manifest(), 'route_obstacles': boxes})
+    post = model(world, 'route_obstacle')
+    assert post.find('static').text == 'true'
+    assert pose(post) == pytest.approx([4.0, 0.1, 0.155, 0.0, 0.0, 0.0])
+    assert post.find('link/collision/geometry/box/size').text.split() == ['0.03', '0.014', '0.31']
+
+
 def test_sign_face_carries_the_texture_and_looks_at_the_car(tmp_path):
     world, _ = write(tmp_path)
     face = next(v for v in model(world, 'sign_sg').find('link').findall('visual')

@@ -46,7 +46,14 @@
   "intermediate": {
     "comment": "The Intermediate run (T12): the connected route above from its start, yielding at each crosswalk on it, through the signal, round the roundabout (exit at node 333) and into the parking block's bay (bay_s2, between two parked cars), where the run finishes; the route runs on past the bays only because the maneuver needs road beyond the bay, and its last crosswalk (cw_bottom_road) lies beyond the finish. In the crosswalk case someone is on this crosswalk until crosswalk_clear_s of sim time (a pedestrian who crosses and leaves), long after the car holds outside it (intermediate_scenarios).",
     "crosswalk": "cw_junction_south",
-    "crosswalk_clear_s": 45.0
+    "crosswalk_clear_s": 45.0,
+    "obstruction": {
+      "comment": "The static obstruction of REQ-ROUTE-05 (T12): a thin post like Basic's on the bottom road's straight stretch (overlay zone z_bypass_bottom_road, edges 1272 to 1263), 0.112 m to the left of the lane centre like Basic's in-path post, so the car holds short of it and passes it on the oncoming (right) side. The pose is (x, y, yaw) in course metres; the lane centre there is y 0.93. Every case of the run has it.",
+      "stretch": "z_bypass_bottom_road",
+      "name": "route_obstacle",
+      "pose": [14.0, 0.818, 0.0],
+      "size_m": [0.03, 0.014, 0.31]
+    }
   },
   "scored_landmarks": {
     "comment": "The overlay landmarks the T6c scorer expects the car to cross, in route order (a stop line, signs and the two bays). Each is one event keyed by its overlay ID; a later ticket adds events of other kinds here.",

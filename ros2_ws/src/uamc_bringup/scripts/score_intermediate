@@ -5,18 +5,27 @@ One run, scored by the evaluators of its parts and keyed by overlay IDs: each cr
 route before the bay (`route_crosswalk`), the signal (`signal_junction`), the roundabout entry
 and exit (`roundabout`) and the parking bay (`parking`). The probe's hold, if any, belongs to the
 crosswalk in the `crosswalk` case and to the signal in `red_green`. No hold may leave the car on a
-crosswalk (`no_hold_on_crosswalk`, T12 rules).
+crosswalk (`no_hold_on_crosswalk`, T12 rules) and the car never drives on the bus lane
+(`never_on_bus_lane`).
 """
 from argparse import ArgumentParser
 import json
 from pathlib import Path
 
-from uamc_bringup import crosswalk_events, parking_events, roundabout_events, signal_events  # noqa: F401
+from uamc_bringup import (  # noqa: F401
+    crosswalk_events, parking_events, roundabout_events, route_events, signal_events)
 from uamc_bringup.scorer_core import Ledger, bracket, evaluate_events, open_recording, stamp
 
 MAX_TRUTH_GAP_S = 0.2
 # The mission's crosswalk release window (uamc_mission kCrosswalkReleaseWindowM), in metres.
 CROSSWALK_RELEASE_WINDOW_M = 1.5
+# The Basic bypass numbers the mission uses on a route (BypassGeometry, route_bypass_hold_distance_m):
+# the hold distance before the obstacle, the passing offset (half of it must be seen), and where the car
+# is back on the route after the obstacle (the 2.55 m bypass ends 1.75 m past it, with margin).
+OBSTRUCTION_HOLD_DISTANCE_M = 0.5
+MIN_BYPASS_OFFSET_M = 0.05
+RETURN_BY_M = 1.95
+RETURN_TOLERANCE_M = 0.05
 
 
 def route_exit(snapshot, roundabout):
@@ -88,8 +97,15 @@ def score(directory, trace):
             event['start_s'] = held['hold_end_s']
         crosswalks.append(event)
 
+    stops = route_events.stop_line_events(recording, common)
+    config = manifest['intermediate']['obstruction']
+    obstruction = {**common, 'id': config['stretch'], 'kind': 'route_obstruction', 'obstacle': config,
+                   'stretch_s': route_events.zone_stretch_s(snapshot, config['stretch']),
+                   'hold_distance_m': OBSTRUCTION_HOLD_DISTANCE_M, 'min_offset_m': MIN_BYPASS_OFFSET_M,
+                   'return_by_m': RETURN_BY_M, 'return_tolerance_m': RETURN_TOLERANCE_M}
     parking = {**common, 'id': bay_id, 'kind': 'parking', 'case': 'free'}
-    ledger = evaluate_events([*crosswalks, signal, ring, parking], recording, Ledger())
+    ledger = evaluate_events([*crosswalks, *stops, signal, ring, obstruction, parking], recording, Ledger())
+    route_events.bus_lane_check(recording, ledger, begin, end)
     signal_events.junction_checks(signal, trace, recording, ledger)
 
     truth_times = sorted((stamp(m.header),) for m in recording.messages('/sim/truth'))

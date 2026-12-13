@@ -57,6 +57,14 @@ inline double along_track(const std::optional<RouteCursor> & route, double odome
   return route ? route->route_s_m : odometry_progress_m;
 }
 
+// How fast to approach a place the car must stop short of (`target_m` before it, `distance_m` away
+// now): slow in proportion to the distance still to go, never below creep. The one approach profile
+// of the Basic handlers and the route bypass.
+inline double approach_speed(double cruise_mps, double distance_m, double target_m)
+{
+  return std::min(cruise_mps, std::max(0.045, 1.3 * (distance_m - target_m)));
+}
+
 struct Proposal
 {
   std::string handler;

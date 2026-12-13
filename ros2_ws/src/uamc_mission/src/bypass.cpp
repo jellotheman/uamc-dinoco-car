@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <initializer_list>
 #include <iterator>
+#include <utility>
 
 namespace uamc
 {
@@ -69,7 +71,77 @@ BypassTrackingPoint to_base(double x, double y, LaneAlignment lane)
   const double lateral = y + lane.center_y_m * c;
   return {x * c - lateral * s, x * s + lateral * c};
 }
+
+// Whether two convex polygons share any area (separating axis test; touching is not overlap).
+bool convex_overlap(const std::vector<std::array<double, 2>> & first,
+  const std::vector<std::array<double, 2>> & second)
+{
+  for (const auto * polygon : {&first, &second}) {
+    for (std::size_t i = 0; i < polygon->size(); ++i) {
+      const auto & a = (*polygon)[i];
+      const auto & b = (*polygon)[(i + 1) % polygon->size()];
+      const double axis_x = a[1] - b[1];
+      const double axis_y = b[0] - a[0];
+      double low[2] = {INFINITY, INFINITY};
+      double high[2] = {-INFINITY, -INFINITY};
+      int which = 0;
+      for (const auto * other : {&first, &second}) {
+        for (const auto & p : *other) {
+          const double value = p[0] * axis_x + p[1] * axis_y;
+          low[which] = std::min(low[which], value);
+          high[which] = std::max(high[which], value);
+        }
+        ++which;
+      }
+      if (high[0] <= low[1] || high[1] <= low[0]) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 }  // namespace
+
+std::optional<LaneAlignment> route_alignment(double lateral_m, double heading_error_rad)
+{
+  if (!std::isfinite(lateral_m) || !std::isfinite(heading_error_rad)) {
+    return std::nullopt;
+  }
+  const double cosine = std::cos(heading_error_rad);
+  if (!(cosine > 0.5)) {
+    return std::nullopt;
+  }
+  // The route's line through the point `lateral_m` to the car's right, seen at the car's x = 0.
+  const LaneAlignment lane{-lateral_m / cosine, -heading_error_rad};
+  return usable_lane(lane) ? std::optional<LaneAlignment>(lane) : std::nullopt;
+}
+
+bool bypass_enters(
+  const std::vector<uamc_assessment::PathSample> & path, const uamc_assessment::Footprint & footprint,
+  const CoursePose & car, const std::vector<KeepOutPolygon> & keep_out)
+{
+  const double car_cos = std::cos(car.yaw);
+  const double car_sin = std::sin(car.yaw);
+  for (const auto & sample : path) {
+    const double cosine = std::cos(sample.yaw_rad);
+    const double sine = std::sin(sample.yaw_rad);
+    std::vector<std::array<double, 2>> corners;
+    for (const auto & [along, across] : {std::pair{footprint.front, footprint.half_width},
+        std::pair{footprint.front, -footprint.half_width}, std::pair{-footprint.rear, -footprint.half_width},
+        std::pair{-footprint.rear, footprint.half_width}})
+    {
+      const double x = sample.x_m + along * cosine - across * sine;
+      const double y = sample.y_m + along * sine + across * cosine;
+      corners.push_back({car.x + x * car_cos - y * car_sin, car.y + x * car_sin + y * car_cos});
+    }
+    for (const auto & zone : keep_out) {
+      if (convex_overlap(corners, zone)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 std::optional<BypassReference> BypassReference::make(
   LaneAlignment lane, double max_curvature, BypassGeometry geometry)

@@ -404,6 +404,6 @@ bool BasicRunState::prior_conflict_denied(
 
 double BasicRunState::approach_speed(double distance, double target) const
 {
-  return std::min(limits.cruise_speed_mps, std::max(0.045, 1.3 * (distance - target)));
+  return uamc::approach_speed(limits.cruise_speed_mps, distance, target);
 }
 }  // namespace uamc

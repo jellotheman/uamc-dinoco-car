@@ -1,6 +1,7 @@
 #ifndef UAMC_MISSION__BYPASS_HPP_
 #define UAMC_MISSION__BYPASS_HPP_
 
+#include <array>
 #include <optional>
 #include <vector>
 
@@ -61,6 +62,33 @@ private:
   std::vector<uamc_assessment::PathSample> lane_path_;
   std::vector<uamc_assessment::PathSample> departure_path_;
 };
+
+// --- The bypass on a route (T12) -----------------------------------------------------------------
+// A route task builds the same `BypassReference` from the course route in place of the camera's lane,
+// so one owner makes the maneuver for both. These are the route-side inputs and the keep-out rule.
+
+// The lane alignment of the route's centre line, in the rear-axle frame, for a car at signed lateral
+// offset `lateral_m` from the route (left positive) with heading `heading_error_rad` (car minus route
+// heading) on a straight stretch of it. None for a heading the bypass cannot build from.
+std::optional<LaneAlignment> route_alignment(double lateral_m, double heading_error_rad);
+
+// A convex polygon in the course frame, metres.
+using KeepOutPolygon = std::vector<std::array<double, 2>>;
+
+// The car's rear axle in the course frame.
+struct CoursePose
+{
+  double x;
+  double y;
+  double yaw;
+};
+
+// Whether the car footprint, driving the bypass `path` (samples in the frame of the departure pose
+// `car`), overlaps any keep-out polygon: the bus lane, a crosswalk, a junction. A bypass that would
+// enter one is never driven; the handler holds instead.
+bool bypass_enters(
+  const std::vector<uamc_assessment::PathSample> & path, const uamc_assessment::Footprint & footprint,
+  const CoursePose & car, const std::vector<KeepOutPolygon> & keep_out);
 }  // namespace uamc
 
 #endif  // UAMC_MISSION__BYPASS_HPP_

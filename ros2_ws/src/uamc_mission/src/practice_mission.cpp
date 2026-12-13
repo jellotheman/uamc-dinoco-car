@@ -30,7 +30,9 @@
 #include "uamc_mission/crosswalk_route.hpp"
 #include "uamc_mission/parking_handler.hpp"
 #include "uamc_mission/roundabout_handler.hpp"
+#include "uamc_mission/route_bypass.hpp"
 #include "uamc_mission/route_steps.hpp"
+#include "route_obstruction.hpp"
 #include "uamc_mission/signal_handler.hpp"
 #include "uamc_mission/signal_observations.hpp"
 #include "uamc_mission/route_progress_cursor.hpp"
@@ -106,13 +108,15 @@ public:
     }
     namespace kinds = uamc::task::handler_kind;
     const bool qualification_rules = task_->has_handler(kinds::ObstacleStop);
-    const bool course_rules = task_->has_handler(kinds::StopLine) || task_->has_handler(kinds::Bypass);
     const bool signal_rules = task_->has_handler(kinds::Signal);
     // The route tasks (signal, roundabout, parking and the Intermediate run that composes them) drive
     // the course reference with their own handlers.
     const bool parking_rules = task_->has_handler(kinds::Parking);
     const bool roundabout_rules = task_->has_handler(kinds::Roundabout);
     const bool route_rules = signal_rules || roundabout_rules || parking_rules;
+    // Basic's own bypass (and stop line) policy; a route task's bypass is the route's (T12).
+    const bool course_rules = task_->has_handler(kinds::StopLine) ||
+      (task_->has_handler(kinds::Bypass) && !route_rules);
     if (static_cast<int>(qualification_rules) + static_cast<int>(course_rules) +
       static_cast<int>(route_rules) != 1) {
       throw std::invalid_argument("Practice task handlers match neither course policy");
@@ -213,6 +217,7 @@ public:
       route_finish_tolerance_m_ = declare_parameter("route_finish_tolerance_m", 0.20);
       footprint_front_m_ = declare_parameter<double>("footprint_front");
       footprint_rear_m_ = declare_parameter<double>("footprint_rear");
+      footprint_half_width_m_ = declare_parameter<double>("footprint_half_width");
       if (!std::isfinite(footprint_front_m_) || footprint_front_m_ <= 0.0 ||
         !std::isfinite(footprint_rear_m_) || footprint_rear_m_ <= 0.0 ||
         !std::isfinite(route_finish_tolerance_m_) || route_finish_tolerance_m_ <= 0.0 ||
@@ -221,6 +226,9 @@ public:
       }
       if (parking_rules) {
         setup_parking();
+      }
+      if (has_bypass) {
+        setup_route_bypass();
       }
       compose_route_sequence();
       route_sub_ = create_subscription<uamc_interfaces::msg::RouteProgress>(
@@ -248,8 +256,10 @@ public:
           zones_.update(message, message.header.stamp);
         });
     }
-    if (course_rules) {
+    if (has_bypass) {
       bypass_adapter_.emplace(bypass_tracker_->reference_frame(), timeout_, lookup);
+    }
+    if (course_rules) {
       basic_course_ = std::make_unique<BasicCourse>(
         *this, tracking_config_,
         [this](const Lane::ConstSharedPtr & message) {
@@ -388,6 +398,9 @@ private:
       steps.push_back({kinds::StopLine, i, stop_line_bindings_[i].line.route_s_m, hold_s});
       yield_zone_ids_.push_back(stop_line_bindings_[i].zone_id);
     }
+    for (std::size_t i = 0; i < bypass_stretches_.size(); ++i) {
+      steps.push_back({kinds::Bypass, i, bypass_stretches_[i].begin_s_m});
+    }
     if (parking_binding_) {
       // Where the parking handler begins: the front bumper by which the bay must have been seen.
       const double inspect_m = parking_binding_->inspect_s_m + footprint_front_m_;
@@ -411,13 +424,72 @@ private:
     route_sequence_ = route_sequence(listed, std::move(steps));
   }
 
+  // The route's obstruction bypass (T12): the stretches of the route where an obstruction may be
+  // passed, the same bypass geometry Basic uses, and the scan side that checks it.
+  void setup_route_bypass()
+  {
+    bypass_stretches_ = bypass_stretches(*route_->course, *route_->path);
+    if (bypass_stretches_.empty()) {
+      throw std::invalid_argument("Route task lists a bypass but its route has no bypass stretch");
+    }
+    BypassGeometry geometry;
+    geometry.offset_m = declare_parameter("route_bypass_offset_m", geometry.offset_m);
+    geometry.length_m = declare_parameter("route_bypass_length_m", geometry.length_m);
+    geometry.shift_out_end_m = declare_parameter("route_bypass_shift_out_end_m", geometry.shift_out_end_m);
+    geometry.return_start_m = declare_parameter("route_bypass_return_start_m", geometry.return_start_m);
+    geometry.side = course_.bypass_side();
+    route_bypass_config_.cruise_mps = drive_limits_.cruise_speed_mps;
+    route_bypass_config_.hold_distance_m = declare_parameter(
+      "route_bypass_hold_distance_m", route_bypass_config_.hold_distance_m);
+    RouteObstruction::Config config;
+    config.geometry = geometry;
+    config.footprint = {footprint_front_m_, footprint_rear_m_, footprint_half_width_m_};
+    config.max_curvature = std::tan(tracking_config_.max_steering_rad) / tracking_config_.wheelbase_m;
+    config.horizon_m = declare_parameter("route_bypass_horizon_m", config.horizon_m);
+    config.departure_contact_m = route_bypass_config_.hold_distance_m + 0.10;
+    config.sensor_timeout_s = timeout_;
+    config.standstill_speed_mps = drive_limits_.standstill_speed_mps;
+    config.keep_out = bypass_keep_out(*route_->course);
+    if (!(route_bypass_config_.hold_distance_m > 0.0) || !(config.horizon_m > config.departure_contact_m) ||
+      !BypassReference::make({0.0, 0.0}, config.max_curvature, geometry))
+    {
+      throw std::invalid_argument("Invalid route bypass geometry or vehicle profile");
+    }
+    route_obstruction_ = std::make_unique<RouteObstruction>(
+      *this, *transforms_, *route_->path, std::move(config),
+      [this](const std::vector<BypassTrackingPoint> & points, std::int64_t now_ns, bool tracking) {
+        return route_bypass_steering(points, now_ns, tracking);
+      });
+  }
+
+  // The bypass tracker's steering for the route bypass, as Basic's: an odom-frame tracker may bridge
+  // one missed tick while the car drives the bypass.
+  std::optional<double> route_bypass_steering(
+    const std::vector<BypassTrackingPoint> & points, std::int64_t now_ns, bool tracking)
+  {
+    std::vector<BodyPoint> body;
+    body.reserve(points.size());
+    for (const auto & point : points) {
+      body.push_back({point.x, point.y});
+    }
+    const auto tracked = track_reference(*bypass_tracker_, *bypass_adapter_, body, now_ns, now_ns);
+    if (tracked.steering) {
+      bypass_hold_.record(tracked.steering->steering_rad, now_ns);
+      return tracked.steering->steering_rad;
+    }
+    if (tracking && tracked.failure && bypass_tracker_->reference_frame() == ReferenceFrame::Odom) {
+      return bypass_hold_.hold(now_ns, timeout_);
+    }
+    return std::nullopt;
+  }
+
   // The parking task's assigned bay, maneuver tuning and its own reverse tracker (a pure pursuit
   // with a short lookahead; the reverse path is mirrored for it, see `parking_reference`).
   void setup_parking()
   {
     const auto bay_id = declare_parameter("parking_bay", std::string{});
     parking_config_.footprint = {footprint_front_m_, footprint_rear_m_,
-      declare_parameter<double>("footprint_half_width")};
+      footprint_half_width_m_};
     // The finish criteria are the task definition's, the same ones the offline scorer reads.
     parking_config_.finish_clearance_m = task_->finish.bay_min_clearance_m;
     parking_config_.finish_heading_rad = task_->finish.bay_max_heading_rad;
@@ -601,6 +673,10 @@ private:
           if (kind == kinds::RouteFinish) {
             return std::make_unique<RouteFinishHandler>(
               route_->path->length(), route_finish_tolerance_m_, cruise);
+          }
+          if (kind == kinds::Bypass) {
+            return std::make_unique<RouteBypassHandler>(
+              bypass_stretches_.at(route_sequence_[step].binding), route_bypass_config_);
           }
           if (kind == kinds::Parking) {
             return std::make_unique<ParkingHandler>(*parking_binding_, parking_config_);
@@ -922,8 +998,18 @@ private:
     if (zones_.value && !yield_zone_ids_.empty()) {
       evidence.zones = zone_observations(*zones_.value, yield_zone_ids_);
     }
+    // The obstruction's evidence while the bypass handler is the live one.
+    const auto * bypass = route_obstruction_ && !route_runner_->fault_reason() && cursor &&
+      cursor->localised() ? dynamic_cast<const RouteBypassHandler *>(&route_runner_->live()) : nullptr;
+    if (bypass) {
+      route_obstruction_->observe(now_ns, cursor->route_s_m, fresh_motion(now_ns), *bypass, evidence);
+    }
     const auto tick = route_runner_->tick(now_ns, cursor,
       cursor ? cursor->route_s_m : 0.0, evidence, fresh_motion(now_ns), steering.value_or(0.0));
+    // The bypass owns the path while it departs and returns: its steering, not the route's.
+    if (tick.arbiter.path_owner == uamc::task::handler_kind::Bypass && evidence.bypass_steering_rad) {
+      steering = evidence.bypass_steering_rad;
+    }
     auto decision = tick.outcome;
     if (!steering && decision.state == TaskState::Travel) {
       decision.state = TaskState::Hold;
@@ -1184,6 +1270,7 @@ private:
     goal_.reset();
     qualification_.reset();
     route_runner_.reset();
+    if (route_obstruction_) {route_obstruction_->reset();}
     if (basic_course_) {
       basic_course_->end();
     }
@@ -1198,6 +1285,10 @@ private:
   // The route task's handlers in route order (T12), and the zones its yield handlers read.
   std::vector<RouteStep> route_sequence_;
   std::vector<std::string> yield_zone_ids_;
+  std::vector<BypassStretch> bypass_stretches_;
+  RouteBypassConfig route_bypass_config_;
+  std::unique_ptr<RouteObstruction> route_obstruction_;
+  SteeringHold bypass_hold_;
   std::optional<ParkingRoute> parking_binding_;
   ParkingConfig parking_config_;
   std::shared_ptr<Tracker> parking_tracker_;
@@ -1207,6 +1298,7 @@ private:
   std::string route_id_;
   double footprint_front_m_{0.0};
   double footprint_rear_m_{0.0};
+  double footprint_half_width_m_{0.0};
   double route_finish_tolerance_m_{0.20};
   Sample<uamc_interfaces::msg::RouteProgress> route_progress_;
   Sample<uamc_interfaces::msg::SignalObservation> signals_;

@@ -67,7 +67,7 @@ TEST(TaskDefinition, TheIntermediateRunYieldsAtCrosswalksPassesTheSignalAndRingA
   EXPECT_FALSE(task->physical);
   EXPECT_EQ(task->start_id, "start_route");
   EXPECT_EQ(task->handlers, (std::vector<std::string>{handler_kind::Crosswalk, handler_kind::Signal,
-    handler_kind::Roundabout, handler_kind::Parking}));
+    handler_kind::Roundabout, handler_kind::Bypass, handler_kind::Parking}));
   EXPECT_EQ(task->finish.kind, FinishKind::BayPose);
   EXPECT_DOUBLE_EQ(task->finish.bay_min_clearance_m, find_task("parking")->finish.bay_min_clearance_m);
   EXPECT_DOUBLE_EQ(task->finish.bay_max_heading_rad, find_task("parking")->finish.bay_max_heading_rad);

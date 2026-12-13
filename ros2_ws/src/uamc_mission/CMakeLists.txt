@@ -30,6 +30,7 @@ add_library(practice_driving STATIC
   src/reference_adapter.cpp
   src/crosswalk_route.cpp
   src/roundabout_handler.cpp
+  src/route_bypass.cpp
   src/route_driver.cpp
   src/route_steps.cpp
   src/signal_handler.cpp
@@ -43,7 +44,7 @@ target_link_libraries(practice_driving PUBLIC uamc_assessment::uamc_assessment
   uamc_course::uamc_course uamc_task::uamc_task uamc_tracking::tracker_loader)
 
 add_library(practice_mission_node STATIC
-  src/basic_course.cpp src/decision_record.cpp src/practice_mission.cpp
+  src/basic_course.cpp src/decision_record.cpp src/practice_mission.cpp src/route_obstruction.cpp
   src/task_state_publisher.cpp)
 target_compile_features(practice_mission_node PUBLIC cxx_std_17)
 target_include_directories(practice_mission_node PUBLIC include PRIVATE src)
@@ -59,6 +60,9 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(bypass_test test/test_bypass.cpp)
   target_link_libraries(bypass_test practice_driving)
+  ament_add_gtest(route_bypass_test test/test_route_bypass.cpp)
+  target_link_libraries(route_bypass_test practice_mission_node)
+  target_compile_definitions(route_bypass_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
   ament_add_gtest(basic_policy_test test/test_basic_policy.cpp)
   target_link_libraries(basic_policy_test practice_driving)
   ament_add_gtest(qualification_policy_test test/test_qualification_policy.cpp)

@@ -664,6 +664,9 @@ def write_course_world(base, destination, snapshot, manifest, textures, ground=N
         # The parking task's cars in the bays (a case of the manifest; none otherwise).
         for car in world.manifest.get('parked_cars', []):
             _prop(world_el, car)
+        # The Intermediate run's static obstruction on its straight stretch (a case of the manifest).
+        for box in world.manifest.get('route_obstacles', []):
+            _prop(world_el, box)
         if sky:
             backdrop.enable_sky(world_el)
     else:

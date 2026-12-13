@@ -57,6 +57,20 @@ struct RouteEvidence
   std::optional<AxlePose> car;
   std::optional<AxlePose> bay_centre;
   std::optional<double> speed_mps;
+  // The static obstruction on a bypass stretch (RouteBypassHandler). `scan_current`: a fresh range
+  // scan and the car's place on the route are both in hand. `obstacle_contact_m`: how far ahead the
+  // car's swept lane first meets something. `bypass`, `bypass_stamp_ns`, `bypass_length_m` and
+  // `bypass_steering_rad` describe the candidate bypass (BypassReference) the scan was checked
+  // against; `bypass_refusal` names the rule that forbids driving it (null: none). `route_aligned`:
+  // the car is back on the route's line.
+  bool scan_current{false};
+  std::optional<double> obstacle_contact_m;
+  uamc_assessment::Coverage bypass{uamc_assessment::Coverage::Unknown};
+  std::int64_t bypass_stamp_ns{0};
+  std::optional<double> bypass_length_m;
+  std::optional<double> bypass_steering_rad;
+  const char * bypass_refusal{nullptr};
+  bool route_aligned{false};
 
   // The zone's evidence; Unknown and never observed when it is not here.
   ZoneEvidence zone(const std::string & zone_id) const

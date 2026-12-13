@@ -1,0 +1,83 @@
+#ifndef UAMC_MISSION__ROUTE_OBSTRUCTION_HPP_
+#define UAMC_MISSION__ROUTE_OBSTRUCTION_HPP_
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <vector>
+
+#include "rclcpp/rclcpp.hpp"
+#include "sensor_msgs/msg/laser_scan.hpp"
+#include "tf2_ros/buffer.h"
+#include "uamc_assessment/assessment.hpp"
+#include "uamc_course/reference.hpp"
+#include "uamc_mission/bypass.hpp"
+#include "uamc_mission/route_bypass.hpp"
+#include "uamc_mission/signal_handler.hpp"
+#include "uamc_mission/task_policy.hpp"
+#include "uamc_perception/sample.hpp"
+
+namespace uamc
+{
+// The ROS side of the route's obstruction bypass (T12): reads the range scan and the car's place
+// on the route, and fills the obstruction evidence `RouteBypassHandler` decides from. The bypass is
+// the `BypassReference` Basic uses, built from the route's line in place of the camera's lane.
+class RouteObstruction
+{
+public:
+  struct Config
+  {
+    BypassGeometry geometry;
+    uamc_assessment::Footprint footprint;
+    double max_curvature{};
+    double horizon_m{1.2};
+    // The obstruction counts for the bypass departure when its contact is this near (hold + margin).
+    double departure_contact_m{0.6};
+    double sensor_timeout_s{0.35};
+    double standstill_speed_mps{0.015};
+    // The car is back on the route within this lateral and heading error.
+    double aligned_lateral_m{0.03};
+    double aligned_heading_rad{0.10};
+    std::vector<KeepOutPolygon> keep_out;
+  };
+
+  // Tracks the bypass points (the car's frame); `tracking` is true while the car drives the bypass.
+  using Steering = std::function<std::optional<double>(
+      const std::vector<BypassTrackingPoint> &, std::int64_t now_ns, bool tracking)>;
+
+  RouteObstruction(
+    rclcpp::Node & node, tf2_ros::Buffer & transforms, const uamc_course::ArcLengthPath & path,
+    Config config, Steering steering);
+
+  void reset();
+  // Fills the obstruction fields of `evidence` for the live bypass handler.
+  void observe(
+    std::int64_t now_ns, double route_s_m, const std::optional<MeasuredMotion> & motion,
+    const RouteBypassHandler & live, RouteEvidence & evidence);
+
+private:
+  struct Candidate
+  {
+    BypassReference reference;
+    LaneAlignment checked;
+    double origin_s_m;
+    CoursePose pose;
+    std::optional<const char *> refusal;
+    std::int64_t scan_stamp_ns{0};
+    uamc_assessment::Coverage coverage{uamc_assessment::Coverage::Unknown};
+  };
+
+  uamc_assessment::ScanTransform scan_transform(const sensor_msgs::msg::LaserScan & scan) const;
+
+  const uamc_course::ArcLengthPath & path_;
+  Config config_;
+  Steering steering_;
+  tf2_ros::Buffer & transforms_;
+  Sample<sensor_msgs::msg::LaserScan::ConstSharedPtr> scan_;
+  rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
+  std::optional<std::int64_t> still_since_ns_;
+  std::optional<Candidate> candidate_;
+};
+}  // namespace uamc
+
+#endif  // UAMC_MISSION__ROUTE_OBSTRUCTION_HPP_

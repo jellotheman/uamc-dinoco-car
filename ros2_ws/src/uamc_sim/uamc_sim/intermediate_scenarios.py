@@ -6,6 +6,8 @@ roundabout and the parking bay, each set by the case through the owners of its o
 
 - `nominal`: the light is green when reached, the ring and every crosswalk are clear, and the bay is
   free between two parked cars;
+- every case also has the static obstruction (REQ-ROUTE-05): a post on the bottom road's straight
+  stretch (manifest `intermediate.obstruction`), which the car holds short of and passes;
 - `crosswalk`: as nominal, but someone is on the manifest's crosswalk until a sim time (a
   pedestrian who crosses and leaves), so the car holds outside it and then goes;
 - `red_green`: as nominal, but the light is red when reached and turns green.
@@ -29,6 +31,8 @@ def manifest_for_case(manifest, snapshot, case):
     result = signal_scenarios.manifest_for_case(manifest, 'red_green' if case == 'red_green' else 'green')
     parked = parking_scenarios.manifest_for_case(manifest, snapshot, 'free')
     result['parked_cars'] = deepcopy(parked['parked_cars'])
+    obstruction = manifest['intermediate']['obstruction']
+    result['route_obstacles'] = [{key: deepcopy(obstruction[key]) for key in ('name', 'pose', 'size_m')}]
     return result
 
 
