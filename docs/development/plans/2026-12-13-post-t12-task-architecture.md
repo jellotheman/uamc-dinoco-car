@@ -773,3 +773,18 @@ the smoke by a blob size cap (`1890ddc`), then passed (84 s).
 **Merged check:** `test-ros.sh --incremental --packages-above uamc_task`:
 2126 tests, only the known `route_reference_config_test` red;
 `course_task_setup_test` 24/24. Logs: `~/.local/state/uamc/runs/`.
+
+## B5 (GS-a) sim props, done 2026-12-13
+
+Merged as `2ccf90f`; task plan
+[2026-12-13-b5-sim-props.md](2026-12-13-b5-sim-props.md). Truth observer
+zones occupied *from* a sim time (`occupied_from_zones`, `occupied_from_s`,
+`occupied_from_until_s`; S-13) and a static doll-sized pedestrian box with a
+collision taller than the scan plane, placed in a crosswalk by
+`pedestrian_scenarios` (S-12). Both are data-gated: no existing case uses
+them. Checks: `uamc_sim` package 326 tests, pass; pytest 26 pass; the default
+pedestrian point lies inside its zone for all three route crosswalks
+(checked by the coordinator against the B1 recording's `course_view.json`);
+`test-sim.sh course` on the merged branch, pass (87 s). **Unverified:** the
+LiDAR returning the pedestrian in Gazebo; the first scenario that places it
+(B7 to B9) proves it. The worker wrote tests alongside the code, not red first.
