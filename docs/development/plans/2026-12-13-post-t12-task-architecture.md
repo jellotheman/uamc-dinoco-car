@@ -736,6 +736,6 @@ occupied after that point no longer stops the car.
 | `signal` | Run 1: `green` failed at scoring, as the recorder had missed the perception topics (33 of 40 recorded); the drive itself was correct. Run 2: 6/7 passed; `red_green` failed to reach Ready ("Recorder missing, stale or blocked", 33 topics). `red_green` alone: pass (69 s). |
 
 Evidence: `increment-03-evidence/B2/`. **New finding for a diagnose ticket:**
-the recorder sometimes starts without the perception topics (B1: 4 cases, B2:
+the recorder sometimes starts without the perception topics (B1: 3 cases, B2:
 2 cases), so Ready times out or the scorer has no observations. It is not on
 the stage C known-flake list. It needs an owner before B14.
