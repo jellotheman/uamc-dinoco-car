@@ -578,7 +578,7 @@ None of these items changes a ticket's scope by itself. Each needs a decision wi
 | Decision | Proposed direction | Settle with | Done |
 | --- | --- | --- | --- |
 | Traffic side on the arena (D10) | Confirm with the organiser, or at the 16 Dec practice slot, which side the arena drives on and where its stop bars are painted. If it is keep-right, or the bars stay keep-right, move the four unpainted stop lines or switch `traffic_side`: overlay data, not code. Gate any camera stop-line input on a route (AR4, AR7) on this answer. | Organiser answer; then `test_track_paint.py` overlay checks. | ☐ |
-| Local costmap on route tasks | It is started but unread. Decide whether a route task's obstacle handling or RPP should consume it, or leave it as recorded data only. | AR3 or AR7 discussion. | ☐ |
+| Local costmap on route tasks | It is started but unread. Decide whether a route task's obstacle handling or RPP should consume it, or leave it as recorded data only. | AR3 or AR7 discussion. | ☑ B7b `20a6c48`: route tasks read it (bypass clearance, RPP collisions); authority keeps the scan check. |
 | Overhead map paint layer (optional, operator display only) | Draw the committed paint tiles under the graph bands, so the map looks like the camera floor. | User choice; one viewer test. | ☐ |
 
 The map comparison found no track mismatch, so no ticket's evidence is invalidated.
@@ -1044,3 +1044,53 @@ runs and records this costmap, so before the car's tag moves past B7b, re-check
 on the car: Pi CPU (four times the cells), bag size, and floor returns at 2 to
 2.5 m (seen in A6-phys) now inside the obstacle range. Nothing on the car reads
 the costmap until B12.
+
+## B7b (GC, S-16, S-29 guard, S-37) the costmap, done 2026-12-13
+
+Merged as `20a6c48`; task plan [2026-12-13-b7b-costmap.md](2026-12-13-b7b-costmap.md).
+With B7a above, **B7 is done.** Each ticket its own commit:
+
+- T1 (`5b26a71`, fix `9cb4e7f`): the shared costmap window is 6 m (obstacle
+  range 3.0 m, raytrace 3.5 m, profile `physical-2026-12-13-11`, the user's
+  decision recorded under B7a), and route tasks record `/local_costmap/costmap`
+  (optional topic; the replay plays it). `9cb4e7f` updated
+  `test_costmap_synthetic.py`, which hard-coded the 3 m window.
+- T2 (`a013429`): the route bypass reads departure and return clearance from
+  `/local_costmap` (clear, occupied, unknown, stale).
+- T3 (`8159590`): with `tracker:=rpp` on route tasks, RPP checks collisions
+  against a mirror of that costmap. Qualification, Basic and the bypass tracker
+  keep the empty one.
+- T4 (`37af0cf`): new sim case `intermediate bypass_blocked` and scorer check
+  `route_obstruction_refused`.
+- T5 (`e48ef23`, S-16): mission holds with "Obstacle in the lane outside a
+  bypass stretch" (tasks with a route bypass only, today `intermediate`).
+- T6 (`1fc3556`, S-29 guard): the bypass refuses a detected car it cannot
+  class as static; built but off in every task until B10.
+- T7 (`b9dfeda`): S-37 closed in `interface-control.md` and the decisions log.
+
+Plan ticks `180376d`. Authority's own scan stopping check is unchanged. The
+"Local costmap on route tasks" decision row above is ticked. Sim only.
+
+| Check | Result |
+| --- | --- |
+| Tests written first (T1 to T6) | Failed before each edit. T1's first green run had 3 profile tests still carrying the 3 m values; the fixes changed only test data, every check kept. |
+| Rescore of the 22 B1 recordings (branch after T1, T4, T6; merged) | 22/22 byte-identical every time. |
+| `test-ros.sh --incremental --packages-above uamc_tracking_nav2 uamc_mission uamc_sim` (merged) | 2031 tests; only the known `route_reference_config_test` red. On the branch, `mission_authority_contract_test` (`test_sensor_freeze_during_bypass_causes_safe_fault`) failed in T5's parallel and serial pass and passed 3/3 alone: known flake. |
+| `intermediate --cases nominal` | Pass (243 s); no S-16 hold. |
+| `intermediate --cases bypass_blocked` (new) | Pass (182 s): `held_short_of_obstacle`, `never_touched_obstacle`, `never_bypassed`, `refusal_reported` all true. |
+| `intermediate --cases nominal --tracker rpp` | Pass (243 s); RPP controller active, no collision hold. |
+| `quick` (`qual nominal`, `basic nominal`) | Pass (31 s, 62 s): unchanged by the 6 m window. |
+| Recording carries the costmap | `ros2 bag info`: `/local_costmap/costmap`, 368 messages over 221 s. |
+| `test-replay.sh --record` on the nominal recording | Failed on the known T12 item: the replay script stops after 75 s, before the 221 s recording's result. The bag check above is the recording check. |
+
+**Car items (Track A), before the car's tag moves past `20a6c48`:** Pi CPU with
+a 6 m window (14,400 cells), bag size, and floor returns at 2 to 3 m inside the
+new 3.0 m obstacle range. Nothing on the car reads the costmap until B12.
+
+**Unverified.** Whether the costmap is unknown on the bypass path in other
+layouts (the plan's occlusion risk; nominal departed normally). The S-29 guard
+is off, so it is tested by unit cases only. The replay's 75 s limit still needs
+an owner (T12 open item).
+
+Evidence: `increment-03-evidence/B7a/`, `B7b/` (`sim/`, `sim-rpp/`,
+`sim-quick/`). Logs: `~/.local/state/uamc/runs/*B7a*`, `*B7b*`.
