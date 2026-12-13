@@ -44,8 +44,9 @@ rpp:
     interpolate_curvature_after_goal: false
     transform_tolerance: 0.1
   costmap:
-    # No `plugins`: the host always starts the costmap with none (RPP needs a live costmap
-    # around the robot, not obstacles), and a ROS parameters file cannot hold an empty list.
+    # No `plugins`: the host starts the costmap with none, unless the launch gives it the local costmap
+    # to mirror (route tasks, B7) (RPP needs a live costmap around the robot), and a ROS parameters file
+    # cannot hold an empty list.
     global_frame: odom
     robot_base_frame: base_link
     rolling_window: true

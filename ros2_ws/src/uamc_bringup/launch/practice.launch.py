@@ -535,8 +535,12 @@ def assemble(context):
     if mission_trackers['tracker'] == NAV2_HOST_CLASS:
         tracker_file = record_dir / 'tracker_lane.yaml'
         # The instance name must be mission's TrackerConfig name for the lane tracker.
+        # A route task with the LiDAR on gives its RPP lane tracker the local costmap to check collisions
+        # against (B7); the bypass tracker and every other task keep the empty costmap.
+        collision = ({'topic': LOCAL_COSTMAP_TOPIC, 'resolution': settings['local_costmap']['resolution_m']}
+                     if tasks.route(task) and effective.lidar else None)
         write_parameters_file(settings['trackers']['lane']['entry'], 'lane', tracker_file,
-                              use_sim_time=True)
+                              use_sim_time=True, collision_costmap=collision)
         mission_trackers['tracker_parameters_file'] = str(tracker_file)
     if mission_trackers['bypass_tracker'] == NAV2_HOST_CLASS:
         bypass_file = record_dir / 'tracker_bypass.yaml'

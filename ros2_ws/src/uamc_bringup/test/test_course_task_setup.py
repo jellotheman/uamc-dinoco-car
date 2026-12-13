@@ -145,3 +145,14 @@ def test_route_tasks_record_the_local_costmap_and_do_not_require_it(
     monitor, = (call.kwargs for call in nodes if call.kwargs['executable'] == 'session_monitor')
     assert ('/local_costmap/costmap' in topics) == tasks.route(task)
     assert '/local_costmap/costmap' not in monitor['parameters'][0]['required_topics']
+
+
+@pytest.mark.parametrize('task,argument,case,mirrored', [
+    ('obstacle_stop', None, 'normal', False), ('intermediate', 'intermediate_case', 'nominal', True)])
+def test_with_rpp_only_a_route_task_mirrors_the_local_costmap_for_collisions(
+        tmp_path, monkeypatch, task, argument, case, mirrored):
+    launched(tmp_path, monkeypatch, task, argument, case, tracker='rpp')
+    lane_file, = (tmp_path / 'recordings').glob('*/tracker_lane.yaml')
+    host = yaml.safe_load(lane_file.read_text())['/tracker/lane']['ros__parameters']
+    assert ('costmap_mirror_topic' in host) == mirrored
+    assert host['FollowPath']['use_collision_detection'] is mirrored

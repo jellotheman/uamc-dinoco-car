@@ -131,6 +131,19 @@ def test_the_parameters_file_has_a_section_per_node(rpp):
     assert host['FollowPath'] == PLAN_TABLE and host['use_sim_time'] is True
     assert content['/tracker/lane_costmap']['ros__parameters']['use_sim_time'] is True
 
+def test_a_collision_costmap_makes_the_host_mirror_it_and_rpp_check_collisions(rpp):
+    content = parameters_file_content(rpp, 'lane', use_sim_time=True, collision_costmap={
+        'topic': '/local_costmap/costmap', 'resolution': 0.05})
+    host = content['/tracker/lane']['ros__parameters']
+    assert host['costmap_mirror_topic'] == '/local_costmap/costmap'
+    assert host['FollowPath']['use_collision_detection'] is True
+    assert content['/tracker/lane_costmap']['ros__parameters']['resolution'] == 0.05
+    plain = parameters_file_content(rpp, 'lane', use_sim_time=True)
+    assert 'costmap_mirror_topic' not in plain['/tracker/lane']['ros__parameters']
+    assert plain['/tracker/lane']['ros__parameters']['FollowPath'] == PLAN_TABLE
+    assert plain['/tracker/lane_costmap']['ros__parameters']['resolution'] == 0.1
+    assert rpp['controller']['use_collision_detection'] is False  # the entry is not changed
+
 
 def die_with_parent():
     """Linux: SIGKILL the child if the test process dies, so no node outlives a crash."""
