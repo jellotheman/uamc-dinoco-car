@@ -82,8 +82,7 @@ the operating scenarios and acceptance criteria in the [design overview](../../d
 Increment 3 (Intermediate Heat) added four packages and extended several. It is
 **partial**: stages S, A and B are done in simulation and replay (stage B: white
 marks, the 2-D detector node, the camera observation node, the dataset generator and
-the Kaggle training script; the trained detector's hold-out table is pending, see
-[detector training](uamc_sim/training/README.md): lights meet their target, signs do not); the junction,
+the Kaggle training script; the [verified detector hold-out](../../docs/wiki/2026-12-13-verified-detector-training.md) meets its provisional targets; closed-loop detection remains open); the junction,
 roundabout, parking and end-to-end Intermediate run (T9–T12) are built in sim with open items, and the car checks are not built. None of it is
 physical evidence. See the
 [plan](../../docs/development/plans/2026-12-10-increment-03-intermediate-heat.md).

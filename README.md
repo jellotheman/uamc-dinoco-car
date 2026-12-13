@@ -23,9 +23,10 @@ replay. Increment 3 (Intermediate Heat) is partial, on branch `increment-3`
 localization, course-driven sim, operator course view) and stage B (white
 marks, the 2-D detector node, the camera observation node, the dataset
 generator, Kaggle training and the offline evaluation) are built and gated in
-simulation. The detector's training run is pending on Kaggle and its hold-out
-accuracy table is not recorded yet (pending: T8 hold-out table). Junction,
-roundabout and parking (stage C) and the car checks (stage D) are not built.
+simulation. The detector's verified training run meets the provisional simulated hold-out
+targets. Closed-loop detector evidence remains open. Junction, roundabout and
+parking are built in simulation, with T12 integration checks still open. The
+car checks (stage D) remain open.
 Nothing is physical evidence. See the
 [Increment 3 plan](docs/development/plans/2026-12-10-increment-03-intermediate-heat.md),
 the [stage B decisions log](docs/wiki/2026-12-10-increment-03-decisions.md) and

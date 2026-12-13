@@ -1,5 +1,7 @@
 # T8c: offline accuracy on a generated sample hold-out (2026-12-11)
 
+> Historical sample. The later [verified full-dataset model and hold-out](2026-12-13-verified-detector-training.md) supersede the training status in this page.
+
 Increment 3 ticket T8c, decision D5. Baseline `6370adc`, commit: `5c582b6` on `increment-3` (not
 pushed). **Simulation only. No model trained on our classes exists yet**: these tables measure the pipeline
 (generator, evaluation, range and light-state steps) and the COCO smoke model, not a detector accuracy.

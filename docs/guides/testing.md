@@ -92,7 +92,7 @@ simulation and replay on `increment-3` (not pushed). Stage B added:
 - `test-sim.sh --cases` and the test speed-ups (ccache, `UAMC_BUILD_JOBS`, GPU rendering, parallel ctest with a
   serial retry, car-labelled tests skipped unless `--with-car`; see [Running checks](#running-checks-people-and-agents)).
 
-Still open: the T8 hold-out table is recorded in the decisions log (lights meet the target, signs at 0.5 to 1.5 m do not), so a better model is open; T7's old-recordings replay (S12); stage C (T9 junction, T10 roundabout and T11 parking are built in sim on `inc3-stage-c`, `test-sim.sh signal`, `roundabout` and `parking`; T12's end-to-end `test-sim.sh intermediate` is built too, sim only, with open items in the decisions log) and stage D (car checks) is not built.
+Still open: T8 closed-loop detection while driving and T12's detector-driven Intermediate run; the [verified hold-out](../wiki/2026-12-13-verified-detector-training.md) meets its provisional targets. T7's pre-T7 archived Basic replay passed on 2026-12-13. T12's other integration checks and stage D car checks remain open. T9 junction, T10 roundabout, T11 parking and T12 are built in simulation on `inc3-stage-c`.
 The `course` and `localize` modes run a sim-only driver on the Intermediate scene, `observe` runs the
 detector and observation node, and nothing in them is physical evidence. See the
 [Increment 3 plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md), the

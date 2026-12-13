@@ -10,8 +10,8 @@ sub-folder README carries its own file index.
   is the umbrella plan for the Intermediate Heat and the foundations
   Increments 4 and 5 reuse. **Partial (2026-12-12):** stages S, A and B are built
   and gated in simulation on `increment-3` (not pushed; S3 waits for the Pi). Open in stage B: the
-  T8 training run on Kaggle and its hold-out table (pending), and T7's old-recordings replay (S12).
-  Stage C (T9–T12) and D (C1–C5) are not built. Nothing is physical evidence. Resume from the
+  T8 closed-loop detection while driving. T7’s archived Basic replay passed on 2026-12-13. The [verified T8 hold-out](../wiki/2026-12-13-verified-detector-training.md) meets its provisional targets.
+  Stage C is built in simulation with T12 integration checks open. Stage D (C1–C5) remains open. Nothing is physical evidence. Resume from the
   [stage B remaining](handoffs/2026-12-12-increment-03-stage-b-remaining.md) and
   [stage C](handoffs/2026-12-12-increment-03-stage-c.md) handoffs.
 - [Before Increment 3](handoffs/2026-12-04-pre-increment-03-physical-navigation.md)

@@ -3,7 +3,7 @@
 **Status (2026-12-11): stages S and A are done in simulation and replay, on
 `increment-3` at `f22c8a0` (not pushed); Increment 3 is partial.** S3 waits for a
 powered Pi. Stage B (T7, T8) is built and gated in sim (2026-12-12; the detector's hold-out
-table was recorded 2026-12-13: lights meet the target, signs do not); stage C (T9–T12) is done in
+targets were met by the verified 2026-12-13 run; closed-loop detection remains open); stage C (T9–T12) is done in
 sim (T12 with open items, see its row); stage D (C1–C5) is not started and
 waits for a later go-ahead. Nothing here is physical evidence. The
 [handoff](../handoffs/2026-12-11-increment-03-stages-s-a.md) has the checkpoint,
@@ -20,7 +20,7 @@ S and A only. Decisions are on the
 | --- | --- | --- |
 | S: spikes | S1, S2 | Done (`dee1962`, `2f70ae1`). S3 waits for the Pi. |
 | A: foundations | T3a, T1, T3b, T4, T2, T6, T5, O1 | Done in sim; reviewed in two halves (`9858c06`, `9cf7a81`) and fixed (R1 `d4f7f93`, R2 `f22c8a0`). Final gate on `f22c8a0`: see the handoff. |
-| B: perception | T7, T8 | Built and gated in sim on `increment-3` (clean gate 2039 tests, 0 failures); T7 waits for the old-recordings replay (S12), T8 for the trained detector's hold-out table. See the [stage B close](../../wiki/2026-12-10-increment-03-decisions.md#implementation-log). |
+| B: perception | T7, T8 | Built and gated in sim on `increment-3` (clean gate 2039 tests, 0 failures); T7 passed its pre-T7 archived Basic replay on 2026-12-13; T8 awaits closed-loop detection while driving, with verified hold-out targets met. See the [stage B close](../../wiki/2026-12-10-increment-03-decisions.md#implementation-log). |
 | C: capabilities | T9–T12 | T9 (`3643b30`), T10 (`5326a9d`, `c3e93e3`), T11 (`a1f8323`, `d75740d`) and T12 (`23ddfa5`..`9b13204`, review fixes `fd32c1b`..`d761601`) done in sim on `inc3-stage-c`; T12 has open items (see its row). |
 | D: car checks | C1–C5 | Not started; need the car. |
 
@@ -204,8 +204,8 @@ half), and after T1, T2, T5, T6 and O1.
 
 | # | Ticket | Decision, requirements | Depends on | Done when | Done |
 | --- | --- | --- | --- | --- | --- |
-| **T7** | **White stop lines and crosswalks** on the lane image, with colour rehearsal detection kept selectable; publishes T3a landmark events; a white-marked variant of the Basic scene. | D6; closes the sim half of G7 *Basic on the car* | T3a, T6 | Unit tests on images; Basic passes in sim on white marks; old recordings replay. | ☐ |
-| **T8** | **Detector and observation nodes.** NCNN detector node (`Detection2DArray`, image stamp kept), observation node (voting, LiDAR or known-size range, light state by brightness and hue), Gazebo dataset generator, and a Colab training notebook that exports NCNN. Offline evaluation by distance. Model-agnostic: the model is configuration. | D5; IF-OBSERVATIONS | T3a, T6, S2 (S3 refines the model choice when the Pi is powered) | Offline accuracy table by class and distance. Provisional sim hold-out targets: every sign class found in at least 90 % of frames at 0.5–1.5 m, and light state correct in at least 95 %. Sim closed-loop detection of the scene's signs and lights. `test-ros.sh`; `test-replay.sh`. | ☐ |
+| **T7** | **White stop lines and crosswalks** on the lane image, with colour rehearsal detection kept selectable; publishes T3a landmark events; a white-marked variant of the Basic scene. | D6; closes the sim half of G7 *Basic on the car* | T3a, T6 | Unit tests on images; Basic passes in sim on white marks; old recordings replay. | ☑ Sim and archived Basic replay passed; see [T7 replay evidence](../../wiki/2026-12-10-increment-03-decisions.md#implementation-log). |
+| **T8** | **Detector and observation nodes.** NCNN detector node (`Detection2DArray`, image stamp kept), observation node (voting, LiDAR or known-size range, light state by brightness and hue), Gazebo dataset generator, and a Colab training notebook that exports NCNN. Offline evaluation by distance. Model-agnostic: the model is configuration. | D5; IF-OBSERVATIONS | T3a, T6, S2 (S3 refines the model choice when the Pi is powered) | Offline accuracy table by class and distance. Provisional sim hold-out targets: every sign class found in at least 90 % of frames at 0.5–1.5 m, and light state correct in at least 95 %. Sim closed-loop detection of the scene's signs and lights. `test-ros.sh`; `test-replay.sh`. | ☐ Hold-out targets met; closed-loop detection while driving remains open. [Evidence](../../wiki/2026-12-13-verified-detector-training.md). |
 
 ### Stage C: Intermediate capabilities (sim-provable)
 
@@ -214,7 +214,7 @@ half), and after T1, T2, T5, T6 and O1.
 | **T9** | **Signalized junction.** Signal handler and junction movement from the course reference; red, yellow, unknown, stale and blocked all hold. Source-agnostic: camera now, the organiser's Wi-Fi feed later behind the same observation type. | D9; REQ-ROUTE-01, -02 | T2, T4, T5, T6 | New `test-sim.sh` cases: green and clear goes; red, yellow, unknown, stale and blocked-exit each hold; red turning green during the hold releases. | ☑ `3643b30` |
 | **T10** | **Roundabout.** Entry yield on a ring zone, ring arc, assigned exit. | D9; REQ-ROUTE-03 | T2, T4, T5, T6 | Sim cases: enters an empty ring without stopping; waits for a ring car, then enters; takes the first, second and third exit as assigned. | ☑ `5326a9d`, `c3e93e3` |
 | **T11** | **Reverse and parking.** Forward or reverse entry, picked from the overlay (D7, Q7). Reverse end to end (tracker direction, authority only during parking, rear stopping arc), LiDAR bay occupancy, the two-arc maneuver with corrections, bay-pose finish. | D4, D7; REQ-ROUTE-04 | T2, T3b, T4, T5, T6 | Sim cases: parks in a free bay between occupied neighbours within the practice criteria (footprint inside the marks with at least 1 cm to every line, heading within 8°, measured standstill; relaxed from 2 cm and 5° after the first worker's seven failed runs); an occupied or uncertain bay refuses with a reason. The criteria are provisional until the organiser gives tolerances. | ☑ `a1f8323`, `d75740d` (sim only; forward entry not built) |
-| **T12** | **Intermediate task end to end.** One run: Basic events, then signal, roundabout, parking. `test-sim.sh intermediate` mode run twice: with the truth observer (behaviour) and with the T7/T8 detectors (end to end). Replay; operator view drawing the car from `map`, the route and the active handler with its reason; design docs updated (IF-COURSE, IF-STATE, IF-OBSERVATIONS, verification). | REQ-ROUTE-05 | T7–T11 | `test-ros.sh`; `test-sim.sh all` plus `intermediate`; `test-replay.sh` on an Intermediate recording; code review with fixes. | ☑ in sim (truth observer), open items listed: `23ddfa5`, `fcd2e76`, `f6843bd`, `f5ee65b`, `7305933`, `268c199`, `9b13204`; review fixes `fd32c1b`, `d2e0125`, `6f37be4`, `d761601`. Open: stop-sign and static-obstruction events (no stop sign on the route; the user must give a placement rule; the obstruction needs the Basic bypass on route tasks); the real-detector run (waits for a model that meets the sign targets); a stop 4 to 7 cm onto `cw_junction_south` at red; the replay script's 75 s limit; own-lane-only crosswalk zones; no parking correction move exercised. See the [decisions log](../../wiki/2026-12-10-increment-03-decisions.md#implementation-log). |
+| **T12** | **Intermediate task end to end.** One run: Basic events, then signal, roundabout, parking. `test-sim.sh intermediate` mode run twice: with the truth observer (behaviour) and with the T7/T8 detectors (end to end). Replay; operator view drawing the car from `map`, the route and the active handler with its reason; design docs updated (IF-COURSE, IF-STATE, IF-OBSERVATIONS, verification). | REQ-ROUTE-05 | T7–T11 | `test-ros.sh`; `test-sim.sh all` plus `intermediate`; `test-replay.sh` on an Intermediate recording; code review with fixes. | ☑ in sim (truth observer), open items listed: `23ddfa5`, `fcd2e76`, `f6843bd`, `f5ee65b`, `7305933`, `268c199`, `9b13204`; review fixes `fd32c1b`, `d2e0125`, `6f37be4`, `d761601`. Open: stop-sign and static-obstruction events (no stop sign on the route; the user must give a placement rule; the obstruction needs the Basic bypass on route tasks); the detector-driven run (a model now meets the simulated hold-out targets; the run remains unverified); a stop 4 to 7 cm onto `cw_junction_south` at red; the replay script's 75 s limit; own-lane-only crosswalk zones; no parking correction move exercised. See the [decisions log](../../wiki/2026-12-10-increment-03-decisions.md#implementation-log). |
 
 ### Stage D: car checks (need the car; wait for A6-phys Phase B and U4)
 
@@ -263,7 +263,7 @@ The pre-Increment 3 plan stays the home of every open item until it closes
 | --- | --- | --- |
 | Generic task-state interface (G6) | T3a and T3b close it | ☑ `98cb3f9`, `605eed7` (confirmed by review half 1, ticked in `73c6475`) |
 | Basic on the car: white marks (G7) | T7 closes the sim half; C3 starts the car half | ☐ |
-| Detector hold-out table (T8) | T8 training run | ☑ 2026-12-13: Kaggle `sreerambiju/uamc-yolox-nano-81789ede01`, AP 0.576, AP50 0.827; light state meets its target (96 %), signs at 0.5 to 1.5 m do not (20 to 80 %). Table `increment-03-evidence/T12/holdout-table.md`; see the decisions log. A model that meets the sign targets is still open. |
+| Detector hold-out table (T8) | T8 training run | ☑ 2026-12-13: verified Kaggle run; sign recall 97–100 % at 0.5–1.5 m and light-state accuracy 96 % of found housings. [Results](../../wiki/2026-12-13-verified-detector-training.md). |
 | Low obstacles invisible to the LiDAR (G1) | T8's camera obstacle source is the camera option; deciding on the LiDAR mount stays with the car work | ☐ |
 | No car pose in the operator view (G6) | T12 (draws from `map`) | ☐ Partly: O1 draws the car from the `map` to `base_link` transform in course sessions (`d81fcbb`, R2). Qualification and Basic windows still draw from `/sim/truth`; T12 did not change that. |
 | Sim courses don't stress odometry (G5) | T6 (roundabout and junction turns) | ☑ `c35f454`, `7d8256d`: the 77-edge Intermediate route (junction, ring, bays) is driven under `odom_error:=car_like` by `test-sim.sh localize`, and it separates trackers (pure pursuit leaves 1.02 m between snaps; RPP 0.154 m). Sim only. |
@@ -368,7 +368,7 @@ more, and likely to be split when it starts.
 | T5 | M | ☑ `7d8256d` |
 | T6 | L | ☑ `d901be7`, `c35f454`, `58d1e1c` |
 | O1 | M | ☑ `d81fcbb` |
-| T7 | M | ☐ |
+| T7 | M | ☑ Sim and pre-T7 Basic replay |
 | T8 | L | ☐ |
 | T9 | M | ☑ `3643b30` |
 | T10 | M | ☑ `5326a9d`, `c3e93e3` |
