@@ -577,6 +577,54 @@ TEST_F(LocalizerTest, AStopLineAlsoFixesTheOffsetAndHeadingForAShortWhile)
   EXPECT_FALSE(localizer.progress().psi_valid);
 }
 
+TEST_F(LocalizerTest, ABaySnapOffTheLaneCorrectsTheRoutePositionButNotTheCarsOffsetOrHeading)
+{
+  // T12 obstruction: during a bypass the car is deliberately beside its lane and angled. A bay or
+  // sign measures only the distance along the route, so its snap must not put the car back on the
+  // route centre at the route's heading (that rotated the map frame by 0.18 rad in the sim).
+  RouteLocalizer localizer(course, one_lap);
+  ASSERT_EQ(localizer.start(*course->find_start("start")), "");
+  std::int64_t t = 1'000'000'000;
+  double x = 0.0;
+  double y = 0.0;
+  double yaw = 0.0;
+  localizer.update_odometry({t, x, y, yaw});
+  const auto step = [&](double heading) {
+      yaw = heading;
+      x += 0.05 * std::cos(yaw);
+      y += 0.05 * std::sin(yaw);
+      t += 33'000'000;
+      localizer.update_odometry({t, x, y, yaw});
+    };
+  for (int i = 0; i < 30; ++i) {step(0.0);}  // 1.5 m straight on: the start's offset lapses
+  for (int i = 1; i <= 23; ++i) {step(0.17 * i / 23.0);}  // swerve left to 0.17 rad
+  ASSERT_NEAR(y, 0.10, 0.01);
+  ASSERT_FALSE(localizer.progress().d_valid);
+  const MapFromOdom before = *localizer.target_map_from_odom();
+
+  // The bay seen ahead, 0.1 m nearer than the estimate says, so the snap moves `s`.
+  LandmarkObservation bay;
+  bay.stamp_ns = t;
+  bay.landmark_id = "bay_1";
+  bay.ahead_valid = true;
+  bay.ahead_m = localizer.landmarks().find("bay_1")->s_m.at(0) - localizer.progress().route_s_m - 0.1;
+  const auto record = localizer.snap(bay);
+  ASSERT_EQ(record.outcome, SnapOutcome::Accepted);
+  ASSERT_GT(std::fabs(record.applied_m), 0.005);
+
+  const MapFromOdom after = *localizer.target_map_from_odom();
+  EXPECT_NEAR(wrap_angle(after.yaw - before.yaw), 0.0, 1e-3);
+  // The car in the map frame: still 0.10 m left of the route (edge 1 runs along y = 0, heading 0)
+  // and turned 0.17 rad, at the corrected `s`.
+  const double map_x = after.x + std::cos(after.yaw) * x - std::sin(after.yaw) * y;
+  const double map_y = after.y + std::sin(after.yaw) * x + std::cos(after.yaw) * y;
+  EXPECT_NEAR(map_y, y, 1e-3);
+  EXPECT_NEAR(wrap_angle(after.yaw + yaw), 0.17, 1e-3);
+  EXPECT_NEAR(map_x, localizer.progress().route_s_m, 1e-3);
+  // The route estimate still states no measured offset: a bay does not measure one.
+  EXPECT_FALSE(localizer.progress().d_valid);
+}
+
 TEST(LineHeading, ALineDrawnAtAnAngleToTheRouteGivesTheHeadingRelativeToTheRoute)
 {
   // T12: on the Intermediate route `sl_junction_south` is drawn 0.054 rad off the reference path's

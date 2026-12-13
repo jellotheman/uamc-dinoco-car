@@ -92,7 +92,7 @@ ros2 run uamc_localization course_matcher --ros-args -p use_sim_time:=true \
 | `/odometry/filtered` | `nav_msgs/Odometry` in | The EKF output (physical) or `sim_odom_relay` (simulation): pose in `odom`. The EKF keeps `odom` to `base_link`. |
 | `/perception/landmarks` | `LandmarkEvent` in | From any source: lane image, detector (T7, T8), truth observer. |
 | `/localization/route_progress` | `RouteProgress` out | At the odometry rate, stamped with the odometry. `frame_id` `map`. `edge_id`/`s_m` along the edge, `route_s_m` along the whole route. Mission turns it into `RouteCursor` with `route_cursor_from_progress`. |
-| `/tf` | `map` to `odom` out | The route point at `s` (shifted by `d` and turned by `psi` while valid) composed with the inverse of the odometry pose. It is held between snaps and moves only after an accepted snap (and at the start), blending to the new value over `correction_blend_m` of travel (D3), so the pose from `map` to `base_link` stays smooth. `RouteProgress` is not smoothed. |
+| `/tf` | `map` to `odom` out | The route point at `s` (shifted by `d` and turned by `psi` while valid; after a sign or bay snap with neither valid, by the car's current offset and heading, since a sign or bay measures `s` only, T12 bypass) composed with the inverse of the odometry pose. It is held between snaps and moves only after an accepted snap (and at the start), blending to the new value over `correction_blend_m` of travel (D3), so the pose from `map` to `base_link` stays smooth. `RouteProgress` is not smoothed. |
 
 A start that cannot be resolved (no task start and no `start_id`, an unknown ID, off the route)
 leaves the matcher publishing status UNINITIALISED with the reason; it does not stop the node.

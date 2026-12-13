@@ -190,7 +190,8 @@ public:
   /// `map` <- `odom`: the slow correction frame (REP-105), the one to publish. Its target is set
   /// at the first odometry sample after `start` and again at each accepted snap, to the estimated
   /// map pose of the rear axle (the route point at `s`, shifted by `d` and turned by `psi` while
-  /// those are valid) composed with the inverse of the odometry pose, and held between snaps. So
+  /// those are valid; after a sign or bay snap with neither valid, by the car's current offset and
+  /// heading, since a sign or bay measures `s` only) composed with the inverse of the odometry pose, and held between snaps. So
   /// the car's heading wobble in its lane is not absorbed into it, and a rejected snap leaves it
   /// alone. At an accepted snap the published value does not step: it blends from where it is to
   /// the new target over `correction_blend_m` of odometry travel (D3; a stopped car keeps the
@@ -224,7 +225,9 @@ private:
   };
 
   HistoryEntry history_at(std::int64_t stamp_ns) const;
-  void anchor_map_from_odom();
+  /// Set the target frame from the estimate. While `d_` and `psi_` are not valid, the car is put
+  /// `d` beside the route and turned `psi` from it (0: in its lane).
+  void anchor_map_from_odom(double d = 0.0, double psi = 0.0);
   void advance_blend(double distance_m);
   double sigma_at_travel(double travel) const;
   Status status() const;

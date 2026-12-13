@@ -279,6 +279,22 @@ SnapRecord RouteLocalizer::snap(const LandmarkObservation & observation)
     return record;
   }
 
+  // A sign or bay beside the lane measures `s` only. With no measured offset, keep the car's
+  // current offset and heading in the map frame (the estimate's frame composed with the latest
+  // odometry) instead of putting it on the route centre: during a bypass the car is deliberately
+  // beside its lane, and assuming it was not rotated the map frame (T12 obstruction).
+  double keep_d = 0.0;
+  double keep_psi = 0.0;
+  if (!line_like(landmark->kind) && !lateral_valid_ && target_) {
+    const double c = std::cos(target_->yaw);
+    const double si = std::sin(target_->yaw);
+    const double x = target_->x + c * last_->x - si * last_->y;
+    const double y = target_->y + si * last_->x + c * last_->y;
+    const auto now = path_->project(x, y, s_ - 0.5, s_ + 0.5);
+    keep_d = now.d;
+    keep_psi = wrap_angle(target_->yaw + last_->yaw - now.psi);
+  }
+
   const double gain = p / (p + variance);
   const double delta = gain * innovation;
   const double before = s_;
@@ -298,7 +314,7 @@ SnapRecord RouteLocalizer::snap(const LandmarkObservation & observation)
     lateral_valid_ = true;
     lateral_travel_ = std::max(0.0, travel_ - at.travel);
   }
-  anchor_map_from_odom();
+  anchor_map_from_odom(keep_d, keep_psi);
   correction_ = Correction{last_->stamp_ns, std::fabs(applied), observation.landmark_id};
   ++accepted_;
   consecutive_rejections_ = 0;
@@ -380,17 +396,16 @@ void RouteLocalizer::advance_blend(double distance_m)
     wrap_angle(blend_from_.yaw + f * wrap_angle(target_->yaw - blend_from_.yaw))};
 }
 
-void RouteLocalizer::anchor_map_from_odom()
+void RouteLocalizer::anchor_map_from_odom(double d, double psi)
 {
   const auto point = path_->at(s_);
-  double x = point.x;
-  double y = point.y;
-  double yaw = point.yaw;
   if (lateral_valid_) {
-    x += -std::sin(point.yaw) * d_;
-    y += std::cos(point.yaw) * d_;
-    yaw = wrap_angle(point.yaw + psi_);
+    d = d_;
+    psi = psi_;
   }
+  const double x = point.x - std::sin(point.yaw) * d;
+  const double y = point.y + std::cos(point.yaw) * d;
+  const double yaw = wrap_angle(point.yaw + psi);
   MapFromOdom out;
   out.yaw = wrap_angle(yaw - last_->yaw);
   out.x = x - (std::cos(out.yaw) * last_->x - std::sin(out.yaw) * last_->y);
