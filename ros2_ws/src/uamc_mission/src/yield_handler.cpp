@@ -19,10 +19,23 @@ Proposal YieldHandler::propose(const HandlerInput & input, const RouteEvidence &
   const bool at_hold_point = route_valid && target.distance_m && *target.distance_m <= stop_distance_m_;
   const bool may_release = route_valid && target.distance_m &&
     *target.distance_m <= stop_distance_m_ + release_window_m_;
-  if (may_release && fresh && zone.coverage == uamc_assessment::Coverage::Clear) {
-    released_ = true;
-  } else if (fresh && zone.coverage == uamc_assessment::Coverage::Occupied) {
-    released_ = false;
+  if (release_window_m_ == 0.0) {
+    // The roundabout: no release is kept. Each tick the car goes only on a fresh clear ring.
+    released_ = may_release && fresh && zone.coverage == uamc_assessment::Coverage::Clear;
+  } else {
+    // A release made in the window lasts the time the car needs to drive from the start of the
+    // window to the line at cruise, plus the evidence timeout; then a fresh clear view is needed.
+    const auto expiry_ns = evidence_timeout_ns_ +
+      static_cast<std::int64_t>((release_window_m_ + stop_distance_m_) / cruise_mps_ * 1e9);
+    if (released_ && input.now_ns - release_stamp_ns_ > expiry_ns) {
+      released_ = false;
+    }
+    if (may_release && fresh && zone.coverage == uamc_assessment::Coverage::Clear) {
+      released_ = true;
+      release_stamp_ns_ = zone.stamp_ns;
+    } else if (fresh && zone.coverage == uamc_assessment::Coverage::Occupied) {
+      released_ = false;
+    }
   }
   Proposal proposal;
   proposal.handler = id();

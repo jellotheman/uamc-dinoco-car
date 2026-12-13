@@ -14,8 +14,9 @@
 
 namespace uamc
 {
-// One zone, fully observed (coverage exactly 1) with a valid confidence: clear or occupied. A
-// missing, invalid, partly seen or ambiguous zone is unknown. Freshness is the handler's check.
+// One zone with a valid confidence: occupied when anyone is seen in any part of it (coverage above
+// 0), clear only when it is fully observed (coverage exactly 1). A missing, invalid or ambiguous
+// zone, or a partly seen one with nobody in it, is unknown. Freshness is the handler's check.
 inline ZoneEvidence zone_observation(
   const uamc_interfaces::msg::ZoneObservation & zones, const std::string & zone_id)
 {
@@ -32,12 +33,16 @@ inline ZoneEvidence zone_observation(
     }
     if (match && !ambiguous && std::isfinite(match->confidence) &&
       match->confidence > 0.0 && match->confidence <= 1.0 &&
-      std::isfinite(match->coverage) && match->coverage == 1.0F)
+      std::isfinite(match->coverage) && match->coverage > 0.0F)
     {
       using State = uamc_interfaces::msg::ZoneState;
-      if (match->occupancy == State::CLEAR) {result.coverage = uamc_assessment::Coverage::Clear;}
+      if (match->occupancy == State::CLEAR && match->coverage == 1.0F) {
+        result.coverage = uamc_assessment::Coverage::Clear;
+      }
       if (match->occupancy == State::OCCUPIED) {result.coverage = uamc_assessment::Coverage::Occupied;}
-      result.stamp_ns = stamp_ns(zones.header.stamp);
+      if (result.coverage != uamc_assessment::Coverage::Unknown) {
+        result.stamp_ns = stamp_ns(zones.header.stamp);
+      }
     }
   }
   return result;

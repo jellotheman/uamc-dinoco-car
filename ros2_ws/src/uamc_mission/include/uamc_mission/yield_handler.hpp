@@ -31,9 +31,12 @@ struct YieldWording
 //     observation taken within that distance before the hold point also lets it go (a crosswalk
 //     approached out of a turn is seen whole only before the hold point); without one (the
 //     roundabout) only an observation at the hold point does;
-//   - once it has gone, a zone it no longer sees whole (a crosswalk starts at the line, so the
-//     camera loses the near part of it in the last 0.1 m) does not stop the car again, but a fresh
-//     observation of the zone occupied does, and it then needs a fresh clear one to go;
+//   - with a release window, once it has gone, a zone it no longer sees whole (a crosswalk starts at
+//     the line, so the camera loses the near part of it in the last 0.1 m) does not stop the car
+//     again, but a fresh observation of the zone occupied does, and it then needs a fresh clear
+//     one to go. The release expires after the evidence timeout plus the time to drive the window
+//     and the stop distance at cruise. Without a window (the roundabout) nothing is kept: every
+//     tick it goes only on a fresh clear view;
 //   - once the front reaches the line it never holds again, and hands on.
 // It holds for a route position while the route is not localised. Pure logic, stepped with injected
 // time.
@@ -63,6 +66,7 @@ private:
   // Released at (or within the window before) the hold point on a fresh clear zone, and not seen
   // occupied since.
   bool released_{false};
+  std::int64_t release_stamp_ns_{0};
   bool entered_{false};
 };
 }  // namespace uamc

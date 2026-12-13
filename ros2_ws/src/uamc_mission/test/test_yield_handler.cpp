@@ -20,10 +20,10 @@ constexpr std::int64_t kNow = 5'000'000'000;
 // A crosswalk whose near edge is 1.0 m along the route; stop distance 0.52 m (front 0.30 m plus
 // the 0.22 m stop target), so the car holds once its rear axle is within 0.67 m of the line
 // (the route margin is 0.15 m).
-YieldHandler crosswalk()
+YieldHandler crosswalk(double window_m = 0.0)
 {
   return YieldHandler(kCrosswalkYield, {uamc_course::StopRule::Yield, 1.0}, "z_cw", 0.52, 0.16, 0.30,
-           350'000'000);
+           350'000'000, window_m);
 }
 
 // A crosswalk 3.0 m along, so the hold point is at 2.33 m. A crosswalk approached out of a turn
@@ -80,8 +80,9 @@ TEST(YieldHandler, AClearedCrosswalkIsCrossedWithoutStopping)
 TEST(YieldHandler, ReleasedAtTheHoldPointItCarriesOnWhenTheZoneLeavesTheCamerasView)
 {
   // Close to a crosswalk the camera no longer sees the whole crossing (the zone starts at the
-  // line). A car released on a fresh clear observation keeps going on a lost or partial view...
-  auto handler = crosswalk();
+  // line). A car released on a fresh clear observation keeps going on a lost or partial view
+  // (a crosswalk binding has a release window; the roundabout's does not, see below)...
+  auto handler = crosswalk(0.5);
   ASSERT_EQ(handler.propose(at(0.40), zone(Coverage::Clear)).hold, HoldDirective::ReleaseWhenStopped);
   EXPECT_EQ(handler.propose(at(0.60, kNow + 1'000'000'000), zone(Coverage::Unknown, 0)).hold,
     HoldDirective::ReleaseWhenStopped);
@@ -204,5 +205,44 @@ TEST(YieldHandler, SomeoneSeenOnTheCrossingAfterAnEarlyReleaseHoldsTheCarAgain)
     HoldDirective::ReleaseWhenStopped);  // not at the hold point yet
   EXPECT_EQ(handler.propose(at(2.4, seen + 3'000'000'000), zone(Coverage::Unknown, 0)).hold,
     HoldDirective::Wait);
+}
+
+TEST(YieldHandler, AReleaseExpiresAfterTheTimeTheWindowTakesAtCruise)
+{
+  // Release at 1.2 m. The window and the stop distance (2.02 m) take 12.625 s at 0.16 m/s, plus
+  // the 0.35 s evidence timeout: a release older than 12.975 s no longer counts.
+  auto handler = windowed(1.5);
+  EXPECT_EQ(handler.propose(at(1.2), zone(Coverage::Clear)).hold, HoldDirective::ReleaseWhenStopped);
+  EXPECT_EQ(handler.propose(at(2.4, kNow + 12'900'000'000), zone(Coverage::Unknown, 0)).hold,
+    HoldDirective::ReleaseWhenStopped);
+  EXPECT_EQ(handler.propose(at(2.4, kNow + 13'000'000'000), zone(Coverage::Unknown, 0)).hold,
+    HoldDirective::Wait);
+}
+
+TEST(YieldHandler, AnExpiredReleaseCanBeWonAgainOnAFreshClearView)
+{
+  auto handler = windowed(1.5);
+  EXPECT_EQ(handler.propose(at(1.2), zone(Coverage::Clear)).hold, HoldDirective::ReleaseWhenStopped);
+  const auto later = kNow + 20'000'000'000;
+  EXPECT_EQ(handler.propose(at(2.4, later), zone(Coverage::Unknown, 0)).hold, HoldDirective::Wait);
+  EXPECT_EQ(handler.propose(at(2.4, later + 100'000'000), zone(Coverage::Clear, later + 100'000'000)).hold,
+    HoldDirective::ReleaseWhenStopped);
+}
+
+TEST(YieldHandler, WithoutAReleaseWindowTheDecisionIsMadeAfreshEveryTick)
+{
+  // The roundabout's binding (T10): released at the hold point on a fresh clear ring, the car holds
+  // again as soon as the ring is unknown, stale or occupied, and goes again on a fresh clear one.
+  auto handler = windowed(0.0);
+  EXPECT_EQ(handler.propose(at(2.4), zone(Coverage::Clear)).hold, HoldDirective::ReleaseWhenStopped);
+  const auto t1 = kNow + 100'000'000;
+  EXPECT_EQ(handler.propose(at(2.4, t1), zone(Coverage::Unknown, t1)).hold, HoldDirective::Wait);
+  const auto t2 = kNow + 200'000'000;
+  EXPECT_EQ(handler.propose(at(2.4, t2), zone(Coverage::Clear, t2)).hold, HoldDirective::ReleaseWhenStopped);
+  EXPECT_EQ(handler.propose(at(2.4, t2 + 400'000'000), zone(Coverage::Clear, t2)).hold, HoldDirective::Wait);
+  const auto t3 = t2 + 500'000'000;
+  EXPECT_EQ(handler.propose(at(2.4, t3), zone(Coverage::Clear, t3)).hold, HoldDirective::ReleaseWhenStopped);
+  const auto t4 = t3 + 100'000'000;
+  EXPECT_EQ(handler.propose(at(2.4, t4), zone(Coverage::Occupied, t4)).hold, HoldDirective::Wait);
 }
 }  // namespace uamc

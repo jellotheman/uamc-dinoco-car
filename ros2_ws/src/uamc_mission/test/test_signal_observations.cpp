@@ -104,3 +104,29 @@ TEST(SignalObservations, BayIsFreeOrOccupiedOnlyWhenFullyObservedAndUnambiguous)
   bays.meta.valid = false;
   EXPECT_EQ(uamc::bay_observations(bays, "bay_s2").bay, Coverage::Unknown);
 }
+
+TEST(SignalObservations, SomeoneSeenInAPartlyObservedZoneIsOccupiedButNothingSeenIsNotClear)
+{
+  uamc_interfaces::msg::ZoneObservation zones;
+  zones.meta.valid = true;
+  zones.header.stamp.sec = 7;
+  uamc_interfaces::msg::ZoneState crossing;
+  crossing.zone_id = "cw";
+  crossing.occupancy = crossing.OCCUPIED;
+  crossing.coverage = 0.3;
+  crossing.confidence = 1.0;
+  zones.zones.push_back(crossing);
+  auto result = uamc::zone_observation(zones, "cw");
+  EXPECT_EQ(result.coverage, uamc_assessment::Coverage::Occupied);
+  EXPECT_EQ(result.stamp_ns, 7'000'000'000);
+  // The junction exit holds on it too, and the ring (zone_observations) reports the same.
+  EXPECT_EQ(uamc::zone_observations(zones, {"cw"}).at("cw").coverage, uamc_assessment::Coverage::Occupied);
+  zones.zones[0].occupancy = crossing.CLEAR;
+  EXPECT_EQ(uamc::zone_observation(zones, "cw").coverage, uamc_assessment::Coverage::Unknown);
+  zones.zones[0].occupancy = crossing.OCCUPIED;
+  zones.zones[0].coverage = 0.0;
+  EXPECT_EQ(uamc::zone_observation(zones, "cw").coverage, uamc_assessment::Coverage::Unknown);
+  zones.zones[0].coverage = 0.3;
+  zones.zones[0].confidence = 0.0;
+  EXPECT_EQ(uamc::zone_observation(zones, "cw").coverage, uamc_assessment::Coverage::Unknown);
+}
