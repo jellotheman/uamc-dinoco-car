@@ -65,7 +65,7 @@ Three commits:
   `yield_handler.hpp`, `route_bypass.hpp`, `signal_observations.hpp`,
   `src/route_obstruction.hpp` (include only the evidence).
   Identity check: a pure move; the diff of the struct text is empty.
-- [ ] **a2. `route_binding.{hpp,cpp}`.** Move `signal_route`,
+- [x] **a2. `route_binding.{hpp,cpp}`.** Move `signal_route`,
   `roundabout_route`, `crosswalk_routes`, `stop_line_routes`, `parking_route`
   and their result structs, plus the shared `require_zone`. The handlers'
   wording constants and release window stay in their headers, which include

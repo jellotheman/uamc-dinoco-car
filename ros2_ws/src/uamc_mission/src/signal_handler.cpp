@@ -5,47 +5,6 @@
 
 namespace uamc
 {
-std::optional<SignalRoute> signal_route(
-  const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path,
-  const std::vector<uamc_course::EdgeId> & edges)
-{
-  std::optional<SignalRoute> selected;
-  for (const auto & signal : course.overlay().signals) {
-    const auto line = expected_stop_ahead(course, path, signal.stop_line, 0.0);
-    if (!line || line->rule != uamc_course::StopRule::Signal) {continue;}
-    for (const auto & movement : signal.movements) {
-      const auto pair = std::adjacent_find(edges.begin(), edges.end(), [&](auto from, auto to) {
-          return from == movement.from_edge && to == movement.to_edge;
-        });
-      if (pair == edges.end()) {continue;}
-      const uamc_course::Zone * exit = nullptr;
-      for (const auto & zone : course.overlay().zones) {
-        if (zone.kind != "junction_exit" ||
-          std::find(zone.edges.begin(), zone.edges.end(), movement.to_edge) == zone.edges.end())
-        {
-          continue;
-        }
-        if (exit) {return std::nullopt;}
-        exit = &zone;
-      }
-      if (!exit || exit->polygon.empty()) {continue;}
-      const auto span = std::find_if(path.spans().begin(), path.spans().end(),
-        [&](const auto & candidate) {
-          return candidate.edge == movement.to_edge && candidate.s_end > line->route_s_m;
-        });
-      if (span == path.spans().end()) {continue;}
-      double clear_s = span->s_begin;
-      for (const auto & point : exit->polygon) {
-        clear_s = std::max(clear_s, path.project(point.x, point.y, span->s_begin, span->s_end).s);
-      }
-      if (!selected || line->route_s_m < selected->line.route_s_m) {
-        selected = SignalRoute{*line, signal.id, movement.id, exit->id, clear_s};
-      }
-    }
-  }
-  return selected;
-}
-
 Proposal SignalHandler::propose(const HandlerInput & input, const RouteEvidence & evidence)
 {
   const StopTargetLimits limits;

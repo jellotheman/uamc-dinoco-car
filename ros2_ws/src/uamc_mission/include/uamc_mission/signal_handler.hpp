@@ -4,27 +4,13 @@
 #include <optional>
 #include <string>
 
+#include "uamc_mission/route_binding.hpp"
 #include "uamc_mission/route_evidence.hpp"
 #include "uamc_mission/rule_handler.hpp"
 #include "uamc_mission/stop_target.hpp"
 
 namespace uamc
 {
-struct SignalRoute
-{
-  ExpectedStop line;
-  std::string signal_id;
-  std::string movement_id;
-  std::string exit_zone_id;
-  double exit_clear_s_m;
-};
-
-// Bind the first signal on the route to the movement's consecutive edges and
-// the junction-exit zone naming its outbound edge. Ambiguous zones are refused.
-std::optional<SignalRoute> signal_route(
-  const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path,
-  const std::vector<uamc_course::EdgeId> & edges);
-
 class SignalHandler : public RuleHandler<RouteEvidence>
 {
 public:

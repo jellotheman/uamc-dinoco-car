@@ -7,35 +7,6 @@
 
 namespace uamc
 {
-std::optional<ParkingRoute> parking_route(
-  const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path,
-  const std::string & bay_id, const ParkingFootprint & footprint, const ParkingTuning & tuning)
-{
-  const auto & bays = course.overlay().parking_bays;
-  const auto found = std::find_if(bays.begin(), bays.end(),
-    [&](const auto & candidate) {return candidate.id == bay_id;});
-  if (found == bays.end() || found->entry == "forward") {return std::nullopt;}
-  const auto projection = path.project(found->x, found->y);
-  // The route must run along the bay (the car drives past it and reverses in) and the bay must be
-  // on its left (keep-left traffic; the maneuver's first arc turns the car toward it).
-  if (std::abs(uamc_assessment::wrap_angle(projection.psi - found->yaw_rad)) > 0.2 ||
-    !(projection.d > 0.05))
-  {
-    return std::nullopt;
-  }
-  const auto offset = maneuver_start_offset(projection.d, tuning.radius_m, tuning.tail_m);
-  if (!offset) {return std::nullopt;}
-  ParkingRoute route;
-  route.bay_id = bay_id;
-  route.bay = {{found->x, found->y, found->yaw_rad}, found->length_m, found->width_m};
-  // The route's `s` runs along the bay's parked heading, and the projection is the bay centre's.
-  const double parked_u = -(footprint.front_m - footprint.rear_m) / 2.0;
-  route.start_s_m = projection.s + parked_u + *offset + tuning.start_margin_m;
-  const double near_edge_s = projection.s - found->length_m / 2.0;
-  route.inspect_s_m = std::max(0.0, near_edge_s - footprint.front_m - tuning.look_m);
-  return route;
-}
-
 Proposal ParkingHandler::propose(const HandlerInput & input, const RouteEvidence & evidence)
 {
   switch (phase_) {
