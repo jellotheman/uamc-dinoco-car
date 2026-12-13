@@ -5,6 +5,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -267,31 +268,71 @@ TEST(SignalRoute, SelectsTheAssignedMovementAndItsExitZoneFromTheRoute)
   std::vector<uamc_course::EdgeId> edges;
   const auto path = uamc_course::plan_route_reference(
     *course, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{}, &edges);
-  const auto signal = signal_route(*course, *path, edges);
-  ASSERT_TRUE(signal);
+  const auto all = signal_routes(*course, *path, edges);
+  ASSERT_EQ(all.size(), 1U);
+  const auto * signal = &all[0];
+  EXPECT_EQ(signal->visit, 1);
   EXPECT_EQ(signal->movement_id, "tl_junction_to_56");
   EXPECT_EQ(signal->exit_zone_id, "z_junction_north_exit");
   EXPECT_NEAR(signal->line.route_s_m, 1.41, 0.05);
-}
-
-TEST(SignalRoute, RefusesARouteThatPassesTheSignalTwice)
-{
-  const auto p = plan(SIGNAL_TWICE);
-  const auto message = refusal([&] {signal_route(*p.course, *p.path, p.edges);});
-  EXPECT_NE(message.find("tl_junction"), std::string::npos) << message;
-  EXPECT_NE(message.find("2 times"), std::string::npos) << message;
 }
 
 TEST(SignalRoute, TheRealSignalRoutesBindAsBefore)
 {
   for (const auto & f : {SIGNAL_JUNCTION, INTERMEDIATE}) {
     const auto p = plan(f);
-    const auto signal = signal_route(*p.course, *p.path, p.edges);
-    ASSERT_TRUE(signal) << f.start;
+    const auto all = signal_routes(*p.course, *p.path, p.edges);
+    ASSERT_EQ(all.size(), 1U) << f.start;
+    const auto * signal = &all[0];
+    EXPECT_EQ(signal->visit, 1);
     EXPECT_EQ(signal->movement_id, "tl_junction_to_56");
     EXPECT_EQ(signal->exit_zone_id, "z_junction_north_exit");
     EXPECT_NEAR(signal->line.route_s_m, 1.41, 0.01);
   }
+}
+TEST(PairPasses, EachLinePassTakesTheFirstMovementAfterIt)
+{
+  const auto pairs = pair_passes({1.4, 25.8}, {2.0, 26.4});
+  ASSERT_EQ(pairs.size(), 2U);
+  EXPECT_EQ(pairs[0], std::make_pair(1.4, 2.0));
+  EXPECT_EQ(pairs[1], std::make_pair(25.8, 26.4));
+}
+
+TEST(PairPasses, ALinePassWithoutAMovementIsRefused)
+{
+  EXPECT_THROW(pair_passes({1.4, 25.8}, {2.0}), std::invalid_argument);
+  EXPECT_THROW(pair_passes({1.4}, {2.0, 26.4}), std::invalid_argument);
+  EXPECT_THROW(pair_passes({1.4, 25.8}, {26.0, 26.4}), std::invalid_argument);  // none after 1.4 before 25.8
+}
+
+TEST(SignalRoutes, BindsEachPassOfATwoPassRouteInRouteOrder)
+{
+  const auto p = plan(SIGNAL_TWICE);
+  const auto all = signal_routes(*p.course, *p.path, p.edges);
+  ASSERT_EQ(all.size(), 2U);
+  EXPECT_EQ(all[0].visit, 1);
+  EXPECT_EQ(all[1].visit, 2);
+  EXPECT_NEAR(all[0].line.route_s_m, 1.41, 0.01);
+  EXPECT_NEAR(all[1].line.route_s_m, 25.81, 0.01);
+  for (const auto & visit : all) {
+    EXPECT_EQ(visit.signal_id, "tl_junction");
+    EXPECT_EQ(visit.movement_id, "tl_junction_to_56");
+    EXPECT_EQ(visit.exit_zone_id, "z_junction_north_exit");
+  }
+  EXPECT_GT(all[1].exit_clear_s_m, 25.81);
+}
+
+TEST(SignalRoutes, TheVisitReadIsTheFirstNotYetCleared)
+{
+  const auto p = plan(SIGNAL_TWICE);
+  const auto all = signal_routes(*p.course, *p.path, p.edges);
+  ASSERT_EQ(all.size(), 2U);
+  EXPECT_EQ(signal_visit_at(all, 1.41), 0U);
+  EXPECT_EQ(signal_visit_at(all, all[0].exit_clear_s_m + 0.01), 1U);
+  EXPECT_EQ(signal_visit_at(all, 27.9), 1U);
+  const std::vector<SignalRoute> one{all[0]};
+  EXPECT_EQ(signal_visit_at(one, 0.0), 0U);
+  EXPECT_EQ(signal_visit_at(one, 27.9), 0U);
 }
 }  // namespace
 }  // namespace uamc

@@ -46,15 +46,18 @@ from the truth observer today; `RouteEvidence::zones` carries each bound zone by
 
 `intermediate` (T12, sim only) is one run on the connected route: crosswalks, signal, roundabout,
 parking. The task lists the kinds it handles, and mission binds each to its features on the route from
-the snapshot (the binders `signal_route`, `roundabout_route`, `crosswalk_routes`, `stop_line_routes`
+the snapshot (the binders `signal_routes`, `roundabout_routes`, `crosswalk_routes`, `stop_line_routes`
 and `parking_route` are in `route_binding.hpp`; the evidence types in `route_evidence.hpp`). `crosswalk_routes` makes one binding per crosswalk pass, each to the crosswalk's overlay
 `zone`; a crosswalk with no zone is refused. `route_sequence` orders the bindings by route position and
 ends at the finish (parking or `route_finish`), so a crosswalk beyond the bay (`cw_bottom_road`, where
 the route ends) is never yielded to. Mission also refuses a crosswalk on the parking manoeuvre's
 forward approach. The runner's factory gets the step index, so one kind can bind several features. The
-older route tasks compose the same scripts as before. A route
-that passes the same signal or roundabout twice is refused at start,
-naming the feature and its route positions (B6 T1).
+older route tasks compose the same scripts as before.
+Every pass of a signal, roundabout entry,
+crosswalk or stop line is its own visit, with its own binding and handler,
+in route order (B6). The run reads the signal evidence of the first visit
+whose exit is not yet cleared. A pass that cannot be bound is refused at
+start, named with its route position.
 
 **Never stop on a crosswalk (T12 rules, sim only).** No hold may leave any part of the car on a
 crosswalk. Mission moves each bound line's stop point once, when it composes the route

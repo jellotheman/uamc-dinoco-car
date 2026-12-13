@@ -166,8 +166,10 @@ TEST(RoundaboutRoute, BindsTheEntryYieldLineAndRingZoneFromTheRoute)
   std::vector<uamc_course::EdgeId> edges;
   const auto path = uamc_course::plan_route_reference(
     *course, "start_ring_318", {"318"}, "405", uamc_course::ReferenceConfig{}, &edges);
-  const auto ring = roundabout_route(*course, *path, edges);
-  ASSERT_TRUE(ring);
+  const auto all = roundabout_routes(*course, *path, edges);
+  ASSERT_EQ(all.size(), 1U);
+  const auto * ring = &all[0];
+  EXPECT_EQ(ring->visit, 1);
   EXPECT_EQ(ring->roundabout_id, "rb1");
   EXPECT_EQ(ring->ring_zone_id, "z_rb1_ring");
   EXPECT_EQ(ring->line.rule, uamc_course::StopRule::Yield);
@@ -176,15 +178,7 @@ TEST(RoundaboutRoute, BindsTheEntryYieldLineAndRingZoneFromTheRoute)
   std::vector<uamc_course::EdgeId> other;
   const auto signal_path = uamc_course::plan_route_reference(
     *course, "start_route", {"56"}, "330", uamc_course::ReferenceConfig{}, &other);
-  EXPECT_FALSE(roundabout_route(*course, *signal_path, other));
-}
-
-TEST(RoundaboutRoute, RefusesARouteThatEntersTheRoundaboutTwice)
-{
-  const auto p = plan(RING_TWICE);
-  const auto message = refusal([&] {roundabout_route(*p.course, *p.path, p.edges);});
-  EXPECT_NE(message.find("rb1"), std::string::npos) << message;
-  EXPECT_NE(message.find("2 times"), std::string::npos) << message;
+  EXPECT_TRUE(roundabout_routes(*course, *signal_path, other).empty());
 }
 
 TEST(RoundaboutRoute, TheRealRoundaboutRoutesBindAsBefore)
@@ -192,11 +186,28 @@ TEST(RoundaboutRoute, TheRealRoundaboutRoutesBindAsBefore)
   for (const auto & [f, s] : std::vector<std::pair<Fixture, double>>{
       {ROUNDABOUT_405, 1.27}, {ROUNDABOUT_397, 1.27}, {ROUNDABOUT_367, 1.27}, {INTERMEDIATE, 8.22}}) {
     const auto p = plan(f);
-    const auto ring = roundabout_route(*p.course, *p.path, p.edges);
-    ASSERT_TRUE(ring) << f.to;
+    const auto all = roundabout_routes(*p.course, *p.path, p.edges);
+    ASSERT_EQ(all.size(), 1U) << f.to;
+    const auto * ring = &all[0];
+    EXPECT_EQ(ring->visit, 1);
     EXPECT_EQ(ring->roundabout_id, "rb1");
     EXPECT_EQ(ring->ring_zone_id, "z_rb1_ring");
     EXPECT_NEAR(ring->line.route_s_m, s, 0.01);
+  }
+}
+
+TEST(RoundaboutRoutes, BindsEachEntryPassOfATwoPassRouteInRouteOrder)
+{
+  const auto p = plan(RING_TWICE);
+  const auto all = roundabout_routes(*p.course, *p.path, p.edges);
+  ASSERT_EQ(all.size(), 2U);
+  EXPECT_EQ(all[0].visit, 1);
+  EXPECT_EQ(all[1].visit, 2);
+  EXPECT_NEAR(all[0].line.route_s_m, 1.27, 0.01);
+  EXPECT_NEAR(all[1].line.route_s_m, 25.67, 0.01);
+  for (const auto & visit : all) {
+    EXPECT_EQ(visit.roundabout_id, "rb1");
+    EXPECT_EQ(visit.ring_zone_id, "z_rb1_ring");
   }
 }
 }  // namespace uamc

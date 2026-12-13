@@ -1,8 +1,10 @@
 #ifndef UAMC_MISSION__ROUTE_BINDING_HPP_
 #define UAMC_MISSION__ROUTE_BINDING_HPP_
 
+#include <cstddef>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "uamc_course/reference.hpp"
@@ -22,11 +24,14 @@ struct SignalRoute
   std::string movement_id;
   std::string exit_zone_id;
   double exit_clear_s_m;
+  int visit{1};  // 1-based pass of this line along the route, in route order
 };
 
-// Bind the first signal on the route to the movement's consecutive edges and
-// the junction-exit zone naming its outbound edge. Ambiguous zones are refused.
-std::optional<SignalRoute> signal_route(
+// Each pass of the route over a signal's stop line, in route order, bound to the movement taken
+// after it and that movement's junction-exit zone. Empty when no signal can be bound (as before,
+// also when a movement's exit zone is ambiguous). Throws std::invalid_argument when a pass cannot
+// be bound: a line pass without a movement after it, or a movement with no junction-exit zone.
+std::vector<SignalRoute> signal_routes(
   const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path,
   const std::vector<uamc_course::EdgeId> & edges);
 
@@ -35,13 +40,24 @@ struct RoundaboutRoute
   ExpectedStop line;
   std::string roundabout_id;
   std::string ring_zone_id;
+  int visit{1};  // 1-based pass of this line along the route, in route order
 };
 
-// Bind the roundabout whose entry edge the route drives and whose entry has a yield line, to that
-// line and the ring zone. Empty when the route has no such entry or the ring has no zone.
-std::optional<RoundaboutRoute> roundabout_route(
+// Each pass of the route over a roundabout entry's yield line, in route order, bound to the ring
+// zone. Empty when the route enters no roundabout with a ring zone.
+std::vector<RoundaboutRoute> roundabout_routes(
   const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path,
   const std::vector<uamc_course::EdgeId> & edges);
+
+// The signal visit whose evidence the run reads at `route_s`: the first whose exit the car has not
+// cleared, else the last. 0 when there is one visit.
+std::size_t signal_visit_at(const std::vector<SignalRoute> & visits, double route_s);
+
+// Pairs each line pass with the movement pass that follows it: movement k lies at or after line
+// pass k and before line pass k + 1. Throws std::invalid_argument otherwise (a count or order
+// mismatch). Both inputs ascending.
+std::vector<std::pair<double, double>> pair_passes(
+  const std::vector<double> & line_s, const std::vector<double> & movement_s);
 
 // One pass of the route over a crosswalk (T12): the crosswalk's near edge on the route, and the
 // overlay zone its crossing is observed in.
@@ -50,6 +66,7 @@ struct CrosswalkRoute
   ExpectedStop line;
   std::string crosswalk_id;
   std::string zone_id;
+  int visit{1};  // 1-based pass of this line along the route, in route order
 };
 
 // Every crosswalk the route passes, each pass once, in route order, bound to the zone the overlay
@@ -65,6 +82,7 @@ struct StopLineRoute
   ExpectedStop line;
   std::string line_id;
   std::string zone_id;
+  int visit{1};  // 1-based pass of this line along the route, in route order
 };
 
 // Every `stop` line the route passes, each pass once, in route order, bound to the zone the line

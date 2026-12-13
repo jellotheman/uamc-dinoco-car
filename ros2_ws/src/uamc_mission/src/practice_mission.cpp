@@ -129,18 +129,18 @@ public:
       route_id_ = declare_parameter("route_id", std::string("route"));
       // Each kind the task lists binds to its features on the route, from the snapshot.
       if (signal_rules) {
-        signal_binding_ = signal_route(*route_->course, *route_->path, route_->edges);
+        signal_bindings_ = signal_routes(*route_->course, *route_->path, route_->edges);
       }
       if (roundabout_rules) {
-        roundabout_binding_ = roundabout_route(*route_->course, *route_->path, route_->edges);
+        roundabout_bindings_ = roundabout_routes(*route_->course, *route_->path, route_->edges);
       }
       if (task_->has_handler(kinds::Crosswalk)) {
         crosswalk_bindings_ = crosswalk_routes(*route_->course, *route_->path);
       }
       // A stop line on the route is honoured by every route task (no kind is listed for it).
       stop_line_bindings_ = stop_line_routes(*route_->course, *route_->path);
-      if (route_id_.empty() || (signal_rules && !signal_binding_) ||
-        (roundabout_rules && !roundabout_binding_))
+      if (route_id_.empty() || (signal_rules && signal_bindings_.empty()) ||
+        (roundabout_rules && roundabout_bindings_.empty()))
       {
         throw std::invalid_argument(
           "Route task route has no unambiguous signal and exit, or roundabout yield line and ring");
@@ -383,30 +383,10 @@ private:
     const auto crosswalks = crosswalk_spans(*route_->course, *route_->path);
     const double reach_m = stop_target_limits_.route_margin_m + footprint_front_m_ +
       drive_limits_.stop_target_m + footprint_rear_m_;
-    const auto hold_short = [&](ExpectedStop & line) {
-        line = hold_short_of_crosswalks(line, crosswalks, reach_m);
-        return line.hold_s_m();
-      };
-    std::vector<RouteStep> steps;
-    if (signal_binding_) {
-      const double hold_s = hold_short(signal_binding_->line);
-      steps.push_back({kinds::Signal, 0, signal_binding_->line.route_s_m, hold_s});
-    }
-    if (roundabout_binding_) {
-      const double hold_s = hold_short(roundabout_binding_->line);
-      steps.push_back({kinds::Roundabout, 0, roundabout_binding_->line.route_s_m, hold_s});
-      yield_zone_ids_.push_back(roundabout_binding_->ring_zone_id);
-    }
-    for (std::size_t i = 0; i < crosswalk_bindings_.size(); ++i) {
-      const double hold_s = hold_short(crosswalk_bindings_[i].line);
-      steps.push_back({kinds::Crosswalk, i, crosswalk_bindings_[i].line.route_s_m, hold_s});
-      yield_zone_ids_.push_back(crosswalk_bindings_[i].zone_id);
-    }
-    for (std::size_t i = 0; i < stop_line_bindings_.size(); ++i) {
-      const double hold_s = hold_short(stop_line_bindings_[i].line);
-      steps.push_back({kinds::StopLine, i, stop_line_bindings_[i].line.route_s_m, hold_s});
-      yield_zone_ids_.push_back(stop_line_bindings_[i].zone_id);
-    }
+    auto features = feature_steps(signal_bindings_, roundabout_bindings_, crosswalk_bindings_,
+      stop_line_bindings_, crosswalks, reach_m);
+    std::vector<RouteStep> steps = std::move(features.steps);
+    yield_zone_ids_ = std::move(features.zone_ids);
     for (std::size_t i = 0; i < bypass_stretches_.size(); ++i) {
       steps.push_back({kinds::Bypass, i, bypass_stretches_[i].begin_s_m});
     }
@@ -692,8 +672,9 @@ private:
             return std::make_unique<ParkingHandler>(*parking_binding_, parking_config_);
           }
           if (kind == kinds::Roundabout) {
-            return std::make_unique<YieldHandler>(kRoundaboutYield, roundabout_binding_->line,
-              roundabout_binding_->ring_zone_id, stop_distance_m, cruise, footprint_front_m_, timeout_ns, 0.0, false,
+            const auto & ring = roundabout_bindings_.at(route_sequence_[step].binding);
+            return std::make_unique<YieldHandler>(kRoundaboutYield, ring.line,
+              ring.ring_zone_id, stop_distance_m, cruise, footprint_front_m_, timeout_ns, 0.0, false,
               stop_target_limits_);
           }
           if (kind == kinds::Crosswalk) {
@@ -708,8 +689,9 @@ private:
               stop_distance_m, cruise, footprint_front_m_, timeout_ns, 0.0, true, stop_target_limits_);
           }
           if (kind == kinds::Signal) {
-            return std::make_unique<SignalHandler>(signal_binding_->line, stop_distance_m, cruise,
-              footprint_front_m_, timeout_ns, signal_binding_->exit_clear_s_m, footprint_rear_m_,
+            const auto & bound = signal_bindings_.at(route_sequence_[step].binding);
+            return std::make_unique<SignalHandler>(bound.line, stop_distance_m, cruise,
+              footprint_front_m_, timeout_ns, bound.exit_clear_s_m, footprint_rear_m_,
               stop_target_limits_);
           }
           return nullptr;
@@ -999,9 +981,11 @@ private:
       }
     }
     // Each bound feature's evidence; a task fills only what its handlers bind.
-    if (signal_binding_ && signals_.value && zones_.value) {
+    if (!signal_bindings_.empty() && signals_.value && zones_.value) {
+      const auto & bound =
+        signal_bindings_[signal_visit_at(signal_bindings_, cursor ? cursor->route_s_m : 0.0)];
       const auto signal = signal_observations(*signals_.value, *zones_.value,
-        signal_binding_->signal_id, signal_binding_->movement_id, signal_binding_->exit_zone_id);
+        bound.signal_id, bound.movement_id, bound.exit_zone_id);
       evidence.signal = signal.signal;
       evidence.signal_stamp_ns = signal.signal_stamp_ns;
       evidence.exit = signal.exit;
@@ -1276,8 +1260,8 @@ private:
   }
 
   std::optional<uamc_course::CourseRoute> route_;
-  std::optional<SignalRoute> signal_binding_;
-  std::optional<RoundaboutRoute> roundabout_binding_;
+  std::vector<SignalRoute> signal_bindings_;
+  std::vector<RoundaboutRoute> roundabout_bindings_;
   std::vector<CrosswalkRoute> crosswalk_bindings_;
   std::vector<StopLineRoute> stop_line_bindings_;
   // The route task's handlers in route order (T12), and the zones its yield handlers read.

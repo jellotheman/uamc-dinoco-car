@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
+#include <utility>
 
 #include "uamc_assessment/angle.hpp"
 
@@ -58,8 +59,9 @@ std::vector<StopLineRoute> stop_line_routes(
     const auto passes = path.s_of_edge_offset(line.edge, line.offset_m);
     if (passes.empty()) {continue;}
     require_zone(course, line.zone, "Stop line '" + line.id + "'");
+    int visit = 0;
     for (const double s : passes) {
-      result.push_back({{uamc_course::StopRule::Stop, s}, line.id, line.zone});
+      result.push_back({{uamc_course::StopRule::Stop, s}, line.id, line.zone, ++visit});
     }
   }
   std::sort(result.begin(), result.end(), [](const auto & a, const auto & b) {
@@ -76,8 +78,9 @@ std::vector<CrosswalkRoute> crosswalk_routes(
     const auto passes = path.s_of_edge_offset(crosswalk.edge, crosswalk.offset_m);
     if (passes.empty()) {continue;}
     require_zone(course, crosswalk.zone, "Crosswalk '" + crosswalk.id + "'");
+    int visit = 0;
     for (const double s : passes) {
-      result.push_back({{uamc_course::StopRule::Yield, s}, crosswalk.id, crosswalk.zone});
+      result.push_back({{uamc_course::StopRule::Yield, s}, crosswalk.id, crosswalk.zone, ++visit});
     }
   }
   std::sort(result.begin(), result.end(), [](const auto & a, const auto & b) {
@@ -86,34 +89,61 @@ std::vector<CrosswalkRoute> crosswalk_routes(
   return result;
 }
 
-std::optional<SignalRoute> signal_route(
+std::vector<std::pair<double, double>> pair_passes(
+  const std::vector<double> & line_s, const std::vector<double> & movement_s)
+{
+  if (line_s.size() != movement_s.size()) {
+    throw std::invalid_argument("Signal line passes at s " + format_positions(line_s) +
+      " do not match the movements taken at s " + format_positions(movement_s));
+  }
+  std::vector<std::pair<double, double>> pairs;
+  for (std::size_t k = 0; k < line_s.size(); ++k) {
+    const bool before_next = k + 1 == line_s.size() || movement_s[k] < line_s[k + 1];
+    if (movement_s[k] < line_s[k] || !before_next) {
+      throw std::invalid_argument("Signal line pass at s " + format_positions({line_s[k]}) +
+        " has no movement after it");
+    }
+    pairs.emplace_back(line_s[k], movement_s[k]);
+  }
+  return pairs;
+}
+
+std::vector<SignalRoute> signal_routes(
   const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path,
   const std::vector<uamc_course::EdgeId> & edges)
 {
+  std::vector<SignalRoute> result;
   for (const auto & signal : course.overlay().signals) {
+    const auto first = expected_stop_ahead(course, path, signal.stop_line, 0.0);
+    if (!first || first->rule != uamc_course::StopRule::Signal) {continue;}
     const auto * stop_line = find_stop_line(course, signal.stop_line);
-    if (!stop_line) {continue;}
     const auto line_s = path.s_of_edge_offset(stop_line->edge, stop_line->offset_m);
-    std::size_t movements = 0;
+    // Each movement pass: where the route enters the movement's outbound edge.
+    std::vector<std::pair<double, const uamc_course::SignalMovement *>> taken;
     for (const auto & movement : signal.movements) {
-      movements += count_pairs(edges, movement.from_edge, movement.to_edge);
+      const auto n = count_pairs(edges, movement.from_edge, movement.to_edge);
+      if (n == 0) {continue;}
+      const auto to_s = path.s_of_edge_offset(movement.to_edge, 0.0);
+      if (to_s.size() != n) {
+        throw std::invalid_argument("Route reaches the outbound edge of movement '" + movement.id +
+          "' other than through the movement");
+      }
+      for (const double s : to_s) {taken.emplace_back(s, &movement);}
     }
-    const std::size_t n = std::max(line_s.size(), movements);
-    if (n >= 2) {
-      throw std::invalid_argument("Route passes signal '" + signal.id + "' " + std::to_string(n) +
-        " times (stop line '" + signal.stop_line + "' at s " + format_positions(line_s) +
-        "); a route task binds one visit per signal");
-    }
-  }
-  std::optional<SignalRoute> selected;
-  for (const auto & signal : course.overlay().signals) {
-    const auto line = expected_stop_ahead(course, path, signal.stop_line, 0.0);
-    if (!line || line->rule != uamc_course::StopRule::Signal) {continue;}
-    for (const auto & movement : signal.movements) {
-      const auto pair = std::adjacent_find(edges.begin(), edges.end(), [&](auto from, auto to) {
-          return from == movement.from_edge && to == movement.to_edge;
-        });
-      if (pair == edges.end()) {continue;}
+    if (taken.empty()) {continue;}  // as before: a line passed with no movement taken is not bound
+    std::sort(taken.begin(), taken.end(), [](const auto & a, const auto & b) {return a.first < b.first;});
+    std::vector<double> movement_s;
+    for (const auto & item : taken) {movement_s.push_back(item.first);}
+    const auto pairs = pair_passes(line_s, movement_s);
+    for (std::size_t k = 0; k < pairs.size(); ++k) {
+      const auto & movement = *taken[k].second;
+      const auto line = expected_stop_ahead(course, path, signal.stop_line, pairs[k].first);
+      if (!line || std::abs(line->route_s_m - pairs[k].first) > 1e-6) {
+        throw std::logic_error("expected_stop_ahead did not return the line pass it was given");
+      }
+      const auto no_exit = std::invalid_argument("Route passes signal '" + signal.id + "' at s " +
+        format_positions({line->route_s_m}) + " on movement '" + movement.id +
+        "', which has no junction exit zone");
       const uamc_course::Zone * exit = nullptr;
       for (const auto & zone : course.overlay().zones) {
         if (zone.kind != "junction_exit" ||
@@ -121,63 +151,58 @@ std::optional<SignalRoute> signal_route(
         {
           continue;
         }
-        if (exit) {return std::nullopt;}
+        if (exit) {return {};}  // ambiguous, as before
         exit = &zone;
       }
-      if (!exit || exit->polygon.empty()) {continue;}
+      if (!exit || exit->polygon.empty()) {throw no_exit;}
       const auto span = std::find_if(path.spans().begin(), path.spans().end(),
         [&](const auto & candidate) {
           return candidate.edge == movement.to_edge && candidate.s_end > line->route_s_m;
         });
-      if (span == path.spans().end()) {continue;}
+      if (span == path.spans().end()) {throw no_exit;}
       double clear_s = span->s_begin;
       for (const auto & point : exit->polygon) {
         clear_s = std::max(clear_s, path.project(point.x, point.y, span->s_begin, span->s_end).s);
       }
-      if (!selected || line->route_s_m < selected->line.route_s_m) {
-        selected = SignalRoute{*line, signal.id, movement.id, exit->id, clear_s};
-      }
+      result.push_back(SignalRoute{*line, signal.id, movement.id, exit->id, clear_s, static_cast<int>(k + 1)});
     }
   }
-  return selected;
+  std::sort(result.begin(), result.end(),
+    [](const auto & a, const auto & b) {return a.line.route_s_m < b.line.route_s_m;});
+  return result;
 }
 
-std::optional<RoundaboutRoute> roundabout_route(
+std::vector<RoundaboutRoute> roundabout_routes(
   const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path,
   const std::vector<uamc_course::EdgeId> & edges)
 {
-  for (const auto & roundabout : course.overlay().roundabouts) {
-    std::size_t n = 0;
-    std::vector<double> line_s;
-    for (const auto & entry : roundabout.entries) {
-      n += static_cast<std::size_t>(std::count(edges.begin(), edges.end(), entry.edge));
-      for (const auto & line : course.overlay().stop_lines) {
-        if (line.edge != entry.edge) {continue;}
-        for (const double s : path.s_of_edge_offset(line.edge, line.offset_m)) {line_s.push_back(s);}
-      }
-    }
-    std::sort(line_s.begin(), line_s.end());
-    if (n >= 2) {
-      throw std::invalid_argument("Route enters roundabout '" + roundabout.id + "' " + std::to_string(n) +
-        " times (yield lines at s " + format_positions(line_s) + "); a route task binds one visit per roundabout");
-    }
-  }
-  std::optional<RoundaboutRoute> selected;
+  std::vector<RoundaboutRoute> result;
   for (const auto & roundabout : course.overlay().roundabouts) {
     if (roundabout.ring_zone.empty()) {continue;}
     for (const auto & entry : roundabout.entries) {
       if (std::find(edges.begin(), edges.end(), entry.edge) == edges.end()) {continue;}
       for (const auto & stop_line : course.overlay().stop_lines) {
         if (stop_line.edge != entry.edge) {continue;}
-        const auto line = expected_stop_ahead(course, path, stop_line.id, 0.0);
-        if (!line || line->rule != uamc_course::StopRule::Yield) {continue;}
-        if (!selected || line->route_s_m < selected->line.route_s_m) {
-          selected = RoundaboutRoute{*line, roundabout.id, roundabout.ring_zone};
+        int visit = 0;
+        for (const double s : path.s_of_edge_offset(stop_line.edge, stop_line.offset_m)) {
+          const auto line = expected_stop_ahead(course, path, stop_line.id, s);
+          if (!line || line->rule != uamc_course::StopRule::Yield) {continue;}
+          result.push_back(RoundaboutRoute{*line, roundabout.id, roundabout.ring_zone, ++visit});
         }
       }
     }
   }
-  return selected;
+  std::sort(result.begin(), result.end(),
+    [](const auto & a, const auto & b) {return a.line.route_s_m < b.line.route_s_m;});
+  return result;
+}
+
+std::size_t signal_visit_at(const std::vector<SignalRoute> & visits, double route_s)
+{
+  for (std::size_t i = 0; i + 1 < visits.size(); ++i) {
+    if (route_s < visits[i].exit_clear_s_m) {return i;}
+  }
+  return visits.empty() ? 0 : visits.size() - 1;
 }
 
 std::optional<ParkingRoute> parking_route(
