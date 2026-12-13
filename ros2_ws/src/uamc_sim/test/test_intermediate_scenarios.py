@@ -64,3 +64,24 @@ def test_unknown_cases_are_refused(snapshot):
         intermediate_scenarios.manifest_for_case(manifest, snapshot, 'green')
     with pytest.raises(ValueError):
         intermediate_scenarios.observer_for_case({}, manifest, snapshot, 'green')
+
+
+def test_the_signal_head_is_in_lamp_range_from_the_hold_short_of_the_crosswalk(snapshot, tmp_path):
+    """T12 rules: the signal holds short of cw_junction_south, and the lit lamp must still be seen.
+
+    The car's front holds the mission's route margin (0.15 m) and stop target (0.22 m) short of
+    the crosswalk's near edge; the camera is footprint_front - camera_x (0.07 m) behind the front.
+    """
+    import math
+    from pathlib import Path as P
+    from uamc_sim import course_world
+    sim = P(__file__).resolve().parents[1]
+    index = course_world.write_course_world(
+        sim / 'worlds/practice_base.sdf', tmp_path / 'world.sdf', snapshot,
+        load_manifest('intermediate'), sim / 'textures')
+    near = next(m for m in snapshot['landmarks'] if m['id'] == 'cw_junction_south')
+    line = next(m for m in snapshot['landmarks'] if m['id'] == 'sl_junction_south')
+    head = index['signals']['tl_junction']
+    back = 0.15 + 0.22 + 0.07
+    camera = (near['x'] - back * math.cos(line['yaw_rad']), near['y'] - back * math.sin(line['yaw_rad']))
+    assert math.hypot(head['x'] - camera[0], head['y'] - camera[1]) <= truth_config.parameters()['signal_range_m'] - 0.1

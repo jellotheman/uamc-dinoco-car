@@ -67,7 +67,7 @@ TEST(Config, DocumentedDefaultsArePinned)
   EXPECT_DOUBLE_EQ(c.bearing_sigma_rad, 0.01);
   EXPECT_DOUBLE_EQ(c.along_sigma_m, 0.02);
   EXPECT_DOUBLE_EQ(c.sign_range_m, 1.5);
-  EXPECT_DOUBLE_EQ(c.signal_range_m, 2.0);
+  EXPECT_DOUBLE_EQ(c.signal_range_m, 2.3);
   EXPECT_DOUBLE_EQ(c.landmark_range_m, 1.5);
   EXPECT_DOUBLE_EQ(c.area_range_m, 1.5);
   EXPECT_DOUBLE_EQ(c.max_view_angle_rad, 1.309);
@@ -151,7 +151,7 @@ TEST(Visibility, SignalHeadNeedsViewRangeAndFace)
   scene.camera = default_camera();
   scene.heads.push_back({"tl", {3.0, 0.30, 0.0}, {"m1", "m2"}});
   TruthObserver observer(scene, quiet());
-  EXPECT_TRUE(observer.observe({0.5, 0.0, 0.0}).signal_heads.empty());  // out of range
+  EXPECT_TRUE(observer.observe({0.2, 0.0, 0.0}).signal_heads.empty());  // out of range (2.57 m)
   const auto seen = observer.observe({1.5, 0.0, 0.0});
   ASSERT_EQ(seen.signal_heads.size(), 1u);
   EXPECT_EQ(seen.signal_heads[0], "tl");

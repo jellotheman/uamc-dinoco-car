@@ -10,7 +10,7 @@ def test_documented_defaults_are_pinned():
     assert truth_config.DEFAULTS == {
         'seed': 1, 'rate_hz': 10.0, 'latency_s': 0.10, 'dropout_probability': 0.02,
         'event_dropout_probability': 0.0, 'range_sigma_m': 0.02, 'bearing_sigma_rad': 0.01,
-        'along_sigma_m': 0.02, 'sign_range_m': 1.5, 'signal_range_m': 2.0,
+        'along_sigma_m': 0.02, 'sign_range_m': 1.5, 'signal_range_m': 2.3,
         'landmark_range_m': 1.5, 'area_range_m': 1.5, 'max_view_angle_rad': 1.309}
 
 

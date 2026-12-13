@@ -387,7 +387,7 @@ default); the other values are node parameters.
 | `range_sigma_m` | 0.02 | Gaussian error of a sign's range |
 | `bearing_sigma_rad` | 0.01 | Gaussian error of a sign's bearing |
 | `along_sigma_m` | 0.02 | Gaussian error along the track: one draw shifts a landmark's `ahead_m` and `s_m` together; `*_variance_m2` states it |
-| `sign_range_m`, `signal_range_m` | 1.5, 2.0 | Range from the lens (S2: signs are usable to about 1.5 m, a lit lamp to about 2 m) |
+| `sign_range_m`, `signal_range_m` | 1.5, 2.3 | Range from the lens (S2: signs are usable to about 1.5 m, a lit lamp read correctly at 2 m, the furthest tested). 2.3 m is a sim assumption (T12 rules): the signal holds short of the crosswalk before its line, which puts the head 2.13 m from the lens. The real camera reading a lit lamp at about 2.2 m is a car check (C3) |
 | `landmark_range_m`, `area_range_m` | 1.5, 1.5 | Range for floor paint, and for bays and zones |
 | `max_view_angle_rad` | 1.309 (75 degrees) | How far off its normal a sign or head may be seen |
 | `occupied_bays`, `occupied_zones` | empty | Overlay IDs reported as occupied (the hook for placed objects) |

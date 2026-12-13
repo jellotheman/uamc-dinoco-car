@@ -125,7 +125,7 @@ private:
 struct ObserverConfig
 {
   double sign_range_m = 1.5;  ///< S2: signs are usable to about 1.5 m
-  double signal_range_m = 2.0;  ///< S2: a lit lamp is usable to about 2 m
+  double signal_range_m = 2.3;  ///< S2 read a lit lamp at 2 m; 2.3 m is a sim assumption (car check C3)
   double landmark_range_m = 1.5;  ///< white paint on the floor
   double area_range_m = 1.5;  ///< bays and zones
   double max_view_angle_rad = 1.309;  ///< 75 degrees off a sign's normal

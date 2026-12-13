@@ -20,7 +20,7 @@ DEFAULTS = {
     'bearing_sigma_rad': 0.01,
     'along_sigma_m': 0.02,
     'sign_range_m': 1.5,
-    'signal_range_m': 2.0,
+    'signal_range_m': 2.3,
     'landmark_range_m': 1.5,
     'area_range_m': 1.5,
     'max_view_angle_rad': 1.309,
