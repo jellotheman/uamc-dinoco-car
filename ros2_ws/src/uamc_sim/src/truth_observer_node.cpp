@@ -91,6 +91,12 @@ public:
     const auto timed = declare_parameter("occupied_until_zones", std::vector<std::string>{});
     const double until_s = declare_parameter("occupied_until_s", 0.0);
     for (const auto & id : timed) {config.occupied_zones_until_s[id] = until_s;}
+    // Zones occupied from a sim time (a pedestrian who steps out), optionally until a later one;
+    // a negative `occupied_from_until_s` never clears.
+    const auto late = declare_parameter("occupied_from_zones", std::vector<std::string>{});
+    const double from_s = declare_parameter("occupied_from_s", 0.0);
+    const double from_until_s = declare_parameter("occupied_from_until_s", -1.0);
+    for (const auto & id : late) {config.occupied_zones_from_s[id] = {from_s, from_until_s};}
     signal_gate_.emplace(declare_parameter<std::string>("signal_observation_mode", "normal"));
     latency_s_ = declare_parameter("latency_s", 0.10);
     const double rate_hz = declare_parameter("rate_hz", 10.0);
