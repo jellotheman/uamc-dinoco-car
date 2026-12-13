@@ -607,7 +607,7 @@ def assemble(context):
             package='uamc_localization', executable='course_matcher', exec_name='course_matcher',
             prefix=owner_prefix, output='screen',
             parameters=[{'use_sim_time': True, **binding, 'start_id': binding['route_start_id'],
-                         'dead_reckoning_after_m': 13.0}],
+                         **({'dead_reckoning_after_m': 13.0} if task == 'intermediate' else {})}],
         ))
     if detector:
         # Opt-in 2-D detector (T8a). It starts idle, with a logged reason, if no model is configured.
