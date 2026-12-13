@@ -589,7 +589,7 @@ private:
           if (kind == kinds::Crosswalk) {
             const auto & crossing = crosswalk_bindings_.at(route_sequence_[step].binding);
             return std::make_unique<YieldHandler>(kCrosswalkYield, crossing.line, crossing.zone_id,
-              stop_distance_m, cruise, footprint_front_m_, timeout_ns);
+              stop_distance_m, cruise, footprint_front_m_, timeout_ns, kCrosswalkReleaseWindowM);
           }
           if (kind == kinds::Signal) {
             return std::make_unique<SignalHandler>(signal_binding_->line, stop_distance_m, cruise,

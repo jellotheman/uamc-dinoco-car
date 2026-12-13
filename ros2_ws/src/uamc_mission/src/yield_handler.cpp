@@ -17,7 +17,9 @@ Proposal YieldHandler::propose(const HandlerInput & input, const RouteEvidence &
   const bool fresh = zone.stamp_ns > 0 && zone.stamp_ns <= input.now_ns &&
     input.now_ns - zone.stamp_ns <= evidence_timeout_ns_;
   const bool at_hold_point = route_valid && target.distance_m && *target.distance_m <= stop_distance_m_;
-  if (at_hold_point && fresh && zone.coverage == uamc_assessment::Coverage::Clear) {
+  const bool may_release = route_valid && target.distance_m &&
+    *target.distance_m <= stop_distance_m_ + release_window_m_;
+  if (may_release && fresh && zone.coverage == uamc_assessment::Coverage::Clear) {
     released_ = true;
   } else if (fresh && zone.coverage == uamc_assessment::Coverage::Occupied) {
     released_ = false;

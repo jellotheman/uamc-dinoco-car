@@ -28,6 +28,11 @@ std::vector<CrosswalkRoute> crosswalk_routes(
 
 // Yield to the crossing (REQ-BASIC-02 on a route): the shared yield-to-zone rule (`YieldHandler`)
 // on the crosswalk's near edge and its zone.
+// How far before the hold point a fresh, whole, clear view of a crossing releases the car (T12, sim,
+// provisional): `cw_east_road` is approached out of the junction turn and was last seen whole
+// 1.15 m before the hold point. The roundabout has no window.
+inline constexpr double kCrosswalkReleaseWindowM = 1.5;
+
 inline constexpr YieldWording kCrosswalkYield{"crosswalk", "approach_crosswalk",
   {"waiting_crosswalk", "Waiting for the crosswalk to clear"},
   {"approach_crosswalk", "Crossing the crosswalk"}};

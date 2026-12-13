@@ -26,6 +26,15 @@ YieldHandler crosswalk()
            350'000'000);
 }
 
+// A crosswalk 3.0 m along, so the hold point is at 2.33 m. A crosswalk approached out of a turn
+// may be seen whole only before the hold point. On the Intermediate route that is `cw_east_road`,
+// last seen whole 1.15 m before it; the window is 1.5 m.
+YieldHandler windowed(double window_m)
+{
+  return YieldHandler(kCrosswalkYield, {uamc_course::StopRule::Yield, 3.0}, "z_cw", 0.52, 0.16, 0.30,
+           350'000'000, window_m);
+}
+
 HandlerInput at(double along, std::int64_t now = kNow)
 {
   return HandlerInput{now, std::nullopt, RouteCursor{0, 0.0, along, 2}, along};
@@ -155,5 +164,45 @@ TEST(CrosswalkRoute, BindsEveryCrosswalkOnTheRouteToItsZoneInRouteOrder)
   const auto ring = uamc_course::plan_route_reference(
     *course, "start_ring_318", {"318"}, "405", uamc_course::ReferenceConfig{}, nullptr);
   EXPECT_TRUE(crosswalk_routes(*course, *ring).empty());
+}
+}  // namespace uamc
+
+namespace uamc
+{
+TEST(YieldHandler, AClearViewWithinTheReleaseWindowCarriesTheCarThroughTheHoldPoint)
+{
+  auto handler = windowed(1.5);
+  EXPECT_EQ(handler.propose(at(1.2), zone(Coverage::Clear)).hold, HoldDirective::ReleaseWhenStopped);
+  // At the hold point, out of the turn, the camera sees only part of the crossing.
+  EXPECT_EQ(handler.propose(at(2.4, kNow + 7'000'000'000), zone(Coverage::Unknown, 0)).hold,
+    HoldDirective::ReleaseWhenStopped);
+}
+
+TEST(YieldHandler, AClearViewBeforeTheReleaseWindowDoesNotRelease)
+{
+  auto handler = windowed(1.5);
+  EXPECT_EQ(handler.propose(at(0.7), zone(Coverage::Clear)).hold, HoldDirective::ReleaseWhenStopped);
+  EXPECT_EQ(handler.propose(at(2.4, kNow + 10'000'000'000), zone(Coverage::Unknown, 0)).hold,
+    HoldDirective::Wait);
+}
+
+TEST(YieldHandler, WithoutAReleaseWindowOnlyAClearViewAtTheHoldPointReleases)
+{
+  // The roundabout's binding: unchanged from T10.
+  auto handler = windowed(0.0);
+  EXPECT_EQ(handler.propose(at(1.2), zone(Coverage::Clear)).hold, HoldDirective::ReleaseWhenStopped);
+  EXPECT_EQ(handler.propose(at(2.4, kNow + 7'000'000'000), zone(Coverage::Unknown, 0)).hold,
+    HoldDirective::Wait);
+}
+
+TEST(YieldHandler, SomeoneSeenOnTheCrossingAfterAnEarlyReleaseHoldsTheCarAgain)
+{
+  auto handler = windowed(1.5);
+  EXPECT_EQ(handler.propose(at(1.2), zone(Coverage::Clear)).hold, HoldDirective::ReleaseWhenStopped);
+  const auto seen = kNow + 4'000'000'000;
+  EXPECT_EQ(handler.propose(at(1.9, seen), zone(Coverage::Occupied, seen)).hold,
+    HoldDirective::ReleaseWhenStopped);  // not at the hold point yet
+  EXPECT_EQ(handler.propose(at(2.4, seen + 3'000'000'000), zone(Coverage::Unknown, 0)).hold,
+    HoldDirective::Wait);
 }
 }  // namespace uamc

@@ -27,7 +27,10 @@ struct YieldWording
 //   - before the hold point (the stop distance before the line, less the route margin) it only
 //     approaches, at cruise;
 //   - at the hold point it holds while the zone is occupied, unknown, partly seen or stale, and
-//     goes on a fresh clear observation without stopping;
+//     goes on a fresh clear observation without stopping. With a release window, a fresh clear
+//     observation taken within that distance before the hold point also lets it go (a crosswalk
+//     approached out of a turn is seen whole only before the hold point); without one (the
+//     roundabout) only an observation at the hold point does;
 //   - once it has gone, a zone it no longer sees whole (a crosswalk starts at the line, so the
 //     camera loses the near part of it in the last 0.1 m) does not stop the car again, but a fresh
 //     observation of the zone occupied does, and it then needs a fresh clear one to go;
@@ -39,10 +42,10 @@ class YieldHandler : public RuleHandler<RouteEvidence>
 public:
   YieldHandler(const YieldWording & wording, ExpectedStop line, std::string zone_id,
     double stop_distance_m, double cruise_mps, double footprint_front_m,
-    std::int64_t evidence_timeout_ns)
+    std::int64_t evidence_timeout_ns, double release_window_m = 0.0)
   : wording_(wording), line_(line), zone_id_(std::move(zone_id)), stop_distance_m_(stop_distance_m),
     cruise_mps_(cruise_mps), footprint_front_m_(footprint_front_m),
-    evidence_timeout_ns_(evidence_timeout_ns) {}
+    evidence_timeout_ns_(evidence_timeout_ns), release_window_m_(release_window_m) {}
   const char * id() const override {return wording_.id;}
   HandlerKind kind() const override {return HandlerKind::Constraint;}
   Proposal propose(const HandlerInput & input, const RouteEvidence & evidence) override;
@@ -56,7 +59,9 @@ private:
   double cruise_mps_;
   double footprint_front_m_;
   std::int64_t evidence_timeout_ns_;
-  // Released at the hold point on a fresh clear zone, and not since held for it.
+  double release_window_m_;
+  // Released at (or within the window before) the hold point on a fresh clear zone, and not seen
+  // occupied since.
   bool released_{false};
   bool entered_{false};
 };
