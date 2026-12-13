@@ -682,3 +682,38 @@ and S-20 into G5; S-21 and S-23 into GL with C4; S-29 a guard now with the
 G6 seam later; S-32 into G2; S-34 the adapter's reverse into GV. S-25 (no
 check of commanded against measured motion after the cutoff) and S-31 (hand
 placement) are car-safety and runbook items for the commissioning work.
+
+## B1 (G0) baseline, recorded 2026-12-13
+
+Marked **done by the user's decision**, with the failures below not rerun.
+Built from `f019f72` (clean `./scripts/test-ros.sh`, install
+`/tmp/uamc-jazzy.vz51KUi8/install`); sims on that install, domain 50, one
+mode at a time. Evidence and logs:
+`~/.local/state/uamc/rewrite-delivery/increment-03-evidence/B1-baseline/`.
+Each passing case's own `score.json` is the baseline for later identity
+checks. Sim only; nothing here is physical evidence.
+
+| Check | Result |
+| --- | --- |
+| `test-ros.sh` (clean) | 2254 tests, 1 failure: `route_reference_config_test` (reproduced in the serial retry). Known red from `861eb64`: the car's measured `min_turn_radius_m` is 0.592 m, the course reference is drawn at 0.411 m. |
+| `qual` | 2/4. `nominal` (lane observation stale after 11 s) and `adjacent` (Ready timed out, recorder stale) failed. |
+| `basic` | 5/6. `stale` failed (Ready timed out, recorder stale; known flake family). |
+| `signal` | 7/7. |
+| `roundabout` | 4/5. `exit3` failed (Ready timed out, recorder stale). |
+| `parking` | 3/3. |
+| `intermediate` | `nominal` passed (247 s); `crosswalk` and `red_green` not run (stopped by the user). |
+
+The four failures happened while another session compiled on the same
+machine (load average about 8); three never reached Ready. They were not
+rerun alone, so load against a real failure is **not established**. If one
+recurs in a later group's check, run it alone first.
+
+**Radius finding (car side, accepted by the user for now).** With
+`course_export`, the Intermediate route (`start_route` via 318, 333 to 227)
+is refused at any radius from 0.5 m up: the turn at node 334 (movement
+1364 to 1362) allows at most 0.4365 m. The signal and roundabout routes
+draw at 0.592 m. So at the measured steering lock the car cannot follow the
+Intermediate route as drawn; the re-sweep after the ±500 µs firmware span
+(`05dece1`) decides whether the lock reaches 0.436 m. Owner: Track A.
+
+Docs pass: `4d7e0fa`.
