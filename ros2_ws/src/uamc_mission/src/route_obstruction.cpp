@@ -75,8 +75,14 @@ void RouteObstruction::observe(
   }
   const auto & scan = **scan_.value;
   double x, y, yaw;
+  CoursePose odom{0.0, 0.0, 0.0};
   uamc_assessment::ScanTransform base_from_scan;
   try {
+    const auto from_odom = transforms_.lookupTransform("odom", "base_link", tf2::TimePointZero);
+    odom = {from_odom.transform.translation.x, from_odom.transform.translation.y,
+      uamc_assessment::yaw_from_quaternion(
+        from_odom.transform.rotation.x, from_odom.transform.rotation.y,
+        from_odom.transform.rotation.z, from_odom.transform.rotation.w)};
     const auto car = transforms_.lookupTransform("map", "base_link", tf2::TimePointZero);
     x = car.transform.translation.x;
     y = car.transform.translation.y;
@@ -91,10 +97,19 @@ void RouteObstruction::observe(
   const auto projection = path_.project(
     x, y, std::max(0.0, route_s_m - PROJECTION_WINDOW_M), route_s_m + PROJECTION_WINDOW_M);
   const double heading_error = uamc_assessment::wrap_angle(yaw - projection.psi);
-  const auto alignment = route_alignment(projection.d, heading_error);
   evidence.scan_current = true;
-  evidence.route_aligned = std::abs(projection.d) <= config_.aligned_lateral_m &&
-    std::abs(heading_error) <= config_.aligned_heading_rad;
+  // Where the car stands against the lane: the route before the bypass; the departure's line in the
+  // odometry once the bypass has begun (the route's own estimate cannot see an offset).
+  double lateral = projection.d;
+  double heading = heading_error;
+  if (candidate_ && live.phase() != RouteBypassPhase::Watch && live.phase() != RouteBypassPhase::Wait) {
+    const auto & line = candidate_->lane_in_odom;
+    lateral = -(odom.x - line.x) * std::sin(line.yaw) + (odom.y - line.y) * std::cos(line.yaw);
+    heading = uamc_assessment::wrap_angle(odom.yaw - line.yaw);
+  }
+  const auto alignment = route_alignment(lateral, heading);
+  evidence.route_aligned = std::abs(lateral) <= config_.aligned_lateral_m &&
+    std::abs(heading) <= config_.aligned_heading_rad;
   const auto straight = uamc_assessment::assess(
     ranges, base_from_scan, config_.footprint, 0.0, config_.horizon_m);
   if (straight.coverage == Coverage::Occupied && std::isfinite(straight.contact_travel_m) &&
@@ -107,7 +122,9 @@ void RouteObstruction::observe(
 
   if (live.phase() == RouteBypassPhase::Bypass) {
     if (candidate_ && alignment) {
-      const double progress = std::max(0.0, route_s_m - live.departure_s_m());
+      const auto & line = candidate_->lane_in_odom;
+      const double progress = std::max(
+        0.0, (odom.x - line.x) * std::cos(line.yaw) + (odom.y - line.y) * std::sin(line.yaw));
       evidence.bypass_length_m = candidate_->reference.path().back().progress_m;
       evidence.bypass_steering_rad = steering_(
         candidate_->reference.tracking_points(progress, *alignment), now_ns, true);
@@ -131,7 +148,11 @@ void RouteObstruction::observe(
     if (!reference) {
       return;
     }
-    Candidate candidate{std::move(*reference), *alignment, route_s_m, {x, y, yaw}, std::nullopt};
+    // The lane's line through (0, centre) of the car's frame, at the heading the alignment gives it.
+    const double line_yaw = odom.yaw + alignment->yaw_rad;
+    const CoursePose line{odom.x - alignment->center_y_m * std::sin(odom.yaw),
+      odom.y + alignment->center_y_m * std::cos(odom.yaw), line_yaw};
+    Candidate candidate{std::move(*reference), *alignment, route_s_m, {x, y, yaw}, line, std::nullopt};
     if (bypass_enters(candidate.reference.path(), config_.footprint, candidate.pose, config_.keep_out)) {
       candidate.refusal = KEEP_OUT_REFUSAL;
     }

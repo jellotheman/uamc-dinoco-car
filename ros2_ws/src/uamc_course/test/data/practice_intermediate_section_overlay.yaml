@@ -164,17 +164,18 @@ zones:
     rules:
       - {type: yield_to_pedestrians}
   # Conflict areas of the stop lines (T12 rules): the junction the car enters after its full stop.
-  # North: the junction box between the north arm's stop line (y 4.52) and the south arm (y 3.0), the
-  # width of the arms. Bottom road: the T where the south arm joins the bottom road, from the line's
-  # side of the T to its far side.
+  # Each lies just beyond its line inside the junction, as narrow as the lane it crosses: the truth
+  # observer reports a zone fully seen only when every corner is in the camera's view, and the car
+  # stands about 0.55 m short of its line. North: 0.2 to 0.6 m past the line (15.64, 4.52) toward the
+  # south arm. Bottom road: 0.25 to 1.05 m west of the line (15.94, 0.94), across the T at node 245.
   - id: z_junction_north_conflict
     kind: junction_conflict
-    polygon: [[15.1, 3.6], [15.85, 3.6], [15.85, 4.52], [15.1, 4.52]]
+    polygon: [[15.3, 3.9], [15.7, 3.9], [15.7, 4.3], [15.3, 4.3]]
     rules:
       - {type: yield_to_cross_traffic}
   - id: z_bottom_road_conflict
     kind: junction_conflict
-    polygon: [[15.1, 0.74], [15.6, 0.74], [15.6, 1.44], [15.1, 1.44]]
+    polygon: [[14.9, 0.78], [15.7, 0.78], [15.7, 1.08], [14.9, 1.08]]
     rules:
       - {type: yield_to_cross_traffic}
   # The red bus lane, as the organiser's drawing paints it (uamc_sim assets/organiser/Track.svg, the

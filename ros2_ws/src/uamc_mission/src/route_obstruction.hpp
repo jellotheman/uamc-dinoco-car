@@ -62,6 +62,10 @@ private:
     LaneAlignment checked;
     double origin_s_m;
     CoursePose pose;
+    // The route's line at the departure as the odometry holds it: a point on it and its heading. The
+    // matcher puts the car on the route whatever the offset (it has no sideways measurement away
+    // from a line), so once the bypass has left the route only the odometry sees how far.
+    CoursePose lane_in_odom;
     std::optional<const char *> refusal;
     std::int64_t scan_stamp_ns{0};
     uamc_assessment::Coverage coverage{uamc_assessment::Coverage::Unknown};
