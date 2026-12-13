@@ -8,7 +8,7 @@ by the overlay's bay ID and read from the recorded truth and course, not from th
 """
 import math
 
-from uamc_bringup.scorer_core import evaluator, footprint, stamp, yaw
+from uamc_bringup.scorer_core import evaluator, footprint, overlap, rectangle, stamp, yaw
 from uamc_task import tasks
 
 CLEARANCE_M = tasks.bay_pose('parking')['min_clearance_m']
@@ -17,14 +17,6 @@ STANDSTILL_WINDOW_S = 0.4
 # The occupancy the truth observer reports for the bay in the refusing cases (BayState).
 OBSERVED = {'occupied': 2, 'uncertain': 0}
 REASON = {'occupied': 'occupied', 'uncertain': 'not seen free'}
-
-
-def rectangle(x, y, angle, length, width):
-    """Corners of a rectangle centred at (x, y) with `length` along `angle`."""
-    c, s = math.cos(angle), math.sin(angle)
-    return [(x + u * c - v * s, y + u * s + v * c)
-            for u, v in ((-length / 2, -width / 2), (length / 2, -width / 2),
-                         (length / 2, width / 2), (-length / 2, width / 2))]
 
 
 def bay_clearance(corners, bay):
@@ -40,17 +32,6 @@ def bay_clearance(corners, bay):
 
 def heading_error(car_yaw, bay_yaw):
     return abs(math.remainder(car_yaw - bay_yaw, 2 * math.pi))
-
-
-def overlap(first, second):
-    """Whether two convex polygons (corner lists) overlap (separating axis test)."""
-    for polygon in (first, second):
-        for (ax, ay), (bx, by) in zip(polygon, polygon[1:] + polygon[:1]):
-            axis = (ay - by, bx - ax)
-            spans = [[x * axis[0] + y * axis[1] for x, y in other] for other in (first, second)]
-            if max(spans[0]) <= min(spans[1]) or max(spans[1]) <= min(spans[0]):
-                return False
-    return True
 
 
 def final_standstill(truth, end, window_s, speed_limit):

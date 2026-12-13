@@ -8,25 +8,17 @@ settings, never the car's own estimate:
 - `route_obstruction` (REQ-BASIC-03 and REQ-ROUTE-05): the car holds short of the obstacle, passes it
   on the oncoming side without touching it, and is back on the route when the stretch ends;
 - `bus_lane_check`: no part of the car footprint ever enters a bus-only zone. It is one function every
-  course scorer (intermediate, signal, roundabout, parking) calls on its run.
+  course scorer (intermediate, signal, roundabout, parking) calls on its run;
+- `lane_departure_check`: each time all four wheels are outside the lane the planned route occupies
+  (Brief p. 6), counted as `lane_departures` and passing `no_lane_departure` at zero. It too is called by
+  every course scorer on its run.
 """
 import math
 
 from uamc_bringup import crosswalk_events, signal_events
-from uamc_bringup.parking_events import overlap, rectangle
-from uamc_bringup.scorer_core import evaluator, footprint, min_separation, stamp, yaw
-
-
-def truth_samples(recording, begin=-math.inf, end=math.inf):
-    """(time, x, y, yaw) of the recorded truth between `begin` and `end`, in time order."""
-    return sorted((stamp(m.header), m.pose.position.x, m.pose.position.y, yaw(m.pose.orientation))
-                  for m in recording.messages('/sim/truth') if begin <= stamp(m.header) <= end)
-
-
-def car_corners(recording, sample):
-    profile = recording.settings['profile']
-    return footprint(sample[1:], profile['footprint_front'], profile['footprint_rear'],
-                     profile['footprint_half_width'])
+from uamc_bringup.scorer_core import (
+    car_corners, evaluator, min_separation, overlap, point, projection_distance, rectangle, stamp,
+    truth_samples)
 
 
 def standstill_runs(truth, speed_limit):
@@ -74,6 +66,85 @@ def bus_lane_check(recording, ledger, begin, end):
     truth = truth_samples(recording, begin, end)
     ledger.check('run', 'never_on_bus_lane', bool(truth) and all(polygons) and not any(
         overlap(car_corners(recording, sample), polygon) for sample in truth for polygon in polygons))
+
+
+def wheel_points(recording, sample):
+    """The four wheel centres (rear axle at the pose, front axle a wheelbase ahead) at a truth sample."""
+    profile = recording.settings['profile']
+    return [point(sample[1:], x, y) for x in (0.0, profile['wheelbase'])
+            for y in (-profile['wheel_track'] / 2, profile['wheel_track'] / 2)]
+
+
+def bypass_windows(recording):
+    """[(begin, end)] of the times a bypass is active: from the mission phase `bypass` to the phase that
+    verifies the car is back in its lane (`verify_lane_return`, or `lane_returned`), or the recording's
+    end if the bypass never finishes."""
+    phases = sorted((stamp(m.header), m.phase) for m in recording.messages('/mission/status'))
+    windows, begin = [], None
+    for time, phase in phases:
+        if begin is None and phase == 'bypass':
+            begin = time
+        elif begin is not None and phase in ('verify_lane_return', 'lane_returned'):
+            windows.append((begin, time))
+            begin = None
+    if begin is not None:
+        windows.append((begin, math.inf))
+    return windows
+
+
+def lane_departures(recording, begin, end):
+    """[(first time, last time, x, y of the rear axle at the first)] of each episode between `begin` and
+    `end` in which all four wheels are outside the lane: the clear lane width about the planned route's
+    path, a wheel counting as outside when its whole tyre is (distance from the path, less half the tyre
+    width, beyond half the lane). The wheel positions are modelled (wheelbase, track and tyre width of the
+    profile), so the footprint corners are not used.
+
+    Two things are legal and so are not counted: the bypass of a static obstruction, while a bypass is
+    active and the car is inside a `bypass_stretch` zone's stretch; and the parking manoeuvre, while the
+    car's footprint overlaps a parking bay (a bay is off the lane by design)."""
+    snapshot = recording.scene['snapshot']
+    path = snapshot['planned_route']['path']
+    half_lane = recording.settings['scene']['clear_lane_width_m'] / 2
+    reach = half_lane + recording.settings['profile']['tire_width'] / 2
+    cell = 1.0  # a wheel's distance beyond `reach` needs no more than the segments in the 3 x 3 cells about it
+    grid = {}
+    for a, b in zip(path, path[1:]):
+        for i in range(math.floor(min(a[0], b[0]) / cell), math.floor(max(a[0], b[0]) / cell) + 1):
+            for j in range(math.floor(min(a[1], b[1]) / cell), math.floor(max(a[1], b[1]) / cell) + 1):
+                grid.setdefault((i, j), []).append((a[:2], b[:2]))
+
+    def outside(wheel):
+        i, j = math.floor(wheel[0] / cell), math.floor(wheel[1] / cell)
+        return all(projection_distance(wheel, a, b)[0] > reach
+                   for di in (-1, 0, 1) for dj in (-1, 0, 1) for a, b in grid.get((i + di, j + dj), ()))
+
+    stretches = [zone_stretch_s(snapshot, zone['id']) for zone in snapshot['zones']
+                 if zone['kind'] == 'bypass_stretch']
+    windows = bypass_windows(recording)
+    bays = [rectangle(bay['x'], bay['y'], bay['yaw_rad'], bay['length_m'], bay['width_m'])
+            for bay in snapshot['parking_bays']]
+    episodes, open_episode = [], False
+    for sample in truth_samples(recording, begin, end):
+        counted = all(outside(wheel) for wheel in wheel_points(recording, sample))
+        if counted and any(first <= sample[0] <= last for first, last in windows):
+            s = route_lateral(path, sample[1], sample[2])[0]
+            counted = not any(first <= s <= last for first, last in stretches)
+        if counted and bays:
+            corners = car_corners(recording, sample)
+            counted = not any(overlap(corners, bay) for bay in bays)
+        if counted and not open_episode:
+            episodes.append([sample[0], sample[0], sample[1], sample[2]])
+        elif counted:
+            episodes[-1][1] = sample[0]
+        open_episode = counted
+    return [tuple(episode) for episode in episodes]
+
+
+def lane_departure_check(recording, ledger, begin, end):
+    """Records the run's `lane_departures` (the count) and `no_lane_departure` (passes at zero)."""
+    count = len(lane_departures(recording, begin, end))
+    ledger.metric('run', 'lane_departures', count)
+    ledger.check('run', 'no_lane_departure', count == 0)
 
 
 def zone_stretch_s(snapshot, zone_id):

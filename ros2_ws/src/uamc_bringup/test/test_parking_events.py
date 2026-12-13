@@ -49,9 +49,9 @@ def score(recorded, **changes):
 
 
 def test_clearance_is_the_smallest_distance_of_a_corner_to_a_line_and_negative_outside():
-    inside = events.rectangle(BAY['x'], BAY['y'], BAY['yaw'], 0.6, 0.25)
+    inside = core.rectangle(BAY['x'], BAY['y'], BAY['yaw'], 0.6, 0.25)
     assert math.isclose(events.bay_clearance(inside, BAY), 0.05, abs_tol=1e-6)
-    shifted = events.rectangle(BAY['x'], BAY['y'] + 0.09, BAY['yaw'], 0.6, 0.25)
+    shifted = core.rectangle(BAY['x'], BAY['y'] + 0.09, BAY['yaw'], 0.6, 0.25)
     assert events.bay_clearance(shifted, BAY) < 0.0
     assert math.isclose(events.bay_clearance(shifted, BAY), 0.05 - 0.09, abs_tol=1e-6)
 
@@ -62,10 +62,10 @@ def test_heading_error_wraps_around_a_half_turn():
 
 
 def test_overlap_needs_area_in_common_not_a_shared_edge():
-    square = events.rectangle(0.0, 0.0, 0.0, 1.0, 1.0)
-    assert events.overlap(square, events.rectangle(0.9, 0.0, 0.3, 1.0, 1.0))
-    assert not events.overlap(square, events.rectangle(1.0, 0.0, 0.0, 1.0, 1.0))
-    assert not events.overlap(square, events.rectangle(3.0, 0.0, 0.0, 1.0, 1.0))
+    square = core.rectangle(0.0, 0.0, 0.0, 1.0, 1.0)
+    assert core.overlap(square, core.rectangle(0.9, 0.0, 0.3, 1.0, 1.0))
+    assert not core.overlap(square, core.rectangle(1.0, 0.0, 0.0, 1.0, 1.0))
+    assert not core.overlap(square, core.rectangle(3.0, 0.0, 0.0, 1.0, 1.0))
 
 
 def test_the_scorer_takes_its_criteria_from_the_task_definition():

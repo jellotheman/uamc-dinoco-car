@@ -25,9 +25,9 @@ CROSSWALK_RELEASE_WINDOW_M = 1.5
 OBSTRUCTION_HOLD_DISTANCE_M = 0.5
 MIN_BYPASS_OFFSET_M = 0.05
 RETURN_BY_M = 1.95
-# 0.08 m is an unconfirmed sim choice with no design basis (the car's normal tracking noise on that
-# road reaches 0.066 m in the sim), not a requirement: an open item to settle on the car.
-RETURN_TOLERANCE_M = 0.08
+# The mission's own alignment limit (route_obstruction.hpp `aligned_lateral_m`, Q-6): the scorer holds the
+# car to the value the mission settles to.
+RETURN_TOLERANCE_M = 0.06
 
 
 def route_exit(snapshot, roundabout):
@@ -114,6 +114,7 @@ def score(directory, trace):
     parking = {**common, 'id': bay_id, 'kind': 'parking', 'case': 'free'}
     ledger = evaluate_events([*crosswalks, *stops, signal, ring, obstruction, parking], recording, Ledger())
     route_events.bus_lane_check(recording, ledger, begin, end)
+    route_events.lane_departure_check(recording, ledger, begin, end)
     signal_events.junction_checks(signal, trace, recording, ledger)
 
     truth_times = sorted((stamp(m.header),) for m in recording.messages('/sim/truth'))
