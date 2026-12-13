@@ -967,3 +967,46 @@ task other than Intermediate (the signal, roundabout and parking tasks use the
 same launch line and parameters; B14 runs every mode). Evidence:
 `increment-03-evidence/B3b/` (`before/`, `after-T3/`, `after-T4/`,
 `after-merged/`, `sim/`). Logs: `~/.local/state/uamc/runs/*B3b*`.
+
+## B6 (G5) repeat visits, done 2026-12-13
+
+Merged as `46557b4`; task plan
+[2026-12-13-b6-repeat-visits.md](2026-12-13-b6-repeat-visits.md). Each ticket
+its own commit: T1 guard, mission and scorer refuse a route that passes the
+same signal or roundabout twice without per-visit binding, naming the feature
+and its route positions (`eeae798`); T2 one binding and one handler per visit
+(`393858c`); T3 one scored verdict per visit, the first keeping the bare ID and
+later ones `<id>@<n>`, so current verdicts are unchanged (`9aeaa9c`); T4 (S-17)
+a signal, roundabout, crosswalk or stop line inside a bypass stretch is refused
+(`3ae1621`); T5 (S-20) a roundabout entry may name its own zone, entry 318
+names `z_rb1_ring`, a route through entry 342 is refused until it has one, and
+older recordings fall back to `ring_zone` (`5fe20bf`). S-19 is covered by T1 to
+T3. Plan ticks `30b95b9`. Data-gated: every current task's route binds as
+before (one unit case per real route). Sim only.
+
+| Check | Result |
+| --- | --- |
+| Tests written first (T1 to T5) | Failed before each edit (C++ ones by not building). |
+| Rescore of the 22 B1 recordings, branch after T1, T3, T5 | 22/22 byte-identical with the B3b merged outputs. |
+| `test-ros.sh --incremental --packages-above uamc_course` (merged) | 2301 tests; the known `route_reference_config_test` red; `test_terminal_continuity_shard2` failed in the parallel pass and passed on the serial retry (known flake). |
+| Rescore of the 22 B1 recordings (merged scorers) | 22/22 byte-identical. |
+| `intermediate --cases nominal` | Pass (244 s); no verdict ID carries `@`. |
+| `roundabout --cases wait` | Pass (72 s): the occupied-ring hold reads the zone bound through entry 318. |
+| `signal --cases red_green` | Pass (48 s); also the first sim run of the 12 s red (`331f4ed`) on the signal task. |
+
+**Unverified.** No route on the practice section passes the same line twice at
+the course's 0.411 m radius (the two-pass fixtures plan only at 0.25 m), so
+per-visit handling is proven by unit and scorer cases only, not in Gazebo.
+`score_signal` and `score_roundabout` still refuse repeat routes (only
+`score_intermediate` and the stop-line events judge each visit); extending
+them is a small optional follow-up. The implementer set the real roundabout
+routes' bind position in a test to 1.27 m (the base binder's value) instead of
+the plan's 1.25 m; no code behaviour changed.
+
+**Findings for later.** A route that drives a bypass stretch twice is already
+refused, but with the unclear message "does not follow the route". Mission
+never sets `HandlerProposal.feature_id`; filling it with the visit key would
+show the visit in the operator view.
+
+Evidence: `increment-03-evidence/B6/` (`before/`, `after-T1/`, `after-T3/`,
+`after-T5/`, `after-merged/`, `sim/`). Logs: `~/.local/state/uamc/runs/*B6*`.
