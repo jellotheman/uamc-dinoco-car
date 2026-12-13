@@ -1,6 +1,7 @@
 """The route scorer events (T12) on small synthetic recordings: a stop line, the static obstruction
 and the never-on-the-bus-lane check. The car drives north (+y) on a straight route along x = 0."""
 import math
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -263,3 +264,10 @@ def test_route_times_follow_the_route_in_order_through_a_place_it_passes_twice()
     first, second = events.route_times(rec, [2.0, 7.0])
     assert first == 2.0                       # on the way north
     assert 7.1 <= second <= 7.3               # 7 m along the route is y = 3 on the way back (t 7.2), not y = 2 on the way up
+
+
+def test_the_intermediate_scorer_holds_the_return_to_the_missions_own_tolerance():
+    from importlib.machinery import SourceFileLoader
+    scorer = SourceFileLoader('score_intermediate', str(
+        Path(__file__).resolve().parents[1] / 'scripts' / 'score_intermediate')).load_module()
+    assert scorer.RETURN_TOLERANCE_M == 0.06
