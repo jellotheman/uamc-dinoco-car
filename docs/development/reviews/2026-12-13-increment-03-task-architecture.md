@@ -518,3 +518,31 @@ No unit test or sim case covers this transition.
 | D-11 | Yes | — |
 
 The post-T12 plan carries the dispositions and the refined groups.
+
+## 8. Corrections at `42aead1` (added 2026-12-13)
+
+Added after section 7, which stays as written. No driving code changed between
+`021837d` and `42aead1` (only the actuator sweep, the Pi scripts and the
+`uamc_course` rosdep key), so section 7's line numbers still hold.
+
+- **Section 6, "the recorder keeps it", is true on the car only.** In
+  simulation `/local_costmap` is in neither `RECORD_TOPICS` nor
+  `OPTIONAL_RECORD_TOPICS` (`practice.launch.py:44-67`), and the launch comment
+  says so (`:586-587`). The physical launch records it as optional
+  (`physical_practice.py:69`).
+- **D-4: the lane camera already runs on route tasks.** `lane_perception` starts
+  in every sim session (`practice.launch.py:580`). Route tasks do not read it
+  because they declare only `CourseReference`.
+- **Section 7.3 item 4 has moved on.** Car check C1 passed on 2026-12-13: the
+  ESC reverses with no brake-first step and the wheel speed is negative in
+  reverse ([car commissioning](../../guides/car-commissioning.md) T8). The
+  Pi adapter still refuses negative speed (`actuator_calibration.cpp:505-506`)
+  and the physical launch still accepts only Qualification, so physical
+  parking is now blocked by software, not by the ESC.
+- **Pedestrians and crosswalk occupancy on the car.** On route tasks the
+  crosswalk zone state comes only from the sim truth observer. The detector's
+  observation node publishes pedestrians on `/perception/objects`
+  (`observation_node.cpp:86, 281`), and no mission or authority code reads
+  that topic. The LiDAR zone check serves Basic's one crosswalk and one
+  intersection only (`stopping_assessment.cpp:91-103`). On the car, nothing
+  yet produces a route crosswalk's occupancy.

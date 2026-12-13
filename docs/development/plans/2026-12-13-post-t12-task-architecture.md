@@ -468,3 +468,55 @@ and one incremental install is reused across sim modes.
   enter at the front bumper, leave at the rear bumper, and keep the
   authority `max_speed` as the ceiling. A limit above cruise raises
   nothing until the user lifts the no-speed-increase rule.
+
+### Answers recorded 2026-12-13 (second set)
+
+Recorded at `42aead1` on `increment-3`. Nothing above is deleted. Code
+facts re-checked at that commit; no driving code changed since `021837d`.
+
+**Confirmed by the user.**
+
+- **Lane tracking on route tasks is required (new group GL; Q-8 answered:
+  build in sim now).** Route tasks steer by the lane camera where the lane is
+  painted and by the course reference inside junctions, the roundabout and
+  bays. This is decision D4's "the lane where there is paint, the course
+  reference inside a junction, roundabout or bay", and it serves REQ-COMB-01's
+  "return to lane following" at each handoff. Fact: `lane_perception`
+  already runs in every sim session, course sessions included
+  (`practice.launch.py:580`); route tasks list only `CourseReference`
+  (`task_definition.cpp:81, 93, 106, 122`), so its output is unused there.
+  GL adds a reader and a per-segment source choice, not a new node.
+- **The local costmap is required (new group GC; Q-9 answered: route tasks
+  read it).** One `/local_costmap` feeds the route bypass's departure and
+  return clearance and RPP's collision checking. *Refinement for the user to
+  confirm:* motion authority keeps its own scan-based stopping check as the
+  independent gate (D4, "keep the gate"), so a costmap fault can only make
+  the car stop sooner, never let it move. Today nothing reads the costmap
+  (`practice.launch.py:586-587`), the RPP host builds its own empty one
+  (`nav2_controller_tracker.cpp:113-115`), and in simulation the costmap is
+  not recorded (review section 8).
+- **Q-6:** the mission's 0.06 m is the one return tolerance. The scorer's
+  lane-departure verdict follows the Brief (p. 6): wheels fully outside the
+  lane, −5 each time.
+- **Crosswalk zones** are widened to cover a pedestrian waiting at the kerb.
+  Ask the officials at the 16 December practice slot whether a waiting
+  pedestrian must be yielded to; record the answer in the decisions log.
+- **Car tag.** Tag the commit the car runs at the event; sim work continues
+  on `increment-3`. The car pulls only the tag.
+- **Arm and Start at the trackside** through a command-line tool on the Pi,
+  so the run does not depend on the Qt view reaching a laptop. The tool is a
+  small item for the car work, not part of G0–G8.
+
+**Still open: Q-3, Q-4, Q-7.** The user asked for plain explanations before
+deciding. They stay blocked under rule 5.
+
+### Groups added 2026-12-13
+
+These follow rules 1 to 6 above. Both are behaviour changes, so each starts
+with a failing test, and both are data-gated (rule 6): a task that does not
+declare the new source runs today's path, which the regression cases prove.
+
+| # | Group | D / AR | Kind | Check (pass criterion) | Fallback | After |
+| --- | --- | --- | --- | --- | --- | --- |
+| GL | **Lane source on route tasks.** The overlay marks which route edges are painted for lane following; a route task may declare both `LaneTracker` and `CourseReference`. Mission picks the lane tracker on painted edges and the course reference elsewhere, with the handoff recorded in the decision trace. A stale or missing lane observation falls back to the course reference with a recorded reason. Authority checks the freshness of whichever source is active (D4). | D-4, D-11; AR7 (AR8 is the car half, with C4) | Behaviour on new data only | Unit tests first: source selection per edge, handoff, stale lane. Then `signal`, `roundabout` and `intermediate nominal` with the lane source declared, plus one case with the lane observation dropped mid-edge. Qualification and Basic unchanged (`qual`, `basic`). | Revert. Route tasks keep the course reference only, which is the stage C behaviour. | G6 |
+| GC | **One costmap for route obstacle handling.** The route bypass reads departure and return clearance from `/local_costmap` instead of its own scan test; RPP checks collisions against the same costmap instead of an empty in-process one. Authority's scan stopping check stays unchanged as the independent gate. | costmap decision (Q-9), D-6 part | Behaviour | Unit tests first for clearance from a costmap fixture (clear, blocked, stale). Then `intermediate nominal` and the bypass blocked-return case, with RPP selected once (`tracker:=rpp`). `qual` and `basic` unchanged. | Revert. The bypass keeps its scan test, which is the stage C behaviour. | G6; with the Q-4 seam if Q-4 is answered yes |
