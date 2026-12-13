@@ -90,9 +90,11 @@ Done when: the three commits build and the `uamc_mission` suite is green.
 
 ### (b) One `TaskState` base helper (review D-6)
 
-Status: `[ ]`. Add a small function that fills the fields every task sets
-(identity, task id, route cursor, sources, reverse flag, progress) and use it
-at the three fill sites (`practice_mission.cpp` route and qualification,
+Status: `[x]` landed. `base_task_state` in `task_state_publisher.hpp` fills handler, phase, the
+state code with its hold flag, progress and reason; the caller sets the rest
+(identity, `phase_id`, finish status, route cursor, sources). Basic replaces
+the state code afterwards, because its fault phase reads the outcome
+differently. Used at the three fill sites (`practice_mission.cpp` route and qualification,
 `basic_course.cpp`). Document `phase_id` in `TaskState.msg` comments only: no
 field change. Identity check: `task_state_publisher_test` and the practice
 mission node tests see identical messages; the msg change is comment-only, so
@@ -100,7 +102,12 @@ the test line is `--packages-above uamc_interfaces`. Fallback: revert.
 
 ### (c) Basic reads zones through `zone_observation` (review 7.3 item 5)
 
-Status: `[ ]`. Replace `find_zone` in `basic_course.cpp` by the shared
+Status: `[!]` stopped, not done: it changes behaviour. Basic casts a
+zone's `occupancy` straight to `Coverage` (a Clear zone with coverage below 1,
+a zero or invalid confidence or a duplicated zone ID stays Clear or Occupied),
+while `zone_observation` reports those as Unknown. Moving Basic onto it makes
+Basic stricter, which needs a decision (and a Basic gate run), not a move.
+Original intent: Replace `find_zone` in `basic_course.cpp` by the shared
 `zone_observation`, as the route tasks do. First add a unit case in
 `test_signal_observations.cpp` pinning the `Unknown` result for a missing,
 stale or partly observed zone and for the stamp it carries, and run it
@@ -109,7 +116,7 @@ before and after. Fallback: revert.
 
 ### (d) Shared bypass departure test and speeds (review D-9)
 
-Status: `[ ]`. New header `include/uamc_mission/bypass_departure.hpp` with
+Status: `[x]` landed. New header `include/uamc_mission/bypass_departure.hpp` with
 the departure-contact test (finite, above zero, within hold distance plus
 0.10 m), the observed-clear-after-hold test (length within 0 to 3 m, finite
 steering), and the bypass 0.10 and return 0.06 m/s constants. `basic_handlers.cpp`
@@ -120,7 +127,7 @@ functions at their edges. Fallback: revert.
 
 ### (e) `TaskRunner::live_as<T>()` (review 7.3 item 3)
 
-Status: `[ ]`. Add `HandlerStack::find<T>()` and `TaskRunner::live_as<T>()`,
+Status: `[x]` landed. Add `HandlerStack::find<T>()` and `TaskRunner::live_as<T>()`,
 a `dynamic_cast` over every live handler that returns null once the run has
 faulted. Replace the two `dynamic_cast` of `live()` in `practice_mission.cpp`
 (parking and bypass). Identity check: both callers already required "no
@@ -129,11 +136,17 @@ handlers shows the search finds the second. Fallback: revert.
 
 ### (f) Stale scorer comment (review 7.3)
 
-Status: `[ ]`. `src/route_obstruction.hpp` says the sim scorer's return
+Status: `[x]` landed. `src/route_obstruction.hpp` says the sim scorer's return
 tolerance is 0.08 m; since B3a it is 0.06 m. Comment-only edit, built with (e)
 or alone. Fallback: revert.
 
 ## Close
+
+Test results (log names in `~/.local/state/uamc/runs/`): `1400-B4-a1-evidence`
+for a1, `B4-a2a3-binding` for a2 and a3, `B4-bcdef` for b, d, e and f (built
+and run once together; each item is a separate commit). Only the known red
+`route_reference_config_test` failed in all three runs.
+
 
 Tick each ticket as it lands, record commit IDs in the report to the
 coordinator, and leave Gazebo runs to the coordinator.
