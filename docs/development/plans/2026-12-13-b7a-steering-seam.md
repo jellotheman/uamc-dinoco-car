@@ -164,7 +164,7 @@ edited.
 
 ## T0. Install, helper scripts and the identity baseline (no commit)
 
-Status: `[ ]`
+Status: `[x]` Done (no commit). Install `/home/sreer/.cache/uamc-ros-ws/9f6b044c106d/install`; logs `1744-B7a-T0-build.log`, `1751-B7a-rescore-before.log`; total 22, no DIFF against the B6 merged outputs.
 
 1. Build this worktree's incremental install before any edit:
 
@@ -214,7 +214,7 @@ Pass: `total 22 same 22`.
 
 ## T1. One steering choice for route tasks (D-6)
 
-Status: `[ ]`
+Status: `[x]` Commit `f9c07ca`. Red `*-B7a-T1-red.log` (no `route_steering.hpp`); green `*-B7a-T1-green.log` (route_steering 7, task_policy 5, task_runner 9, arbiter 18 pass).
 
 Kind: **behaviour**. Every route hold now publishes the steering frozen when
 it began. Travel steering is unchanged.
@@ -499,7 +499,7 @@ committing. The same applies to T2.
 
 ## T2. The maneuver seam: one path type and one tracking call (Q-4, AR3)
 
-Status: `[ ]`
+Status: `[x]` Commit `230a9c1`. Red `*-B7a-T2-red2.log` (no `maneuver_path.hpp`; `T2-red.log` was a malformed test file); green `*-B7a-T2-green.log` (maneuver_path 3, parking_handler 23, arbiter 18, route_bypass 25, task_policy 5, route_steering 7); gate `*-B7a-T2-gate.log` (1571 tests, only the known `route_reference_config_test` red, retried serially); rescore `*-B7a-T2-rescore.log`: total 22 same 22.
 
 Kind: **neutral**. Parking and the route bypass give the same steering as
 before. Identity: the rescore, and the parking, arbiter and route bypass
