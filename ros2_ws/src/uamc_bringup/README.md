@@ -78,12 +78,14 @@ window, the route margin of a route-only stop target, the route bypass's hold di
 and records the same dict; `score_intermediate` reads the recorded values, so a scorer cannot judge the
 car against a rule it did not run. Qualification and Basic sessions have no such block.
 
-`task:=intermediate intermediate_case:=nominal|crosswalk|red_green` is the sim-only T12 run on the
+`task:=intermediate intermediate_case:=nominal|crosswalk|red_green|bypass_blocked` is the sim-only T12 run on the
 connected route (`start_route`, via 318 and 333): yield at each crosswalk, the signal, the roundabout,
 then park in `bay_s2` (`intermediate_scenarios.py` reuses the signal and parking scenarios). In
 `nominal` everything is clear and green. In `crosswalk` the first crosswalk's zone is occupied until a
 sim time, like a pedestrian who crosses and leaves. In `red_green` the light is red when the car reaches
-it, then turns green. `./scripts/test-sim.sh intermediate` runs the three cases.
+it, then turns green. In `bypass_blocked` a box stands on the lane where the bypass returns (B7): the
+bypass is refused with its reason and the probe stops the run (`route_obstruction_refused`).
+`./scripts/test-sim.sh intermediate` runs the four cases.
 `score_intermediate` scores each recording with the signal, roundabout and parking evaluators and
 `route_crosswalk` (`crosswalk_events.py`), all keyed by overlay IDs. `route_crosswalk` checks that the
 car stays outside while the crossing is scheduled occupied, last saw it clear before entering, and
@@ -852,6 +854,8 @@ The [physical sensors launch](#physical-sensors-launch) runs the maintained
 window in `odom` that follows the car. It is started only when `lidar.enabled` is true,
 listed after `ekf_filter_node`, and it configures and activates itself (`autostart_node`),
 so there is no lifecycle manager and no bond. A6 (Nav2 Regulated Pure Pursuit) consumes it.
+A sim route task records `/local_costmap/costmap` (optional: the session monitor does not require it),
+and the replay plays it when the recording has it.
 
 | Topic | Direction | Contents |
 | --- | --- | --- |
@@ -1070,7 +1074,7 @@ or duplicate keys, wrong types, non-finite numbers and empty or placeholder
 | `imu_bias` | Standstill gyro bias learning, all chosen: `enabled`, `dwell_s` (1.0), `window_s` (2.0), `rotation_guard_rad_s` (0.02, about 1.1 °/s), `blend` (0.2), `standstill_max_delta_counts` (1), `standstill_max_net_counts` (2), `max_wheel_gap_s` (0.05). See [Gyro bias learning](#gyro-bias-learning); the provenance gives the reasoning. |
 | `localization` | EKF tunables, all chosen starting values tuned on the car in A4 T4: `frequency` (50), `sensor_timeout` (0.1), `two_d_mode`, `predict_to_current_time`, `dynamic_process_noise_covariance`, `print_diagnostics`, the output `odometry_topic` (`/odometry/filtered`; the input topics are fixed in code), `wheel_queue_size`, `imu_queue_size`, and the 15-value diagonals `process_noise_covariance` and `initial_estimate_covariance` (finite, non-negative; state order x y z roll pitch yaw vx vy vz vroll vpitch vyaw ax ay az). The topic must be absolute, valid for ROS and not an input topic. See [Wheel-plus-IMU EKF](#wheel-plus-imu-ekf). |
 | `footprint` | `front`, `rear`, `left`, `right`: positive distances in metres from `base_link` to each side of the car outline (0.281, 0.049, 0.1025, 0.1025; measured 2026-12-09, about 1.5 cm error), each at most 1 m. See [Local costmap](#local-costmap). |
-| `local_costmap` | Costmap tunables, all chosen starting values checked on the car in A5 T5: `width_m` and `height_m` (integers, 3), `resolution_m` (0.05), `update_frequency_hz` (5), `publish_frequency_hz` (2), `transform_tolerance_s` (0.3), `footprint_padding_m` (0.02), `obstacle_max_range_m` (2.5), `raytrace_max_range_m` (3.0), `obstacle_min_range_m` and `raytrace_min_range_m` (0.15, the C1 minimum range; each below its max), `expected_update_rate_s` (0.3), `inflation_radius_m` (0.25), `cost_scaling_factor` (8). See [Local costmap](#local-costmap). |
+| `local_costmap` | Costmap tunables, all chosen starting values checked on the car in A5 T5: `width_m` and `height_m` (integers, 6), `resolution_m` (0.05), `update_frequency_hz` (5), `publish_frequency_hz` (2), `transform_tolerance_s` (0.3), `footprint_padding_m` (0.02), `obstacle_max_range_m` (3.0), `raytrace_max_range_m` (3.5), `obstacle_min_range_m` and `raytrace_min_range_m` (0.15, the C1 minimum range; each below its max), `expected_update_rate_s` (0.3), `inflation_radius_m` (0.25), `cost_scaling_factor` (8). B7: the window, `obstacle_max_range_m` and `raytrace_max_range_m` were widened (3 m, 2.5, 3.0) for the route bypass; not re-checked on the car. See [Local costmap](#local-costmap). |
 | `serial` | `esp32`, `lidar` as `/dev/serial/by-id/` paths and `esp32_baud`. |
 | `bridge` | Chosen link settings: `stale_timeout_ms`, `max_line_bytes`, `reopen_interval_ms`, `settle_ms`. |
 | `lidar` | `enabled`, `baud`, `scan_mode`, `angle_compensate`, `frame_id` (`laser_link`). |

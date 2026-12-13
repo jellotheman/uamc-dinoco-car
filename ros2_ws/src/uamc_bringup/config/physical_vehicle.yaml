@@ -1,7 +1,7 @@
 # Physical Dinoco sensor profile. Loaded strictly by uamc_bringup.physical_profile
 # and copied into session.json by physical_sensors.launch.py. Every group needs a
 # real provenance string. The simulator profile (uamc_sim/config/profile.yaml) is separate.
-profile_revision: physical-2026-12-10-10
+profile_revision: physical-2026-12-13-11
 
 mounts:
   # Transform base_link -> frame, metres and radians (REP 103: x forward, y left, z up).
@@ -224,15 +224,15 @@ local_costmap:
   # list and types, the /scan source and its height window, unknown-space tracking and the
   # namespace are design decisions fixed in uamc_bringup/local_costmap.py. Window sizes are
   # integer metres because the node declares them as integers.
-  width_m: 3
-  height_m: 3
+  width_m: 6
+  height_m: 6
   resolution_m: 0.05
   update_frequency_hz: 5.0
   publish_frequency_hz: 2.0
   transform_tolerance_s: 0.3
   footprint_padding_m: 0.02
-  obstacle_max_range_m: 2.5
-  raytrace_max_range_m: 3.0
+  obstacle_max_range_m: 3.0
+  raytrace_max_range_m: 3.5
   obstacle_min_range_m: 0.15
   raytrace_min_range_m: 0.15
   expected_update_rate_s: 0.3
@@ -240,13 +240,16 @@ local_costmap:
   cost_scaling_factor: 8.0
   provenance: >-
     CHOSEN starting values from the A5 nav2_costmap_2d research (2026-12-09), not measured;
-    checked on the car in A5 T5. A 3 x 3 m window at 5 cm is 3,600 cells, cheap for the Pi.
+    checked on the car in A5 T5. B7 (2026-12-13) widened the window from 3 m to 6 m so the route
+    bypass's path out and back (about 2.9 m ahead of the rear axle) lies inside it:
+    14,400 cells at 5 cm, not yet checked on the Pi.
     Update 5 Hz is half the 10 Hz scan rate, publish 2 Hz is for consumers and recordings.
     transform_tolerance 0.3 s: odom -> base_link arrives at 50 Hz, so a pose older than this
     means the EKF stopped, and the window then freezes instead of using a stale pose.
-    footprint_padding 0.02 m covers the 1.5 cm outline error. Obstacle range 2.5 m and
-    raytrace range 3.0 m keep marking inside the window half-width of 1.5 m plus margin and
-    clear a little beyond what is marked. The min ranges are 0.15 m, the RPLIDAR C1 minimum
+    footprint_padding 0.02 m covers the 1.5 cm outline error. Obstacle range 3.0 m and
+    raytrace range 3.5 m mark out to the window half-width of 3 m and clear a little beyond,
+    as A5 chose for the 3 m window. Floor returns at 2 to 3 m (G1) are unchecked on the car at
+    this range. The min ranges are 0.15 m, the RPLIDAR C1 minimum
     range: nearer returns are not trusted. The front bumper is 0.07 m from the LiDAR, so the
     car's own body is inside that zone anyway. expected_update_rate 0.3 s is three scan
     periods at 10 Hz: later than that the node only logs a warning (it does not stop or

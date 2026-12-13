@@ -20,6 +20,15 @@ constexpr double DEPARTURE_DRIFT_M = 0.004;
 constexpr double REALIGN_LATERAL_M = 0.008;
 constexpr double REALIGN_HEADING_RAD = 0.04;
 constexpr const char * KEEP_OUT_REFUSAL = "Bypass would enter the bus lane, a crosswalk or a junction";
+
+GridView grid_view(const nav_msgs::msg::OccupancyGrid & grid)
+{
+  const auto & q = grid.info.origin.orientation;
+  return {grid.header.frame_id, stamp_ns(grid.header.stamp), grid.info.resolution,
+    grid.info.origin.position.x, grid.info.origin.position.y,
+    uamc_assessment::yaw_from_quaternion(q.x, q.y, q.z, q.w), grid.info.width, grid.info.height,
+    grid.data};
+}
 }  // namespace
 
 RouteObstruction::RouteObstruction(
@@ -33,6 +42,47 @@ RouteObstruction::RouteObstruction(
     "/scan", rclcpp::SensorDataQoS(), [this](sensor_msgs::msg::LaserScan::ConstSharedPtr message) {
       scan_.update(message, message->header.stamp);
     });
+  grid_sub_ = node.create_subscription<nav_msgs::msg::OccupancyGrid>(
+    config_.costmap_topic, rclcpp::QoS(1).reliable().transient_local(),
+    [this](nav_msgs::msg::OccupancyGrid::ConstSharedPtr message) {
+      grid_.update(message, message->header.stamp);
+    });
+  if (config_.refuse_cars) {
+    objects_sub_ = node.create_subscription<uamc_interfaces::msg::ObjectObservation>(
+      config_.objects_topic, 10,
+      [this](uamc_interfaces::msg::ObjectObservation::ConstSharedPtr message) {
+        objects_.update(message, message->header.stamp);
+      });
+  }
+}
+
+std::optional<std::vector<ObjectSighting>> RouteObstruction::sightings(std::int64_t now_ns) const
+{
+  if (!objects_.current(now_ns, config_.objects_timeout_s)) {
+    return std::nullopt;
+  }
+  const auto & message = **objects_.value;
+  std::vector<ObjectSighting> result;
+  if (message.objects.empty()) {
+    return result;
+  }
+  try {
+    const auto transform = transforms_.lookupTransform(
+      "base_link", message.header.frame_id, rclcpp::Time(message.header.stamp));
+    tf2::Transform base_from_frame;
+    tf2::fromMsg(transform.transform, base_from_frame);
+    for (const auto & object : message.objects) {
+      const auto & p = object.pose.pose.position;
+      const auto at = base_from_frame * tf2::Vector3(p.x, p.y, p.z);
+      const auto v = base_from_frame.getBasis() *
+        tf2::Vector3(object.velocity.x, object.velocity.y, object.velocity.z);
+      result.push_back({object.object_class == uamc_interfaces::msg::ObjectInstance::CLASS_CAR,
+        at.x(), at.y(), object.velocity_valid, std::hypot(v.x(), v.y())});
+    }
+  } catch (const tf2::TransformException &) {
+    return std::nullopt;
+  }
+  return result;
 }
 
 void RouteObstruction::reset()
@@ -55,6 +105,33 @@ uamc_assessment::ScanTransform RouteObstruction::scan_transform(
       {basis[0][0], basis[0][1], basis[0][2]},
       {basis[1][0], basis[1][1], basis[1][2]},
       {basis[2][0], basis[2][1], basis[2][2]}}}};
+}
+
+std::optional<double> RouteObstruction::lane_contact(
+  std::int64_t now_ns, double curvature, double horizon_m)
+{
+  if (!std::isfinite(curvature) || !scan_.current(now_ns, config_.sensor_timeout_s) ||
+    (*scan_.value)->header.frame_id.empty() || (*scan_.value)->ranges.empty())
+  {
+    return std::nullopt;
+  }
+  const auto & scan = **scan_.value;
+  uamc_assessment::ScanTransform base_from_scan;
+  try {
+    base_from_scan = scan_transform(scan);
+  } catch (const tf2::TransformException &) {
+    return std::nullopt;
+  }
+  const uamc_assessment::Scan ranges{scan.angle_min, scan.angle_increment, scan.range_min,
+    scan.range_max, scan.ranges};
+  const auto swept = uamc_assessment::assess(
+    ranges, base_from_scan, config_.footprint, curvature, horizon_m);
+  if (swept.coverage == Coverage::Occupied && std::isfinite(swept.contact_travel_m) &&
+    swept.contact_travel_m > 0.0)
+  {
+    return swept.contact_travel_m;
+  }
+  return std::nullopt;
 }
 
 void RouteObstruction::observe(
@@ -162,19 +239,25 @@ void RouteObstruction::observe(
     if (bypass_enters(candidate.reference.path(), config_.footprint, candidate.pose, config_.keep_out)) {
       candidate.refusal = KEEP_OUT_REFUSAL;
     }
+    candidate.base_in_odom = odom;
     candidate_ = std::move(candidate);
   }
   evidence.bypass_refusal = candidate_->refusal.value_or(nullptr);
-  if (candidate_->refusal) {
+  if (!evidence.bypass_refusal && config_.refuse_cars) {
+    evidence.bypass_refusal = bypass_car_refusal(sightings(now_ns), config_.car_reach);
+  }
+  if (evidence.bypass_refusal) {
     return;
   }
-  if (scan_ns != candidate_->scan_stamp_ns) {
-    candidate_->coverage = uamc_assessment::assess_path(
-      ranges, base_from_scan, config_.footprint, candidate_->reference.path()).coverage;
-    candidate_->scan_stamp_ns = scan_ns;
-  }
-  evidence.bypass = candidate_->coverage;
-  evidence.bypass_stamp_ns = candidate_->scan_stamp_ns;
+  // The bypass's clearance is the local costmap's (B7, GC): the whole way out and back, swept by the
+  // footprint from the departure in odom. No current grid is Unknown, and the car waits.
+  const auto grid = grid_.current(now_ns, config_.costmap_timeout_s) ? *grid_.value : nullptr;
+  const auto clearance = grid ?
+    path_clearance(grid_view(*grid), now_ns, config_.costmap_timeout_s, candidate_->base_in_odom,
+    config_.footprint, candidate_->reference.path()) :
+    Clearance{Coverage::Unknown, "No current local costmap"};
+  evidence.bypass = clearance.coverage;
+  evidence.bypass_stamp_ns = grid ? stamp_ns(grid->header.stamp) : 0;
   evidence.bypass_length_m = candidate_->reference.path().back().progress_m;
   evidence.bypass_steering_rad = steering_(
     candidate_->reference.tracking_points(0.0, candidate_->checked), now_ns, false);

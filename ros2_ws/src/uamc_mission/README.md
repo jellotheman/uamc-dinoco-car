@@ -94,6 +94,31 @@ handlers keep the rules: one path owner, their holds, no parking path before
 the measured standstill, and a hold or fault with a reason when a maneuver
 has no path. The Finale's overtake is the third adapter.
 
+**Clearance from the local costmap (B7, GC).** The bypass's departure and
+return are checked in the newest `/local_costmap/costmap` grid
+(`costmap_clearance.hpp`). A lethal cell under the swept footprint holds
+with "Bypass departure or return is occupied". An unknown cell, a footprint
+off the 6 m window, a grid older than `route_bypass_costmap_timeout_s`
+(1.5 s) or another frame holds with "Waiting for observed-clear bypass and
+return". The scan still gives the obstacle contact and the return check.
+Authority keeps its own scan check.
+
+**Obstacle outside a bypass stretch (B7, S-16).** In a task with a route
+bypass, an obstacle within the hold distance (0.5 m), swept along the lane
+steering's arc, holds the run outside every bypass stretch. It does not
+apply while parking stops or reverses. The reason is "Obstacle in the lane
+outside a bypass stretch" (handler `lane_obstacle`, a standing constraint
+passed to `TaskRunner::tick`). The hold releases when the obstacle goes.
+Other route tasks still rely on authority's scan veto.
+
+**No bypass of a detected car (B7, S-29).** With
+`route_bypass_refuse_cars` true, the bypass refuses before its departure
+when `/perception/objects` shows a car in its reach that cannot be classed
+as static. Today no object has a valid velocity. The reason is "A detected
+car is not bypassed until the overtake is built", or "Waiting for current
+object observations before the bypass" without a current observation. Off
+by default: no task sets it until B10 declares moving traffic.
+
 ### Parking (sim only, T11)
 
 `parking` drives the course route to its bay (`parking_bay` parameter, the overlay's `bay_s2`) with one

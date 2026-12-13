@@ -248,6 +248,46 @@ def test_touching_the_obstacle_fails():
     assert not verdict['events']['obstacle']['checks']['never_touched_obstacle']
 
 
+def refused_event(**changes):
+    base = {'id': 'obstacle', 'kind': 'route_obstruction_refused', 'start_s': 0.0, 'result_s': 30.0,
+            'obstacles': [{'pose': [-0.112, 5.0, HALF_PI], 'size_m': [0.03, 0.014, 0.31]},
+                          {'pose': [0.0, 6.4, HALF_PI], 'size_m': [0.10, 0.10, 0.31]}],
+            'hold_distance_m': 0.5, 'standstill_speed_mps': 0.015,
+            'reason': 'Bypass departure or return is occupied'}
+    base.update(changes)
+    return base
+
+
+def held_run():
+    """Drives up to the hold (front 0.5 m short of the post at y 5.0: rear axle at y 4.2) and stands."""
+    points = [(0.0, 0.0, 0.0), (1.0, 0.0, 2.0), (2.0, 0.0, 4.2)]
+    points += [(2.0 + 0.1 * k, 0.0, 4.2) for k in range(1, 30)]
+    return drive(points)
+
+
+def said(t, phase, reason):
+    return SimpleNamespace(header=header(t), phase=phase, reason=reason)
+
+
+REFUSED = [said(0.5, 'approach_obstruction', 'Approaching the observed obstruction before bypass'),
+           said(2.5, 'wait_bypass', 'Bypass departure or return is occupied')]
+
+
+def test_holding_short_and_reporting_the_refusal_passes():
+    verdict = core.evaluate_events([refused_event()], recording(held_run(), phases=REFUSED)).verdict()
+    assert verdict['pass'], verdict['events']['obstacle']
+
+
+def test_a_refusal_that_bypasses_anyway_or_gives_another_reason_fails():
+    went = REFUSED + [said(3.6, 'bypass', 'Tracking the observed-clear departure and return reference')]
+    bypassed = core.evaluate_events([refused_event()], recording(held_run(), phases=went)).verdict()
+    assert not bypassed['events']['obstacle']['checks']['never_bypassed']
+    other = [said(0.5, 'approach_obstruction', ''),
+             said(2.5, 'wait_bypass', 'Waiting for observed-clear bypass and return')]
+    quiet = core.evaluate_events([refused_event()], recording(held_run(), phases=other)).verdict()
+    assert not quiet['events']['obstacle']['checks']['refusal_reported']
+
+
 # --- A route that passes a junction twice ---------------------------------------------------------
 
 def loop_recording(truth):

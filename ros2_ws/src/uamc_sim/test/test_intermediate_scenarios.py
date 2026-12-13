@@ -61,10 +61,29 @@ def test_every_case_has_the_static_obstruction_on_the_straight_stretch_off_the_b
     assert 0.0 < lane_y - config['pose'][1] < 0.125
     for case in intermediate_scenarios.CASES:
         routed = intermediate_scenarios.manifest_for_case(manifest, snapshot, case)
-        assert routed['route_obstacles'] == [{key: config[key] for key in ('name', 'pose', 'size_m')}]
+        assert routed['route_obstacles'][0] == {key: config[key] for key in ('name', 'pose', 'size_m')}
         for car in routed['parked_cars']:
             assert abs(car['pose'][0] - config['pose'][0]) > 1.0
     assert 'route_obstacles' not in manifest
+
+
+def test_only_the_blocked_case_has_a_box_on_the_lane_where_the_bypass_returns(snapshot):
+    manifest = load_manifest('intermediate')
+    post, blocker = manifest['intermediate']['obstruction'], manifest['intermediate']['return_blocker']
+    zone = next(z for z in snapshot['zones'] if z['id'] == post['stretch'])
+    nodes = {str(n['id']): n for n in snapshot['nodes']}
+    edges = {e['id']: e for e in snapshot['edges']}
+    x1 = nodes[str(edges[zone['edges'][-1]]['to'])]['x']
+    lane_y = nodes[str(edges[zone['edges'][2]]['from'])]['y']
+    # The car drives -x here. The departure is about 0.80 m before the post; the bypass returns to the
+    # lane between 1.52 m and 2.55 m from it, so 0.72 m to 1.75 m past the post, inside the stretch.
+    assert x1 < blocker['pose'][0]
+    assert 0.72 < post['pose'][0] - blocker['pose'][0] < 1.75
+    assert abs(blocker['pose'][1] - lane_y) < 0.01
+    routed = intermediate_scenarios.manifest_for_case(manifest, snapshot, 'bypass_blocked')
+    assert routed['route_obstacles'][1] == {key: blocker[key] for key in ('name', 'pose', 'size_m')}
+    for case in ('nominal', 'crosswalk', 'red_green'):
+        assert len(intermediate_scenarios.manifest_for_case(manifest, snapshot, case)['route_obstacles']) == 1
 
 
 def test_only_the_crosswalk_case_has_someone_on_a_crosswalk_and_they_leave(snapshot):

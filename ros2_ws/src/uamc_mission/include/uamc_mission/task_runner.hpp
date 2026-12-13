@@ -108,11 +108,13 @@ public:
   // handlers track no progress passes neither. `lane_steering_rad` is the steering when no
   // handler owns or freezes the path. `evidence_fault`, when non-null, is the task adapter's
   // finding that required evidence is lost: the handlers are not asked, and the run faults with
-  // that reason.
+  // that reason. `standing`, when given, is a constraint the task adapter proposes beside the live
+  // handlers (S-16's lane obstacle). It joins the arbiter after them, so ties go to the handlers.
   Tick tick(
     std::int64_t now_ns, const std::optional<RouteCursor> & route, double along_track_m,
     const Evidence & evidence, const std::optional<MeasuredMotion> & motion,
-    double lane_steering_rad, const char * evidence_fault = nullptr)
+    double lane_steering_rad, const char * evidence_fault = nullptr,
+    const std::optional<Proposal> & standing = std::nullopt)
   {
     if (!fault_reason_ && evidence_fault) {
       fault_reason_ = evidence_fault;
@@ -121,6 +123,9 @@ public:
     const bool handlers_live = fault_reason_ == nullptr;
     auto proposals = handlers_live ? stack_.propose(input, evidence) :
       std::vector<Proposal>{Proposal::faulted("run", HandlerKind::Constraint, fault_reason_)};
+    if (handlers_live && standing) {
+      proposals.push_back(*standing);
+    }
     for (const auto & proposal : proposals) {
       if (proposal.fault) {
         latch(proposal.fault);

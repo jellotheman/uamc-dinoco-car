@@ -4,14 +4,19 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <string>
 #include <vector>
 
+#include "nav_msgs/msg/occupancy_grid.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "tf2_ros/buffer.h"
+#include "uamc_interfaces/msg/object_observation.hpp"
 #include "uamc_assessment/assessment.hpp"
 #include "uamc_course/reference.hpp"
 #include "uamc_mission/bypass.hpp"
+#include "uamc_mission/bypass_car_guard.hpp"
+#include "uamc_mission/costmap_clearance.hpp"
 #include "uamc_mission/route_bypass.hpp"
 #include "uamc_mission/route_evidence.hpp"
 #include "uamc_mission/task_policy.hpp"
@@ -21,7 +26,9 @@ namespace uamc
 {
 // The ROS side of the route's obstruction bypass (T12): reads the range scan and the car's place
 // on the route, and fills the obstruction evidence `RouteBypassHandler` decides from. The bypass is
-// the `BypassReference` Basic uses, built from the route's line in place of the camera's lane.
+// the `BypassReference` Basic uses, built from the route's line in place of the camera's lane. The
+// bypass's clearance comes from the local costmap (B7); the scan gives the obstacle contact and the
+// return alignment.
 class RouteObstruction
 {
 public:
@@ -34,6 +41,16 @@ public:
     // The obstruction counts for the bypass departure when its contact is this near (hold + margin).
     double departure_contact_m{0.6};
     double sensor_timeout_s{0.35};
+    // The local costmap the bypass's clearance is read from (B7, GC), and how old a grid may be: it is
+    // published at 2 Hz, and a sim below real time stretches the wall-clock receipt check.
+    std::string costmap_topic{"/local_costmap/costmap"};
+    double costmap_timeout_s{1.5};
+    // S-29 (B7): refuse to pass a detected car that cannot be classed as static. Off unless the task
+    // declares moving traffic (none does yet; B10's task capabilities turn it on).
+    bool refuse_cars{false};
+    std::string objects_topic{"/perception/objects"};
+    double objects_timeout_s{1.0};
+    CarReach car_reach{};
     double standstill_speed_mps{0.015};
     // The car is back on the route within this lateral and heading error, held for the persistence.
     // The route task's value is the session's `route_bypass_aligned_lateral_m` (route_rules.yaml), which the
@@ -59,6 +76,10 @@ public:
     std::int64_t now_ns, double route_s_m, const std::optional<MeasuredMotion> & motion,
     const RouteBypassHandler & live, RouteEvidence & evidence);
 
+  // S-16: how far ahead the footprint swept along `curvature` first meets the current scan, out to
+  // `horizon_m`; empty when the scan is not current, a transform is missing or nothing is met.
+  std::optional<double> lane_contact(std::int64_t now_ns, double curvature, double horizon_m);
+
 private:
   struct Candidate
   {
@@ -71,11 +92,11 @@ private:
     // from a line), so once the bypass has left the route only the odometry sees how far.
     CoursePose lane_in_odom;
     std::optional<const char *> refusal;
-    std::int64_t scan_stamp_ns{0};
-    uamc_assessment::Coverage coverage{uamc_assessment::Coverage::Unknown};
+    CoursePose base_in_odom{0.0, 0.0, 0.0};  // the car at the departure, in odom: where the costmap check places the path
   };
 
   uamc_assessment::ScanTransform scan_transform(const sensor_msgs::msg::LaserScan & scan) const;
+  std::optional<std::vector<ObjectSighting>> sightings(std::int64_t now_ns) const;
 
   const uamc_course::ArcLengthPath & path_;
   Config config_;
@@ -83,6 +104,10 @@ private:
   tf2_ros::Buffer & transforms_;
   Sample<sensor_msgs::msg::LaserScan::ConstSharedPtr> scan_;
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
+  Sample<nav_msgs::msg::OccupancyGrid::ConstSharedPtr> grid_;
+  rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr grid_sub_;
+  Sample<uamc_interfaces::msg::ObjectObservation::ConstSharedPtr> objects_;
+  rclcpp::Subscription<uamc_interfaces::msg::ObjectObservation>::SharedPtr objects_sub_;
   std::optional<std::int64_t> still_since_ns_;
   std::optional<Candidate> candidate_;
   RouteAlignmentSettle settle_;

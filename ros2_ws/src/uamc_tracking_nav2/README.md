@@ -26,7 +26,12 @@ pure pursuit, and nothing here has run on the car. See
   `/tracker/lane_costmap`) and `bypass` (`/tracker/bypass`,
   `/tracker/bypass_costmap`, Basic only), so they cannot collide. A host named
   `tracker` gets the costmap `/tracker/tracker_costmap`. The costmap is empty
-  (no layers, no scan) and is not A5's (`/local_costmap/local_costmap`). The
+  unless the host parameter `costmap_mirror_topic` names an `OccupancyGrid`
+  topic. It is then one `StaticLayer` copy of that grid. Route tasks set it to
+  `/local_costmap/costmap` for the RPP lane tracker, with
+  `use_collision_detection: true` (B7). A collision is reported as
+  `ControllerError` ("... detected collision ahead!"). It is not A5's
+  (`/local_costmap/local_costmap`). The
   host is not Nav2's `controller_server`: it runs in the mission process and
   mission, not a Nav2 action, chooses when to track.
 - **Start-up never waits.** The costmap needs `odom -> base_link` to activate.
@@ -97,8 +102,8 @@ never reaches them. The file has a section per node:
 - The odometry timeout is `TrackerConfig::max_reference_age_s`, the session's
   `sensor_timeout_s`; a file has no `odometry_timeout_s` and `trackers.yaml`
   rejects one.
-- The host always sets the costmap's `plugins` to none; a ROS parameters file
-  cannot hold an empty list.
+- The host sets the costmap's `plugins` to none (or, with `costmap_mirror_topic`, to the one
+  mirror layer); a ROS parameters file cannot hold an empty list.
 - `use_sim_time` must be in the file for both nodes when the session runs on
   simulated time; the nodes do not inherit it from mission.
 - `uamc_bringup/config/trackers.yaml` holds the entries in a shape a launch turns

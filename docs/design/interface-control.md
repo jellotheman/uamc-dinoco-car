@@ -253,8 +253,12 @@ declared range. These distances can differ in a turn. Occupied coverage
 can independently veto propulsion while a continuing mission waits.
 A rolling local costmap on `/local_costmap/costmap`
 (`nav_msgs/msg/OccupancyGrid` in `odom`, reliable, transient-local) is
-advisory only. Authorization and the stopping assessment read the scan, not
-the costmap. Occlusion, broken scan/TF, invalid ranges or insufficient horizon make
+read by route tasks only (B7). The route bypass takes its departure
+and return clearance from it: a lethal cell under the swept footprint is
+occupied; an unknown cell, a footprint off the window, a stale grid or
+another frame is unknown, so the car waits. The RPP lane tracker of a
+route task checks collisions against a copy of it. Authorization and the
+stopping assessment read the scan, not the costmap. Occlusion, broken scan/TF, invalid ranges or insufficient horizon make
 the corresponding movement ineligible. Loss of required safety evidence
 faults an active run. Independent scorer geometry stays outside operational
 assessment. [v1 swept footprint assessment](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/perception/uamc_perception/obstacle.py)
@@ -651,6 +655,11 @@ reads curvature `omega / v` from the plugin's twist. The conversion below lives 
 `steering_from_twist`, which clamps to the steering limit and reports
 saturation; a speed that is not positive and finite is an error, not a steering
 angle. This describes the simulation binding, not the car.
+
+Since B7 (2026-12-13) a route task's lane host mirrors
+`/local_costmap/costmap` (one `StaticLayer`, `costmap_mirror_topic`) and
+RPP checks collisions against it; every other host keeps the empty
+costmap.
 
 If using Nav2, `nav2_msgs/action/FollowPath` and its configurable velocity
 output are internal tracker bindings. Check the installed wire type. Convert

@@ -38,5 +38,5 @@ def test_every_optional_recorded_course_topic_is_one_a_replay_carries_or_is_cour
     practice, replay = load('practice.launch.py'), load('replay.launch.py')
     recorded_optional = set(practice.OPTIONAL_RECORD_TOPICS)
     replayed = (set(replay.HISTORICAL_TOPICS) | set(replay.COURSE_TOPICS) | set(replay.DETECTOR_TOPICS)
-                | set(replay.REPLAYED_OBSERVATION_TOPICS))
+                | set(replay.REPLAYED_OBSERVATION_TOPICS) | set(replay.COSTMAP_TOPICS))
     assert recorded_optional - replayed <= {'/imu/data', '/tf'}, recorded_optional - replayed - {'/imu/data', '/tf'}

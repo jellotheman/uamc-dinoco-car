@@ -22,7 +22,9 @@ find_package(yaml-cpp REQUIRED)
 add_library(practice_driving STATIC
   src/arbiter.cpp
   src/basic_handlers.cpp
+  src/bypass_car_guard.cpp
   src/bypass.cpp
+  src/costmap_clearance.cpp
   src/maneuver_path.cpp
   src/basic_policy.cpp
   src/parking_handler.cpp
@@ -59,6 +61,10 @@ target_link_libraries(practice_mission practice_mission_node)
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(bypass_car_guard_test test/test_bypass_car_guard.cpp)
+  target_link_libraries(bypass_car_guard_test practice_driving)
+  ament_add_gtest(costmap_clearance_test test/test_costmap_clearance.cpp)
+  target_link_libraries(costmap_clearance_test practice_driving)
   ament_add_gtest(bypass_test test/test_bypass.cpp)
   target_link_libraries(bypass_test practice_driving)
   ament_add_gtest(route_bypass_test test/test_route_bypass.cpp)

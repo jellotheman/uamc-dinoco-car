@@ -4,10 +4,12 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <fstream>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -16,6 +18,7 @@
 
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "gtest/gtest.h"
+#include "nav_msgs/msg/occupancy_grid.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "tf2_ros/transform_broadcaster.h"
 #include "uamc_tracking/testing/tracker_contract.hpp"
@@ -117,7 +120,7 @@ std::string replace_all(std::string text, const std::string & from, const std::s
 // Another instance name or controller name is a change to the file only.
 std::string params_file(
   const std::string & name = "tracker", const std::string & controller_name = "FollowPath",
-  const std::string & controller_class = "")
+  const std::string & controller_class = "", const std::string & mirror_topic = "")
 {
   auto text = read_file(UAMC_TEST_PARAMS);
   text = replace_all(text, "/tracker/tracker", "/tracker/" + name);
@@ -128,6 +131,12 @@ std::string params_file(
     text = replace_all(
       text, "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController",
       controller_class);
+  }
+  if (!mirror_topic.empty()) {
+    text = replace_all(text, "    min_tracking_speed: 0.05\n",
+      "    min_tracking_speed: 0.05\n    costmap_mirror_topic: " + mirror_topic + "\n");
+    text = replace_all(text, "use_collision_detection: false", "use_collision_detection: true");
+    text = replace_all(text, "resolution: 0.1", "resolution: 0.05");
   }
   const auto path = "/tmp/uamc_host_test_" + name + "_" + controller_name + "_" +
     std::to_string(std::hash<std::string>{}(text)) + ".yaml";
@@ -172,6 +181,31 @@ ReferencePath arc(double radius, double from_rad, double to_rad, double dx = 0.0
         dy + bx * std::sin(yaw) + by * std::cos(yaw), yaw + side * theta});
   }
   return contract::contract_path(std::move(poses));
+}
+
+// A free 6 m grid at 5 cm in odom from (-3, -3), the shape of /local_costmap/costmap, with the
+// cells whose centres lie in [x0, x1] x [y0, y1] set to `value`.
+nav_msgs::msg::OccupancyGrid grid_with(double x0, double x1, double y0, double y1, std::int8_t value)
+{
+  nav_msgs::msg::OccupancyGrid grid;
+  grid.header.frame_id = "odom";
+  grid.info.resolution = 0.05;
+  grid.info.width = 120;
+  grid.info.height = 120;
+  grid.info.origin.position.x = -3.0;
+  grid.info.origin.position.y = -3.0;
+  grid.info.origin.orientation.w = 1.0;
+  grid.data.assign(120 * 120, 0);
+  for (std::uint32_t row = 0; row < 120; ++row) {
+    for (std::uint32_t col = 0; col < 120; ++col) {
+      const double x = -3.0 + (col + 0.5) * 0.05;
+      const double y = -3.0 + (row + 0.5) * 0.05;
+      if (x >= x0 && x <= x1 && y >= y0 && y <= y1) {
+        grid.data[row * 120 + col] = value;
+      }
+    }
+  }
+  return grid;
 }
 
 // Contract: the same suite as pure pursuit, odom == base_link.
@@ -348,6 +382,40 @@ TEST(Nav2Host, TheLookaheadComesFromTheSession)
   auto host = make_host(named("tracker"), params_file());
   const auto node = std::dynamic_pointer_cast<Nav2ControllerTracker>(host)->node();
   EXPECT_DOUBLE_EQ(node->get_parameter("FollowPath.lookahead_dist").as_double(), 0.60);
+}
+
+// B7, GC: with a costmap to mirror, RPP's own collision check sees what the local costmap holds.
+TEST(Nav2Host, WithACostmapMirrorALethalBlockAheadIsACollisionAndAFreeGridSteers)
+{
+  odom_tf().set_pose(0.0, 0.0, 0.0);
+  auto node = std::make_shared<rclcpp::Node>("host_test_grid");
+  const auto publisher = node->create_publisher<nav_msgs::msg::OccupancyGrid>(
+    "/host_test/costmap", rclcpp::QoS(1).reliable().transient_local());
+  auto host = make_host(named("mirror"), params_file("mirror", "FollowPath", "", "/host_test/costmap"));
+  const auto ahead = contract::contract_line(0.0, 0.0);
+  // The mirror copies a grid on the costmap's next update (10 Hz): track until the wanted answer.
+  const auto track_with = [&](nav_msgs::msg::OccupancyGrid grid, bool collision_wanted) {
+      grid.header.stamp = node->now();
+      publisher->publish(grid);
+      TrackResult result;
+      const auto end = std::chrono::steady_clock::now() + 5s;
+      do {
+        std::this_thread::sleep_for(100ms);
+        result = host->track(ahead, 0.16, contract::contract_state());
+        const bool collision = result.failure &&
+          result.failure->reason.find("collision") != std::string::npos;
+        if (collision == collision_wanted) {
+          break;
+        }
+      } while (std::chrono::steady_clock::now() < end);
+      return result;
+    };
+  const auto blocked = track_with(grid_with(0.20, 0.60, -0.30, 0.30, 100), true);
+  ASSERT_TRUE(blocked.failure);
+  EXPECT_EQ(blocked.failure->failure, TrackFailure::ControllerError);
+  EXPECT_NE(blocked.failure->reason.find("collision"), std::string::npos);
+  const auto free = track_with(grid_with(1.0, 0.0, 0.0, 0.0, 100), false);
+  EXPECT_TRUE(free.steering);
 }
 
 TEST(Nav2Host, AnUnknownControllerClassNamesItAndTheKnownOnes)

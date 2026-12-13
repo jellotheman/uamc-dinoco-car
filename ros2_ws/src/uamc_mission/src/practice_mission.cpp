@@ -440,10 +440,18 @@ private:
     config.aligned_lateral_m = declare_parameter<double>("route_bypass_aligned_lateral_m");
     config.departure_contact_m = route_bypass_config_.hold_distance_m + 0.10;
     config.sensor_timeout_s = timeout_;
+    config.costmap_topic = declare_parameter("route_bypass_costmap_topic", config.costmap_topic);
+    config.costmap_timeout_s =
+      declare_parameter("route_bypass_costmap_timeout_s", config.costmap_timeout_s);
+    config.refuse_cars = declare_parameter("route_bypass_refuse_cars", false);
+    config.car_reach = {geometry.length_m + config.footprint.front,
+      std::abs(geometry.offset_m) + config.footprint.half_width + 0.25,
+      drive_limits_.standstill_speed_mps};
     config.standstill_speed_mps = drive_limits_.standstill_speed_mps;
     config.keep_out = bypass_keep_out(*route_->course);
     if (!(route_bypass_config_.hold_distance_m > 0.0) || !std::isfinite(config.aligned_lateral_m) ||
       !(config.aligned_lateral_m > 0.0) || !(config.horizon_m > config.departure_contact_m) ||
+      !(config.costmap_timeout_s > 0.0) ||
       !BypassReference::make({0.0, 0.0}, config.max_curvature, geometry))
     {
       throw std::invalid_argument("Invalid route bypass geometry or vehicle profile");
@@ -986,8 +994,21 @@ private:
     if (bypass) {
       route_obstruction_->observe(now_ns, cursor->route_s_m, fresh_motion(now_ns), *bypass, evidence);
     }
+    // S-16: an obstacle in the lane where no bypass may pass it holds the run with its reason. Only a
+    // task with a route bypass reads the scan here; inside a stretch the bypass handler owns the
+    // obstacle, and the parking maneuver's stops and reverse are left to it.
+    std::optional<Proposal> lane_obstacle;
+    if (route_obstruction_ && cursor && cursor->localised() && steering &&
+      !(parking && parking->phase() != ParkingPhase::Approach))
+    {
+      lane_obstacle = lane_obstacle_hold(bypass_stretches_, cursor->route_s_m,
+        route_obstruction_->lane_contact(now_ns, std::tan(*steering) / tracking_config_.wheelbase_m,
+        route_bypass_config_.hold_distance_m + 0.10),
+        route_bypass_config_.hold_distance_m);
+    }
     const auto tick = route_runner_->tick(now_ns, cursor,
-      cursor ? cursor->route_s_m : 0.0, evidence, fresh_motion(now_ns), steering.value_or(0.0));
+      cursor ? cursor->route_s_m : 0.0, evidence, fresh_motion(now_ns), steering.value_or(0.0),
+      nullptr, lane_obstacle);
     auto decision = tick.outcome;
     // One steering choice (D-6): the hold's frozen steering, else the path owner's, else the lane's.
     const auto published = route_steering(decision, tick.arbiter, steering);

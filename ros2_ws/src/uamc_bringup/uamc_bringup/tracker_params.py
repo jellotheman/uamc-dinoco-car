@@ -35,23 +35,31 @@ def load_trackers(path):
         return parse_trackers(stream)
 
 
-def parameters_file_content(entry, name, *, use_sim_time=False):
+def parameters_file_content(entry, name, *, use_sim_time=False, collision_costmap=None):
     """The ROS parameters-file content (a dict) for tracker instance `name` of an entry.
 
     The controller plugin's parameters sit under its `controller_name` on the host node, which is
-    how a ROS parameters file spells `<controller_name>.<parameter>`.
+    how a ROS parameters file spells `<controller_name>.<parameter>`. `collision_costmap`, when
+    given (`{'topic': ..., 'resolution': ...}`), makes the host mirror that published costmap at its
+    resolution and the controller check collisions against it (route tasks, B7). The entry is not
+    changed.
     """
     host = dict(entry['host'])
     host[host['controller_name']] = dict(entry['controller'])
     host['use_sim_time'] = use_sim_time
     costmap = dict(entry['costmap'])
     costmap['use_sim_time'] = use_sim_time
+    if collision_costmap:
+        host['costmap_mirror_topic'] = collision_costmap['topic']
+        host[host['controller_name']]['use_collision_detection'] = True
+        costmap['resolution'] = collision_costmap['resolution']
     return {
         f'{NAMESPACE}/{name}': {'ros__parameters': host},
         f'{NAMESPACE}/{name}_costmap': {'ros__parameters': costmap},
     }
 
 
-def write_parameters_file(entry, name, path, *, use_sim_time=False):
+def write_parameters_file(entry, name, path, *, use_sim_time=False, collision_costmap=None):
     with open(path, 'w', encoding='utf-8') as stream:
-        yaml.safe_dump(parameters_file_content(entry, name, use_sim_time=use_sim_time), stream)
+        yaml.safe_dump(parameters_file_content(
+            entry, name, use_sim_time=use_sim_time, collision_costmap=collision_costmap), stream)

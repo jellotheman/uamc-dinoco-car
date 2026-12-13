@@ -43,6 +43,19 @@ T setting(const rclcpp_lifecycle::LifecycleNode::SharedPtr & node, const std::st
   nav2_util::declare_parameter_if_not_declared(node, name, rclcpp::ParameterValue(value));
   return node->get_parameter(name).get_value<T>();
 }
+
+constexpr const char * MIRROR_LAYER = "local_costmap_mirror";
+
+// Sets a costmap parameter, declaring it first if the node does not have it yet.
+template<typename T>
+void put(nav2_costmap_2d::Costmap2DROS & costmap, const std::string & name, const T & value)
+{
+  if (costmap.has_parameter(name)) {
+    costmap.set_parameter(rclcpp::Parameter(name, value));
+  } else {
+    costmap.declare_parameter(name, rclcpp::ParameterValue(value));
+  }
+}
 }  // namespace
 
 TrackResult steering_from_twist(
@@ -110,9 +123,23 @@ void Nav2ControllerTracker::initialize(const TrackerConfig & config)
 
   costmap_ = std::make_shared<nav2_costmap_2d::Costmap2DROS>(
     options_for(config.name + "_costmap", config.parameters_file));
-  // No layers, whatever the file says: the host needs a live costmap around
-  // the robot, not obstacles. (A parameters file cannot carry an empty list.)
-  costmap_->set_parameter(rclcpp::Parameter("plugins", std::vector<std::string>{}));
+  // No layers, whatever the file says, unless the host is told to mirror a published costmap
+  // (B7, route tasks): then one static layer that copies that grid cell by cell, so the
+  // controller's collision check sees what the local costmap holds. Unknown cells copy as free
+  // (the file's track_unknown_space: false) and only lethal cells as lethal (trinary mapping).
+  // (A parameters file cannot carry an empty list.)
+  const auto mirror = setting<std::string>(node_, "costmap_mirror_topic", "");
+  if (mirror.empty()) {
+    costmap_->set_parameter(rclcpp::Parameter("plugins", std::vector<std::string>{}));
+  } else {
+    costmap_->set_parameter(
+      rclcpp::Parameter("plugins", std::vector<std::string>{MIRROR_LAYER}));
+    const std::string layer = MIRROR_LAYER;
+    put(*costmap_, layer + ".plugin", std::string("nav2_costmap_2d::StaticLayer"));
+    put(*costmap_, layer + ".map_topic", mirror);
+    put(*costmap_, layer + ".map_subscribe_transient_local", true);
+    put(*costmap_, layer + ".subscribe_to_updates", false);
+  }
   if (costmap_->configure().id() != lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE) {
     throw std::runtime_error("Tracker costmap failed to configure; see its log");
   }

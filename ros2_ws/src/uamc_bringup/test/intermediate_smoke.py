@@ -4,11 +4,14 @@ import json
 
 from uamc_interfaces.msg import RouteProgress
 
+from practice_smoke import stop_from_other_client
 from signal_smoke import SignalProbe, run_smoke, seconds
 
-CASES = ('nominal', 'crosswalk', 'red_green')
+CASES = ('nominal', 'crosswalk', 'red_green', 'bypass_blocked')
 # The hold each case shows, by the mission phase it holds in (none for nominal).
-HOLD_PHASE = {'crosswalk': 'waiting_crosswalk', 'red_green': 'waiting_signal'}
+HOLD_PHASE = {'crosswalk': 'waiting_crosswalk', 'red_green': 'waiting_signal', 'bypass_blocked': 'wait_bypass'}
+# How long the hold may take to begin: the obstruction lies about two thirds along the route.
+HOLD_WAIT_S = {'bypass_blocked': 400}
 
 
 class IntermediateProbe(SignalProbe):
@@ -36,7 +39,7 @@ def trial(probe, case, destination, trace):
         raise RuntimeError('Intermediate Start rejected')
     if case in HOLD_PHASE:
         probe.hold_phase = HOLD_PHASE[case]
-        probe.await_condition(probe.held, 60, f'{probe.hold_phase} hold')
+        probe.await_condition(probe.held, HOLD_WAIT_S.get(case, 60), f'{probe.hold_phase} hold')
         trace['hold_start_s'] = probe.now_s()
         trace['run_id'] = probe.mission.identity.run_id
         if case == 'crosswalk':
@@ -47,16 +50,26 @@ def trial(probe, case, destination, trace):
         if not probe.held():
             raise RuntimeError('Hold did not remain at measured standstill')
         trace['hold_end_s'] = probe.now_s()
+    expected = 1
+    if case == 'bypass_blocked':
+        # The refusal holds in front of the post with its reason; nothing passes it. Stop ends the run.
+        trace['refusal_reason'] = probe.mission.reason
+        probe.wait_sim(5.0)
+        if not probe.held():
+            raise RuntimeError('Refused bypass did not remain at measured standstill')
+        trace['hold_end_s'] = probe.now_s()
+        stop_from_other_client(probe)
+        expected = 2
     probe.await_condition(lambda: probe.result is not None, 600, 'terminal intermediate result')
     result = probe.result
     trace.update(run_id=result.identity.run_id, outcome=result.outcome,
                  result_s=seconds(result.header.stamp), reason=result.reason)
-    if result.outcome != 1 or result.identity.session_id != settings['session_id']:
+    if result.outcome != expected or result.identity.session_id != settings['session_id']:
         raise RuntimeError(f'Unexpected intermediate result {result.outcome}: {result.reason}')
     result_future = goal.get_result_async()
     probe.await_condition(result_future.done, 10, 'intermediate action result')
     action_result = result_future.result().result
-    if action_result.outcome != 1 or action_result.run_id != result.identity.run_id:
+    if action_result.outcome != expected or action_result.run_id != result.identity.run_id:
         raise RuntimeError('Action result differs from recorded result')
     probe.wait_sim(1.0)
     if probe.authority.armed or probe.authority.permitted or abs(probe.motion.speed_mps) > probe.standstill_speed:

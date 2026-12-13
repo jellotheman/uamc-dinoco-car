@@ -331,10 +331,12 @@ smaller than the bay, standing in for the organiser's cars) and the truth observ
 `unknown_bays`.
 
 The Intermediate run (T12, sim only) keeps the manifest's own start and route. Its `intermediate` block also names the bay (`bay`, `bay_s2`, the mission's `parking_bay`) and the course matcher's `dead_reckoning_after_m` (13 m: the route's longest stretch with no landmark is 12.2 m, past the matcher's 10 m default).
-`intermediate_scenarios` turns a case (`nominal`, `crosswalk`, `red_green`) into the signal scenario's
+`intermediate_scenarios` turns a case (`nominal`, `crosswalk`, `red_green`, `bypass_blocked`) into the signal scenario's
 light timing (green, or red then green) and the parking `free` case's parked cars and observer
 parameters. In `crosswalk` it adds the manifest's `intermediate.crosswalk` zone to the observer's
-`occupied_until_zones` until `crosswalk_clear_s`. Launch argument: `intermediate_case`.
+`occupied_until_zones` until `crosswalk_clear_s`. `bypass_blocked`: as nominal, but a box stands on the
+lane where the bypass returns (manifest `intermediate.return_blocker`); the bypass is refused with its
+reason, and the probe stops the run (B7). Launch argument: `intermediate_case`.
 
 ## Truth observer (sim only)
 

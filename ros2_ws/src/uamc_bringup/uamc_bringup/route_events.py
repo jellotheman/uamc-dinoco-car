@@ -7,6 +7,10 @@ settings, never the car's own estimate:
   line, and goes only after that;
 - `route_obstruction` (REQ-BASIC-03 and REQ-ROUTE-05): the car holds short of the obstacle, passes it
   on the oncoming side without touching it, and is back on the route when the stretch ends;
+- `route_obstruction_refused` (REQ-BASIC-03, prohibited or obstructed
+  path): the car holds short of the obstacle, touches neither it nor
+  what blocks the bypass, never begins the bypass, and reports the
+  refusal's reason while it holds;
 - `bus_lane_check`: no part of the car footprint ever enters a bus-only zone. It is one function every
   course scorer (intermediate, signal, roundabout, parking) calls on its run;
 - `lane_departure_check`: each time all four wheels are outside the lane the planned route occupies
@@ -308,3 +312,33 @@ def route_obstruction(event, recording, ledger):
               if event['start_s'] <= stamp(m.header) <= event['result_s']]
     ledger.check(event_id, 'waited_before_bypass', 'wait_bypass' in phases and 'bypass' in phases and
                  phases.index('wait_bypass') < phases.index('bypass'))
+
+
+@evaluator('route_obstruction_refused')
+def route_obstruction_refused(event, recording, ledger):
+    """The bypass was refused because its way out or back was occupied (B7): the car held short of the
+    first obstacle (the one in its lane), touched none of them, never began the bypass, and the mission
+    reported the refusal's reason while it held."""
+    event_id = event['id']
+    boxes = [rectangle(*o['pose'], o['size_m'][0], o['size_m'][1]) for o in event['obstacles']]
+    path = recording.scene['snapshot']['planned_route']['path']
+    obstacle_s, _ = route_lateral(path, *event['obstacles'][0]['pose'][:2])
+    truth = truth_samples(recording, event['start_s'], event['result_s'])
+    ledger.check(event_id, 'truth_recorded', len(truth) > 1)
+    if len(truth) < 2:
+        return
+    clearance = min(min_separation(car_corners(recording, sample), box) for sample in truth for box in boxes)
+    ledger.metric(event_id, 'min_obstacle_separation_m', clearance)
+    ledger.check(event_id, 'never_touched_obstacle', clearance > 0.0)
+    dwell = recording.settings['limits']['standstill_dwell_s']
+    front = recording.settings['profile']['footprint_front']
+    held = [first for first, last in standstill_runs(truth, event['standstill_speed_mps'])
+            if truth[last][0] - truth[first][0] + 1e-9 >= dwell
+            and 0.0 < obstacle_s - route_lateral(path, truth[first][1], truth[first][2])[0] - front
+            <= event['hold_distance_m'] + 0.3]
+    ledger.check(event_id, 'held_short_of_obstacle', bool(held))
+    statuses = [m for m in sorted(recording.messages('/mission/status'), key=lambda m: stamp(m.header))
+                if event['start_s'] <= stamp(m.header) <= event['result_s']]
+    ledger.check(event_id, 'never_bypassed', not any(m.phase == 'bypass' for m in statuses))
+    ledger.check(event_id, 'refusal_reported',
+                 any(m.phase == 'wait_bypass' and m.reason == event['reason'] for m in statuses))

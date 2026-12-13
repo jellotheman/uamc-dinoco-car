@@ -23,7 +23,7 @@ def test_shipped_profile_carries_measured_values(raw):
     # Literals come from the commissioning and inspection records, not the YAML.
     assert profile['mounts']['imu_link']['rpy'] == [0.0, 0.0, -1.5707963267948966]
     assert profile['mounts']['laser_link']['xyz'] == [0.210, 0.0, 0.133]
-    assert profile['profile_revision'] == 'physical-2026-12-10-10'
+    assert profile['profile_revision'] == 'physical-2026-12-13-11'
     camera_mount = profile['mounts']['camera_link']
     assert camera_mount['xyz'] == [0.235, 0.0, 0.163]
     # Pitch is the simulator's assumed 0.30 rad until the T9 floor-board measurement replaces it.
@@ -104,9 +104,9 @@ def test_shipped_profile_carries_measured_values(raw):
     assert 'MEASURED' in profile['footprint']['provenance']
     costmap = profile['local_costmap']
     assert {key: value for key, value in costmap.items() if key != 'provenance'} == {
-        'width_m': 3, 'height_m': 3, 'resolution_m': 0.05, 'update_frequency_hz': 5.0,
+        'width_m': 6, 'height_m': 6, 'resolution_m': 0.05, 'update_frequency_hz': 5.0,
         'publish_frequency_hz': 2.0, 'transform_tolerance_s': 0.3, 'footprint_padding_m': 0.02,
-        'obstacle_max_range_m': 2.5, 'raytrace_max_range_m': 3.0, 'obstacle_min_range_m': 0.15,
+        'obstacle_max_range_m': 3.0, 'raytrace_max_range_m': 3.5, 'obstacle_min_range_m': 0.15,
         'raytrace_min_range_m': 0.15, 'expected_update_rate_s': 0.3,
         'inflation_radius_m': 0.25, 'cost_scaling_factor': 8.0}
     assert type(costmap['width_m']) is int and type(costmap['height_m']) is int
@@ -440,7 +440,7 @@ def test_rejects_non_finite_in_yaml_text():
     (lambda r: r['local_costmap'].update(raytrace_max_range_m=float('inf')),
      'raytrace_max_range_m'),
     (lambda r: r['local_costmap'].update(obstacle_min_range_m=-0.1), 'obstacle_min_range_m'),
-    (lambda r: r['local_costmap'].update(obstacle_min_range_m=2.5), 'obstacle_min_range_m'),
+    (lambda r: r['local_costmap'].update(obstacle_min_range_m=3.0), 'obstacle_min_range_m'),
     (lambda r: r['local_costmap'].update(raytrace_min_range_m=3.5), 'raytrace_min_range_m'),
     (lambda r: r['local_costmap'].update(expected_update_rate_s=0.0), 'expected_update_rate_s'),
     (lambda r: r['local_costmap'].update(inflation_radius_m=0.0), 'inflation_radius_m'),
@@ -500,7 +500,7 @@ def test_costmap_zero_min_ranges_and_padding_and_integer_numbers_are_accepted(ra
 
 def test_rejects_duplicate_footprint_and_costmap_keys():
     for old, new in (('  front: 0.281\n', '  front: 0.281\n  front: 0.3\n'),
-                     ('  width_m: 3\n', '  width_m: 3\n  width_m: 4\n')):
+                     ('  width_m: 6\n', '  width_m: 6\n  width_m: 4\n')):
         text = PROFILE.read_text().replace(old, new)
         assert text != PROFILE.read_text()
         with pytest.raises(ValueError, match='duplicate key'):

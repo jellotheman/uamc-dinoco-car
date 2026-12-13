@@ -408,7 +408,7 @@ def test_unobserved_space_is_unknown(session, profile):
     grid = session.unscanned_grid
     assert session.unscanned_scans == 0
     assert grid.header.frame_id == 'odom'
-    assert grid.info.width == grid.info.height == 60
+    assert grid.info.width == grid.info.height == 120
     fp = profile['footprint']
     pad = profile['local_costmap']['footprint_padding_m']
     cell = grid.info.resolution
@@ -422,7 +422,7 @@ def test_unobserved_space_is_unknown(session, profile):
         else:
             assert value == UNKNOWN, (x, y, value)
             outside += 1
-    assert inside > 0 and outside > 3000
+    assert inside > 0 and outside > 12000
 
 
 def test_a_return_ahead_marks_a_lethal_cell_at_its_odom_position(session):
@@ -505,7 +505,7 @@ def test_the_window_follows_odom_and_keeps_what_it_marked(session):
     shift = moved.info.origin.position.x - origin_before
     assert abs(shift - MOVE_M) <= 1.5 * moved.info.resolution, shift  # nav2 snaps the origin down a cell
     # The obstacle stays where it was marked in odom, and space the window has just reached
-    # (beyond the old right edge at x = 1.45) is unobserved.
+    # (beyond the old right edge at x = 2.95) is unobserved.
     assert rig.cell(OBSTACLE_X_M, 0.0, moved) == LETHAL
-    assert rig.cell(2.2, 0.0, moved) == UNKNOWN
+    assert rig.cell(3.5, 0.0, moved) == UNKNOWN
     print(f'window shifted {shift:.3f} m for a {MOVE_M} m move')
