@@ -8,7 +8,7 @@ repository root.
 | What you changed | Run |
 | --- | --- |
 | ROS C++/Python code, nodes, `.msg`/`.srv`/`.action`, or launch assembly | `./scripts/test-ros.sh` |
-| Driving, mission, authority, perception, tracking, sim, or live launch | `./scripts/test-ros.sh` then `./scripts/test-sim.sh quick` (`basic`, `qual`, or `all` for broader changes; `course` for the Intermediate scene, truth observer or light scheduler; `localize` for the course matcher or `uamc_course`) |
+| Driving, mission, authority, perception, tracking, sim, or live launch | `./scripts/test-ros.sh` then `./scripts/test-sim.sh quick` (`basic`, `qual`, or `all` for broader changes; `course` for the Intermediate scene, truth observer or light scheduler; `localize` for the course matcher or `uamc_course`; `signal`, `roundabout`, `parking` or `intermediate` for the sim-only route tasks) |
 | Detector dataset, training notebook helpers or offline evaluation (`uamc_sim` `dataset_*`, `accuracy_table`, `uamc_perception` `evaluation_core`) | `./scripts/test-ros.sh`; to see it work, `./scripts/dataset.sh generate OUT --incremental` (one Gazebo, no test mode) then `./scripts/dataset.sh evaluate OUT --mode oracle --incremental` |
 | Replay, recording, archive decoding, or operator playback | `./scripts/test-ros.sh` then `./scripts/test-replay.sh` |
 | Firmware (`ros2_ws/src/uamc_firmware/`) | `./scripts/test-firmware.sh` |
@@ -92,8 +92,7 @@ simulation and replay on `increment-3` (not pushed). Stage B added:
 - `test-sim.sh --cases` and the test speed-ups (ccache, `UAMC_BUILD_JOBS`, GPU rendering, parallel ctest with a
   serial retry, car-labelled tests skipped unless `--with-car`; see [Running checks](#running-checks-people-and-agents)).
 
-Still open: the T8 training run on Kaggle is pending and no hold-out accuracy table is recorded
-(pending: T8 hold-out table); T7's old-recordings replay (S12); stage C (T9 junction, T10 roundabout and T11 parking are built in sim on `inc3-stage-c`, `test-sim.sh signal`, `roundabout` and `parking`; end-to-end is not) and stage D (car checks) are not built. T12 adds the end-to-end `test-sim.sh intermediate` mode, sim only.
+Still open: the T8 hold-out table is recorded in the decisions log (lights meet the target, signs at 0.5 to 1.5 m do not), so a better model is open; T7's old-recordings replay (S12); stage C (T9 junction, T10 roundabout and T11 parking are built in sim on `inc3-stage-c`, `test-sim.sh signal`, `roundabout` and `parking`; T12's end-to-end `test-sim.sh intermediate` is built too, sim only, with open items in the decisions log) and stage D (car checks) is not built.
 The `course` and `localize` modes run a sim-only driver on the Intermediate scene, `observe` runs the
 detector and observation node, and nothing in them is physical evidence. See the
 [Increment 3 plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md), the
@@ -146,14 +145,17 @@ summary table and exits non-zero if any case fails.
   - `intermediate`: the sim-only T12 run (`task:=intermediate`) from `start_route` on the connected
     route, with crosswalks, signal, roundabout and parking in one run. It has 3 cases: `nominal`;
     `crosswalk`, where someone is on the first crosswalk until they leave; and `red_green`. Each is
-    scored by `score_intermediate` from sim truth. Perception is the truth observer; `--detector` is
-    not verified for this mode. Not part of `quick`/`all`. Not a car check. Known intermittent
-    failure (reduced by the T12 review fix): when the authority's 20 ms tick coincides with the
+    scored by `score_intermediate` from sim truth. Perception is the truth observer. `--detector PARAMS
+    --observation` (launch `detector:=true observation:=true`) moves signs and lights to the camera
+    node while zones and bays stay with the truth observer; this is not verified for this mode (the
+    trained model misses the sign targets). Not part of `quick`/`all`. Not a car check. It does not yet
+    cover stop-sign and static-obstruction events (REQ-ROUTE-05). Known intermittent failure (reduced,
+    not measured, by the T12 review fix): when the authority's 20 ms tick coincides with the
     mission's 30 ms tick, it sees the new intent before the matching task state. Authority now keeps
-    the intent that matched the state (`joined_intent`, at the lower speed cap, never when the newer
-    intent is a hold) so that tick no longer outputs neutral ("Waiting for matching current ...
-    state"). If blips still show in a recording, two close ones can register as a stop
-    (`no_standstill_before_entry`).
+    the intent that matched the state (`joined_intent`, at the lower speed cap; a newer hold applies
+    at once), which is expected to remove the one-tick neutral ("Waiting for matching current ...
+    state"); no before and after blip count was taken. If blips still show in a recording, two close
+    ones can register as a stop (`no_standstill_before_entry`).
   - `observe`: the camera observation node's check (T8b, sim only): the Intermediate scene
     with `detector:=true observation:=true`, the car placed 0.5 to 2.0 m in front of each sign
     and the junction's light, twice: with an **oracle detector** (boxes projected from the true
@@ -443,6 +445,8 @@ playback, lane recomputation, and absence of live authority leaks.
   - `--course`: Generate a fresh course-session recording (the Intermediate
     course, a Qualification operator stop, so it sets `--expect 2`) instead of
     the Qualification one, and replay it. Ignored when `--record` is given.
+  - A full `intermediate` recording is longer than the script's 75 s limit, so T12 replayed only a short
+    Intermediate recording (`--record`); lifting the limit is open.
   - `--marks white`: Generate a fresh Basic recording on the white-marked scene
     (`basic_smoke.py nominal`, outcome 1) and replay it. The replay must carry the lane
     node's camera `/perception/landmarks` events (source camera) or it fails.

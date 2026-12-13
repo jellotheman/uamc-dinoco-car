@@ -83,8 +83,8 @@ Increment 3 (Intermediate Heat) added four packages and extended several. It is
 **partial**: stages S, A and B are done in simulation and replay (stage B: white
 marks, the 2-D detector node, the camera observation node, the dataset generator and
 the Kaggle training script; the trained detector's hold-out table is pending, see
-[detector training](uamc_sim/training/README.md)); the junction, roundabout and
-parking capabilities (T9–T12) and the car checks are not built. None of it is
+[detector training](uamc_sim/training/README.md): lights meet their target, signs do not); the junction,
+roundabout, parking and end-to-end Intermediate run (T9–T12) are built in sim with open items, and the car checks are not built. None of it is
 physical evidence. See the
 [plan](../../docs/development/plans/2026-12-10-increment-03-intermediate-heat.md).
 
@@ -97,7 +97,7 @@ physical evidence. See the
 
 New run and check commands: `practice.launch.py course:=intermediate
 obstacle:=absent`, `./scripts/test-sim.sh course` and `localize`
-(`--odom-error car_like`), and `./scripts/test-replay.sh --course`; see the
+(`--odom-error car_like`), `signal`, `roundabout`, `parking` and `intermediate`, and `./scripts/test-replay.sh --course`; see the
 [testing guide](../../docs/guides/testing.md). Build notes:
 
 - Build the workspace sequentially on a 5 GB machine (`MAKEFLAGS=-j2`,

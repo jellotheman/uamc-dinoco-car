@@ -151,9 +151,14 @@ behaviour layer and per-tick decision record, task-neutral authority, route
 localization (after a landmark, error at most 0.093 m; between landmarks at
 most 0.154 m, with the sim's car-like odometry error and provisional bounds),
 the course-driven sim with scheduled lights and a truth observer, per-event
-scoring and an operator course view. Signal, roundabout and parking handlers,
-the detectors and the end-to-end Intermediate scenario (stages B and C) are
-not started, and nothing is physical evidence. The truth observer's output is
+scoring and an operator course view. Update 2026-12-13: stages B and C are built in sim. The detectors exist, and the
+signal, roundabout and parking handlers and the end-to-end Intermediate run are checked in
+simulation with the truth observer: `test-sim.sh signal` (REQ-ROUTE-02), `roundabout`
+(REQ-ROUTE-03), `parking` (REQ-ROUTE-04) and `intermediate` (REQ-ROUTE-05: nominal, crosswalk
+and red_green). The trained detector's hold-out table meets its light-state target and misses the
+sign targets, so no real-detector run has been made. REQ-ROUTE-05 also wants the Basic stop-sign
+and static-obstruction events in the same run, which the sim route does not have. Nothing is
+physical evidence. The truth observer's output is
 never perception evidence. See the
 [Increment 3 plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md)
 and the [stage A handoff](../development/handoffs/2026-12-11-increment-03-stages-s-a.md).

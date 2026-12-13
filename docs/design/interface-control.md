@@ -59,6 +59,12 @@ into one typed snapshot (stable IDs, traffic side, route planning); the red bus
 lane and fog zone rules are still due from the organiser.
 The source and format of official course data, alternative route authority,
 and whether changes can apply during a run depend on the actual task.
+As of 2026-12-13 (Increment 3, simulation only) a route task (one with a declared start) names the
+kinds of rule it handles, and mission binds each to the features on the planned route (every
+crosswalk to its overlay zone, the signal, the roundabout entry, the bay) and runs them in route
+order. The sim-only `intermediate` task finishes on the bay pose with reverse allowed; the route
+tasks' reference is the `CourseReference` source. Each overlay crosswalk may name the zone its
+crossing is observed in.
 [Course and event dependencies](README.md#external-dependencies)
 
 ### IF-SENSORS
@@ -104,6 +110,10 @@ publishes `RouteProgress` and the `map` to `odom` transform from
 snaps, and starts a run at the task's declared start pose on Arm. Its lateral
 offset and heading error need a lane measurement on the car and are not valid
 otherwise; the bounds are provisional until the car loop (C4).
+`TaskState` starts a new epoch whenever its handler changes as well as its phase or hold
+(T12: a route task hands over between handlers in phase 0). The matcher reads a landmark line's
+yaw against the route, not against the line, so a line drawn off square to the route does not tilt
+`map` to `odom`.
 [Motion observation](#if-feedback) ·
 [Deployment and evidence](system-architecture.md#deployment-and-evidence)
 
@@ -485,8 +495,9 @@ done in simulation, 2026-12-11): mission publishes `TaskState` and
 `DecisionRecord` (see [Task-neutral authority](#task-neutral-authority-t3b) and
 [Decision record](#decision-record-t4)), the course matcher publishes
 `RouteProgress`, and the sim-only truth observer is the only publisher of the
-observation messages and `LandmarkEvent`. Real detectors (stage B) and the
-signal, roundabout and parking uses (stage C) are not built. `MissionStatusV2`
+observation messages and `LandmarkEvent`. Stage B's detectors and stage C's
+signal, roundabout, parking and `intermediate` uses are built in sim (2026-12-13;
+the `intermediate` run uses the truth observer). `MissionStatusV2`
 stays live until its consumers migrate. All IDs (edges, landmarks, movements, signals, bays,
 zones) are the stable strings of the course overlay.
 
@@ -513,6 +524,10 @@ parameter is true: the white-marked Basic variant sets it, and a course session
 leaves it off so the matcher is fed by one publisher. The real detectors publish
 the other topics later, one source at a time, and consumers must not branch on
 the source.
+
+Zone semantics (T12): a zone with someone seen in any covered part is Occupied; Clear needs
+full coverage; the practice overlay's crosswalk zones cover the car's own lane only. Bay
+observations come from the truth observer today (`/perception/bays`, the stand-in for the LiDAR).
 
 One "is the conflict area clear?" message (T8f-c, audit finding 6): `ZoneObservation` on
 `/perception/zones`, one `ZoneState` per area the source observed (an area it did not observe is
@@ -569,18 +584,18 @@ flag:
   Basic also course features and a joined `TaskState`) and the `TaskState`
   sources that must be named, fresh and in authority's own history.
 - **Epoch order.** An accepted state keeps its handler, phase and hold within
-  an epoch, progress only rises within an epoch, and an epoch never goes down.
+  an epoch (the epoch changes with the handler, T12), progress only rises within an epoch, and an epoch never goes down.
   A later epoch may revisit any phase and must begin after the previous state.
 - **Reference source.** A run needs at least one declared reference source
   current. A `DriveRequestV2` names its source in `source` and binds it with
   the stamp in `lane_source` (the field name predates other sources). The
   stopping assessment answers every request whose source the task declares.
-  Only `lane_tracker` exists today.
+  `lane_tracker` and, for the sim-only route tasks, `course_reference` exist today.
 - **Finish rule.** Data in the definition: an obstacle band (Qualification) or
   a marker band (Basic), with the band values still session parameters.
 - **Reverse.** A negative request is refused unless the definition and the live
-  `TaskState.reverse_allowed` both allow it. Nothing does; even then no
-  authority is given until a rear stopping arc exists.
+  `TaskState.reverse_allowed` both allow it. Only the sim-only `parking` and
+  `intermediate` tasks do, with a rear stopping arc (T11).
 
 ### Decision record (T4)
 
@@ -595,6 +610,10 @@ asking, `hold_owner` is the handler whose proposal narrates the tick. `epoch`
 equals the `TaskState` epoch of the same tick. The record is evidence, not a
 command: motion authority neither reads nor trusts it. `TaskState.handler` is the
 handler that owns the current phase, so an epoch never changes handler.
+
+Joining an intent to a task state (T12): authority keeps the last intent that matched the state
+and uses the lower speed cap of it and the newest intent; a newer hold applies at once. This is
+expected to remove a one-tick neutral when an intent arrives before its state (not measured).
 
 ## First practice bindings
 

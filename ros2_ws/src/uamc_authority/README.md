@@ -60,6 +60,6 @@ any epoch; a task that must restart progress needs an explicit flag in `TaskStat
 which authority would read, not just a higher epoch); at least one declared
 reference source must be current, and a request is bound to the source it names;
 a negative-speed request is refused unless the definition and the live state allow
-reverse (only the sim-only `parking` task does: the request's magnitude is then judged exactly like forward travel against a stopping assessment of the rear arc, the direction changes only through measured standstill, and any other task still refuses a negative speed). The finish dwell was already continuous in authority
+reverse (only the sim-only `parking` and `intermediate` tasks do: the request's magnitude is then judged exactly like forward travel against a stopping assessment of the rear arc, the direction changes only through measured standstill, and any other task still refuses a negative speed). The authority joins an intent to a task state: it keeps the last intent that matched the state, at the lower of the two speed caps (a newer hold applies at once), so an intent that arrives before its state no longer gives a one-tick neutral (T12; expected, not measured). The finish dwell was already continuous in authority
 (`finish_dwell_since`, reset by any motion, stale or lost evidence), which closes the
 Increment 2 "inherited Qualification gate" note.

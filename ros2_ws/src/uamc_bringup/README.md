@@ -79,9 +79,11 @@ car stays outside while the crossing is scheduled occupied, last saw it clear be
 holds short of it (in the `crosswalk` case) or crosses without stopping. Perception is the truth
 observer. `detector:=true observation:=true` (or `test-sim.sh --detector PARAMS --observation`) moves
 signs and lights to the camera node, while zones and bays stay with the truth observer; this has not
-been verified for this task. Not a car check. The `no_standstill_before_entry` checks can fail
-intermittently. The authority sometimes outputs neutral for one tick when its tick coincides with
-the mission's (see the testing guide); this predates T12 and is open.
+been verified for this task. Not a car check. The `no_standstill_before_entry` checks could fail
+intermittently when the authority output neutral for one tick as its tick coincided with the
+mission's. The authority now keeps the intent that matched the task state, which is expected to
+remove this; no before and after count was taken (see the testing guide). Open: the route has no
+stop sign and no static obstruction, so REQ-ROUTE-05's Basic events are not in this run.
 
 ## Basic Heat practice
 
