@@ -23,6 +23,7 @@ add_library(practice_driving STATIC
   src/arbiter.cpp
   src/basic_handlers.cpp
   src/bypass.cpp
+  src/maneuver_path.cpp
   src/basic_policy.cpp
   src/parking_handler.cpp
   src/parking_plan.cpp
@@ -31,6 +32,7 @@ add_library(practice_driving STATIC
   src/route_binding.cpp
   src/route_bypass.cpp
   src/route_driver.cpp
+  src/route_steering.cpp
   src/route_steps.cpp
   src/signal_handler.cpp
   src/stop_target.cpp
@@ -87,6 +89,8 @@ if(BUILD_TESTING)
   ament_add_gtest(parking_handler_test test/test_parking_handler.cpp)
   target_link_libraries(parking_handler_test practice_driving)
   target_compile_definitions(parking_handler_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
+  ament_add_gtest(maneuver_path_test test/test_maneuver_path.cpp)
+  target_link_libraries(maneuver_path_test practice_driving)
   ament_add_gtest(parking_plan_test test/test_parking_plan.cpp)
   target_link_libraries(parking_plan_test practice_driving)
   ament_add_gtest(basic_handlers_test test/test_basic_handlers.cpp)
@@ -101,6 +105,8 @@ if(BUILD_TESTING)
   ament_add_gtest(route_driver_test test/test_route_driver.cpp)
   target_link_libraries(route_driver_test practice_driving)
   target_compile_definitions(route_driver_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
+  ament_add_gtest(route_steering_test test/test_route_steering.cpp)
+  target_link_libraries(route_steering_test practice_driving)
   ament_add_gtest(reference_adapter_test test/test_reference_adapter.cpp)
   target_link_libraries(reference_adapter_test practice_driving)
   ament_add_gtest(diagnostic_trust_test test/test_diagnostic_trust.cpp)
