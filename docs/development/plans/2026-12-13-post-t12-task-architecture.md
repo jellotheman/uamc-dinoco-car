@@ -520,3 +520,20 @@ declare the new source runs today's path, which the regression cases prove.
 | --- | --- | --- | --- | --- | --- | --- |
 | GL | **Lane source on route tasks.** The overlay marks which route edges are painted for lane following; a route task may declare both `LaneTracker` and `CourseReference`. Mission picks the lane tracker on painted edges and the course reference elsewhere, with the handoff recorded in the decision trace. A stale or missing lane observation falls back to the course reference with a recorded reason. Authority checks the freshness of whichever source is active (D4). | D-4, D-11; AR7 (AR8 is the car half, with C4) | Behaviour on new data only | Unit tests first: source selection per edge, handoff, stale lane. Then `signal`, `roundabout` and `intermediate nominal` with the lane source declared, plus one case with the lane observation dropped mid-edge. Qualification and Basic unchanged (`qual`, `basic`). | Revert. Route tasks keep the course reference only, which is the stage C behaviour. | G6 |
 | GC | **One costmap for route obstacle handling.** The route bypass reads departure and return clearance from `/local_costmap` instead of its own scan test; RPP checks collisions against the same costmap instead of an empty in-process one. Authority's scan stopping check stays unchanged as the independent gate. | costmap decision (Q-9), D-6 part | Behaviour | Unit tests first for clearance from a costmap fixture (clear, blocked, stale). Then `intermediate nominal` and the bypass blocked-return case, with RPP selected once (`tracker:=rpp`). `qual` and `basic` unchanged. | Revert. The bypass keeps its scan test, which is the stage C behaviour. | G6; with the Q-4 seam if Q-4 is answered yes |
+
+### Answers recorded 2026-12-13 (third set)
+
+- **Q-3: build full per-visit binding now.** First a guard in mission and
+  scorer that refuses a route passing the same signal or roundabout twice; then
+  one handler and one scored verdict per visit. G5 is no longer guard-only.
+- **Q-4: build the maneuver-reference seam now, with GC.** Bypass and parking
+  hand one path type to one tracking call; overtake is the later third adapter.
+  G6 grows to include it.
+- **Q-7: build the authority bay check now in sim** (AR6). Authority checks the
+  assigned bay, position, heading and a fresh pose itself.
+- **The GC refinement is accepted:** authority keeps its own scan stopping
+  check as the independent gate.
+- **Next:** a read-only scenario trace (Opus) of complex situations on the
+  Intermediate and full course, in sim and on the car, to find every missing
+  producer or consumer before any group starts. Its gaps are added here as a
+  dated section.
