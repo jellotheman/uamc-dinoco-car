@@ -4,7 +4,9 @@
 One run, scored by the evaluators of its parts and keyed by overlay IDs: each crosswalk on the
 route before the bay (`route_crosswalk`), the signal (`signal_junction`), the roundabout entry
 and exit (`roundabout`) and the parking bay (`parking`). The probe's hold, if any, belongs to the
-crosswalk in the `crosswalk` case and to the signal in `red_green`. No hold may leave the car on a
+crosswalk in the `crosswalk` case and to the signal in `red_green`. In `bypass_blocked` the events
+stop at the obstruction's stretch, the obstruction is judged as refused, and the run ends with an
+operator stop. No hold may leave the car on a
 crosswalk (`no_hold_on_crosswalk`, T12 rules) and the car never drives on the bus lane
 (`never_on_bus_lane`).
 """
@@ -22,6 +24,8 @@ MAX_TRUTH_GAP_S = 0.2
 # The obstacle is about 0.80 m past the bypass departure (front 0.30 plus hold 0.5), and the car must be back
 # on the route 0.20 m after the bypass ends: 0.60 m before its length.
 RETURN_BEFORE_BYPASS_END_M = 0.60
+# The bypass_blocked case (B7): the reason the mission gives while it refuses the bypass.
+BLOCKED_REASON = 'Bypass departure or return is occupied'
 
 
 def obstruction_numbers(rules):
@@ -90,7 +94,12 @@ def score(directory, trace):
 
     passes = {item['id']: item['s'] for item in snapshot['planned_route']['landmarks']}
     bay_id = manifest['parking']['bay']
-    finish_s = min(passes[bay_id])
+    blocked = case == 'bypass_blocked'
+    config = manifest['intermediate']['obstruction']
+    stretch_s = route_events.zone_stretch_s(snapshot, config['stretch'])
+    # A refused bypass (B7) ends the run in front of the obstruction: only what lies before its stretch
+    # is reached.
+    finish_s = stretch_s[0] if blocked else min(passes[bay_id])
     plan = route_visit_events(snapshot, finish_s)
     repeated = {feature for _, _, _, feature, visit in plan if visit > 1}
 
@@ -171,12 +180,16 @@ def score(directory, trace):
                          result_s=min(event.get('result_s', end), w_end))
         crosswalks.append(event)
 
-    config = manifest['intermediate']['obstruction']
-    obstruction = {**common, 'id': config['stretch'], 'kind': 'route_obstruction', 'obstacle': config,
-                   'stretch_s': route_events.zone_stretch_s(snapshot, config['stretch']),
-                   **obstruction_numbers(rules)}
-    parking = {**common, 'id': bay_id, 'kind': 'parking', 'case': 'free'}
-    ledger = evaluate_events([*crosswalks, *stops, signal, ring, *later, obstruction, parking], recording, Ledger())
+    if blocked:
+        obstruction = {**common, 'id': config['stretch'], 'kind': 'route_obstruction_refused',
+                       'obstacles': [config, manifest['intermediate']['return_blocker']],
+                       'hold_distance_m': rules['route_bypass_hold_distance_m'], 'reason': BLOCKED_REASON}
+        last = [obstruction]
+    else:
+        obstruction = {**common, 'id': config['stretch'], 'kind': 'route_obstruction', 'obstacle': config,
+                       'stretch_s': stretch_s, **obstruction_numbers(rules)}
+        last = [obstruction, {**common, 'id': bay_id, 'kind': 'parking', 'case': 'free'}]
+    ledger = evaluate_events([*crosswalks, *stops, signal, ring, *later, *last], recording, Ledger())
     route_events.bus_lane_check(recording, ledger, begin, end)
     route_events.lane_departure_check(recording, ledger, begin, end)
     signal_events.junction_checks(signal, trace, recording, ledger)
@@ -191,7 +204,8 @@ def score(directory, trace):
     ledger.check('run', 'no_hold_on_crosswalk', not crosswalk_events.holds_on_crosswalks(
         recording, begin, end, limits['standstill_speed_mps']))
     results = [m for m in recording.messages('/mission/result') if m.identity.run_id == trace['run_id']]
-    ledger.check('run', 'matching_terminal_result', len(results) == 1 and results[0].outcome == 1)
+    expected = 2 if blocked else 1
+    ledger.check('run', 'matching_terminal_result', len(results) == 1 and results[0].outcome == expected)
     return {'case': case, 'session_id': recording.settings['session_id'], **ledger.verdict()}
 
 

@@ -1,4 +1,54 @@
 {
+ "intermediate/bypass_blocked": {
+  "cases": {
+   "intermediate_case": "bypass_blocked"
+  },
+  "matcher_dead_reckoning_after_m": 13.0,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": "bay_s2",
+  "recorded_route": {
+   "to": "227",
+   "via": [
+    "318",
+    "333"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "227",
+   "via": [
+    "318",
+    "333"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "occupied_bays": [
+    "bay_s1",
+    "bay_s3"
+   ],
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
  "intermediate/crosswalk": {
   "cases": {
    "intermediate_case": "crosswalk"

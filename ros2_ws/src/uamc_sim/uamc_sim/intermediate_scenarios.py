@@ -10,13 +10,15 @@ roundabout and the parking bay, each set by the case through the owners of its o
   stretch (manifest `intermediate.obstruction`), which the car holds short of and passes;
 - `crosswalk`: as nominal, but someone is on the manifest's crosswalk until a sim time (a
   pedestrian who crosses and leaves), so the car holds outside it and then goes;
-- `red_green`: as nominal, but the light is red when reached and turns green.
+- `red_green`: as nominal, but the light is red when reached and turns green;
+- `bypass_blocked`: as nominal, but a box stands on the lane where the bypass returns (manifest
+  `intermediate.return_blocker`). The bypass is refused with its reason, and the probe stops the run (B7).
 """
 from copy import deepcopy
 
 from uamc_sim import parking_scenarios, signal_scenarios
 
-CASES = ('nominal', 'crosswalk', 'red_green')
+CASES = ('nominal', 'crosswalk', 'red_green', 'bypass_blocked')
 
 
 def _check(case):
@@ -33,6 +35,9 @@ def manifest_for_case(manifest, snapshot, case):
     result['parked_cars'] = deepcopy(parked['parked_cars'])
     obstruction = manifest['intermediate']['obstruction']
     result['route_obstacles'] = [{key: deepcopy(obstruction[key]) for key in ('name', 'pose', 'size_m')}]
+    if case == 'bypass_blocked':
+        blocker = manifest['intermediate']['return_blocker']
+        result['route_obstacles'].append({key: deepcopy(blocker[key]) for key in ('name', 'pose', 'size_m')})
     return result
 
 

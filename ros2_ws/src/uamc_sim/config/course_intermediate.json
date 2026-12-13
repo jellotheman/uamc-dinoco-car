@@ -53,6 +53,12 @@
       "name": "route_obstacle",
       "pose": [14.0, 0.818, 0.0],
       "size_m": [0.03, 0.014, 0.31]
+    },
+    "return_blocker": {
+      "comment": "The bypass_blocked case only (B7): a box on the lane centre 1.4 m past the obstruction, where the bypass returns to the lane (from 1.52 m to 2.55 m after its departure, which is about 0.80 m before the post). The route bypass finds its return occupied in the local costmap and holds with the reason; it never passes. The pose is (x, y, yaw) in course metres; the lane centre there is y 0.93.",
+      "name": "return_blocker",
+      "pose": [12.6, 0.93, 0.0],
+      "size_m": [0.10, 0.10, 0.31]
     }
   },
   "scored_landmarks": {

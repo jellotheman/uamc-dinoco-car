@@ -78,12 +78,14 @@ window, the route margin of a route-only stop target, the route bypass's hold di
 and records the same dict; `score_intermediate` reads the recorded values, so a scorer cannot judge the
 car against a rule it did not run. Qualification and Basic sessions have no such block.
 
-`task:=intermediate intermediate_case:=nominal|crosswalk|red_green` is the sim-only T12 run on the
+`task:=intermediate intermediate_case:=nominal|crosswalk|red_green|bypass_blocked` is the sim-only T12 run on the
 connected route (`start_route`, via 318 and 333): yield at each crosswalk, the signal, the roundabout,
 then park in `bay_s2` (`intermediate_scenarios.py` reuses the signal and parking scenarios). In
 `nominal` everything is clear and green. In `crosswalk` the first crosswalk's zone is occupied until a
 sim time, like a pedestrian who crosses and leaves. In `red_green` the light is red when the car reaches
-it, then turns green. `./scripts/test-sim.sh intermediate` runs the three cases.
+it, then turns green. In `bypass_blocked` a box stands on the lane where the bypass returns (B7): the
+bypass is refused with its reason and the probe stops the run (`route_obstruction_refused`).
+`./scripts/test-sim.sh intermediate` runs the four cases.
 `score_intermediate` scores each recording with the signal, roundabout and parking evaluators and
 `route_crosswalk` (`crosswalk_events.py`), all keyed by overlay IDs. `route_crosswalk` checks that the
 car stays outside while the crossing is scheduled occupied, last saw it clear before entering, and
