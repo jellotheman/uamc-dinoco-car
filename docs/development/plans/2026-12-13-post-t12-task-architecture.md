@@ -25,7 +25,11 @@ here with a date.
      A3 to A6 task plans. It covers tickets, the files each touches, the
      failing test or identity check written first, the exact test command,
      and the fallback. It adds a row to the plans README table and commits
-     the plan on its own.
+     the plan on its own. The plan is **mechanical for the implementer**
+     (2026-12-13): exact paths and function anchors, test names with their
+     fixture data and expected values, code sketches for non-trivial edits,
+     exact commands and commit messages, and every design choice settled,
+     with explicit branches for anything only knowable while coding.
   2. **An implementer on Sonnet** follows that plan. It ticks each item as
      it lands and stops to report if an item turns out to change behaviour
      or to be bigger than planned.
