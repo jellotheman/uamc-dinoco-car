@@ -67,6 +67,22 @@ cars; the refusals by never entering, holding on the road, the recorded reason a
 The criteria are provisional. Motion authority grants a negative speed only to this task, and the sim
 adapter passes it on; there is no reverse on the physical adapter. Not a car check.
 
+`task:=intermediate intermediate_case:=nominal|crosswalk|red_green` is the sim-only T12 run on the
+connected route (`start_route`, via 318 and 333): yield at each crosswalk, the signal, the roundabout,
+then park in `bay_s2` (`intermediate_scenarios.py` reuses the signal and parking scenarios). In
+`nominal` everything is clear and green. In `crosswalk` the first crosswalk's zone is occupied until a
+sim time, like a pedestrian who crosses and leaves. In `red_green` the light is red when the car reaches
+it, then turns green. `./scripts/test-sim.sh intermediate` runs the three cases.
+`score_intermediate` scores each recording with the signal, roundabout and parking evaluators and
+`route_crosswalk` (`crosswalk_events.py`), all keyed by overlay IDs. `route_crosswalk` checks that the
+car stays outside while the crossing is scheduled occupied, last saw it clear before entering, and
+holds short of it (in the `crosswalk` case) or crosses without stopping. Perception is the truth
+observer. `detector:=true observation:=true` (or `test-sim.sh --detector PARAMS --observation`) moves
+signs and lights to the camera node, while zones and bays stay with the truth observer; this has not
+been verified for this task. Not a car check. Not yet passing end to end: the `nominal` run holds at
+`cw_east_road`, which it approaches out of the junction turn without seeing the whole zone at the
+hold point (T12 open item).
+
 ## Basic Heat practice
 
 Select the labeled Basic course explicitly.
@@ -240,7 +256,7 @@ under `scored_landmarks` (renamed `scored_events` when the second kind arrives),
 kind, so the verdict, `score_course`, and the smoke test pick the new event up with no new
 scorer. The manifest a course is scored from is the one recorded with the run (`scene_manifest` in `course_view.json`, beside `session.json`); a recording without it is scored against the installed manifest, with a warning. The one evaluator that exists, `landmark_passed`, takes the crossing from the simulator's truth, not a detector: the first `/sim/route_truth` sample at or beyond the landmark's route position (`planned_route.landmarks` in the recorded snapshot). It checks the landmark is on the route, was reached, and came after the
 previous landmark of the route; the demonstrator is the course smoke
-(`test-sim.sh course`), which records its drive and scores it. `score_signal` and `score_roundabout` (see Sim-only route tasks) score T9 and T10; `score_parking` scores T11.
+(`test-sim.sh course`), which records its drive and scores it. `score_signal` and `score_roundabout` (see Sim-only route tasks) score T9 and T10; `score_parking` scores T11; `score_intermediate` scores T12.
 
 ## Isolated replay
 

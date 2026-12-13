@@ -1,4 +1,5 @@
 """Signal junction scorer: truth footprint against the recorded stop-line geometry."""
+from itertools import pairwise
 import math
 
 from uamc_bringup.scorer_core import bracket, corner_envelope, evaluator, footprint, lower_margin, stamp, yaw
@@ -11,9 +12,12 @@ HOLD_CLEARANCE_LIMIT_M = 0.52 + 0.15 + 0.05
 
 @evaluator('signal_junction')
 def signal_junction(event, recording, ledger):
+    """The front crossed the line, and a hold stayed short of it. The line is the overlay stop line
+    of the event's ID, or `line_pose` ({x, y, yaw}) for a line that is no stop line (a crosswalk's
+    near edge, T12)."""
     event_id = event['id']
     profile = recording.settings['profile']
-    line = recording.scene['index']['stop_lines'][event_id]
+    line = event.get('line_pose') or recording.scene['index']['stop_lines'][event_id]
     truth = sorted((stamp(m.header), m.pose.position.x, m.pose.position.y, yaw(m.pose.orientation))
                    for m in recording.messages('/sim/truth'))
     direction = math.cos(line['yaw']), math.sin(line['yaw'])
@@ -51,6 +55,36 @@ def signal_junction(event, recording, ledger):
     ledger.check(event_id, 'held_at_line',
                  clearance <= event.get('hold_clearance_limit_m', HOLD_CLEARANCE_LIMIT_M))
     ledger.check(event_id, 'held_stationary', motion <= event.get('hold_motion_limit_m', 0.05))
+
+
+def route_binding(snapshot):
+    """The signal the planned route passes: its stop line, signal, movement and the junction exit
+    zone of that movement, as overlay IDs."""
+    pairs = set(pairwise(snapshot['planned_route']['edges']))
+    matches = [(signal, movement, zone) for signal in snapshot['signals']
+               for movement in signal['movements']
+               if (movement['from_edge'], movement['to_edge']) in pairs
+               for zone in snapshot['zones'] if zone['kind'] == 'junction_exit'
+               and movement['to_edge'] in zone['edges']]
+    if len(matches) != 1:
+        raise ValueError(f'Expected one signal route binding, found {len(matches)}')
+    signal, movement, zone = matches[0]
+    return signal['stop_line'], signal['id'], movement['id'], zone['id']
+
+
+def junction_checks(event, trace, recording, ledger):
+    """The run-level signal checks: the crossing matches the case, and what was observed at the
+    hold and on entry."""
+    case, line_id = event['case'], event['id']
+    crossed = first_crossing(recording, line_id, trace['start_s'], trace['result_s'])
+    ledger.check('run', 'crossing_matches_scenario',
+                 valid_crossing(case, crossed, trace.get('hold_end_s')))
+    if case != 'green':
+        signal_observation_checks(event, recording, ledger)
+    if case in ('green', 'red_green') and crossed is not None:
+        signal_observation_checks({**event, 'id': line_id + '#entry', 'case': 'green', 'hold_start_s': crossed},
+                                  recording, ledger)
+    return crossed
 
 
 def signal_observation_checks(event, recording, ledger):
@@ -96,8 +130,9 @@ def valid_crossing(case, crossed_s, hold_end_s):
     return crossed_s is None
 
 
-def first_crossing(recording, line_id, begin, end):
-    line = recording.scene['index']['stop_lines'][line_id]
+def first_crossing(recording, line_id, begin, end, line=None):
+    """When the truth footprint first passed the stop line `line_id` (or the pose `line`)."""
+    line = line or recording.scene['index']['stop_lines'][line_id]
     direction = math.cos(line['yaw']), math.sin(line['yaw'])
     profile = recording.settings['profile']
     for message in sorted(recording.messages('/sim/truth'), key=lambda m: stamp(m.header)):

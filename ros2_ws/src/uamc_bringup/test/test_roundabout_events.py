@@ -86,6 +86,16 @@ def test_an_empty_ring_entered_moving_and_left_on_the_assigned_exit_passes():
     assert ledger.verdict()['pass'], ledger.verdict()
 
 
+def test_a_route_that_drives_on_past_the_assigned_exit_still_left_on_it():
+    # T12: the Intermediate route goes on after the ring exit; the exit taken is the first one met.
+    truth = [pose(t / 2, 0.5 * (t / 2) ** 1.0) for t in range(0, 9)]
+    on = line_recording(truth, [zones(1.9, 1)], [edge(0.5, '1374'), edge(3.0, '1439'), edge(3.5, '1500'),
+                                                 edge(3.9, '1501')])
+    assert core.evaluate_events([event()], on).verdict()['pass']
+    wrong = line_recording(truth, [zones(1.9, 1)], [edge(0.5, '1374'), edge(3.0, '1430'), edge(3.5, '1439')])
+    assert not core.evaluate_events([event()], wrong).verdict()['pass']
+
+
 def test_the_wrong_exit_or_a_stop_before_the_entry_fails():
     truth = [pose(t / 2, 0.5 * (t / 2)) for t in range(0, 9)]
     wrong = line_recording(truth, [zones(1.9, 1)], [edge(0.5, '1374'), edge(3.9, '1430')])

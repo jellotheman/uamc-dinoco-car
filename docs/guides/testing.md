@@ -93,7 +93,7 @@ simulation and replay on `increment-3` (not pushed). Stage B added:
   serial retry, car-labelled tests skipped unless `--with-car`; see [Running checks](#running-checks-people-and-agents)).
 
 Still open: the T8 training run on Kaggle is pending and no hold-out accuracy table is recorded
-(pending: T8 hold-out table); T7's old-recordings replay (S12); stage C (T9 junction, T10 roundabout and T11 parking are built in sim on `inc3-stage-c`, `test-sim.sh signal`, `roundabout` and `parking`; end-to-end is not) and stage D (car checks) are not built. There is no `test-sim.sh intermediate` mode yet (T12 adds it).
+(pending: T8 hold-out table); T7's old-recordings replay (S12); stage C (T9 junction, T10 roundabout and T11 parking are built in sim on `inc3-stage-c`, `test-sim.sh signal`, `roundabout` and `parking`; end-to-end is not) and stage D (car checks) are not built. T12 adds the end-to-end `test-sim.sh intermediate` mode, sim only.
 The `course` and `localize` modes run a sim-only driver on the Intermediate scene, `observe` runs the
 detector and observation node, and nothing in them is physical evidence. See the
 [Increment 3 plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md), the
@@ -110,7 +110,7 @@ which the `course` mode runs on its own recording of the route drive). Prints a 
 summary table and exits non-zero if any case fails.
 
 ```bash
-./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe|signal|roundabout|parking] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
+./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe|signal|roundabout|parking|intermediate] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR]
 ```
 
 - **Modes:**
@@ -143,6 +143,13 @@ summary table and exits non-zero if any case fails.
     bay between two parked cars and must finish within the practice criteria: at least 1 cm to every line, heading within 8 degrees, measured standstill, provisional; `occupied` and `uncertain`
     refuse with a reason and never enter), scored by `score_parking` from sim truth. Not part of
     `quick`/`all`. Not a car check; reverse on the car needs C1 first.
+  - `intermediate`: the sim-only T12 run (`task:=intermediate`) from `start_route` on the connected
+    route, with crosswalks, signal, roundabout and parking in one run. It has 3 cases: `nominal`;
+    `crosswalk`, where someone is on the first crosswalk until they leave; and `red_green`. Each is
+    scored by `score_intermediate` from sim truth. Perception is the truth observer; `--detector` is
+    not verified for this mode. Not part of `quick`/`all`. Not a car check. **Not yet passing**
+    (T12 stopped at its run cap): `nominal` reaches the east road's crosswalk and holds there, because
+    the car comes out of the junction turn and cannot see the whole zone at the hold point.
   - `observe`: the camera observation node's check (T8b, sim only): the Intermediate scene
     with `detector:=true observation:=true`, the car placed 0.5 to 2.0 m in front of each sign
     and the junction's light, twice: with an **oracle detector** (boxes projected from the true

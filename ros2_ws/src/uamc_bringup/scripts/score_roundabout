@@ -13,19 +13,10 @@ def binding(scene, case):
     """The entry's yield line, ring zone and the assigned and other exit edges, from the course
     the run recorded: the roundabout whose entry the planned route drives."""
     snapshot = scene['snapshot']
-    route = snapshot['planned_route']['edges']
-    matches = [(roundabout, entry) for roundabout in snapshot['roundabouts']
-               for entry in roundabout['entries'] if entry['edge'] in route]
-    if len(matches) != 1:
-        raise ValueError(f'Expected one roundabout entry on the route, found {len(matches)}')
-    roundabout, entry = matches[0]
-    lines = [line['id'] for line in snapshot['stop_lines']
-             if line['edge'] == entry['edge'] and line['kind'] == 'yield']
-    if len(lines) != 1:
-        raise ValueError(f'Expected one yield line on the entry edge, found {len(lines)}')
+    roundabout, entry, line_id = roundabout_events.route_entry(snapshot)
     assigned = roundabout_scenarios.exit_for_case(snapshot, entry['id'], case)
     others = [port['edge'] for port in roundabout['exits'] if port['edge'] != assigned['edge']]
-    return lines[0], roundabout['ring_zone'], assigned['edge'], others
+    return line_id, roundabout['ring_zone'], assigned['edge'], others
 
 
 def score(directory, trace):

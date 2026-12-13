@@ -1340,3 +1340,33 @@ def test_parking_scenario_is_recorded_with_parked_cars_and_the_observers_view(pr
     assert {'parking_bay': 'bay_s2'} in by_executable['practice_mission']['parameters']
     matcher_params, = by_executable['course_matcher']['parameters']
     assert matcher_params['route_via'] == ['230'] and matcher_params['route_start_id'] == 'start_bays' and matcher_params['route_to'] == '226'
+
+
+def test_intermediate_scenario_runs_the_connected_route_with_the_cases_crossing(practice, simulator, tmp_path, monkeypatch):
+    from ament_index_python.packages import get_package_prefix
+    bringup, context, directory = practice
+    fixture_prefix = bringup.get_package_prefix
+    monkeypatch.setattr(bringup, 'get_package_prefix', lambda name: (
+        get_package_prefix(name) if name == 'uamc_course' else fixture_prefix(name)))
+    context.launch_configurations.update(obstacle='absent', course='intermediate',
+                                         task='intermediate', intermediate_case='crosswalk')
+    with patch.object(bringup, 'Node', wraps=bringup.Node) as nodes:
+        bringup.assemble(context)
+    settings_path, = (directory / 'recordings').glob('*/session.json')
+    settings = json.loads(settings_path.read_text())
+    assert settings['intermediate_case'] == 'crosswalk' and settings['task'] == 'intermediate'
+    observer = settings['truth_observer']['parameters']
+    assert observer['occupied_until_zones'] == ['z_cw_junction_south'] and observer['occupied_until_s'] == 45.0
+    assert observer['occupied_bays'] == ['bay_s1', 'bay_s3'] and 'unknown_bays' not in observer
+    assert observer['area_range_m'] == 2.5 and observer['landmarks_on_arm'] is True
+    assert settings['scene']['course']['start']['start'] == 'start_route'
+    view = json.loads((settings_path.parent / settings['course_view']).read_text())
+    assert [car['name'] for car in view['scene_manifest']['parked_cars']] == ['parked_bay_s1', 'parked_bay_s3']
+    assert [p['state'] for p in view['scene_manifest']['signals']['tl_junction']['phases']] == ['green']
+    by_executable = {call.kwargs['executable']: call.kwargs for call in nodes.call_args_list}
+    assert {'parking_bay': 'bay_s2'} in by_executable['practice_mission']['parameters']
+    matcher_params, = by_executable['course_matcher']['parameters']
+    assert matcher_params['route_start_id'] == 'start_route'
+    assert matcher_params['route_via'] == ['318', '333'] and matcher_params['route_to'] == '227'
+    # The route's longest stretch with no landmark (12.2 m) must not end localization.
+    assert matcher_params['dead_reckoning_after_m'] == 13.0

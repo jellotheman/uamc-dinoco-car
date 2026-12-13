@@ -82,7 +82,8 @@ def _start(context):
         task_id=settings.get('task') if settings else None,
         signal_case=settings.get('signal_case', 'normal') if settings else 'normal',
         roundabout_case=settings.get('roundabout_case', 'normal') if settings else 'normal',
-        parking_case=settings.get('parking_case', 'normal') if settings else 'normal')
+        parking_case=settings.get('parking_case', 'normal') if settings else 'normal',
+        intermediate_case=settings.get('intermediate_case', 'normal') if settings else 'normal')
     # Only the Intermediate course is a course scene (truth observer, light scheduler, course
     # topics); Qualification and Basic are practice courses drawn from the same writer without them.
     course_scene = is_course_scene(manifest)

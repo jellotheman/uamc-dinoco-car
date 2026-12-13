@@ -58,7 +58,7 @@ namespace handler_kind
 {
 inline constexpr const char * ObstacleStop = "obstacle_stop";  // Qualification stop and finish
 inline constexpr const char * StopLine = "stop_line";          // Stop at a stop line, then the intersection right of way
-inline constexpr const char * Crosswalk = "crosswalk";         // Basic crosswalk yield
+inline constexpr const char * Crosswalk = "crosswalk";         // Crosswalk yield (Basic: camera and scan; route tasks: its zone)
 inline constexpr const char * Bypass = "bypass";               // Basic obstruction bypass (maneuver)
 inline constexpr const char * FinishMarker = "finish_marker";  // Basic stop at the finish marker
 inline constexpr const char * RouteFinish = "route_finish";
@@ -81,7 +81,9 @@ struct TaskDefinition
   std::vector<Source> state_sources;
   FinishRule finish;
   // Rule handlers by kind ID, in the order the run activates them. Arbiter ties go to the
-  // earlier handler. Handlers with no entry here do not exist for this task.
+  // earlier handler. Handlers with no entry here do not exist for this task. A route task (one
+  // with a `start_id`) lists the kinds it handles; mission binds each to its features on the route
+  // and runs them in route order, up to the finish.
   std::vector<std::string> handlers;
   // Other names the launch accepts for this task ("qualification" for `obstacle_stop`).
   std::vector<std::string> aliases;

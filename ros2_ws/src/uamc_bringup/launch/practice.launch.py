@@ -32,7 +32,7 @@ from uamc_bringup.local_costmap import NAMESPACE, NODE_NAME, local_costmap_param
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import parse_trackers, write_parameters_file
 from uamc_bringup import topics as topic_groups
-from uamc_sim import truth_config, signal_scenarios, roundabout_scenarios, parking_scenarios
+from uamc_sim import truth_config, signal_scenarios, roundabout_scenarios, parking_scenarios, intermediate_scenarios
 from uamc_sim.course_route import route_parameters
 from uamc_sim.course_world import (
     course_view_for, load_installed_scene, load_manifest, manifest_path, start_pose)
@@ -234,11 +234,11 @@ def assemble_physical(context, value, selections):
 
 COURSE_VIEW_FILE = 'course_view.json'
 # Sim-only tasks that drive the course reference with the truth observer's landmark events.
-ROUTE_TASKS = ('signal_junction', 'roundabout', 'parking')
+ROUTE_TASKS = ('signal_junction', 'roundabout', 'parking', 'intermediate')
 
 
 def course_scene(name, sim_share, lane_paint, task_id=None, signal_case='normal', roundabout_case='normal',
-                 parking_case='normal'):
+                 parking_case='normal', intermediate_case='normal'):
     """The scene entry of a course session: the manifest's start as the spawn (D12) and the
     course's identity. It has no lane segments or obstacle placements; the simulator draws the
     scene from the course snapshot."""
@@ -246,7 +246,8 @@ def course_scene(name, sim_share, lane_paint, task_id=None, signal_case='normal'
     # here, with the scene, and written beside the session once its directory exists (it is not
     # part of the validated session settings).
     view, manifest, snapshot = course_view_for(name, sim_share, task_id=task_id, signal_case=signal_case,
-                                               roundabout_case=roundabout_case, parking_case=parking_case)
+                                               roundabout_case=roundabout_case, parking_case=parking_case,
+                                               intermediate_case=intermediate_case)
     start = start_pose(snapshot, manifest)
     return view, {
         'scene_revision': manifest['scene_revision'], 'world': manifest['world'],
@@ -316,6 +317,12 @@ def assemble(context):
         raise ValueError('parking_case requires the simulation parking task')
     if task == 'parking' and parking_case == 'normal':
         parking_case = 'free'
+    intermediate_case = value('intermediate_case', 'normal')
+    if intermediate_case not in ('normal', *intermediate_scenarios.CASES) or (
+            intermediate_case != 'normal' and task != 'intermediate'):
+        raise ValueError('intermediate_case requires the simulation intermediate task')
+    if task == 'intermediate' and intermediate_case == 'normal':
+        intermediate_case = 'nominal'
     selections = {
         'task': task, 'obstacle': value('obstacle'), 'tracker': value('tracker', DEFAULT_TRACKER),
         'bypass_tracker': value('bypass_tracker', DEFAULT_BYPASS_TRACKER),
@@ -342,7 +349,7 @@ def assemble(context):
         course_view, course = course_scene(
             course_name, sim_share, load_manifest('qualification', sim_share)['lane_paint'],
             task_id=task, signal_case=signal_case, roundabout_case=roundabout_case,
-            parking_case=parking_case)
+            parking_case=parking_case, intermediate_case=intermediate_case)
         scene = None
     else:
         # Qualification and Basic Heat run on their practice courses: the scene is derived from the
@@ -439,6 +446,10 @@ def assemble(context):
             observer = parking_scenarios.observer_for_case(
                 observer, load_manifest(course_name, sim_share), parking_case)
             settings['parking_case'] = parking_case
+        if task == 'intermediate':
+            observer = intermediate_scenarios.observer_for_case(
+                observer, load_manifest(course_name, sim_share), course_view['snapshot'], intermediate_case)
+            settings['intermediate_case'] = intermediate_case
         if task in ROUTE_TASKS:
             observer['landmarks_on_arm'] = True
         if task == 'signal_junction':
@@ -563,7 +574,7 @@ def assemble(context):
             ([binding] if binding and executable in ('practice_mission', 'motion_authority') else []) +
             ([mission_trackers] if executable == 'practice_mission' else []) +
             ([{'parking_bay': load_manifest(course_name, sim_share)['parking']['bay']}]
-             if executable == 'practice_mission' and task == 'parking' else []),
+             if executable == 'practice_mission' and task in ('parking', 'intermediate') else []),
         )
         for package, executable in (
             ('uamc_perception', 'lane_perception'),
@@ -589,10 +600,14 @@ def assemble(context):
         # The course matcher (T5) localizes the car on the declared route from `odom` and the
         # truth observer's landmark events; the task is Qualification, which declares no start,
         # so the scene manifest's start is given explicitly. Nothing in the motion path reads it.
+        # The connected Intermediate route's longest stretch with no landmark is 12.2 m (the ring
+        # entry's yield line to the east road's crosswalk), past the matcher's 10 m default before
+        # it reports dead reckoning, which motion authority refuses (T12; sim, provisional).
         children.append(Node(
             package='uamc_localization', executable='course_matcher', exec_name='course_matcher',
             prefix=owner_prefix, output='screen',
-            parameters=[{'use_sim_time': True, **binding, 'start_id': binding['route_start_id']}],
+            parameters=[{'use_sim_time': True, **binding, 'start_id': binding['route_start_id'],
+                         'dead_reckoning_after_m': 13.0}],
         ))
     if detector:
         # Opt-in 2-D detector (T8a). It starts idle, with a logged reason, if no model is configured.
@@ -674,6 +689,9 @@ def generate_launch_description():
         DeclareLaunchArgument('parking_case', default_value='normal',
                               choices=['normal', *parking_scenarios.CASES],
                               description='Sim-only parking scenario (blank: free bay)'),
+        DeclareLaunchArgument('intermediate_case', default_value='normal',
+                              choices=['normal', *intermediate_scenarios.CASES],
+                              description='Sim-only Intermediate run scenario (blank: nominal)'),
         DeclareLaunchArgument('roundabout_case', default_value='normal',
                               choices=['normal', *roundabout_scenarios.CASES],
                               description='Sim-only roundabout scenario (blank: empty ring)'),

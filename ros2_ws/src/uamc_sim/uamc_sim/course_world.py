@@ -143,7 +143,8 @@ def load_manifest(name, sim_share=None):
 
 
 def load_course_scene(name, sim_share, course_share, exporter, with_route=False, task_id=None,
-                      signal_case='normal', roundabout_case='normal', parking_case='normal'):
+                      signal_case='normal', roundabout_case='normal', parking_case='normal',
+                      intermediate_case='normal'):
     """(manifest, snapshot, data_dir) of the named course scene: the manifest plus the snapshot
     its graph and overlay export to (with the manifest's planned route if `with_route`)."""
     manifest = load_manifest(name, sim_share)
@@ -165,6 +166,12 @@ def load_course_scene(name, sim_share, course_share, exporter, with_route=False,
         plain = export_snapshot(data / manifest['course']['graph'], data / manifest['course']['overlay'],
                                 exporter)
         manifest = parking_manifest(manifest, plain, parking_case)
+    if intermediate_case != 'normal':
+        # The case's light timing and parked cars; the start and route stay the manifest's (T12).
+        from uamc_sim.intermediate_scenarios import manifest_for_case as intermediate_manifest
+        plain = export_snapshot(data / manifest['course']['graph'], data / manifest['course']['overlay'],
+                                exporter)
+        manifest = intermediate_manifest(manifest, plain, intermediate_case)
     route = (manifest['start'], manifest['route']['via'], manifest['route']['to']) \
         if with_route else None
     snapshot = export_snapshot(
@@ -174,7 +181,7 @@ def load_course_scene(name, sim_share, course_share, exporter, with_route=False,
 
 
 def load_installed_scene(name, sim_share=None, with_route=False, task_id=None, signal_case='normal',
-                         roundabout_case='normal', parking_case='normal'):
+                         roundabout_case='normal', parking_case='normal', intermediate_case='normal'):
     """`load_course_scene` of the installed packages: the manifest of the named course (from
     `sim_share`, default the installed uamc_sim) and the snapshot the installed `course_export`
     makes of its graph and overlay. The one place that finds the installed course files."""
@@ -183,18 +190,18 @@ def load_installed_scene(name, sim_share=None, with_route=False, task_id=None, s
         name, share, get_package_share_path('uamc_course'),
         Path(get_package_prefix('uamc_course'), 'lib/uamc_course/course_export'),
         with_route=with_route, task_id=task_id, signal_case=signal_case, roundabout_case=roundabout_case,
-        parking_case=parking_case)
+        parking_case=parking_case, intermediate_case=intermediate_case)
 
 
 def course_view_for(name, sim_share=None, task_id=None, signal_case='normal', roundabout_case='normal',
-                    parking_case='normal'):
+                    parking_case='normal', intermediate_case='normal'):
     """(view, manifest, snapshot) of the named course as a session records it: the snapshot with
     the manifest's planned route, and `course_view.json`'s document built from them (see
     `course_view_document`). The one place a session's course files are assembled."""
     share = Path(sim_share) if sim_share else get_package_share_path('uamc_sim')
     manifest, snapshot, _ = load_installed_scene(name, share, with_route=True, task_id=task_id,
                                                  signal_case=signal_case, roundabout_case=roundabout_case,
-                                                 parking_case=parking_case)
+                                                 parking_case=parking_case, intermediate_case=intermediate_case)
     view = course_view_document(snapshot, manifest, share / 'worlds/practice_base.sdf',
                                 share / 'textures')
     return view, manifest, snapshot

@@ -39,7 +39,7 @@ TEST(TaskDefinition, RoundaboutTaskIsSimulationOnlyAndStartsBeforeTheRingEntry)
   EXPECT_EQ(task->state_sources, (std::vector<Source>{Source::CourseReference}));
 }
 
-TEST(TaskDefinition, ParkingIsTheOnlyTaskThatMayReverseAndIsSimulationOnly)
+TEST(TaskDefinition, OnlyTasksThatParkMayReverseAndTheyAreSimulationOnly)
 {
   const auto * task = find_task("parking");
   ASSERT_NE(task, nullptr);
@@ -54,8 +54,27 @@ TEST(TaskDefinition, ParkingIsTheOnlyTaskThatMayReverseAndIsSimulationOnly)
   EXPECT_EQ(task->reference_sources, (std::vector<Source>{Source::CourseReference}));
   EXPECT_EQ(task->state_sources, (std::vector<Source>{Source::CourseReference}));
   for (const auto & other : task_definitions()) {
-    if (other.id != "parking") {EXPECT_FALSE(other.reverse_allowed) << other.id;}
+    EXPECT_EQ(other.reverse_allowed, other.has_handler(handler_kind::Parking)) << other.id;
   }
+}
+
+TEST(TaskDefinition, TheIntermediateRunYieldsAtCrosswalksPassesTheSignalAndRingAndFinishesParked)
+{
+  // T12: one run on the connected Intermediate route. The handlers bind to the route's features and
+  // run in route order; the run ends in the bay, on the parking task's provisional criteria.
+  const auto * task = find_task("intermediate");
+  ASSERT_NE(task, nullptr);
+  EXPECT_FALSE(task->physical);
+  EXPECT_EQ(task->start_id, "start_route");
+  EXPECT_EQ(task->handlers, (std::vector<std::string>{handler_kind::Crosswalk, handler_kind::Signal,
+    handler_kind::Roundabout, handler_kind::Parking}));
+  EXPECT_EQ(task->finish.kind, FinishKind::BayPose);
+  EXPECT_DOUBLE_EQ(task->finish.bay_min_clearance_m, find_task("parking")->finish.bay_min_clearance_m);
+  EXPECT_DOUBLE_EQ(task->finish.bay_max_heading_rad, find_task("parking")->finish.bay_max_heading_rad);
+  EXPECT_TRUE(task->reverse_allowed);
+  EXPECT_FALSE(task->course_marks);
+  EXPECT_EQ(task->reference_sources, (std::vector<Source>{Source::CourseReference}));
+  EXPECT_EQ(task->state_sources, (std::vector<Source>{Source::CourseReference}));
 }
 
 TEST(TaskDefinition, JunctionTaskIsSimulationOnlyAndNamesItsRouteStart)
@@ -157,10 +176,14 @@ TEST(TaskDefinition, EveryDefinitionAppearsInTheJsonTheLaunchReads)
   }
   EXPECT_NE(json.find("\"aliases\": [\"qualification\"]"), std::string::npos);
   EXPECT_NE(json.find("\"course_marks\": true"), std::string::npos);
-  // The bay-pose criteria reach the launch layer, and only for the task that finishes on a bay.
+  // The bay-pose criteria reach the launch layer, only for the tasks that finish on a bay.
   EXPECT_NE(json.find("\"bay_pose\": {\"min_clearance_m\": 0.01, \"max_heading_deg\": 8"),
     std::string::npos);
-  EXPECT_EQ(json.find("bay_pose"), json.rfind("bay_pose"));
+  std::size_t bay_tasks = 0;
+  for (auto at = json.find("bay_pose"); at != std::string::npos; at = json.find("bay_pose", at + 1)) {
+    ++bay_tasks;
+  }
+  EXPECT_EQ(bay_tasks, 2U);  // parking and intermediate
 }
 
 }  // namespace

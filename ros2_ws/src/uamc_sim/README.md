@@ -330,6 +330,12 @@ manifest with `parked_cars` (small static boxes in the neighbours, and in the ba
 smaller than the bay, standing in for the organiser's cars) and the truth observer's `occupied_bays` and
 `unknown_bays`.
 
+The Intermediate run (T12, sim only) keeps the manifest's own start and route.
+`intermediate_scenarios` turns a case (`nominal`, `crosswalk`, `red_green`) into the signal scenario's
+light timing (green, or red then green) and the parking `free` case's parked cars and observer
+parameters. In `crosswalk` it adds the manifest's `intermediate.crosswalk` zone to the observer's
+`occupied_until_zones` until `crosswalk_clear_s`. Launch argument: `intermediate_case`.
+
 ## Truth observer (sim only)
 
 `uamc_sim/truth_observer` (C++, `uamc_sim` package) is a sim-only node
@@ -386,7 +392,7 @@ default); the other values are node parameters.
 | `max_view_angle_rad` | 1.309 (75 degrees) | How far off its normal a sign or head may be seen |
 | `occupied_bays`, `occupied_zones` | empty | Overlay IDs reported as occupied (the hook for placed objects) |
 | `unknown_bays` | empty | Bays reported seen but with unknown occupancy and no confidence (the parking `uncertain` case; sim only) |
-| `occupied_until_zones`, `occupied_until_s` | empty, 0 | Zones occupied until that sim time, then clear (the roundabout `wait` case's ring car; sim only) |
+| `occupied_until_zones`, `occupied_until_s` | empty, 0 | Zones occupied until that sim time, then clear (the roundabout `wait` case's ring car, the Intermediate `crosswalk` case's pedestrian; sim only) |
 
 **Hard guard.** The node reads `session_file` before it does anything else and
 refuses to start (it logs why and exits non-zero) unless that file says

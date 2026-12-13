@@ -112,6 +112,23 @@ const std::vector<TaskDefinition> & task_definitions()
       parking.reverse_allowed = true;
       parking.finish.kind = FinishKind::BayPose;
       tasks.push_back(std::move(parking));
+
+      // T12, sim-only: one Intermediate run on the connected route. Each crosswalk on the route is
+      // yielded to, then the signal, the roundabout and the parking bay, in route order (mission
+      // binds each kind to its features on the route); it finishes parked, reversing only there.
+      TaskDefinition intermediate;
+      intermediate.id = "intermediate";
+      intermediate.title = "Intermediate";
+      intermediate.reference_sources = {Source::CourseReference};
+      intermediate.state_sources = {Source::CourseReference};
+      intermediate.handlers = {
+        handler_kind::Crosswalk, handler_kind::Signal, handler_kind::Roundabout, handler_kind::Parking};
+      intermediate.practice_title = "Intermediate Heat practice";
+      intermediate.setup_summary = "Crosswalks, signal, roundabout and parking";
+      intermediate.start_id = "start_route";
+      intermediate.reverse_allowed = true;
+      intermediate.finish.kind = FinishKind::BayPose;
+      tasks.push_back(std::move(intermediate));
       return tasks;
     }();
   return definitions;

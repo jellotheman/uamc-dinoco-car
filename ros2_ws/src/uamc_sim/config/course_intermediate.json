@@ -43,6 +43,11 @@
     "car_size_m": [0.36, 0.20, 0.10],
     "car_offset_m": 0.12
   },
+  "intermediate": {
+    "comment": "The Intermediate run (T12): the connected route above from its start, yielding at each crosswalk on it, through the signal, round the roundabout (exit at node 333) and into the parking block's bay (bay_s2, between two parked cars), where the run finishes; the route runs on past the bays only because the maneuver needs road beyond the bay, and its last crosswalk (cw_bottom_road) lies beyond the finish. In the crosswalk case someone is on this crosswalk until crosswalk_clear_s of sim time (a pedestrian who crosses and leaves), long after the car holds outside it (intermediate_scenarios).",
+    "crosswalk": "cw_junction_south",
+    "crosswalk_clear_s": 45.0
+  },
   "scored_landmarks": {
     "comment": "The overlay landmarks the T6c scorer expects the car to cross, in route order (a stop line, signs and the two bays). Each is one event keyed by its overlay ID; a later ticket adds events of other kinds here.",
     "landmark_passed": ["sl_junction_south", "sign_roundabout_318", "sl_ring_318", "sign_parking_bays", "bay_s2", "bay_s1"]

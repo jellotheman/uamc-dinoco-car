@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe|signal|roundabout|parking] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe|signal|roundabout|parking|intermediate] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run live Gazebo simulation smoke scenarios sequentially and immediately score
 each fresh recording against ground truth.
@@ -32,6 +32,12 @@ Modes (default: quick):
   parking  Three sim-only parking cases (free: reverse into the bay between two parked
            cars and finish within the practice criteria; occupied and uncertain: refuse
            with a reason and never enter). Judged from sim truth. Not part of quick/all.
+  intermediate  Three sim-only Intermediate runs on the connected route (T12): yield
+           at each crosswalk, the signal, the roundabout, then park in the bay between
+           two parked cars. nominal: all clear and green; crosswalk: someone on the
+           first crosswalk until they leave; red_green: red when reached, then green.
+           Perception is the sim truth observer unless --detector is given (unverified
+           for this mode). Judged from sim truth. Not part of quick/all.
   observe  Camera observation node check (T8b, sim only): the Intermediate scene with
            the detector and the observation node, the car placed at a series of
            distances in front of each sign and the junction's light. Run twice: with an
@@ -98,7 +104,7 @@ case_filter=''
 
 while (( $# > 0 )); do
   case "$1" in
-    quick|basic|qual|all|course|localize|observe|signal|roundabout|parking)
+    quick|basic|qual|all|course|localize|observe|signal|roundabout|parking|intermediate)
       if [[ -n "$mode" ]]; then
         echo "Multiple modes specified: '$mode' and '$1'." >&2
         exit 2
@@ -114,7 +120,7 @@ while (( $# > 0 )); do
     --incremental)
       incremental=1
       shift
-      if (( $# > 0 )) && [[ "$1" != -* ]] && [[ ! "$1" =~ ^(quick|basic|qual|all|course|localize|observe|signal|roundabout|parking)$ ]]; then
+      if (( $# > 0 )) && [[ "$1" != -* ]] && [[ ! "$1" =~ ^(quick|basic|qual|all|course|localize|observe|signal|roundabout|parking|intermediate)$ ]]; then
         incremental_dir=$1
         shift
       fi
@@ -218,7 +224,8 @@ if [[ -n "$case_filter" ]]; then
     signal) known=' green red yellow unknown stale blocked red_green ' ;;
     roundabout) known=' empty wait exit1 exit2 exit3 ' ;;
     parking) known=' free occupied uncertain ' ;;
-    *) echo "--cases applies to the quick, basic, qual, all, signal, roundabout and parking modes, not '${mode:-quick}'." >&2; exit 2 ;;
+    intermediate) known=' nominal crosswalk red_green ' ;;
+    *) echo "--cases applies to the quick, basic, qual, all, signal, roundabout, parking and intermediate modes, not '${mode:-quick}'." >&2; exit 2 ;;
   esac
   IFS=',' read -r -a wanted_names <<<"$case_filter"
   for name in "${wanted_names[@]}"; do
@@ -436,6 +443,9 @@ case "$mode" in
   parking)
     cases=('parking:free' 'parking:occupied' 'parking:uncertain')
     ;;
+  intermediate)
+    cases=('intermediate:nominal' 'intermediate:crosswalk' 'intermediate:red_green')
+    ;;
   all)
     cases=(
       'qual:nominal' 'qual:operator_stop' 'qual:adjacent' 'qual:input_loss'
@@ -511,7 +521,7 @@ for spec in "${cases[@]}"; do
     continue
   fi
 
-  if [[ "$suite" == 'signal' || "$suite" == 'roundabout' || "$suite" == 'parking' ]]; then
+  if [[ "$suite" == 'signal' || "$suite" == 'roundabout' || "$suite" == 'parking' || "$suite" == 'intermediate' ]]; then
     if ! python3 "$repo_root/ros2_ws/src/uamc_bringup/test/${suite}_smoke.py" "$scenario" "$case_parent" ${smoke_options[@]+"${smoke_options[@]}"}; then
       echo "==> $suite $scenario failed; inspect $case_dir/launch.log and check.json" >&2
       exit 1

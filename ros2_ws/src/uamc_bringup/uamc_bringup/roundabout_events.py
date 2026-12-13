@@ -53,6 +53,21 @@ def cleared_after(recording, zone_id, after):
     return None
 
 
+def route_entry(snapshot):
+    """The roundabout whose entry the planned route drives, that entry and its yield line ID."""
+    route = snapshot['planned_route']['edges']
+    matches = [(roundabout, entry) for roundabout in snapshot['roundabouts']
+               for entry in roundabout['entries'] if entry['edge'] in route]
+    if len(matches) != 1:
+        raise ValueError(f'Expected one roundabout entry on the route, found {len(matches)}')
+    roundabout, entry = matches[0]
+    lines = [line['id'] for line in snapshot['stop_lines']
+             if line['edge'] == entry['edge'] and line['kind'] == 'yield']
+    if len(lines) != 1:
+        raise ValueError(f'Expected one yield line on the entry edge, found {len(lines)}')
+    return roundabout, entry, lines[0]
+
+
 @evaluator('roundabout')
 def roundabout(event, recording, ledger):
     event_id = event['id']
@@ -79,5 +94,7 @@ def roundabout(event, recording, ledger):
     edges = visited_edges(recording.messages('/sim/route_truth'), event['start_s'], event['result_s'])
     wanted = str(event['exit_edge'])
     others = {str(edge) for edge in event['other_exit_edges']}
-    ledger.check(event_id, 'left_on_assigned_exit', bool(edges) and edges[-1] == wanted)
+    # The first exit edge the car drives is the assigned one (a route may go on past it, T12).
+    taken = next((edge for edge in edges if edge == wanted or edge in others), None)
+    ledger.check(event_id, 'left_on_assigned_exit', taken == wanted)
     ledger.check(event_id, 'no_other_exit_taken', not (others & set(edges)))
