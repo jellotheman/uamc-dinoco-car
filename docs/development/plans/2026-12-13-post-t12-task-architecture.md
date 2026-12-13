@@ -1010,3 +1010,37 @@ show the visit in the operator view.
 
 Evidence: `increment-03-evidence/B6/` (`before/`, `after-T1/`, `after-T3/`,
 `after-T5/`, `after-merged/`, `sim/`). Logs: `~/.local/state/uamc/runs/*B6*`.
+
+## B7a (G6 + Q-4) one steering choice and the maneuver seam, done 2026-12-13
+
+Merged as `6ae9afc`; task plans
+[2026-12-13-b7a-steering-seam.md](2026-12-13-b7a-steering-seam.md) and, for the
+second half, [2026-12-13-b7b-costmap.md](2026-12-13-b7b-costmap.md) (B7 was
+split at this checkpoint). T1 (`f9c07ca`, behaviour): route tasks publish one
+steering choice, `route_steering()`: during a hold, finish or fault the steering
+frozen when the hold began; in travel the path owner's steering, else the
+lane's; none usable in travel holds with "Cannot track course" (that reason was
+never shown before, as the state was checked after it was forced to Hold). The
+override in `drive_route` is gone. T2 (`230a9c1`, neutral): parking and the
+route bypass hand one `ManeuverPath` to one tracking call, `track_maneuver`.
+Plan ticks `db491a9`. Sim only.
+
+| Check | Result |
+| --- | --- |
+| Tests written first | T1 and T2 failed before the edit (missing headers); `route_steering_test` 7 and `maneuver_path_test` 3 pass after. |
+| Rescore of the 22 B1 recordings (branch after T2; merged) | 22/22 byte-identical both times. |
+| `test-ros.sh --incremental --packages-above uamc_mission` (merged) | 1630 tests; only the known `route_reference_config_test` red. |
+| `intermediate --cases nominal` | Pass (242 s). |
+| `parking --cases free` | Pass (50 s): parking's path now goes through the shared frame adapter. |
+| `signal --cases red_green` | Pass (49 s). |
+| `roundabout --cases wait` | Pass (73 s). |
+
+**User decision for B7b (2026-12-13): change the shared car profile.** The
+costmap window grows from 3 m to 6 m (obstacle range 3.0 m, raytrace 3.5 m,
+profile revision `physical-2026-12-13-11`) in `physical_vehicle.yaml`, not a
+sim-only value, because the bypass reads about 2.9 m ahead and a 3 m rolling
+window shows only about 1.5 m. **Track A item:** the car's Qualification launch
+runs and records this costmap, so before the car's tag moves past B7b, re-check
+on the car: Pi CPU (four times the cells), bag size, and floor returns at 2 to
+2.5 m (seen in A6-phys) now inside the obstacle range. Nothing on the car reads
+the costmap until B12.
