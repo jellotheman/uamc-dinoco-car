@@ -59,7 +59,7 @@ Status: `[~]` in progress.
 
 Three commits:
 
-- [~] **a1. `route_evidence.hpp`.** Move `SignalAspect`, `ZoneEvidence` and
+- [x] **a1. `route_evidence.hpp`.** Move `SignalAspect`, `ZoneEvidence` and
   `RouteEvidence` out of `signal_handler.hpp`. Files: new
   `include/uamc_mission/route_evidence.hpp`; `signal_handler.hpp`;
   `yield_handler.hpp`, `route_bypass.hpp`, `signal_observations.hpp`,
