@@ -4,7 +4,10 @@
 #   task_id        "obstacle_stop" (Qualification) or "basic_heat" (the action goal's task).
 #   handler        the task policy name today; the active rule handler or maneuver in T4.
 #   phase          the phase name (Basic: APPROACH_STOP ... FAULT; Qualification: free text).
-#   phase_id       task-defined number (Basic: the BasicStateV2 phase constants; 0 otherwise).
+#   phase_id       task-defined number, part of the epoch key (a change starts a new epoch).
+#                  Basic: the BasicStateV2 phase constants. Route tasks: the ParkingPhase while the
+#                  parking handler is live, 1 for route_finish, 0 otherwise. Qualification: 0.
+#                  `phase` is the name for people; `phase_id` is the number a task's tests pin.
 #   state          generic hold-engine state, mirroring TaskPolicy Travel/Hold/Finish/Fault.
 #   epoch          counter that only goes up. Basic's reference_since change becomes epoch + 1.
 #   epoch_since    when the current epoch's reference began (Basic: reference_since).

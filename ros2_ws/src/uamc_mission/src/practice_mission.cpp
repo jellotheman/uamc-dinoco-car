@@ -1022,20 +1022,14 @@ private:
     // The maneuver's travel is backward; its odometry progress (distance driven) keeps growing.
     const bool backward = tick.arbiter.reverse && decision.state == TaskState::Travel;
     publish_command(time, decision, steering.value_or(0.0), backward);
-    TaskStateMsg task;
+    TaskStateMsg task = base_task_state(
+      tick.arbiter.narrator, state_.phase, decision.state, state_.progress_m, state_.reason);
     task.identity = state_.identity;
-    task.handler = tick.arbiter.narrator;
-    task.phase = state_.phase;
-    task.state = decision.state == TaskState::Travel ? TaskStateMsg::STATE_TRAVEL :
-      decision.state == TaskState::Finish ? TaskStateMsg::STATE_FINISH :
-      decision.state == TaskState::Fault ? TaskStateMsg::STATE_FAULT : TaskStateMsg::STATE_HOLD;
     task.phase_id = parking ? static_cast<std::uint8_t>(parking->phase()) :
       tick.arbiter.narrator == "route_finish" ? 1 : 0;
     task.finish_status = tick.arbiter.hold == HoldDirective::FinishWhenStopped ?
       TaskStateMsg::FINISH_IN_BAND : TaskStateMsg::FINISH_NOT_REACHED;
-    task.hold = decision.state != TaskState::Travel;
     task.reverse_allowed = tick.arbiter.reverse;
-    task.progress_m = state_.progress_m;
     task.route_valid = cursor && cursor->localised();
     if (progress && cursor) {
       task.route_edge_id = progress->edge_id;
@@ -1044,7 +1038,6 @@ private:
     task.sources.resize(1);
     task.sources[0].name = uamc::task::to_string(uamc::task::Source::CourseReference);
     task.sources[0].source.stamp = route_progress_.stamp;
-    task.reason = state_.reason;
     task_states_->publish(time, std::move(task), tick.arbiter, uamc::task::Source::CourseReference);
     if (decision.state == TaskState::Finish) {
       request_terminal(Terminal::Complete, parking_binding_ ?
@@ -1072,19 +1065,12 @@ private:
   // changes.
   void publish_qualification_state(const rclcpp::Time & time, const TaskDecision & decision)
   {
-    const bool hold = decision.state != TaskState::Travel;
-    TaskStateMsg message;
+    TaskStateMsg message = base_task_state(
+      qualification_->arbiter().narrator, state_.phase, decision.state, state_.progress_m,
+      state_.reason);
     message.identity = state_.identity;
-    message.handler = qualification_->arbiter().narrator;
-    message.phase = state_.phase;
-    message.state = decision.state == TaskState::Finish ? TaskStateMsg::STATE_FINISH :
-      decision.state == TaskState::Fault ? TaskStateMsg::STATE_FAULT :
-      hold ? TaskStateMsg::STATE_HOLD : TaskStateMsg::STATE_TRAVEL;
-    message.hold = hold;
-    message.progress_m = state_.progress_m;
     message.finish_status = decision.state == TaskState::Finish ?
       TaskStateMsg::FINISH_PROVEN : TaskStateMsg::FINISH_NOT_REACHED;
-    message.reason = state_.reason;
     task_states_->publish(time, std::move(message), qualification_->arbiter(), kLaneSource);
   }
 

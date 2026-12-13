@@ -575,18 +575,17 @@ void BasicCourse::publish_state(
   const BasicDecision & decision, const BasicEvidence & evidence)
 {
   const bool hold = decision.task.state != TaskState::Travel;
-  State state;
+  State state = base_task_state(
+    decision.handler, basic_phase_name(decision.phase), decision.task.state, status.progress_m,
+    decision.reason);
   state.identity.session_id = status.identity.session_id;
   state.identity.arm_id = status.identity.arm_id;
   state.identity.run_id = status.identity.run_id;
-  state.handler = decision.handler;
-  state.phase = basic_phase_name(decision.phase);
   state.phase_id = static_cast<std::uint16_t>(decision.phase);
   state.state = decision.phase == BasicPhase::Fault ? State::STATE_FAULT :
     decision.task.state == TaskState::Finish ? State::STATE_FINISH :
     hold ? State::STATE_HOLD : State::STATE_TRAVEL;
   state.hold = hold;
-  state.progress_m = status.progress_m;
   switch (finish_status(decision, evidence, limits_)) {
     case FinishStatus::NotReached: state.finish_status = State::FINISH_NOT_REACHED; break;
     case FinishStatus::InBand: state.finish_status = State::FINISH_IN_BAND; break;
@@ -629,7 +628,6 @@ void BasicCourse::publish_state(
     named.source.stamp = source == uamc::task::Source::Camera ? camera_stamp : scan_stamp;
     state.sources.push_back(std::move(named));
   }
-  state.reason = decision.reason;
   publisher_.publish(time, std::move(state), decision.arbiter, kLaneSource);
 }
 }  // namespace uamc
