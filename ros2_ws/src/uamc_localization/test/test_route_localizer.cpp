@@ -577,6 +577,54 @@ TEST_F(LocalizerTest, AStopLineAlsoFixesTheOffsetAndHeadingForAShortWhile)
   EXPECT_FALSE(localizer.progress().psi_valid);
 }
 
+TEST(LineHeading, ALineDrawnAtAnAngleToTheRouteGivesTheHeadingRelativeToTheRoute)
+{
+  // T12: on the Intermediate route `sl_junction_south` is drawn 0.054 rad off the reference path's
+  // heading there. A source reports the line's yaw relative to the car (the truth observer:
+  // landmark yaw minus car yaw), so a car exactly on the route, along it, must come out with no
+  // heading error. Reading the report as relative to the route tilted the map frame by 0.054 rad,
+  // which put the car 0.37 m off the route 7 m on.
+  const std::string data = UAMC_COURSE_DATA_DIR;
+  const std::shared_ptr<const CourseSnapshot> course = CourseSnapshot::build(
+    uamc_course::load_graphml_file(data + "/Competition_track_graph.graphml"),
+    uamc_course::load_overlay_file(data + "/practice_intermediate_section_overlay.yaml"));
+  const auto path = uamc_course::plan_route_reference(
+    *course, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{});
+  ASSERT_TRUE(path);
+  const auto & landmarks = course->landmarks();
+  const auto line = std::find_if(landmarks.begin(), landmarks.end(),
+      [](const auto & landmark) {return landmark.id == "sl_junction_south";});
+  ASSERT_NE(line, landmarks.end());
+  RouteLocalizer localizer(course, path);
+  ASSERT_EQ(localizer.start(*course->find_start("start_route")), "");
+  const double s0 = localizer.progress().route_s_m;
+  const double s_line = localizer.landmarks().find("sl_junction_south")->s_m.at(0);
+  const auto car = path->at(s_line + 0.05);
+  ASSERT_GT(std::fabs(wrap_angle(line->yaw_rad - car.yaw)), 0.03);  // the case this test is about
+  std::int64_t t = 1'000'000'000;
+  localizer.update_odometry({t, 0.0, 0.0, 0.0});
+  localizer.update_odometry({t + 1'000'000'000, s_line + 0.05 - s0, 0.0, 0.0});
+  // The line's point in the car's frame, and its yaw relative to the car.
+  const double dx = line->x - car.x;
+  const double dy = line->y - car.y;
+  LandmarkObservation o;
+  o.stamp_ns = t + 1'000'000'000;
+  o.landmark_id = "sl_junction_south";
+  o.crossed = true;
+  o.ahead_valid = true;
+  o.ahead_m = std::cos(car.yaw) * dx + std::sin(car.yaw) * dy;
+  o.lateral_m = -std::sin(car.yaw) * dx + std::cos(car.yaw) * dy;
+  o.yaw_rad = wrap_angle(line->yaw_rad - car.yaw);
+  o.ahead_variance_m2 = 0.02 * 0.02;
+  ASSERT_EQ(localizer.snap(o).outcome, SnapOutcome::Accepted);
+  const auto progress = localizer.progress();
+  ASSERT_TRUE(progress.psi_valid);
+  // Within 0.01 rad: the straight odometry above leaves the estimate a centimetre or so off along
+  // this curving stretch, where the route's heading turns about 0.8 rad per metre.
+  EXPECT_NEAR(progress.psi_rad, 0.0, 0.01);
+  EXPECT_NEAR(progress.d_m, 0.0, 0.01);
+}
+
 TEST_F(LocalizerTest, ARouteThatDrivesAnEdgeTwiceUsesThePassNearestTheEstimate)
 {
   Driver driver(course, two_laps);

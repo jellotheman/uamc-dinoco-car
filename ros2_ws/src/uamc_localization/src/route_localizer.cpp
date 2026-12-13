@@ -62,7 +62,8 @@ LandmarkIndex::LandmarkIndex(
   // Positions come from the course, never from a report: a source that states none (the lane
   // image, a detector) snaps the same way as the truth observer, which does.
   for (const auto & landmark : course.landmarks()) {
-    entries_[landmark.id] = {landmark.kind, path.s_of_edge_offset(landmark.edge, landmark.offset_m)};
+    entries_[landmark.id] = {
+      landmark.kind, path.s_of_edge_offset(landmark.edge, landmark.offset_m), landmark.yaw_rad};
   }
 }
 
@@ -229,7 +230,12 @@ SnapRecord RouteLocalizer::snap(const LandmarkObservation & observation)
   // the landmark point, in the path's frame (the point is on the lane centre).
   const bool lateral = line_like(landmark->kind) && std::isfinite(observation.yaw_rad) &&
     std::isfinite(observation.lateral_m) && std::fabs(observation.yaw_rad) < 0.8;
-  const double psi_measured = lateral ? wrap_angle(-observation.yaw_rad) : 0.0;
+  // The report gives the line's yaw relative to the car; the line is drawn at its own heading,
+  // which need not be the route's where the car is (T12: `sl_junction_south` is 0.054 rad off).
+  const double s_car = uamc_course::nearest_pass(landmark->s_m, at.s + ahead) - ahead;
+  const double psi_measured = lateral ? wrap_angle(
+    landmark->yaw_rad - observation.yaw_rad - path_->at(std::clamp(s_car, 0.0, path_->length())).yaw) :
+    0.0;
   const double along_back = ahead * std::cos(psi_measured) -
     (lateral ? observation.lateral_m * std::sin(psi_measured) : 0.0);
 

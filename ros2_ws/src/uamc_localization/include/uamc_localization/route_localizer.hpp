@@ -63,6 +63,7 @@ public:
   {
     uamc_course::LandmarkKind kind = uamc_course::LandmarkKind::StopLine;
     std::vector<double> s_m;  ///< route arc length of each pass; empty if not on the route
+    double yaw_rad = 0.0;  ///< the landmark's own heading in the course (a line need not be square to the route)
   };
 
   LandmarkIndex(const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path);

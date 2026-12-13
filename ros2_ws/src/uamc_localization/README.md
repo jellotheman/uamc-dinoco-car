@@ -32,7 +32,10 @@ the interface messages.
   from the event, so a camera detector snaps the same way as the truth observer. A route that
   drives an edge twice uses the pass nearest the estimate. A line across the lane (stop line,
   crosswalk, finish) also gives `d` and `psi` from `lateral_m` and `yaw_rad`; they stay valid for
-  1 m of travel. The route estimate (`s`, `d`, `psi` in `RouteProgress`) takes a correction **at once**, so
+  1 m of travel. `yaw_rad` is the line's yaw relative to the car. The line is drawn at its own
+  heading, so `psi` is measured against the route's heading where the car is, not the line's
+  (T12: `sl_junction_south` is drawn 0.054 rad off the route, and reading it as the route's heading
+  had put the car 0.37 m off the route 7 m later). The route estimate (`s`, `d`, `psi` in `RouteProgress`) takes a correction **at once**, so
   holds and stop lines use the best estimate; only the published `map` to `odom` is smoothed (below).
   A landmark is placed by `uamc_course` (`landmarks()` and `ArcLengthPath::s_of_edge_offset`, every pass); the one nearest the estimate is used.
 - **Start at Arm.** The run starts, and `map` to `odom` is initialised from the declared start, when
