@@ -50,6 +50,10 @@ DETECTOR_TOPICS = truth_config.DETECTOR_TOPICS
 # session the truth observer's signs and signals moved to reference topics; replayed when present.
 REPLAYED_OBSERVATION_TOPICS = truth_config.REPLAYED_OBSERVATION_TOPICS
 
+# A sim route task records the local costmap (B7); replayed when present. A physical recording
+# already replays it with PHYSICAL_TOPICS.
+COSTMAP_TOPICS = ('/local_costmap/costmap',)
+
 VERSIONED_VIEW_TOPICS = (
     '/perception/stopping', '/mission/status', '/mission/result', '/authority/status',
     '/drive/request', '/drive/authorized',
@@ -128,6 +132,8 @@ def assemble(context):
     reader.open(StorageOptions(uri=str(bag)), ConverterOptions('', ''))
     recorded = validate_topics(reader.get_all_topics_and_types())
     topics += tuple(name for name in (*COURSE_TOPICS, *DETECTOR_TOPICS, *REPLAYED_OBSERVATION_TOPICS) if name in recorded)
+    if not physical:
+        topics += tuple(name for name in COSTMAP_TOPICS if name in recorded)
     legacy = [
         '/historical' + name if name.startswith('/drive/') else name
         for name in VERSIONED_VIEW_TOPICS

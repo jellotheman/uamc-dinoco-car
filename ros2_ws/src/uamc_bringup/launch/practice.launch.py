@@ -63,13 +63,16 @@ DETECTOR_TOPICS = truth_config.DETECTOR_TOPICS
 # topics. Recorded only then, so optional.
 CAMERA_OBSERVATION_TOPICS = truth_config.CAMERA_OBSERVATION_TOPICS
 BASIC_DIAGNOSTICS = topic_groups.BASIC_DIAGNOSTICS
+# The local costmap (A5) is recorded for a route task with the LiDAR on (B7): its bypass and its RPP
+# lane tracker read it. Optional: the session monitor does not require it.
+LOCAL_COSTMAP_TOPIC = '/local_costmap/costmap'
 # /odometry/filtered is recorded for the tracker benchmark (odom against truth), not required.
 # /sim/signal_truth only exists in a course scene (sim light scheduler); the Qualification and Basic scenes never publish it.
 # The truth observer's topics exist only in a course session (the sim-only truth observer, D11).
 OPTIONAL_RECORD_TOPICS = ('/imu/data', '/tf', '/odometry/filtered', '/sim/signal_truth',
                           *truth_config.TOPICS, *truth_config.LOCALIZATION_TOPICS, *DETECTOR_TOPICS,
                           *CAMERA_OBSERVATION_TOPICS, *truth_config.TRUTH_REFERENCE_TOPICS,
-                          truth_config.TRUTH_LANDMARKS_TOPIC)
+                          truth_config.TRUTH_LANDMARKS_TOPIC, LOCAL_COSTMAP_TOPIC)
 RECORD_SERVICES = (
     '/authority/arm', '/authority/reset', '/authority/stop', '/authority/register_run',
     '/authority/cancel_run', '/authority/complete_run', '/authority/fault_run',
@@ -437,6 +440,8 @@ def assemble(context):
         record_topics = (*record_topics, *(t for t in CAMERA_OBSERVATION_TOPICS if t not in record_topics))
         if course:
             record_topics = (*record_topics, *truth_config.TRUTH_REFERENCE_TOPICS)
+    if tasks.route(task) and effective.lidar:
+        record_topics = (*record_topics, LOCAL_COSTMAP_TOPIC)
 
     # One practice graph per domain, with a separate Gazebo partition per launch.
     lock = claim_domain(domain)
@@ -614,8 +619,9 @@ def assemble(context):
             ('uamc_mission', 'practice_mission'),
         )
     ]
-    # Sim odom -> base_link and an advisory rolling local costmap (A5). Nothing in motion
-    # authority, stopping assessment or perception reads either, and their topics are not in RECORD_TOPICS (the relay's odom edge does ride on recorded /tf).
+    # Sim odom -> base_link and an advisory rolling local costmap (A5). The costmap is recorded for route
+    # tasks (B7) and read by their bypass and RPP lane tracker. Nothing in motion authority, stopping
+    # assessment or perception reads either, and the odometry topics are not in RECORD_TOPICS (the relay's odom edge does ride on recorded /tf).
     odometry = Node(
         package='uamc_bringup', executable='sim_odom_relay', exec_name='sim_odom_relay',
         prefix=owner_prefix, output='screen', parameters=[{'use_sim_time': True, **settings['odom_error']['parameters']}],

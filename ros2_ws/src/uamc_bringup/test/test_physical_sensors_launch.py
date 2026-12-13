@@ -76,7 +76,7 @@ def test_snapshot_is_written_before_any_child(launch, tmp_path):
     assert snapshot['environment'] == 'PhysicalSensors'
     assert snapshot['ros_domain_id'] == '78'
     assert snapshot['session_id'] and snapshot['revision']
-    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-10-10'
+    assert snapshot['profile']['profile_revision'] == 'physical-2026-12-13-11'
     assert [child['name'] for child in recorder.children] == [
         'sensor_bridge', 'static_tf', 'ekf_filter_node', 'scan_watchdog', 'rplidar_node',
         'local_costmap']
@@ -246,7 +246,7 @@ def test_costmap_parameters_equal_the_builder_output_from_the_snapshot(launch, t
         profile['footprint'], profile['local_costmap'], use_sim_time=False)
     assert parameters['footprint'] == COSTMAP_FOOTPRINT
     assert parameters['footprint_padding'] == 0.02
-    assert (parameters['width'], parameters['height'], parameters['resolution']) == (3, 3, 0.05)
+    assert (parameters['width'], parameters['height'], parameters['resolution']) == (6, 6, 0.05)
     assert (parameters['update_frequency'], parameters['publish_frequency'],
             parameters['transform_tolerance']) == (5.0, 2.0, 0.3)
     assert parameters['use_sim_time'] is False
@@ -289,7 +289,7 @@ def test_costmap_layers_frames_and_scan_source(launch, tmp_path):
     assert (scan['topic'], scan['data_type']) == ('/scan', 'LaserScan')
     assert (scan['marking'], scan['clearing'], scan['inf_is_valid']) == (True, True, True)
     assert (scan['min_obstacle_height'], scan['max_obstacle_height']) == (-0.1, 2.0)
-    assert (scan['obstacle_max_range'], scan['raytrace_max_range']) == (2.5, 3.0)
+    assert (scan['obstacle_max_range'], scan['raytrace_max_range']) == (3.0, 3.5)
     assert (scan['obstacle_min_range'], scan['raytrace_min_range']) == (0.15, 0.15)
     assert scan['expected_update_rate'] == 0.3
 

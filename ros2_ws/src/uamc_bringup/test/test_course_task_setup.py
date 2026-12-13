@@ -60,6 +60,24 @@ def assemble(tmp_path, monkeypatch, task, argument, case):
     return built, json.loads(settings_path.read_text())
 
 
+def launched(tmp_path, monkeypatch, task, argument, case, **configurations):
+    """Assemble one launch with extra launch arguments: the Node and ExecuteProcess calls it made."""
+    launch = load_launch()
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    monkeypatch.setenv('ROS_DOMAIN_ID', '78')
+    context = LaunchContext()
+    context.launch_configurations.update(
+        environment='simulation', task=task, obstacle='absent', course='intermediate', camera='true',
+        lidar='true', headless='true', record_root=str(tmp_path / 'recordings'), omit_record_topic='',
+        **configurations)
+    if argument:
+        context.launch_configurations[argument] = case
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes, \
+            patch.object(launch, 'ExecuteProcess', wraps=launch.ExecuteProcess) as processes:
+        launch.assemble(context)
+    return nodes.call_args_list, processes.call_args_list
+
+
 def effective_setup(tmp_path, monkeypatch, task, argument, case):
     """The setup one launch of the task and case resolves, read from what the launch builds."""
     built, settings = assemble(tmp_path, monkeypatch, task, argument, case)
@@ -112,3 +130,18 @@ def test_route_tasks_record_the_route_rules_they_pass_to_the_mission(
 
 def test_basic_is_not_a_route_task():
     assert not tasks.route('basic_heat')
+
+
+COSTMAP_ROWS = [('obstacle_stop', None, 'normal'), ('signal_junction', 'signal_case', 'green'),
+                ('parking', 'parking_case', 'free'), ('intermediate', 'intermediate_case', 'nominal')]
+
+
+@pytest.mark.parametrize('task,argument,case', COSTMAP_ROWS, ids=[key_of(t, c) for t, _, c in COSTMAP_ROWS])
+def test_route_tasks_record_the_local_costmap_and_do_not_require_it(
+        tmp_path, monkeypatch, task, argument, case):
+    nodes, processes = launched(tmp_path, monkeypatch, task, argument, case)
+    command, = (call.kwargs['cmd'] for call in processes if call.kwargs.get('name') == 'uamc_recorder')
+    topics = command[command.index('--topics') + 1:command.index('--services')]
+    monitor, = (call.kwargs for call in nodes if call.kwargs['executable'] == 'session_monitor')
+    assert ('/local_costmap/costmap' in topics) == tasks.route(task)
+    assert '/local_costmap/costmap' not in monitor['parameters'][0]['required_topics']
