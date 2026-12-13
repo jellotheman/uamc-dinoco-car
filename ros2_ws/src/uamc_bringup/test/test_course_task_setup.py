@@ -1,0 +1,87 @@
+"""Characterisation of the course session's task setup (B3').
+
+For every task and scenario case the launch resolves the same few facts: where the car spawns and
+which start the course matcher is told, the route, the parking bay the mission is told, the
+matcher's dead-reckoning gap and the truth observer's case parameters. This test assembles
+`practice.launch.py` (no process starts) and pins them against `data/course_task_setup.json`,
+which was written from the launch before the setup moved into tables. A change here is a change
+in what a session runs; it is never a refactor.
+"""
+import importlib.util
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+from launch import LaunchContext
+import pytest
+
+from uamc_sim import intermediate_scenarios, parking_scenarios, roundabout_scenarios, signal_scenarios
+
+BRINGUP = Path(__file__).resolve().parents[1]
+FIXTURE = Path(__file__).parent / 'data' / 'course_task_setup.json'
+
+# (task, launch argument that selects the case, the cases to run). 'normal' is the launch default
+# and stands for each task's own default case.
+SESSIONS = (
+    [('obstacle_stop', None, ['normal'])]
+    + [('signal_junction', 'signal_case', list(signal_scenarios.CASES))]
+    + [('roundabout', 'roundabout_case', ['normal', *roundabout_scenarios.CASES])]
+    + [('parking', 'parking_case', ['normal', *parking_scenarios.CASES])]
+    + [('intermediate', 'intermediate_case', ['normal', *intermediate_scenarios.CASES])]
+)
+ROWS = [(task, argument, case) for task, argument, cases in SESSIONS for case in cases]
+
+
+def load_launch():
+    spec = importlib.util.spec_from_file_location('practice', BRINGUP / 'launch/practice.launch.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def effective_setup(tmp_path, monkeypatch, task, argument, case):
+    """The setup one launch of the task and case resolves, read from what the launch builds."""
+    launch = load_launch()
+    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
+    monkeypatch.setenv('ROS_DOMAIN_ID', '78')
+    context = LaunchContext()
+    context.launch_configurations.update(
+        environment='simulation', task=task, obstacle='absent', course='intermediate', camera='true',
+        lidar='true', headless='true', record_root=str(tmp_path / 'recordings'), omit_record_topic='')
+    if argument:
+        context.launch_configurations[argument] = case
+    with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
+        launch.assemble(context)
+    built = {call.kwargs['executable']: call.kwargs for call in nodes.call_args_list}
+    settings_path, = (tmp_path / 'recordings').glob('*/session.json')
+    settings = json.loads(settings_path.read_text())
+    course = settings['scene']['course']
+    matcher = built['course_matcher']['parameters'][0]
+    mission = [p for p in built['practice_mission']['parameters'] if 'parking_bay' in p]
+    return {
+        'spawn': settings['scene']['spawn'],
+        'start': course['start']['start'],
+        'route': {'start': matcher['route_start_id'], 'via': matcher['route_via'], 'to': matcher['route_to']},
+        'recorded_route': course['route'],
+        'matcher_start_id': matcher['start_id'],
+        'matcher_dead_reckoning_after_m': matcher.get('dead_reckoning_after_m'),
+        'mission_parking_bay': mission[0]['parking_bay'] if mission else None,
+        'cases': {key: settings[key] for key in (
+            'signal_case', 'roundabout_case', 'parking_case', 'intermediate_case') if key in settings},
+        'truth_observer': settings['truth_observer']['parameters'],
+    }
+
+
+def key_of(task, case):
+    return f'{task}/{case}'
+
+
+@pytest.mark.parametrize('task,argument,case', ROWS, ids=[key_of(t, c) for t, _, c in ROWS])
+def test_the_task_setup_is_what_the_launch_resolved_before_the_tables(
+        tmp_path, monkeypatch, task, argument, case):
+    pinned = json.loads(FIXTURE.read_text())
+    assert effective_setup(tmp_path, monkeypatch, task, argument, case) == pinned[key_of(task, case)]
+
+
+def test_the_fixture_covers_every_task_and_case_and_nothing_else():
+    assert sorted(json.loads(FIXTURE.read_text())) == sorted(key_of(t, c) for t, _, c in ROWS)

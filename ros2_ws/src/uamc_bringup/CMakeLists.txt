@@ -318,6 +318,9 @@ if(BUILD_TESTING)
   ament_add_pytest_test(observation_session_test test/test_observation_session.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   ament_add_pytest_test(task_registry_test test/test_task_registry.py)
+  ament_add_pytest_test(course_task_setup_test test/test_course_task_setup.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
+    TIMEOUT 600)
   ament_add_pytest_test(basic_score_test test/test_score_basic.py)
   ament_add_pytest_test(legacy_scene_test test/test_legacy_scene.py)
   ament_add_pytest_test(scorer_core_test test/test_scorer_core.py)

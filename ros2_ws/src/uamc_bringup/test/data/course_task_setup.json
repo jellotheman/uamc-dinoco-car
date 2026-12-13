@@ -1,0 +1,1070 @@
+{
+ "intermediate/crosswalk": {
+  "cases": {
+   "intermediate_case": "crosswalk"
+  },
+  "matcher_dead_reckoning_after_m": 13.0,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": "bay_s2",
+  "recorded_route": {
+   "to": "227",
+   "via": [
+    "318",
+    "333"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "227",
+   "via": [
+    "318",
+    "333"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "occupied_bays": [
+    "bay_s1",
+    "bay_s3"
+   ],
+   "occupied_until_s": 45.0,
+   "occupied_until_zones": [
+    "z_cw_junction_south"
+   ],
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "intermediate/nominal": {
+  "cases": {
+   "intermediate_case": "nominal"
+  },
+  "matcher_dead_reckoning_after_m": 13.0,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": "bay_s2",
+  "recorded_route": {
+   "to": "227",
+   "via": [
+    "318",
+    "333"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "227",
+   "via": [
+    "318",
+    "333"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "occupied_bays": [
+    "bay_s1",
+    "bay_s3"
+   ],
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "intermediate/normal": {
+  "cases": {
+   "intermediate_case": "nominal"
+  },
+  "matcher_dead_reckoning_after_m": 13.0,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": "bay_s2",
+  "recorded_route": {
+   "to": "227",
+   "via": [
+    "318",
+    "333"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "227",
+   "via": [
+    "318",
+    "333"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "occupied_bays": [
+    "bay_s1",
+    "bay_s3"
+   ],
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "intermediate/red_green": {
+  "cases": {
+   "intermediate_case": "red_green"
+  },
+  "matcher_dead_reckoning_after_m": 13.0,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": "bay_s2",
+  "recorded_route": {
+   "to": "227",
+   "via": [
+    "318",
+    "333"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "227",
+   "via": [
+    "318",
+    "333"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "occupied_bays": [
+    "bay_s1",
+    "bay_s3"
+   ],
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "obstacle_stop/normal": {
+  "cases": {},
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "227",
+   "via": [
+    "318",
+    "333"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "227",
+   "via": [
+    "318",
+    "333"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 1.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "parking/free": {
+  "cases": {
+   "parking_case": "free"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_bays",
+  "mission_parking_bay": "bay_s2",
+  "recorded_route": {
+   "to": "226",
+   "via": [
+    "230"
+   ]
+  },
+  "route": {
+   "start": "start_bays",
+   "to": "226",
+   "via": [
+    "230"
+   ]
+  },
+  "spawn": {
+   "x": 11.58,
+   "y": 0.93,
+   "yaw": 3.141592653589793,
+   "z": 0.052
+  },
+  "start": "start_bays",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "occupied_bays": [
+    "bay_s1",
+    "bay_s3"
+   ],
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "parking/normal": {
+  "cases": {
+   "parking_case": "free"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_bays",
+  "mission_parking_bay": "bay_s2",
+  "recorded_route": {
+   "to": "226",
+   "via": [
+    "230"
+   ]
+  },
+  "route": {
+   "start": "start_bays",
+   "to": "226",
+   "via": [
+    "230"
+   ]
+  },
+  "spawn": {
+   "x": 11.58,
+   "y": 0.93,
+   "yaw": 3.141592653589793,
+   "z": 0.052
+  },
+  "start": "start_bays",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "occupied_bays": [
+    "bay_s1",
+    "bay_s3"
+   ],
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "parking/occupied": {
+  "cases": {
+   "parking_case": "occupied"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_bays",
+  "mission_parking_bay": "bay_s2",
+  "recorded_route": {
+   "to": "226",
+   "via": [
+    "230"
+   ]
+  },
+  "route": {
+   "start": "start_bays",
+   "to": "226",
+   "via": [
+    "230"
+   ]
+  },
+  "spawn": {
+   "x": 11.58,
+   "y": 0.93,
+   "yaw": 3.141592653589793,
+   "z": 0.052
+  },
+  "start": "start_bays",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "occupied_bays": [
+    "bay_s1",
+    "bay_s3",
+    "bay_s2"
+   ],
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "parking/uncertain": {
+  "cases": {
+   "parking_case": "uncertain"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_bays",
+  "mission_parking_bay": "bay_s2",
+  "recorded_route": {
+   "to": "226",
+   "via": [
+    "230"
+   ]
+  },
+  "route": {
+   "start": "start_bays",
+   "to": "226",
+   "via": [
+    "230"
+   ]
+  },
+  "spawn": {
+   "x": 11.58,
+   "y": 0.93,
+   "yaw": 3.141592653589793,
+   "z": 0.052
+  },
+  "start": "start_bays",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "occupied_bays": [
+    "bay_s1",
+    "bay_s3"
+   ],
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3,
+   "unknown_bays": [
+    "bay_s2"
+   ]
+  }
+ },
+ "roundabout/empty": {
+  "cases": {
+   "roundabout_case": "empty"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_ring_318",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "405",
+   "via": [
+    "318"
+   ]
+  },
+  "route": {
+   "start": "start_ring_318",
+   "to": "405",
+   "via": [
+    "318"
+   ]
+  },
+  "spawn": {
+   "x": 15.87,
+   "y": 8.32,
+   "yaw": 1.5707963267948966,
+   "z": 0.052
+  },
+  "start": "start_ring_318",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "roundabout/exit1": {
+  "cases": {
+   "roundabout_case": "exit1"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_ring_318",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "405",
+   "via": [
+    "318"
+   ]
+  },
+  "route": {
+   "start": "start_ring_318",
+   "to": "405",
+   "via": [
+    "318"
+   ]
+  },
+  "spawn": {
+   "x": 15.87,
+   "y": 8.32,
+   "yaw": 1.5707963267948966,
+   "z": 0.052
+  },
+  "start": "start_ring_318",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "roundabout/exit2": {
+  "cases": {
+   "roundabout_case": "exit2"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_ring_318",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "397",
+   "via": [
+    "318"
+   ]
+  },
+  "route": {
+   "start": "start_ring_318",
+   "to": "397",
+   "via": [
+    "318"
+   ]
+  },
+  "spawn": {
+   "x": 15.87,
+   "y": 8.32,
+   "yaw": 1.5707963267948966,
+   "z": 0.052
+  },
+  "start": "start_ring_318",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "roundabout/exit3": {
+  "cases": {
+   "roundabout_case": "exit3"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_ring_318",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "367",
+   "via": [
+    "318"
+   ]
+  },
+  "route": {
+   "start": "start_ring_318",
+   "to": "367",
+   "via": [
+    "318"
+   ]
+  },
+  "spawn": {
+   "x": 15.87,
+   "y": 8.32,
+   "yaw": 1.5707963267948966,
+   "z": 0.052
+  },
+  "start": "start_ring_318",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "roundabout/normal": {
+  "cases": {
+   "roundabout_case": "empty"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_ring_318",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "405",
+   "via": [
+    "318"
+   ]
+  },
+  "route": {
+   "start": "start_ring_318",
+   "to": "405",
+   "via": [
+    "318"
+   ]
+  },
+  "spawn": {
+   "x": 15.87,
+   "y": 8.32,
+   "yaw": 1.5707963267948966,
+   "z": 0.052
+  },
+  "start": "start_ring_318",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "roundabout/wait": {
+  "cases": {
+   "roundabout_case": "wait"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_ring_318",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "405",
+   "via": [
+    "318"
+   ]
+  },
+  "route": {
+   "start": "start_ring_318",
+   "to": "405",
+   "via": [
+    "318"
+   ]
+  },
+  "spawn": {
+   "x": 15.87,
+   "y": 8.32,
+   "yaw": 1.5707963267948966,
+   "z": 0.052
+  },
+  "start": "start_ring_318",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "occupied_until_s": 45.0,
+   "occupied_until_zones": [
+    "z_rb1_ring"
+   ],
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "signal_junction/blocked": {
+  "cases": {
+   "signal_case": "blocked"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "occupied_zones": [
+    "z_junction_north_exit"
+   ],
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "signal_junction/green": {
+  "cases": {
+   "signal_case": "green"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "signal_junction/normal": {
+  "cases": {
+   "signal_case": "normal"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "signal_junction/red": {
+  "cases": {
+   "signal_case": "red"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "signal_junction/red_green": {
+  "cases": {
+   "signal_case": "red_green"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ },
+ "signal_junction/stale": {
+  "cases": {
+   "signal_case": "stale"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_observation_mode": "stale",
+   "signal_range_m": 2.3
+  }
+ },
+ "signal_junction/unknown": {
+  "cases": {
+   "signal_case": "unknown"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_observation_mode": "unknown",
+   "signal_range_m": 2.3
+  }
+ },
+ "signal_junction/yellow": {
+  "cases": {
+   "signal_case": "yellow"
+  },
+  "matcher_dead_reckoning_after_m": null,
+  "matcher_start_id": "start_route",
+  "mission_parking_bay": null,
+  "recorded_route": {
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "route": {
+   "start": "start_route",
+   "to": "330",
+   "via": [
+    "56"
+   ]
+  },
+  "spawn": {
+   "x": 15.29,
+   "y": 1.54,
+   "yaw": 1.5971060440478182,
+   "z": 0.052
+  },
+  "start": "start_route",
+  "truth_observer": {
+   "along_sigma_m": 0.02,
+   "area_range_m": 2.5,
+   "bearing_sigma_rad": 0.01,
+   "dropout_probability": 0.02,
+   "event_dropout_probability": 0.0,
+   "landmark_range_m": 1.5,
+   "landmarks_on_arm": true,
+   "latency_s": 0.1,
+   "max_view_angle_rad": 1.309,
+   "range_sigma_m": 0.02,
+   "rate_hz": 10.0,
+   "seed": 1,
+   "sign_range_m": 1.5,
+   "signal_range_m": 2.3
+  }
+ }
+}
