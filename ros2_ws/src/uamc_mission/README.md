@@ -111,6 +111,14 @@ outside a bypass stretch" (handler `lane_obstacle`, a standing constraint
 passed to `TaskRunner::tick`). The hold releases when the obstacle goes.
 Other route tasks still rely on authority's scan veto.
 
+**No bypass of a detected car (B7, S-29).** With
+`route_bypass_refuse_cars` true, the bypass refuses before its departure
+when `/perception/objects` shows a car in its reach that cannot be classed
+as static. Today no object has a valid velocity. The reason is "A detected
+car is not bypassed until the overtake is built", or "Waiting for current
+object observations before the bypass" without a current observation. Off
+by default: no task sets it until B10 declares moving traffic.
+
 ### Parking (sim only, T11)
 
 `parking` drives the course route to its bay (`parking_bay` parameter, the overlay's `bay_s2`) with one

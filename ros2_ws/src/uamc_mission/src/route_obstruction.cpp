@@ -47,6 +47,42 @@ RouteObstruction::RouteObstruction(
     [this](nav_msgs::msg::OccupancyGrid::ConstSharedPtr message) {
       grid_.update(message, message->header.stamp);
     });
+  if (config_.refuse_cars) {
+    objects_sub_ = node.create_subscription<uamc_interfaces::msg::ObjectObservation>(
+      config_.objects_topic, 10,
+      [this](uamc_interfaces::msg::ObjectObservation::ConstSharedPtr message) {
+        objects_.update(message, message->header.stamp);
+      });
+  }
+}
+
+std::optional<std::vector<ObjectSighting>> RouteObstruction::sightings(std::int64_t now_ns) const
+{
+  if (!objects_.current(now_ns, config_.objects_timeout_s)) {
+    return std::nullopt;
+  }
+  const auto & message = **objects_.value;
+  std::vector<ObjectSighting> result;
+  if (message.objects.empty()) {
+    return result;
+  }
+  try {
+    const auto transform = transforms_.lookupTransform(
+      "base_link", message.header.frame_id, rclcpp::Time(message.header.stamp));
+    tf2::Transform base_from_frame;
+    tf2::fromMsg(transform.transform, base_from_frame);
+    for (const auto & object : message.objects) {
+      const auto & p = object.pose.pose.position;
+      const auto at = base_from_frame * tf2::Vector3(p.x, p.y, p.z);
+      const auto v = base_from_frame.getBasis() *
+        tf2::Vector3(object.velocity.x, object.velocity.y, object.velocity.z);
+      result.push_back({object.object_class == uamc_interfaces::msg::ObjectInstance::CLASS_CAR,
+        at.x(), at.y(), object.velocity_valid, std::hypot(v.x(), v.y())});
+    }
+  } catch (const tf2::TransformException &) {
+    return std::nullopt;
+  }
+  return result;
 }
 
 void RouteObstruction::reset()
@@ -207,7 +243,10 @@ void RouteObstruction::observe(
     candidate_ = std::move(candidate);
   }
   evidence.bypass_refusal = candidate_->refusal.value_or(nullptr);
-  if (candidate_->refusal) {
+  if (!evidence.bypass_refusal && config_.refuse_cars) {
+    evidence.bypass_refusal = bypass_car_refusal(sightings(now_ns), config_.car_reach);
+  }
+  if (evidence.bypass_refusal) {
     return;
   }
   // The bypass's clearance is the local costmap's (B7, GC): the whole way out and back, swept by the

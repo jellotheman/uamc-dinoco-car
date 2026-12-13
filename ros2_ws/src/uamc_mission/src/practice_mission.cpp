@@ -443,6 +443,10 @@ private:
     config.costmap_topic = declare_parameter("route_bypass_costmap_topic", config.costmap_topic);
     config.costmap_timeout_s =
       declare_parameter("route_bypass_costmap_timeout_s", config.costmap_timeout_s);
+    config.refuse_cars = declare_parameter("route_bypass_refuse_cars", false);
+    config.car_reach = {geometry.length_m + config.footprint.front,
+      std::abs(geometry.offset_m) + config.footprint.half_width + 0.25,
+      drive_limits_.standstill_speed_mps};
     config.standstill_speed_mps = drive_limits_.standstill_speed_mps;
     config.keep_out = bypass_keep_out(*route_->course);
     if (!(route_bypass_config_.hold_distance_m > 0.0) || !std::isfinite(config.aligned_lateral_m) ||

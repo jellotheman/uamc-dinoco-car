@@ -11,9 +11,11 @@
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "tf2_ros/buffer.h"
+#include "uamc_interfaces/msg/object_observation.hpp"
 #include "uamc_assessment/assessment.hpp"
 #include "uamc_course/reference.hpp"
 #include "uamc_mission/bypass.hpp"
+#include "uamc_mission/bypass_car_guard.hpp"
 #include "uamc_mission/costmap_clearance.hpp"
 #include "uamc_mission/route_bypass.hpp"
 #include "uamc_mission/route_evidence.hpp"
@@ -43,6 +45,12 @@ public:
     // published at 2 Hz, and a sim below real time stretches the wall-clock receipt check.
     std::string costmap_topic{"/local_costmap/costmap"};
     double costmap_timeout_s{1.5};
+    // S-29 (B7): refuse to pass a detected car that cannot be classed as static. Off unless the task
+    // declares moving traffic (none does yet; B10's task capabilities turn it on).
+    bool refuse_cars{false};
+    std::string objects_topic{"/perception/objects"};
+    double objects_timeout_s{1.0};
+    CarReach car_reach{};
     double standstill_speed_mps{0.015};
     // The car is back on the route within this lateral and heading error, held for the persistence.
     // The route task's value is the session's `route_bypass_aligned_lateral_m` (route_rules.yaml), which the
@@ -88,6 +96,7 @@ private:
   };
 
   uamc_assessment::ScanTransform scan_transform(const sensor_msgs::msg::LaserScan & scan) const;
+  std::optional<std::vector<ObjectSighting>> sightings(std::int64_t now_ns) const;
 
   const uamc_course::ArcLengthPath & path_;
   Config config_;
@@ -97,6 +106,8 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
   Sample<nav_msgs::msg::OccupancyGrid::ConstSharedPtr> grid_;
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr grid_sub_;
+  Sample<uamc_interfaces::msg::ObjectObservation::ConstSharedPtr> objects_;
+  rclcpp::Subscription<uamc_interfaces::msg::ObjectObservation>::SharedPtr objects_sub_;
   std::optional<std::int64_t> still_since_ns_;
   std::optional<Candidate> candidate_;
   RouteAlignmentSettle settle_;
