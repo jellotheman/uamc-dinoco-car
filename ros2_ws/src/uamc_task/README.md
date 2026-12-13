@@ -17,7 +17,7 @@ depend on it without a cycle. Decision: [Increment 3 D4](../../../docs/wiki/2026
 | `practice_title`, `setup_summary` | Operator view strings. |
 | `course_marks` | The scene and recording carry the Basic course marks (Basic scene file, course-feature recording topics), and authority requires current course features. |
 | `physical` | The task can run on the car today. |
-| `start_id` | D12: the overlay start (`uamc_course` `starts`, by ID) the car is placed at; the [course matcher](../uamc_localization/README.md) initialises its route position from it. Empty for Qualification and Basic (fixed scenes, no course); the sim-only `signal_junction` and `intermediate` (`start_route`) and `roundabout` (`start_ring_318`) tasks set it. |
+| `start_id` | D12: the overlay start (`uamc_course` `starts`, by ID) the car is placed at; the [course matcher](../uamc_localization/README.md) initialises its route position from it. Empty for Qualification and Basic (fixed scenes, no course); the sim-only `signal_junction` and `intermediate` (`start_route`), `roundabout` (`start_ring_318`) and `parking` (`start_bays`) tasks set it. It is the default start of a course session; a scene manifest's block for the task may override it (`uamc_sim` `course_world.task_start`). A task with a `start_id` is a route task: `tasks.json` carries `route: true` and the launch reads that, not a task list. |
 | `reverse_allowed` | Whether the task may ever reverse. Both this and the live `TaskState.reverse_allowed` must be true. |
 
 `Source` is the typed name of an input that task state and drive requests refer to
@@ -32,7 +32,7 @@ T5 added the start (`start_id`) to this type; there is no second registry.
 **For the launch layer (Python)** the build writes the registry to
 `share/uamc_task/tasks.json` (`dump_registry`, from `registry_json()`), and
 the Python module `uamc_task.tasks`, installed by this package, reads it (`known_ids`,
-`launch_names`, `canonical`, `course_marks`, `physical`). The car's launch layer imports it
+`launch_names`, `canonical`, `course_marks`, `physical`, `route`, `start_id`). The car's launch layer imports it
 from here, never from `uamc_sim`. The C++ definitions stay the only place a task is described; no task
 name is compared anywhere else in production code. `score_basic` reads the registry
 (`canonical`, `course_marks`) instead of comparing names. The smoke drivers are named for the task

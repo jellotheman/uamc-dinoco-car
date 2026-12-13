@@ -6,7 +6,7 @@ from ament_index_python.packages import get_package_prefix, get_package_share_pa
 import pytest
 
 from uamc_sim import parking_scenarios, truth_config
-from uamc_sim.course_world import export_snapshot, load_manifest
+from uamc_sim.course_world import export_snapshot, load_manifest, task_start
 
 
 @pytest.fixture(scope='module')
@@ -22,7 +22,7 @@ def test_the_manifest_names_bays_and_a_start_the_snapshot_has(snapshot):
     bays = {bay['id']: bay for bay in snapshot['parking_bays']}
     assert config['bay'] in bays and bays[config['bay']]['entry'] != 'forward'
     assert set(config['neighbours']) <= set(bays) - {config['bay']}
-    assert config['start'] in {start['id'] for start in snapshot['starts']}
+    assert task_start(load_manifest('intermediate'), 'parking') in {start['id'] for start in snapshot['starts']}
 
 
 def test_the_assigned_bay_lies_between_its_two_neighbours_on_the_road(snapshot):
@@ -39,7 +39,7 @@ def test_every_case_starts_at_the_task_start_and_routes_past_the_bay(snapshot):
     before = json.dumps(manifest, sort_keys=True)
     for case in parking_scenarios.CASES:
         routed = parking_scenarios.manifest_for_case(manifest, snapshot, case)
-        assert routed['start'] == manifest['parking']['start']
+        assert routed['start'] == task_start(manifest, 'parking') == 'start_bays'
         assert routed['route'] == {'via': manifest['parking']['route_via'], 'to': manifest['parking']['route_to']}
     assert json.dumps(manifest, sort_keys=True) == before
 

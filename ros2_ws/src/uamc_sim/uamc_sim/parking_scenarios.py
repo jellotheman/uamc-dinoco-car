@@ -7,6 +7,8 @@ the bay free but has the observer unable to tell, so the car must not enter.
 from copy import deepcopy
 import math
 
+from uamc_sim.course_world import task_start
+
 CASES = ('free', 'occupied', 'uncertain')
 
 
@@ -26,7 +28,7 @@ def manifest_for_case(manifest, snapshot, case):
     config = manifest['parking']
     bays = {bay['id']: bay for bay in snapshot['parking_bays']}
     result = deepcopy(manifest)
-    result['start'] = config['start']
+    result['start'] = task_start(manifest, 'parking')
     result['route'] = {'via': list(config['route_via']), 'to': config['route_to']}
     target = bays[config['bay']]
 

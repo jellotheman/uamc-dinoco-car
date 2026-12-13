@@ -6,7 +6,7 @@ from ament_index_python.packages import get_package_prefix, get_package_share_pa
 import pytest
 
 from uamc_sim import roundabout_scenarios, truth_config
-from uamc_sim.course_world import export_snapshot, load_manifest
+from uamc_sim.course_world import export_snapshot, load_manifest, task_start
 
 
 @pytest.fixture(scope='module')
@@ -40,7 +40,7 @@ def test_the_manifest_names_the_snapshots_ring_zone_and_the_task_start(snapshot)
     config = load_manifest('intermediate')['roundabout']
     ring, = snapshot['roundabouts']
     assert config['ring_zone'] == ring['ring_zone']
-    assert config['start'] in {start['id'] for start in snapshot['starts']}
+    assert task_start(load_manifest('intermediate'), 'roundabout') in {start['id'] for start in snapshot['starts']}
     assert config['entry'] in {entry['id'] for entry in ring['entries']}
 
 

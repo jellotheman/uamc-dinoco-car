@@ -59,3 +59,17 @@ def bay_pose(name):
     None for a task that does not finish on a bay. The C++ definition is their only owner."""
     entry = find(name)
     return entry.get('bay_pose') if entry else None
+
+
+def route(name):
+    """Whether the task drives a planned course route from a declared start (the sim route tasks);
+    Qualification and Basic run on fixed scenes."""
+    entry = find(name)
+    return bool(entry and entry['route'])
+
+
+def start_id(name):
+    """The overlay start the task is placed at by default (D12), or None for a task without one. A
+    scene manifest may override it for its course."""
+    entry = find(name)
+    return (entry.get('start_id') or None) if entry else None
