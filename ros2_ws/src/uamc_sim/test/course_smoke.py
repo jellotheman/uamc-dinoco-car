@@ -105,12 +105,15 @@ class Probe(Node):
 
 def lamp_blobs(mask):
     """Pixels of `mask` in round, compact blobs (a lit lamp), leaving out long stripes: the organiser's red
-    bus lane runs right behind the junction's head (T8g) and is as saturated as a lit lamp."""
+    bus lane runs right behind the junction's head (T8g) and is as saturated as a lit lamp. Blobs larger
+    than 1% of the frame are left out too: from the light's view pose the bus lane's near corner fills a
+    compact patch of about 21,000 pixels, while a lit lamp there is a few hundred."""
     import cv2
     count, _, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    largest = 0.01 * mask.size
     total = 0
     for x, y, w, h, area in stats[1:count]:
-        if 0.5 <= w / h <= 2.0 and area >= 0.5 * w * h:
+        if 0.5 <= w / h <= 2.0 and area >= 0.5 * w * h and area <= largest:
             total += int(area)
     return total
 
