@@ -15,7 +15,7 @@ from launch.actions import ExecuteProcess, IncludeLaunchDescription
 import pytest
 import yaml
 
-from uamc_bringup.effective_session import load
+from uamc_bringup.effective_session import load, validate_route_rules
 from uamc_bringup.local_costmap import local_costmap_parameters
 from uamc_bringup.physical_profile import load_path as load_physical_profile
 from uamc_bringup.tracker_params import load_trackers, parameters_file_content, parse_trackers
@@ -1370,3 +1370,40 @@ def test_intermediate_scenario_runs_the_connected_route_with_the_cases_crossing(
     assert matcher_params['route_via'] == ['318', '333'] and matcher_params['route_to'] == '227'
     # The route's longest stretch with no landmark (12.2 m) must not end localization.
     assert matcher_params['dead_reckoning_after_m'] == 13.0
+
+
+ROUTE_RULES = BRINGUP / 'config/route_rules.yaml'
+
+
+def route_rules():
+    return yaml.safe_load(ROUTE_RULES.read_text())
+
+
+def test_route_rules_yaml_validates():
+    rules = route_rules()
+    assert validate_route_rules(rules) == rules
+
+
+def _without(key):
+    rules = route_rules()
+    del rules[key]
+    return rules
+
+
+def _with(**changes):
+    return {**route_rules(), **changes}
+
+
+@pytest.mark.parametrize('rules', [
+    _without('crosswalk_release_window_m'),
+    _with(extra_rule_m=1.0),
+    _with(crosswalk_release_window_m=1),
+    _with(crosswalk_release_window_m=0.0),
+    _with(route_bypass_offset_m=-0.1),
+    _with(route_bypass_hold_distance_m=float('nan')),
+    _with(route_bypass_return_start_m=2.55),
+    _with(route_bypass_length_m=3.5),
+], ids=['missing', 'extra', 'int', 'zero', 'negative', 'nan', 'bypass-order', 'too-long'])
+def test_malformed_route_rules_are_refused(rules):
+    with pytest.raises(ValueError):
+        validate_route_rules(rules)

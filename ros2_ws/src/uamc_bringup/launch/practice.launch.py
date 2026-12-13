@@ -26,6 +26,7 @@ import yaml
 
 from uamc_bringup.effective_session import (
     DEFAULT_BYPASS_TRACKER, DEFAULT_ODOM_ERROR, DEFAULT_TRACKER, NAV2_HOST_CLASS, ODOM_ERROR_PRESETS, load,
+    validate_route_rules,
 )
 from uamc_bringup import physical_practice
 from uamc_bringup.observation_session import require_detector_model
@@ -396,6 +397,10 @@ def assemble(context):
         trackers=read_config(own_share / 'config/trackers.yaml', parse_trackers),
         basic_scene=scene if basic else None, course_scene=course,
     )
+    # The route tasks' mission rules: validated before anything is claimed, then passed to the mission
+    # as parameters and recorded in the session (B3b).
+    route_rules = validate_route_rules(
+        read_config(own_share / 'config/route_rules.yaml', yaml.safe_load)) if tasks.route(task) else None
     # The sim costmap runs the car's layer and window tunables (one shared set, validated by the
     # physical profile's rules); only the footprint is the simulator's. Both are recorded in the
     # session snapshot, which is the evidence of what ran.
@@ -461,6 +466,8 @@ def assemble(context):
     }
     if basic:
         settings['parameters'] = standard_parameters
+    if route_rules:
+        settings['route_rules'] = route_rules
     if course:
         # D11: the run says it has a truth observer, with its stated noise, so nobody can mistake
         # its observations for perception evidence.
@@ -597,7 +604,8 @@ def assemble(context):
             parameters=[standard_parameters] +
             ([binding] if binding and executable in ('practice_mission', 'motion_authority') else []) +
             ([mission_trackers] if executable == 'practice_mission' else []) +
-            ([{'parking_bay': parking_bay}] if executable == 'practice_mission' and parking_bay else []),
+            ([{'parking_bay': parking_bay}] if executable == 'practice_mission' and parking_bay else []) +
+            ([route_rules] if executable == 'practice_mission' and route_rules else []),
         )
         for package, executable in (
             ('uamc_perception', 'lane_perception'),

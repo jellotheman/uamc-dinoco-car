@@ -18,6 +18,12 @@ _LIMIT_DOUBLES = {
     'stop_target_m', 'stop_near_m', 'stop_far_m', 'standstill_speed_mps',
     'standstill_dwell_s', 'assessment_horizon_m', 'lookahead_m', 'cruise_speed_mps',
 }
+# The route tasks' mission rules (config/route_rules.yaml), named as the mission parameters they become.
+_ROUTE_RULE_DOUBLES = {
+    'crosswalk_release_window_m', 'route_bypass_hold_distance_m', 'route_bypass_offset_m',
+    'route_bypass_length_m', 'route_bypass_shift_out_end_m', 'route_bypass_return_start_m',
+    'route_bypass_aligned_lateral_m',
+}
 # These profile fields are consumed by the simulator's vehicle Xacro.
 _PROFILE_DIMENSIONS = {
     'body_length', 'body_width', 'body_height', 'wheel_track', 'tire_width',
@@ -442,6 +448,19 @@ def validate_limits(limits, max_speed):
         raise ValueError('practice_limits.yaml: require stop_near_m < stop_target_m < stop_far_m')
     if limits['cruise_speed_mps'] > max_speed:
         raise ValueError('practice_limits.yaml.cruise_speed_mps: must not exceed profile.yaml.max_speed')
+
+
+def validate_route_rules(rules):
+    """Check the route tasks' mission rules (route_rules.yaml); the launch records and passes them on."""
+    _keys(rules, _ROUTE_RULE_DOUBLES, 'route_rules.yaml')
+    for name in sorted(_ROUTE_RULE_DOUBLES):
+        _number(rules[name], f'route_rules.yaml.{name}', types=(float,), positive=True)
+    if not (rules['route_bypass_shift_out_end_m'] < rules['route_bypass_return_start_m']
+            < rules['route_bypass_length_m'] <= 3.0):
+        raise ValueError(
+            'route_rules.yaml: require route_bypass_shift_out_end_m < route_bypass_return_start_m '
+            '< route_bypass_length_m <= 3.0')
+    return dict(rules)
 
 
 @dataclass(frozen=True)

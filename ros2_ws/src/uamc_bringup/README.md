@@ -67,6 +67,12 @@ cars; the refusals by never entering, holding on the road, the recorded reason a
 The criteria are provisional. Motion authority grants a negative speed only to this task, and the sim
 adapter passes it on; there is no reverse on the physical adapter. Not a car check.
 
+Every route task's `session.json` holds `route_rules`: the mission's route numbers (crosswalk release
+window, the route bypass's hold distance, offset, length, shape and return tolerance). Their one source is
+`config/route_rules.yaml`. The launch validates it, passes it unchanged to `practice_mission` as parameters
+and records the same dict; `score_intermediate` reads the recorded values, so a scorer cannot judge the
+car against a rule it did not run. Qualification and Basic sessions have no such block.
+
 `task:=intermediate intermediate_case:=nominal|crosswalk|red_green` is the sim-only T12 run on the
 connected route (`start_route`, via 318 and 333): yield at each crosswalk, the signal, the roundabout,
 then park in `bay_s2` (`intermediate_scenarios.py` reuses the signal and parking scenarios). In

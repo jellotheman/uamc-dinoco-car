@@ -1,0 +1,14 @@
+# Route-task mission rules (sim, provisional). The one source: practice.launch.py passes these to
+# practice_mission as parameters (no code default) and records them in session.json as
+# `route_rules`; the course scorers read them from there (B3b).
+# Metres. The window: a crosswalk also releases on a clear view taken up to this far before its
+# hold point (cw_east_road is approached out of a turn and is seen whole only there; T12, sim,
+# provisional).
+crosswalk_release_window_m: 1.5
+route_bypass_hold_distance_m: 0.5
+route_bypass_offset_m: 0.10
+route_bypass_length_m: 2.55
+route_bypass_shift_out_end_m: 0.83
+route_bypass_return_start_m: 1.52
+# One return tolerance for mission and scorer (Q-6).
+route_bypass_aligned_lateral_m: 0.06
