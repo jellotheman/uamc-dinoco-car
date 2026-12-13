@@ -108,6 +108,17 @@ def test_route_obstacles_of_the_manifest_stand_as_static_boxes_in_a_course_scene
     assert post.find('link/collision/geometry/box/size').text.split() == ['0.03', '0.014', '0.31']
 
 
+def test_pedestrians_of_the_manifest_stand_as_static_boxes_with_collision(tmp_path):
+    dolls = [{'name': 'pedestrian', 'pose': [1.2, 0.0, 0.0], 'size_m': [0.05, 0.05, 0.25]}]
+    world, _ = write(tmp_path, man={**manifest(), 'pedestrians': dolls})
+    doll = model(world, 'pedestrian')
+    assert doll.find('static').text == 'true'
+    assert pose(doll) == pytest.approx([1.2, 0.0, 0.125, 0.0, 0.0, 0.0])
+    assert doll.find('link/collision/geometry/box/size').text.split() == ['0.05', '0.05', '0.25']
+    plain, _ = write(tmp_path)
+    assert not [m for m in plain.findall('model') if m.attrib['name'] == 'pedestrian']
+
+
 def test_sign_face_carries_the_texture_and_looks_at_the_car(tmp_path):
     world, _ = write(tmp_path)
     face = next(v for v in model(world, 'sign_sg').find('link').findall('visual')
