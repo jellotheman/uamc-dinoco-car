@@ -60,6 +60,19 @@ TEST(YieldHandler, AnOccupiedCrosswalkHoldsTheCarOutsideIt)
   EXPECT_FALSE(handler.done());
 }
 
+TEST(YieldHandler, TheRouteMarginIsTheSessionsNumber)
+{
+  // The crosswalk is 1.0 m along and the rear axle at 0.40 m: 0.60 m from the line. With the 0.15 m margin
+  // the stop target is 0.45 m, inside the 0.52 m stop distance, so the car holds. With no margin it is
+  // 0.60 m, outside it, and the car is still on its way to the hold point.
+  const auto occupied = zone(Coverage::Occupied);
+  auto default_margin = crosswalk();
+  EXPECT_EQ(default_margin.propose(at(0.40), occupied).hold, HoldDirective::Wait);
+  YieldHandler no_margin(kCrosswalkYield, {uamc_course::StopRule::Yield, 1.0}, "z_cw", 0.52, 0.16, 0.30,
+    350'000'000, 0.0, false, StopTargetLimits{0.30, 0.0});
+  EXPECT_NE(no_margin.propose(at(0.40), occupied).hold, HoldDirective::Wait);
+}
+
 TEST(YieldHandler, OnlyTheBoundZoneCounts)
 {
   auto handler = crosswalk();

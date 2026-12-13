@@ -67,6 +67,12 @@ cars; the refusals by never entering, holding on the road, the recorded reason a
 The criteria are provisional. Motion authority grants a negative speed only to this task, and the sim
 adapter passes it on; there is no reverse on the physical adapter. Not a car check.
 
+Every route task's `session.json` holds `route_rules`: the mission's route numbers (crosswalk release
+window, the route margin of a route-only stop target, the route bypass's hold distance, offset, length, shape and return tolerance). The scorers' hold clearance limit is the recorded stop distance (front overhang plus stop target) plus the recorded `route_margin_m` plus a 0.05 m tolerance. Their one source is
+`config/route_rules.yaml`. The launch validates it, passes it unchanged to `practice_mission` as parameters
+and records the same dict; `score_intermediate` reads the recorded values, so a scorer cannot judge the
+car against a rule it did not run. Qualification and Basic sessions have no such block.
+
 `task:=intermediate intermediate_case:=nominal|crosswalk|red_green` is the sim-only T12 run on the
 connected route (`start_route`, via 318 and 333): yield at each crosswalk, the signal, the roundabout,
 then park in `bay_s2` (`intermediate_scenarios.py` reuses the signal and parking scenarios). In
@@ -81,7 +87,7 @@ holds short of it (in the `crosswalk` case) or crosses without stopping. `score_
 (`no_hold_on_crosswalk`), and judge the signal hold at its stop point: the near edge of the crosswalk
 the line is held short of, derived from the overlay like the mission's (`crosswalk_events.hold_line`).
 The bypass of the static obstruction (`route_obstruction`) must be back on the route's line within
-0.06 m (`RETURN_TOLERANCE_M` in `score_intermediate`), the mission's own alignment limit; it was
+0.06 m (the recorded `route_bypass_aligned_lateral_m`, or 0.06 m for an older recording), the mission's own alignment limit; it was
 0.08 m, a sim choice with no design basis (Q-6 of the post-T12 plan).
 Every course scorer (`score_signal`, `score_roundabout`, `score_parking`, `score_intermediate`) also
 counts lane departures from truth (`route_events.lane_departure_check`, the Brief's penalty, "wheels fully

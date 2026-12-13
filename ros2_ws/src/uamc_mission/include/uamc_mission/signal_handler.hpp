@@ -16,10 +16,10 @@ class SignalHandler : public RuleHandler<RouteEvidence>
 public:
   SignalHandler(ExpectedStop line, double stop_distance_m, double cruise_mps,
     double footprint_front_m, std::int64_t evidence_timeout_ns,
-    double exit_clear_s_m, double footprint_rear_m)
+    double exit_clear_s_m, double footprint_rear_m, StopTargetLimits limits = {})
   : line_(line), stop_distance_m_(stop_distance_m), cruise_mps_(cruise_mps),
     footprint_front_m_(footprint_front_m), evidence_timeout_ns_(evidence_timeout_ns),
-    exit_clear_s_m_(exit_clear_s_m), footprint_rear_m_(footprint_rear_m) {}
+    exit_clear_s_m_(exit_clear_s_m), footprint_rear_m_(footprint_rear_m), limits_(limits) {}
   const char * id() const override {return "signal";}
   HandlerKind kind() const override {return HandlerKind::Constraint;}
   Proposal propose(const HandlerInput & input, const RouteEvidence & evidence) override;
@@ -33,6 +33,7 @@ private:
   std::int64_t evidence_timeout_ns_;
   double exit_clear_s_m_;
   double footprint_rear_m_;
+  StopTargetLimits limits_;
   bool entered_{false};
   bool done_{false};
 };

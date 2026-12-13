@@ -51,11 +51,12 @@ class YieldHandler : public RuleHandler<RouteEvidence>
 public:
   YieldHandler(const YieldWording & wording, ExpectedStop line, std::string zone_id,
     double stop_distance_m, double cruise_mps, double footprint_front_m,
-    std::int64_t evidence_timeout_ns, double release_window_m = 0.0, bool full_stop = false)
+    std::int64_t evidence_timeout_ns, double release_window_m = 0.0, bool full_stop = false,
+    StopTargetLimits limits = {})
   : wording_(wording), line_(line), zone_id_(std::move(zone_id)), stop_distance_m_(stop_distance_m),
     cruise_mps_(cruise_mps), footprint_front_m_(footprint_front_m),
     evidence_timeout_ns_(evidence_timeout_ns), release_window_m_(release_window_m),
-    full_stop_(full_stop) {}
+    full_stop_(full_stop), limits_(limits) {}
   const char * id() const override {return wording_.id;}
   HandlerKind kind() const override {return HandlerKind::Constraint;}
   Proposal propose(const HandlerInput & input, const RouteEvidence & evidence) override;
@@ -76,6 +77,7 @@ private:
   std::int64_t release_stamp_ns_{0};
   bool entered_{false};
   bool full_stop_;
+  StopTargetLimits limits_;
   // The full stop: when the hold at the hold point began, and whether the engine has released it.
   std::optional<std::int64_t> stop_hold_ns_;
   bool stopped_{false};

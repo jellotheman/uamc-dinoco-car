@@ -7,8 +7,7 @@ namespace uamc
 {
 Proposal SignalHandler::propose(const HandlerInput & input, const RouteEvidence & evidence)
 {
-  const StopTargetLimits limits;
-  const auto target = decide_stop_target(std::nullopt, line_, input, limits);
+  const auto target = decide_stop_target(std::nullopt, line_, input, limits_);
   const auto current = [&](std::int64_t stamp) {
       return stamp > 0 && stamp <= input.now_ns && input.now_ns - stamp <= evidence_timeout_ns_;
     };

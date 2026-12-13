@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from uamc_bringup import scorer_core as core
 from uamc_bringup import signal_events  # registers the event
 
@@ -16,7 +18,8 @@ def recording(samples):
     return SimpleNamespace(
         settings={'profile': {'footprint_front': 0.3, 'footprint_rear': 0.1,
                               'footprint_half_width': 0.1, 'max_speed': 0.2,
-                              'max_steering': 0.4, 'wheelbase': 0.23}},
+                              'max_steering': 0.4, 'wheelbase': 0.23},
+                  'limits': {'stop_target_m': 0.22}},
         scene={'index': {'stop_lines': {'line': {'x': 0.0, 'y': 1.0, 'yaw': 1.5707963267948966}}}},
         messages=lambda name: samples if name == '/sim/truth' else [])
 
@@ -105,3 +108,12 @@ def test_a_hold_short_of_the_crosswalk_before_the_line_is_judged_at_that_crosswa
     on = recording([truth(1.0, 0.4), truth(1.5, 0.4), truth(2.0, 0.4)])
     checks = core.evaluate_events([event], on).verdict()['events']['line']['checks']
     assert not checks['front_stays_before_line']
+
+
+def test_hold_clearance_limit_is_the_recorded_stop_distance_and_margin():
+    rec = recording([])
+    # Today's limit: the 0.52 m stop distance (front 0.30 m plus stop target 0.22 m), the 0.15 m route
+    # margin and the 0.05 m stopping tolerance.
+    assert signal_events.hold_clearance_limit(rec.settings) == 0.52 + 0.15 + 0.05
+    rec.settings['route_rules'] = {'route_margin_m': 0.25}
+    assert signal_events.hold_clearance_limit(rec.settings) == pytest.approx(0.82)

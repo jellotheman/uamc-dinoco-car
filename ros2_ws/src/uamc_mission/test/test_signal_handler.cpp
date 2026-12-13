@@ -18,6 +18,19 @@ TEST(SignalHandler, RedAtTheStopLineRequestsAStop)
   EXPECT_EQ(proposal.hold, HoldDirective::Wait);
 }
 
+TEST(SignalHandler, TheRouteMarginIsTheSessionsNumber)
+{
+  // As above, the rear axle is 0.65 m from the line. With no route margin the stop target is 0.65 m,
+  // outside the 0.54 m stop distance, so the signal does not hold yet.
+  SignalHandler handler({uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16, 0.30, 350'000'000, 2.0, 0.10,
+    StopTargetLimits{0.30, 0.0});
+  HandlerInput input{5'000'000'000, std::nullopt, RouteCursor{0, 0.0, 0.35, 2}, 0.35};
+  RouteEvidence evidence;
+  evidence.signal = SignalAspect::Red;
+  evidence.exit = uamc_assessment::Coverage::Clear;
+  EXPECT_NE(handler.propose(input, evidence).hold, HoldDirective::Wait);
+}
+
 TEST(SignalHandler, GreenWithoutFreshObservationsCannotRelease)
 {
   SignalHandler handler({uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16, 0.30, 350'000'000, 2.0, 0.10);

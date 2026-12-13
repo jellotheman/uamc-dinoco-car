@@ -2,14 +2,20 @@
 from itertools import pairwise
 import math
 
-from uamc_bringup.scorer_core import bracket, corner_envelope, evaluator, footprint, lower_margin, stamp, yaw
+from uamc_bringup.scorer_core import (
+    bracket, corner_envelope, evaluator, footprint, lower_margin, route_rules, stamp, yaw)
 
 
-# The mission's route margin (uamc_mission StopTargetLimits::route_margin_m), in metres.
-ROUTE_MARGIN_M = 0.15
-# The hold starts within the handler's stop distance (0.52 m) of the route-derived stop target,
-# which sits a route margin (0.15 m) before the stop point; the extra 0.05 m is stopping tolerance.
-HOLD_CLEARANCE_LIMIT_M = 0.52 + ROUTE_MARGIN_M + 0.05
+# The stopping tolerance on top of the hold's stop distance, in metres.
+HOLD_TOLERANCE_M = 0.05
+
+
+def hold_clearance_limit(settings):
+    """The hold starts within the handler's stop distance (front overhang plus stop target) of the
+    route-derived stop target, which sits a route margin before the stop point (the recorded
+    `route_margin_m`); the extra 0.05 m is stopping tolerance."""
+    return (settings['profile']['footprint_front'] + settings['limits']['stop_target_m'] +
+            route_rules(settings)['route_margin_m'] + HOLD_TOLERANCE_M)
 
 
 @evaluator('signal_junction')
@@ -58,7 +64,7 @@ def signal_junction(event, recording, ledger):
     ledger.metric(event_id, 'hold_footprint_motion_m', motion)
     ledger.check(event_id, 'front_stays_before_line', clearance >= 0.0)
     ledger.check(event_id, 'held_at_line',
-                 clearance <= event.get('hold_clearance_limit_m', HOLD_CLEARANCE_LIMIT_M))
+                 clearance <= event.get('hold_clearance_limit_m', hold_clearance_limit(recording.settings)))
     ledger.check(event_id, 'held_stationary', motion <= event.get('hold_motion_limit_m', 0.05))
 
 

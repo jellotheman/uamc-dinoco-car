@@ -14,20 +14,29 @@ from pathlib import Path
 
 from uamc_bringup import (  # noqa: F401
     crosswalk_events, parking_events, roundabout_events, route_events, signal_events)
-from uamc_bringup.scorer_core import Ledger, bracket, evaluate_events, open_recording, stamp
+from uamc_bringup.scorer_core import Ledger, bracket, evaluate_events, open_recording, route_rules, stamp
 
 MAX_TRUTH_GAP_S = 0.2
-# The mission's crosswalk release window (uamc_mission kCrosswalkReleaseWindowM), in metres.
-CROSSWALK_RELEASE_WINDOW_M = 1.5
-# The Basic bypass numbers the mission uses on a route (BypassGeometry, route_bypass_hold_distance_m):
-# the hold distance before the obstacle, the passing offset (half of it must be seen), and where the car
-# is back on the route after the obstacle (the 2.55 m bypass ends 1.75 m past it, with margin).
-OBSTRUCTION_HOLD_DISTANCE_M = 0.5
-MIN_BYPASS_OFFSET_M = 0.05
-RETURN_BY_M = 1.95
-# The mission's own alignment limit (route_obstruction.hpp `aligned_lateral_m`, Q-6): the scorer holds the
-# car to the value the mission settles to.
-RETURN_TOLERANCE_M = 0.06
+# The obstacle is about 0.80 m past the bypass departure (front 0.30 plus hold 0.5), and the car must be back
+# on the route 0.20 m after the bypass ends: 0.60 m before its length.
+RETURN_BEFORE_BYPASS_END_M = 0.60
+
+
+def obstruction_numbers(rules):
+    """The route bypass numbers the obstruction check judges with, from the mission's recorded rules: the
+    hold distance before the obstacle, the passing offset (half of it must be seen), where the car is back
+    on the route (rounded to 1 um, so the 2.55 m bypass gives 1.95 m) and the return tolerance."""
+    return {'hold_distance_m': rules['route_bypass_hold_distance_m'],
+            'min_offset_m': rules['route_bypass_offset_m'] / 2,
+            'return_by_m': round(rules['route_bypass_length_m'] - RETURN_BEFORE_BYPASS_END_M, 6),
+            'return_tolerance_m': rules['route_bypass_aligned_lateral_m']}
+
+
+def release_window_s(rules, settings):
+    """The time the car needs at cruise to drive from the start of the crosswalk release window to the
+    crosswalk's line: the oldest clear view a release may rest on, with the sensor timeout."""
+    return (rules['crosswalk_release_window_m'] + settings['profile']['footprint_front'] +
+            settings['limits']['stop_target_m']) / settings['limits']['cruise_speed_mps']
 
 
 def route_exit(snapshot, roundabout):
@@ -53,16 +62,14 @@ def score(directory, trace):
     if recording.settings.get('intermediate_case') != case or not trace.get('probe_pass'):
         raise ValueError('Probe and recorded intermediate scenario do not match')
     scene, limits = recording.scene, recording.settings['limits']
+    rules = route_rules(recording.settings)
     snapshot, manifest = scene['snapshot'], scene['scene_manifest']
     begin, end = trace['start_s'], trace['result_s']
     held = {key: trace[key] for key in ('hold_start_s', 'hold_end_s') if key in trace}
     common = {'start_s': begin, 'result_s': end, 'max_truth_gap_s': MAX_TRUTH_GAP_S,
               'position_uncertainty_m': 0.01, 'sensor_timeout_s': limits['sensor_timeout_s'],
               'standstill_speed_mps': limits['standstill_speed_mps'],
-              # The time the car needs at cruise to drive from the start of the release window to the
-              # crosswalk's line: the oldest clear view a release may rest on, with the sensor timeout.
-              'release_window_s': (CROSSWALK_RELEASE_WINDOW_M + recording.settings['profile']['footprint_front'] +
-                                   limits['stop_target_m']) / limits['cruise_speed_mps']}
+              'release_window_s': release_window_s(rules, recording.settings)}
 
     line_id, signal_id, movement_id, exit_zone_id = signal_events.route_binding(snapshot)
     signal_case = 'red_green' if case == 'red_green' else 'green'
@@ -109,8 +116,7 @@ def score(directory, trace):
     config = manifest['intermediate']['obstruction']
     obstruction = {**common, 'id': config['stretch'], 'kind': 'route_obstruction', 'obstacle': config,
                    'stretch_s': route_events.zone_stretch_s(snapshot, config['stretch']),
-                   'hold_distance_m': OBSTRUCTION_HOLD_DISTANCE_M, 'min_offset_m': MIN_BYPASS_OFFSET_M,
-                   'return_by_m': RETURN_BY_M, 'return_tolerance_m': RETURN_TOLERANCE_M}
+                   **obstruction_numbers(rules)}
     parking = {**common, 'id': bay_id, 'kind': 'parking', 'case': 'free'}
     ledger = evaluate_events([*crosswalks, *stops, signal, ring, obstruction, parking], recording, Ledger())
     route_events.bus_lane_check(recording, ledger, begin, end)

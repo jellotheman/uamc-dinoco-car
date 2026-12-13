@@ -12,9 +12,12 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchContext
 import pytest
+import yaml
 
+from uamc_task import tasks
 from uamc_sim import intermediate_scenarios, parking_scenarios, roundabout_scenarios, signal_scenarios
 
 BRINGUP = Path(__file__).resolve().parents[1]
@@ -39,8 +42,8 @@ def load_launch():
     return module
 
 
-def effective_setup(tmp_path, monkeypatch, task, argument, case):
-    """The setup one launch of the task and case resolves, read from what the launch builds."""
+def assemble(tmp_path, monkeypatch, task, argument, case):
+    """Assemble one launch of the task and case: the nodes it builds by executable, and session.json."""
     launch = load_launch()
     monkeypatch.setattr(Path, 'home', lambda: tmp_path)
     monkeypatch.setenv('ROS_DOMAIN_ID', '78')
@@ -54,7 +57,12 @@ def effective_setup(tmp_path, monkeypatch, task, argument, case):
         launch.assemble(context)
     built = {call.kwargs['executable']: call.kwargs for call in nodes.call_args_list}
     settings_path, = (tmp_path / 'recordings').glob('*/session.json')
-    settings = json.loads(settings_path.read_text())
+    return built, json.loads(settings_path.read_text())
+
+
+def effective_setup(tmp_path, monkeypatch, task, argument, case):
+    """The setup one launch of the task and case resolves, read from what the launch builds."""
+    built, settings = assemble(tmp_path, monkeypatch, task, argument, case)
     course = settings['scene']['course']
     matcher = built['course_matcher']['parameters'][0]
     mission = [p for p in built['practice_mission']['parameters'] if 'parking_bay' in p]
@@ -85,3 +93,22 @@ def test_the_task_setup_is_what_the_launch_resolved_before_the_tables(
 
 def test_the_fixture_covers_every_task_and_case_and_nothing_else():
     assert sorted(json.loads(FIXTURE.read_text())) == sorted(key_of(t, c) for t, _, c in ROWS)
+
+
+@pytest.mark.parametrize('task,argument,case', ROWS, ids=[key_of(t, c) for t, _, c in ROWS])
+def test_route_tasks_record_the_route_rules_they_pass_to_the_mission(
+        tmp_path, monkeypatch, task, argument, case):
+    built, settings = assemble(tmp_path, monkeypatch, task, argument, case)
+    dicts = built['practice_mission']['parameters']
+    if tasks.route(task):
+        installed = Path(get_package_share_directory('uamc_bringup')) / 'config/route_rules.yaml'
+        rules = yaml.safe_load(installed.read_text())
+        assert settings['route_rules'] == rules
+        assert rules in dicts
+    else:
+        assert 'route_rules' not in settings
+        assert not any('crosswalk_release_window_m' in d for d in dicts if isinstance(d, dict))
+
+
+def test_basic_is_not_a_route_task():
+    assert not tasks.route('basic_heat')
