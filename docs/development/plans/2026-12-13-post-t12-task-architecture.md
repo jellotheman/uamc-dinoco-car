@@ -5,6 +5,125 @@ The planning snapshot is `inc3-stage-c` at `10e604e`, with the architecture
 review update in the worktree. Use the eventual T12 closeout checkpoint to
 start implementation.
 
+*Superseded 2026-12-13: the status above is history; see [Current plan](#current-plan-overhaul-2026-12-13).*
+
+## Current plan (overhaul, 2026-12-13)
+
+**This section is the plan.** Written at `7fdb9e8` on `increment-3`. Every
+section below it is the history that led here and stays as written. Where
+they disagree, this section wins. Sources: the
+[architecture review](../reviews/2026-12-13-increment-03-task-architecture.md)
+(D-1 to D-11, sections 6 to 8), the
+[scenario trace](../reviews/2026-12-13-scenario-trace.md) (gaps S-1 to S-38)
+and the user's answers recorded at the end of this file (Q-1 to Q-10). All
+groups are accepted by the user; no question is open.
+
+### Two tracks
+
+- **Track A, the car, for the event (16 to 18 December 2026).** It runs in
+  the car commissioning session. The car runs a **tagged commit**; sim work on
+  `increment-3` reaches the car only when the tag is moved after a car
+  re-check of what changed.
+- **Track B, simulation, on `increment-3`.** It fixes the shortcuts left by
+  the increments and builds what the Semifinal needs, so the Semifinal
+  increment is mostly running the whole circuit and proving it. Its last
+  car-facing groups (GP, GV-b) bring route tasks to the car.
+
+The order is by dependency. It is not a promise about dates: Track A has
+priority for car time before the event.
+
+### Rules (unchanged, from "How the plan is made not to fail" below)
+
+1. Green start. 2. Proof chosen by kind of change (identity check for a
+neutral move, failing test first for a behaviour change). 3. One group, one
+commit series, one revert; groups that edit the same files run one after
+another. 4. Stated fallback: run a failing case alone once, then fix within
+the group or revert it. 5. No group waits silently on a decision. 6. New
+features are data-gated, so tasks that do not declare them run today's path.
+
+Checks follow the [cheap-check ladder](../../wiki/2026-12-13-sim-feedback-speed.md):
+a change's own unit test first, then `--incremental` package tests, then the
+named sim cases on one reused install. The full gate runs once, at B14.
+
+### Track A: the car
+
+| Step | Group | What | Gaps | Check | Fallback | After |
+| --- | --- | --- | --- | --- | --- | --- |
+| A1 | Commissioning | A6-phys T9 camera calibration, T10 actuator sweep, calibrations into the repository, T11 Qualification, T12 RPP ([runbook](../../guides/car-commissioning.md)). | — | As in the runbook. | As in the runbook. | U4, C1 (done) |
+| A2 | **GK** car run safety and operation | (a) Confirm S-25 first. If it is real, authority faults a run whose measured motion does not follow the command for a set time, so releasing the cutoff cannot restart a run. (b) Command-line Arm, Start and Stop on the Pi (S-26). (c) Placement aid and an event-day section in the runbook: launch, Arm, Start, turnaround, cutoff ownership (S-31, walkthrough gap 7). (d) Tag the car's commit. | S-25, S-26, S-31 | Unit test first for (a): commanded forward, measured zero, fault after the window; cutoff released with no new Arm gives no motion. Then wheels lifted on the bench. CLI launch test. | Revert (a) and keep the runbook rule: cutoff stays pressed until a fresh Arm. | A1 T11 |
+| A3 | **GV-a** Basic on the car | Allow `basic_heat` in the physical launch with its white marks and LiDAR zones (S-35). | S-35 | Launch tests, then a supervised Basic run on the taped course: stop line, crosswalk with the doll, obstacle bypass. | Qualification only at the event. | A2 |
+| A4 | Car checks | C2 slowest speed forward and reverse, C3 camera on real props, C5 detector on the Pi CPU, as car time allows. C3 and C5 feed B11. | S-7 (latency) | As in the umbrella plan. | Record and carry. | A1 |
+
+### Track B: simulation, in order
+
+Sizes: S under a day, M one to three days, L more.
+
+| Step | Group | What | D / AR / S | Kind | Check (pass) | Fallback | After · alongside |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| B1 | **G0** baseline | Clean `test-ros.sh`; on that install `test-sim.sh qual`, `basic`, `signal`, `roundabout`, `parking`, `intermediate`; save and rescore each recording to a baseline `score.json`. Docs pass: stale `verification-validation.md:158-161`, the README status. | AR0; stage C close §2 | Evidence | Every case passes, or a failure reproduces alone and gets its own diagnose ticket. | A real failure is fixed first if a later group touches its path. | — · M |
+| B2 | **G1** permission loss | Commit to entry at the stop point (Q-2), for signals and stop lines held short of a crosswalk. | review 7.2; S-14 | Behaviour | Failing unit cases first; then `signal` all cases and `intermediate nominal`. | Revert; the overlay places no hold short of a crosswalk on scored routes. | B1 · S |
+| B3 | **G2** scorers | Shared scorer geometry in `scorer_core.py`; mission numbers recorded in the session settings and read by scorers; one return tolerance of 0.06 m (Q-6); a lane-departure verdict on route tasks, "wheels fully outside the lane" (S-32). | D-10; S-32 | Neutral, then one new verdict | Rescore of every B1 recording is byte-identical before the new verdict; the new verdict has its own fixture. | Revert (no runtime effect). | B1 · alongside B2 to B4; S |
+| B3' | **G3** launch by table | One table per task; `route` flag from `tasks.json`; bay and matcher gap in the manifest; registry `start_id` as the default; stale comment fixed. | D-7; AR1 | Neutral | Characterisation test written first passes unchanged; `test-sim.sh course`. | Revert. | B1 · alongside B3; S |
+| B4 | **G4** mission moves | Route types to `route_evidence.hpp`; one `TaskState` helper; Basic reads zones through `zone_observation`; one bypass-departure test; `TaskRunner::live_as<T>()`. One commit each. | D-3, D-5 reader, D-6 part, D-9, D-11; AR4 part | Neutral | Mission and authority unit tests; `qual`, `basic`, `intermediate` rescores match B1. | Revert per item. | B2 · M |
+| B5 | **GS-a** sim props | A pedestrian with a body that the scan sees; zones that become occupied *from* a time. Needed by B7 to B9 checks. | S-12, S-13 | Sim only | `uamc_sim` pytest; `test-sim.sh course`. | Revert. | B1 · alongside B4; S |
+| B6 | **G5** repeat visits | Guard in mission and scorer first; then one handler and one verdict per visit (Q-3). Guards for a crosswalk or stop line inside a bypass stretch (S-17); a ring zone per roundabout entry (S-20). | D-2; AR2; S-17, S-19, S-20 | Behaviour on new data | Two-pass fixture route: ordered steps and distinct verdicts; a missing second pass fails. Current routes unchanged (unit case). | Revert to the guard alone. | B4 · M |
+| B7 | **G6 + GC** one steering choice, the maneuver seam and the costmap | Publish the arbiter's steering with the hold freeze; one path interface for bypass and parking (Q-4); the bypass reads clearance from `/local_costmap` and RPP checks collisions against it; authority keeps its own scan check; mission holds with a reason for an obstacle outside a bypass stretch (S-16); no bypass of a detected car until the Finale's overtake (S-29 guard). | D-6; AR3; S-16, S-29, S-37 | Behaviour | Failing unit tests first (freeze, no-steering hold, costmap clear, blocked and stale); then `intermediate nominal`, `parking`, `signal`, `roundabout`, the bypass blocked-return case, and one run with `tracker:=rpp`. | Revert; stage C steering and scan test stay. | B6 · L |
+| B8 | **GL** lane source on route tasks | Lane camera on painted edges, course reference in junctions, the ring and bays; recorded handoff; stale lane falls back to the course reference with a reason. Lane correction of the sideways position in the matcher (S-8). Roundabout entry latch checked against snaps (S-21). Camera stop-line distance wired on routes, used once the stop-bar answer is in (S-22). Policy for dead reckoning on long gaps (S-23). | D-4; AR7; S-8, S-21, S-22, S-23 | Behaviour on new data | Unit tests first; `signal`, `roundabout`, `intermediate nominal` with the lane source declared and one case with the lane observation dropped; `qual` and `basic` unchanged. | Revert; route tasks keep the course reference. | B7 · M |
+| B9 | **G7** rules | (a) Crosswalks stop first, then go on a fresh clear view; zones widened to the kerb (Q-1; D-5; S-10, S-11). (b) Speed zones from the overlay: an always-active speed handler, front bumper in, rear bumper out, authority's limit as the ceiling, and a speed-zone scorer verdict (Q-5; D-1; AR5; S-18, S-32 part). (c) Authority checks the bay finish itself (Q-7; D-8; AR6; S-34 part). | D-1, D-5, D-8; AR5, AR6 | Behaviour | Each item: failing test first; (a) `intermediate` all cases with the pedestrian of B5; (b) a zone spanning a hold and a bypass, held through both; (c) right bay passes, wrong bay, pose out of band, stale pose and broken dwell refuse; `parking` and `intermediate`. | Revert per item. | (a), (b) after B8; (c) after B3' · M each |
+| B10 | **GR** run limits and readiness | Tasks declare the capabilities they need; authority refuses Ready when only a placeholder or the sim truth observer provides one (scenario trace §5). Camera required on route tasks (S-24). Run deadline (S-27). Give-up rules for holds that never end (S-15). Unknown overlay rule types refused (S-38). Start light bound once the officials answer (S-33). | S-15, S-24, S-27, S-33, S-38 | Behaviour | Unit tests per refusal; `qual` and `basic` unchanged; one route case per new refusal. | Revert per item. | B9 · M |
+| B11 | **GP** car perception adapters | Sign and bay landmarks for the matcher (S-3); detected pedestrians and cars turned into crosswalk, ring, junction and bay occupancy (S-4 to S-6); one writer per observation topic (S-9). Then the detector-in-the-loop Intermediate run with the truth observer off. | S-3 to S-6, S-9; stage C skipped run | Behaviour | Unit tests per adapter; `intermediate` with `detector:=true observation:=true` and no truth producer. | Revert per adapter; the task refuses Ready (B10) on the car. | B10; uses C3 and C5 data · L |
+| B12 | **GV-b** route tasks on the car | Physical launch allows route tasks and starts the matcher, detector and observation node; the Pi adapter allows reverse during parking (S-1, S-2, S-7, S-34). Then car checks C4 (route drive) and parking on the car. | S-1, S-2, S-7, S-34; AR8 | Car | Launch tests; then C4 on the taped course with the user present. | Car keeps the tag; route tasks stay sim-only. | B11, A2 · M |
+| B13 | **GS-b** full course | Overlay for the whole arena, checked against the paint; a Semifinal loop route run twice back to back (S-36, scenario 14). | S-36 | Data and sim | Paint checks; one loop run twice with one result each. | Revert the overlay. | B9 · M |
+| B14 | **G8** integrated gate | Clean `test-ros.sh`; every sim mode the groups touched plus `qual` and `basic`; replay; scorer compatibility if archived scorers changed. Tick the coverage table below with commits. | AR9 | Evidence | All pass, or each failure reproduced alone with an owner. | Revert the failing group. | B1 to B13 |
+| B15 | **GF** Finale | Mid-run closures and detours (S-28), a random start (S-30), following and overtaking through the B7 seam. | S-28, S-30, S-29 rest | Behaviour | Its own plan. | — | Increment 5 |
+
+### Questions for the officials (16 December practice slot)
+
+Traffic side and where the stop bars are painted (D10, S-22); whether the car
+must wait for a pedestrian standing beside a crossing; the start procedure and
+start light (S-33); the time limit; whether Stop or the cutoff counts as an
+intervention; speed-zone positions and limits; the bus-lane and fog rules.
+
+### Optional
+
+The overhead map draws the real paint under the graph (operator display only).
+
+### Coverage: every finding has one owner
+
+| Finding | Owner |
+| --- | --- |
+| D-1 | B9 (b) |
+| D-2 | B6 |
+| D-3 | B4 |
+| D-4 | B8 (sim), B12 C4 (car) |
+| D-5 | B4 (reader), B9 (a) (rule) |
+| D-6 | B4 (`live_as`), B7 |
+| D-7 | B3' |
+| D-8 | B9 (c) |
+| D-9 | B4 |
+| D-10 | B3 |
+| D-11 | B4 |
+| AR0 · AR1 · AR2 · AR3 | B1 · B3' · B6 · B7 |
+| AR4 | B4, B7, B9 (a) |
+| AR5 · AR6 · AR7 · AR8 · AR9 | B9 (b) · B9 (c) · B8 · B12 · B14 |
+| Review 7.2 | B2 |
+| S-1, S-2, S-7, S-34 | B12 (S-7 latency: A4 C5; S-34 also B9 (c), C2) |
+| S-3, S-4, S-5, S-6, S-9 | B11 |
+| S-8, S-21, S-22, S-23 | B8 |
+| S-10, S-11 | B9 (a) |
+| S-12, S-13 | B5 |
+| S-14 | B2 |
+| S-15, S-24, S-27, S-33, S-38 | B10 |
+| S-16, S-29 (guard), S-37 | B7 |
+| S-17, S-19, S-20 | B6 |
+| S-18 | B9 (b) |
+| S-25, S-26, S-31 | A2 |
+| S-28, S-30, S-29 (rest) | B15 |
+| S-32 | B3 (lane departure), B9 (b) (speed) |
+| S-35 | A3 |
+| S-36 | B13 |
+| Costmap decision, traffic side | B7; officials' answer then B8 |
+
 ## Goal and starting point
 
 Prepare the routed task stack for the Semifinal's continuous run, speed
