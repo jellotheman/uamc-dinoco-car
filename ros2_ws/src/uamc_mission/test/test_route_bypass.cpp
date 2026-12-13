@@ -333,7 +333,14 @@ TEST(RouteBypassHandler, ItsDoneOnlyOnceTheCarIsAlignedAndFaultsIfItIsNotBackInT
   auto late = departed();
   RouteEvidence off;
   late->propose(at(15.1), off);
-  EXPECT_NE(late->propose(at(15.1 + 0.19), off).fault, nullptr);
+  // Still off the line and still on the stretch: it keeps tracking the line (it owns the path).
+  off.bypass_steering_rad = 0.05;
+  const auto tracking = late->propose(at(16.0), off);
+  EXPECT_EQ(tracking.fault, nullptr);
+  EXPECT_TRUE(tracking.owns_path);
+  EXPECT_EQ(tracking.steering_rad, 0.05);
+  // The stretch ends before it is back: a failed return holds.
+  EXPECT_NE(late->propose(at(20.1), off).fault, nullptr);
 }
 
 TEST(RouteBypassHandler, AnObstructionThatLeavesWhileTheCarHoldsIsWatchedForAgain)
@@ -346,6 +353,24 @@ TEST(RouteBypassHandler, AnObstructionThatLeavesWhileTheCarHoldsIsWatchedForAgai
   const auto proposal = handler.propose(at(12.5), gone);
   EXPECT_EQ(handler.phase(), RouteBypassPhase::Watch);
   EXPECT_EQ(proposal.hold, HoldDirective::ReleaseWhenStopped);
+}
+
+TEST(RouteAlignmentSettle, TheCarIsBackOnlyOnceItsOffsetAndHeadingStayWithinToleranceForTheWholePersistence)
+{
+  constexpr std::int64_t MS = 1000000;
+  RouteAlignmentSettle settle{0.03, 0.04, 500 * MS};
+  // A single tick within tolerance is not settled (a heading swinging through zero passes it once).
+  EXPECT_FALSE(settle.update(0, 0.01, 0.0));
+  EXPECT_FALSE(settle.update(250 * MS, 0.01, 0.02));
+  // A tick out of tolerance (heading, then offset) restarts the persistence.
+  EXPECT_FALSE(settle.update(300 * MS, 0.01, 0.05));
+  EXPECT_FALSE(settle.update(400 * MS, 0.01, 0.0));
+  EXPECT_FALSE(settle.update(600 * MS, 0.04, 0.0));
+  EXPECT_FALSE(settle.update(700 * MS, -0.02, -0.03));
+  EXPECT_FALSE(settle.update(1100 * MS, 0.0, 0.01));
+  EXPECT_TRUE(settle.update(1200 * MS, 0.0, -0.01));
+  settle.reset();
+  EXPECT_FALSE(settle.update(1300 * MS, 0.0, 0.0));
 }
 }  // namespace
 }  // namespace uamc

@@ -226,17 +226,23 @@ Proposal RouteBypassHandler::propose(const HandlerInput & input, const RouteEvid
         proposal.steering_rad = *evidence.bypass_steering_rad;
         return proposal;
       }
-      verify_start_s_m_ = along;
       phase_ = RouteBypassPhase::Verify;
       [[fallthrough]];
 
     case RouteBypassPhase::Verify:
+      // After the return arc the car keeps tracking the departure's lane line until it is back on it and
+      // its heading has settled; if the stretch ends first the return failed and the car holds (a fault).
       if (!evidence.route_aligned) {
-        if (along - verify_start_s_m_ >= config_.max_return_travel_m) {
+        if (along >= stretch_.end_s_m) {
           return fault("Return to the route could not be verified");
         }
-        return drive(config_.return_speed_mps, "verify_lane_return", "verify_lane_return",
+        auto proposal = drive(config_.return_speed_mps, "verify_lane_return", "verify_lane_return",
           "Checking the car is back on the route");
+        if (finite_value(evidence.bypass_steering_rad)) {
+          proposal.owns_path = true;
+          proposal.steering_rad = *evidence.bypass_steering_rad;
+        }
+        return proposal;
       }
       done_ = true;
       return drive(config_.return_speed_mps, "verify_lane_return", "lane_returned",
@@ -255,5 +261,16 @@ Settlement RouteBypassHandler::settle(
   departure_s_m_ = input.along_track_m;
   phase_ = RouteBypassPhase::Bypass;
   return {Narrative{"bypass", "Permitted bypass departure and return observed clear"}, nullptr};
+}
+bool RouteAlignmentSettle::update(std::int64_t now_ns, double lateral_m, double heading_rad)
+{
+  if (!(std::abs(lateral_m) <= lateral_m_) || !(std::abs(heading_rad) <= heading_rad_)) {
+    within_since_ns_.reset();
+    return false;
+  }
+  if (!within_since_ns_) {
+    within_since_ns_ = now_ns;
+  }
+  return now_ns - *within_since_ns_ >= persistence_ns_;
 }
 }  // namespace uamc

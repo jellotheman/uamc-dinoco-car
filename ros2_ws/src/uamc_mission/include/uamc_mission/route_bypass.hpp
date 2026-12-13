@@ -35,6 +35,25 @@ std::vector<KeepOutPolygon> bypass_keep_out(const uamc_course::CourseSnapshot & 
 
 enum class RouteBypassPhase {Watch, Wait, Bypass, Verify};
 
+// Whether the car is settled back on the lane after the bypass: its lateral offset and heading error
+// both within tolerance on every tick for `persistence_ns` (a heading swinging through zero passes a
+// single-tick check). An out-of-tolerance tick restarts the persistence.
+class RouteAlignmentSettle
+{
+public:
+  RouteAlignmentSettle(double lateral_m, double heading_rad, std::int64_t persistence_ns)
+  : lateral_m_(lateral_m), heading_rad_(heading_rad), persistence_ns_(persistence_ns) {}
+
+  bool update(std::int64_t now_ns, double lateral_m, double heading_rad);
+  void reset() {within_since_ns_.reset();}
+
+private:
+  double lateral_m_;
+  double heading_rad_;
+  std::int64_t persistence_ns_;
+  std::optional<std::int64_t> within_since_ns_;
+};
+
 struct RouteBypassConfig
 {
   double cruise_mps{0.16};
@@ -42,8 +61,6 @@ struct RouteBypassConfig
   double return_speed_mps{0.06};
   // The car holds when the obstruction is this far ahead of its front (Basic's `bypass_hold_distance_m`).
   double hold_distance_m{0.5};
-  // The car must be back on the route within this travel after the bypass (as Basic's lane return).
-  double max_return_travel_m{0.18};
   // The stretch must hold the whole bypass and this much more.
   double length_margin_m{0.10};
 };
@@ -85,7 +102,6 @@ private:
   bool awaiting_departure_{false};
   double departure_s_m_{0.0};
   double bypass_length_m_{0.0};
-  double verify_start_s_m_{0.0};
 };
 }  // namespace uamc
 

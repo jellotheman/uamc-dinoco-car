@@ -19,15 +19,15 @@ using uamc_assessment::Coverage;
 constexpr double DEPARTURE_DRIFT_M = 0.004;
 constexpr double REALIGN_LATERAL_M = 0.008;
 constexpr double REALIGN_HEADING_RAD = 0.04;
-// The window of route positions the car is looked for in (the route may pass a place twice).
-constexpr double PROJECTION_WINDOW_M = 1.0;
 constexpr const char * KEEP_OUT_REFUSAL = "Bypass would enter the bus lane, a crosswalk or a junction";
 }  // namespace
 
 RouteObstruction::RouteObstruction(
   rclcpp::Node & node, tf2_ros::Buffer & transforms, const uamc_course::ArcLengthPath & path,
   Config config, Steering steering)
-: path_(path), config_(std::move(config)), steering_(std::move(steering)), transforms_(transforms)
+: path_(path), config_(std::move(config)), steering_(std::move(steering)), transforms_(transforms),
+  settle_(config_.aligned_lateral_m, config_.aligned_heading_rad,
+    static_cast<std::int64_t>(config_.aligned_persistence_s * 1e9))
 {
   scan_sub_ = node.create_subscription<sensor_msgs::msg::LaserScan>(
     "/scan", rclcpp::SensorDataQoS(), [this](sensor_msgs::msg::LaserScan::ConstSharedPtr message) {
@@ -39,6 +39,7 @@ void RouteObstruction::reset()
 {
   still_since_ns_.reset();
   candidate_.reset();
+  settle_.reset();
 }
 
 uamc_assessment::ScanTransform RouteObstruction::scan_transform(
@@ -67,6 +68,7 @@ void RouteObstruction::observe(
   }
   if (live.phase() == RouteBypassPhase::Watch) {
     candidate_.reset();
+    settle_.reset();
   }
   if (!scan_.current(now_ns, config_.sensor_timeout_s) || (*scan_.value)->header.frame_id.empty() ||
     (*scan_.value)->ranges.empty())
@@ -94,13 +96,18 @@ void RouteObstruction::observe(
   }
   const uamc_assessment::Scan ranges{scan.angle_min, scan.angle_increment, scan.range_min,
     scan.range_max, scan.ranges};
-  const auto projection = path_.project(
-    x, y, std::max(0.0, route_s_m - PROJECTION_WINDOW_M), route_s_m + PROJECTION_WINDOW_M);
-  const double heading_error = uamc_assessment::wrap_angle(yaw - projection.psi);
+  // The lane is the straight stretch itself: the chord between its two ends. The reference's own
+  // tangent wobbles by about 0.02 rad along a straight road (the smoothing of its polyline), which over
+  // a 2.5 m bypass is a 5 cm sideways error.
+  const auto begin = path_.at(live.stretch().begin_s_m);
+  const auto end = path_.at(live.stretch().end_s_m);
+  const double chord = std::atan2(end.y - begin.y, end.x - begin.x);
+  const double chord_lateral = -(x - begin.x) * std::sin(chord) + (y - begin.y) * std::cos(chord);
+  const double heading_error = uamc_assessment::wrap_angle(yaw - chord);
   evidence.scan_current = true;
   // Where the car stands against the lane: the route before the bypass; the departure's line in the
   // odometry once the bypass has begun (the route's own estimate cannot see an offset).
-  double lateral = projection.d;
+  double lateral = chord_lateral;
   double heading = heading_error;
   if (candidate_ && live.phase() != RouteBypassPhase::Watch && live.phase() != RouteBypassPhase::Wait) {
     const auto & line = candidate_->lane_in_odom;
@@ -108,8 +115,7 @@ void RouteObstruction::observe(
     heading = uamc_assessment::wrap_angle(odom.yaw - line.yaw);
   }
   const auto alignment = route_alignment(lateral, heading);
-  evidence.route_aligned = std::abs(lateral) <= config_.aligned_lateral_m &&
-    std::abs(heading) <= config_.aligned_heading_rad;
+  evidence.route_aligned = settle_.update(now_ns, lateral, heading);
   const auto straight = uamc_assessment::assess(
     ranges, base_from_scan, config_.footprint, 0.0, config_.horizon_m);
   if (straight.coverage == Coverage::Occupied && std::isfinite(straight.contact_travel_m) &&
@@ -120,7 +126,7 @@ void RouteObstruction::observe(
   const std::int64_t scan_ns = stamp_ns(scan.header.stamp);
   const bool at_standstill = still_since_ns_ && scan_ns >= *still_since_ns_;
 
-  if (live.phase() == RouteBypassPhase::Bypass) {
+  if (live.phase() == RouteBypassPhase::Bypass || live.phase() == RouteBypassPhase::Verify) {
     if (candidate_ && alignment) {
       const auto & line = candidate_->lane_in_odom;
       const double progress = std::max(

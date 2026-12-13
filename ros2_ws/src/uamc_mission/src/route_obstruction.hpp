@@ -35,9 +35,12 @@ public:
     double departure_contact_m{0.6};
     double sensor_timeout_s{0.35};
     double standstill_speed_mps{0.015};
-    // The car is back on the route within this lateral and heading error.
-    double aligned_lateral_m{0.03};
-    double aligned_heading_rad{0.10};
+    // The car is back on the route within this lateral and heading error, held for the persistence.
+    // 0.06 m settles tighter than the sim scorer's 0.08 m return tolerance (an unconfirmed sim choice
+    // with no design basis, not a requirement: an open item for the car), leaving margin for drift.
+    double aligned_lateral_m{0.06};
+    double aligned_heading_rad{0.04};
+    double aligned_persistence_s{0.5};
     std::vector<KeepOutPolygon> keep_out;
   };
 
@@ -81,6 +84,7 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
   std::optional<std::int64_t> still_since_ns_;
   std::optional<Candidate> candidate_;
+  RouteAlignmentSettle settle_;
 };
 }  // namespace uamc
 
