@@ -400,14 +400,14 @@ TEST(Overlay, PracticeSectionLoadsAndResolves)
   EXPECT_EQ(course->traffic_side(), TrafficSide::KeepLeft);
   EXPECT_EQ(course->overlay_sha256().size(), 64U);
   const Overlay & overlay = course->overlay();
-  EXPECT_EQ(overlay.stop_lines.size(), 3U);  // junction, ring entry 342, ring entry 318 (T6b route)
+  EXPECT_EQ(overlay.stop_lines.size(), 5U);  // junction, ring entries 342 and 318, and the two mirrored stop lines
   EXPECT_EQ(overlay.signals.size(), 1U);
   EXPECT_EQ(overlay.signals[0].movements.size(), 3U);
   EXPECT_EQ(overlay.roundabouts.size(), 1U);
   EXPECT_EQ(overlay.roundabouts[0].entries.size(), 3U);
   EXPECT_EQ(overlay.parking_bays.size(), 3U);  // bay_s2 is the parking task's, between bay_s1 and bay_s3
   EXPECT_EQ(overlay.parking_bays[1].entry, "reverse");
-  ASSERT_EQ(overlay.zones.size(), 8U);  // T12 added one per crosswalk
+  ASSERT_EQ(overlay.zones.size(), 11U);  // one per crosswalk, two stop-line conflict areas, the bypass stretch
   const auto find_zone = [&](const std::string & id) {
       return std::find_if(overlay.zones.begin(), overlay.zones.end(),
         [&](const auto & zone) {return zone.id == id;});
@@ -416,10 +416,11 @@ TEST(Overlay, PracticeSectionLoadsAndResolves)
   ASSERT_NE(junction, overlay.zones.end());
   EXPECT_EQ(junction->kind, "junction_exit");
   EXPECT_EQ(junction->edges, (std::vector<EdgeId>{1072}));
-  const auto bus = find_zone("z_bus_lane_example");
+  const auto bus = find_zone("z_bus_lane");
   ASSERT_NE(bus, overlay.zones.end());
   EXPECT_EQ(bus->kind, "bus_lane");
   EXPECT_EQ(bus->rules.at(0).params.at("allowed"), "bus_only");
+  EXPECT_EQ(bus->polygon.size(), 4U);  // the red band of the organiser's drawing (see the overlay)
   const auto fog = find_zone("z_fog_example");
   ASSERT_NE(fog, overlay.zones.end());
   EXPECT_EQ(fog->polygon.size(), 4U);
@@ -450,7 +451,7 @@ TEST(Overlay, LandmarksAreOnTheLaneCentreFacingTheDirectionOfTravel)
 {
   const auto course = practice_course();
   // Stop lines, crosswalks, signs and bays, in that order.
-  EXPECT_EQ(course->landmarks().size(), 3U + 3U + 9U + 3U);
+  EXPECT_EQ(course->landmarks().size(), 5U + 3U + 9U + 3U);
   const Landmark * line = course->find_landmark("sl_junction_south");
   ASSERT_NE(line, nullptr);
   EXPECT_EQ(line->kind, LandmarkKind::StopLine);

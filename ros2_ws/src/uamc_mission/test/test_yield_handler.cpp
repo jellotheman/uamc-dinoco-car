@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include <stdexcept>
 
 #include "uamc_course/graph.hpp"
@@ -338,8 +340,16 @@ TEST(StopLineRoute, BindsEveryStopKindLineOnTheRouteToItsZone)
   const auto course = build();
   const auto path = uamc_course::plan_route_reference(
     *course, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{}, nullptr);
-  // The drawing has no stop bar on the route's approaches: the signal and yield lines are not stops.
-  EXPECT_TRUE(stop_line_routes(*course, *path).empty());
+  // The signal and yield lines are not stops. The drawing's keep-right approach bars are mirrored for
+  // the route's own lane at the two junctions the route enters (T12 rules): the north junction on its
+  // second pass and the bottom road's T.
+  const auto mirrored = stop_line_routes(*course, *path);
+  ASSERT_EQ(mirrored.size(), 2U);
+  EXPECT_EQ(mirrored[0].line_id, "sl_junction_north");
+  EXPECT_EQ(mirrored[0].zone_id, "z_junction_north_conflict");
+  EXPECT_EQ(mirrored[1].line_id, "sl_bottom_road");
+  EXPECT_EQ(mirrored[1].zone_id, "z_bottom_road_conflict");
+  EXPECT_LT(mirrored[0].line.route_s_m, mirrored[1].line.route_s_m);
 
   // A stop line on the route (the east road, past the junction) binds to the zone it names.
   overlay.stop_lines.push_back({"sl_test", 1281, 0.05, "stop", "z_junction_north_exit"});
@@ -347,12 +357,14 @@ TEST(StopLineRoute, BindsEveryStopKindLineOnTheRouteToItsZone)
   const auto stop_path = uamc_course::plan_route_reference(
     *with_stop, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{}, nullptr);
   const auto stops = stop_line_routes(*with_stop, *stop_path);
-  ASSERT_EQ(stops.size(), 1U);
-  EXPECT_EQ(stops[0].line_id, "sl_test");
-  EXPECT_EQ(stops[0].zone_id, "z_junction_north_exit");
-  EXPECT_EQ(stops[0].line.rule, uamc_course::StopRule::Stop);
+  ASSERT_EQ(stops.size(), 3U);
+  const auto test_line = std::find_if(stops.begin(), stops.end(),
+    [](const StopLineRoute & stop) {return stop.line_id == "sl_test";});
+  ASSERT_NE(test_line, stops.end());
+  EXPECT_EQ(test_line->zone_id, "z_junction_north_exit");
+  EXPECT_EQ(test_line->line.rule, uamc_course::StopRule::Stop);
   const auto crosswalks = crosswalk_routes(*with_stop, *stop_path);
-  EXPECT_LT(stops[0].line.route_s_m, crosswalks[1].line.route_s_m);  // before cw_east_road
+  EXPECT_LT(test_line->line.route_s_m, crosswalks[1].line.route_s_m);  // before cw_east_road
 
   // A stop line with no zone to check its junction in cannot be bound: refused.
   overlay.stop_lines.back().zone.clear();

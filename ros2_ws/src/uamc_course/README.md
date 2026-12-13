@@ -42,6 +42,10 @@ Contract: [IF-COURSE](../../../docs/design/interface-control.md#if-course).
   nodes (T8g).
 - **Closures.** Planner input `blocked_edges`; overlay `closures` with
   `active: true` are returned by `active_closed_edges()` for the caller to merge.
+- **Bus lane (T12).** Every edge of a zone with a `lane_use` rule `allowed: bus_only` is returned by
+  `bus_only_edges()`, and `plan_route_reference` blocks them in the one place it blocks closures. A task
+  whose only route needs such an edge is refused at setup (the planner finds no route). The practice
+  overlay's `z_bus_lane` is the red band of the organiser's drawing (see the overlay paragraph below).
 - **Start pose (D12).** `starts` store a node plus an offset and heading as
   course data. The task definition picks which start to use later. Heading is
   explicit `yaw_rad`, or the direction of the node's single outgoing edge.
@@ -80,17 +84,22 @@ graph (SHA-256 `4e946838…`), MIT licensed, copyright Bosch Engineering Center
 Cluj and BFMC organizers; the licence text is `test/data/LICENSE-techfest-graph.txt`
 and the attribution is in [test/data/README.md](test/data/README.md).
 `practice_intermediate_section_overlay.yaml` is **team practice data** for a
-keep-left section (junction, roundabout, two bays, examples of a bus-lane and a
-fog zone). It is not organiser data and not measured on a real arena. Since r2
+keep-left section (junction, roundabout, two bays, the drawing's red bus lane, a bypass stretch
+and an example fog zone). It is not organiser data and not measured on a real arena. Since r2
 (T8g) its stop line, crosswalks, bays and signs sit on the organiser's painted
 drawing, which the sim floor is painted from; `uamc_sim`'s `test_track_paint.py`
 checks them against it (see the [sim README](../uamc_sim/README.md#intermediate-course-scene-sim-only)).
-It has no `kind: stop` line (T12 rules, 2026-12-13): along the Intermediate route the drawing's
-only transverse solid bars at junctions without a light are the keep-right approach bars (on the
-loop road at about (16.17, 3.99), the Cuza Voda lane at (15.32, 4.52), the ring arm at
-(16.25, 9.55) and the bottom road at (14.78, 0.93)), and the keep-left route crosses each only when
-leaving its junction. No stop line is placed by guesswork; the other drawn bars are the signal line
-and the crosswalks' own bars.
+The drawing's solid approach bars at junctions without a light are for keep-right traffic. For
+keep-left (T12 rules, 2026-12-13) the overlay mirrors them, as D10 does the crosswalk bars: where the
+Intermediate route ENTERS such a junction it has a `kind: stop` line on its own approach edge, at the
+painted bar's distance before the junction, with a `zone` for the junction's conflict area
+(`sl_junction_north` on the Cuza Voda lane, `sl_bottom_road` at the bottom road's T). The loop road and
+the ring arm get none: the route only leaves the junction on the loop road, and enters the ring on the
+other arm, whose line is the yield line `sl_ring_318`. The mirrored bars are not in the drawing, so
+the sim floor does not paint them. The `z_bus_lane` zone is the drawing's red band (x 6.807 to 15.085,
+y 3.451 to 3.799, a lane south of the top road that the graph has no edge in except the dead-end
+movement 1068); `z_bypass_bottom_road` is the straight stretch where the route's bypass may pass an
+obstruction.
 
 ## Run the checks
 

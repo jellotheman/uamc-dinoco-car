@@ -35,13 +35,27 @@ starts:
 # 2.884) and a 4 cm transverse bar (centre y 2.941) between it and the junction:
 # the stop line is that bar, so in keep-left a car crosses the crosswalk first
 # (the drawing's bar is the crosswalk's own bar for keep-right traffic, D10).
-# No `kind: stop` line (T12 rules): along the route the drawing's solid bars at junctions without a
-# light are keep-right approach bars, which the keep-left route crosses only when leaving the junction
-# (loop road near (16.17, 3.99), Cuza Voda lane (15.32, 4.52), ring arm (16.25, 9.55), bottom road
-# (14.78, 0.93)). A stop line names the zone its junction is observed in (`zone`), as a crosswalk does.
+# Stop lines mirrored for keep-left (T12 rules, 2026-12-13, the user's decision): the drawing paints a
+# solid approach bar for keep-right traffic at four junctions without a light (loop road near
+# (16.17, 3.99), Cuza Voda lane (15.32, 4.52), ring arm (16.25, 9.55), bottom road (14.78, 0.93)).
+# Where the keep-left route ENTERS such a junction it gets a `kind: stop` line on its own approach,
+# the same distance before the junction as the painted bar, and a `zone` (the junction's conflict area
+# the car checks clear after its full stop, as a crosswalk's zone is):
+#   - Cuza Voda lane: the route returns from the ring down the east lane (edge 1071) and enters the
+#     junction on edge 1077; the bar sits 8 cm into the junction's movement edge, mirrored to that
+#     lane (sl_junction_north, edge 1077 offset 0.08).
+#   - bottom road: the bar is 0.58 m before the T where the road from the junction's south arm joins
+#     (node 245); the route enters that T from the east, so the line is 0.58 m east of it
+#     (sl_bottom_road, edge 1274 offset 0.18).
+#   - loop road: one-way, the route only leaves the junction there. Ring arm: the route leaves the ring
+#     on it and enters the ring on the other arm, whose line is the yield line sl_ring_318 (a line on a
+#     roundabout entry must be a yield). Neither gets a stop line.
+# The mirrored bars are not in the drawing, so the sim floor does not paint them.
 stop_lines:
   - {id: sl_junction_south, edge: 1069, offset_m: 0.26, kind: signal}
   - {id: sl_ring_342, edge: 1366, offset_m: 0.30, kind: yield}
+  - {id: sl_junction_north, edge: 1077, offset_m: 0.08, kind: stop, zone: z_junction_north_conflict}
+  - {id: sl_bottom_road, edge: 1274, offset_m: 0.18, kind: stop, zone: z_bottom_road_conflict}
   # Yield line on the route's entry to the ring (T6b route, entry from node 318).
   - {id: sl_ring_318, edge: 1374, offset_m: 0.12, kind: yield}
 
@@ -149,12 +163,42 @@ zones:
     polygon: [[8.6, 1.075], [8.25, 1.075], [8.25, 0.725], [8.6, 0.725]]
     rules:
       - {type: yield_to_pedestrians}
-  # Generic examples for the coming red bus lane and fog rules.
-  - id: z_bus_lane_example
+  # Conflict areas of the stop lines (T12 rules): the junction the car enters after its full stop.
+  # North: the junction box between the north arm's stop line (y 4.52) and the south arm (y 3.0), the
+  # width of the arms. Bottom road: the T where the south arm joins the bottom road, from the line's
+  # side of the T to its far side.
+  - id: z_junction_north_conflict
+    kind: junction_conflict
+    polygon: [[15.1, 3.6], [15.85, 3.6], [15.85, 4.52], [15.1, 4.52]]
+    rules:
+      - {type: yield_to_cross_traffic}
+  - id: z_bottom_road_conflict
+    kind: junction_conflict
+    polygon: [[15.1, 0.74], [15.6, 0.74], [15.6, 1.44], [15.1, 1.44]]
+    rules:
+      - {type: yield_to_cross_traffic}
+  # The red bus lane, as the organiser's drawing paints it (uamc_sim assets/organiser/Track.svg, the
+  # paths filled #ff0000): one band along the top road, the lane south of the road the graph keeps,
+  # x 6.807 to 15.085, y 3.451 to 3.799. The graph has no lane in it: the only edge that reaches it is
+  # the dead-end movement 1068 (junction node 57 to node 50 at (14.71, 3.64)), which lies partly
+  # inside it. The zone is the painted band as a polygon, and that edge (it can never be driven). The
+  # car is never to drive on it: planning treats every edge of a bus_only zone as closed, the bypass
+  # never enters its polygon, and the scorers fail a run whose footprint enters it. uamc_sim
+  # test_track_paint.py checks the polygon against the painted red.
+  - id: z_bus_lane
     kind: bus_lane
-    edges: [1256, 1257]
+    edges: [1068]
+    polygon: [[6.807, 3.451], [15.085, 3.451], [15.085, 3.799], [6.807, 3.799]]
     rules:
       - {type: lane_use, params: {allowed: bus_only, penalty: infraction}}
+  # Where the route may pass a static obstruction (T12): the straight stretch of the bottom road
+  # between the T at node 245 and the bays, edges 1272 to 1263 in route order (x 15.36 to 11.95, 3.4 m
+  # of lane within 1 cm of straight). A task's bypass must start and finish inside it.
+  - id: z_bypass_bottom_road
+    kind: bypass_stretch
+    edges: [1272, 1271, 1270, 1269, 1268, 1267, 1266, 1265, 1264, 1263]
+    rules:
+      - {type: pass_static_obstruction}
   - id: z_fog_example
     kind: fog
     polygon: [[6.5, 0.2], [9.0, 0.2], [9.0, 1.5], [6.5, 1.5]]

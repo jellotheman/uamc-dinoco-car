@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from uamc_bringup import crosswalk_events, signal_events
+from uamc_bringup import route_events
 from uamc_bringup.scorer_core import Ledger, bracket, evaluate_events, open_recording, stamp
 
 
@@ -26,7 +27,12 @@ def score(directory, trace):
     hold_line = crosswalk_events.hold_line(recording, line_id)
     if hold_line:
         event['hold_line_pose'] = hold_line
-    ledger = evaluate_events([event], recording, Ledger())
+    # Every stop line the route passes is judged too, and the bus lane is never driven on.
+    stops = route_events.stop_line_events(recording, {
+        'start_s': trace['start_s'], 'result_s': trace['result_s'],
+        'standstill_speed_mps': recording.settings['limits']['standstill_speed_mps']})
+    ledger = evaluate_events([event, *stops], recording, Ledger())
+    route_events.bus_lane_check(recording, ledger, trace['start_s'], trace['result_s'])
     ledger.check('run', 'no_hold_on_crosswalk', not crosswalk_events.holds_on_crosswalks(
         recording, trace['start_s'], trace['result_s'], recording.settings['limits']['standstill_speed_mps']))
     truth_times = sorted((stamp(m.header),) for m in recording.messages('/sim/truth'))

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from uamc_bringup import parking_events
+from uamc_bringup import route_events
 from uamc_bringup.scorer_core import Ledger, bracket, evaluate_events, open_recording, stamp
 
 
@@ -21,7 +22,12 @@ def score(directory, trace):
     for key in ('hold_start_s', 'hold_end_s'):
         if key in trace:
             event[key] = trace[key]
-    ledger = evaluate_events([event], recording, Ledger())
+    # Every stop line the route passes is judged too, and the bus lane is never driven on.
+    stops = route_events.stop_line_events(recording, {
+        'start_s': trace['start_s'], 'result_s': trace['result_s'],
+        'standstill_speed_mps': recording.settings['limits']['standstill_speed_mps']})
+    ledger = evaluate_events([event, *stops], recording, Ledger())
+    route_events.bus_lane_check(recording, ledger, trace['start_s'], trace['result_s'])
     truth_times = sorted((stamp(m.header),) for m in recording.messages('/sim/truth'))
     try:
         intervals = bracket(truth_times, trace['start_s'], trace['result_s'])

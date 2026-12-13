@@ -23,8 +23,10 @@ SVG = SIM / 'assets/organiser/Track.svg'
 # Overlay stop lines the drawing has no bar for. The drawing's ring bars sit on the keep-right entry
 # half of each arm; the keep-left overlay (D10) puts its yield lines on the other half, at about the same
 # distance from the ring (measured: sl_ring_318 4.3 cm beyond the drawn bar). sl_ring_342 is inside the
-# ring's corner (its edge 1366 is under review in T8f).
-UNPAINTED_STOP_LINES = {'sl_ring_318', 'sl_ring_342'}
+# ring's corner (its edge 1366 is under review in T8f). The two `kind: stop` lines are the drawing's
+# keep-right approach bars mirrored to the keep-left route's own lane (T12 rules), so the drawing has no
+# bar where they are.
+UNPAINTED_STOP_LINES = {'sl_ring_318', 'sl_ring_342', 'sl_junction_north', 'sl_bottom_road'}
 
 
 @pytest.fixture(scope='module')
@@ -195,6 +197,33 @@ def test_overlay_stop_lines_are_painted_bars_or_listed(snapshot, coverage):
             assert len(runs) == 1, (line['id'], lateral, runs)
             assert runs[0][1] - runs[0][0] == pytest.approx(0.04, abs=0.006), (line['id'], runs)
             assert (runs[0][0] + runs[0][1]) / 2 - 0.05 == pytest.approx(0.0, abs=0.01), line['id']
+
+
+def red_at(asset, x, y):
+    """Whether the drawing is painted red (the bus lane, #ff0000) at a course point."""
+    px = track_paint.MM_PER_PX / 1000.0
+    c, r = int(x / px), int(y / px)
+    b, g, red, a = (int(v) for v in asset.window(c, r, c + 1, r + 1)[0, 0])
+    return a > 200 and red > 200 and g < 80 and b < 80
+
+
+def test_the_overlays_bus_lane_zone_is_the_drawings_red_band(asset, snapshot):
+    zone = next(z for z in snapshot['zones'] if z['kind'] == 'bus_lane')
+    xs, ys = ([p[i] for p in zone['polygon']] for i in (0, 1))
+    assert len(zone['polygon']) == 4 and zone['rules'][0]['params']['allowed'] == 'bus_only'
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    # Red just inside the polygon everywhere but the lane's own white marking (about 0.2 m wide, near
+    # x 9.1 to 9.3), and not red 3 cm outside it on every side.
+    points = [(x0 + 0.01 + k * (x1 - x0 - 0.02) / 40, y0 + 0.01 + m * (y1 - y0 - 0.02) / 8)
+              for k in range(41) for m in range(9)]
+    unpainted = [point for point in points if not red_at(asset, *point)]
+    assert len(unpainted) <= 8 and all(9.0 < x < 9.4 for x, _ in unpainted), unpainted
+    for k in range(41):
+        x = x0 + k * (x1 - x0) / 40
+        assert not red_at(asset, x, y0 - 0.03) and not red_at(asset, x, y1 + 0.03)
+    for m in range(9):
+        y = y0 + m * (y1 - y0) / 8
+        assert not red_at(asset, x0 - 0.03, y) and not red_at(asset, x1 + 0.03, y)
 
 
 def test_overlay_crosswalks_are_the_painted_ones(snapshot, coverage):
