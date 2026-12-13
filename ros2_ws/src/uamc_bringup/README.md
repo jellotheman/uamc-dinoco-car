@@ -1251,9 +1251,11 @@ dependencies in the container with `rosdep` (which pulls `ros-jazzy-nav2-control
 `ros-jazzy-nav2-regulated-pure-pursuit-controller` and `ros-jazzy-usb-cam`, all declared in `package.xml`),
 imports `ros2_ws/pi-drivers.repos` on every run (`rplidar_ros`, and `usb_cam` at the pinned fix commit; an
 existing clone is moved to the pinned commit), builds with `MAKEFLAGS=-j2` and `--executor sequential` (a Pi 5 neither runs out of memory nor
-throttles), and prints a check list: the `apt-cache policy` of those three packages (the apt `ros-jazzy-usb-cam` only supplies dependencies), that the ROS packages resolve
+throttles), compiles through `ccache` (installed in step 1; the cache is `/home/dinoco123/.cache/ccache`, capped at 5 GB, in the
+container home that is a host directory, so it survives a recreated container; `--no-ccache` builds without it, and a build with
+ccache stops with a clear message if ccache is missing from the container), and prints a check list: the `apt-cache policy` of those three packages (the apt `ros-jazzy-usb-cam` only supplies dependencies), that the ROS packages resolve
 (`usb_cam` must resolve to `ros2_ws/install`; `/opt/ros/jazzy` is the apt build with the timestamp bug and fails),
-`ls -l /dev/serial/by-id /dev/v4l/by-id` on the host and in the container, whether `/dev/video0` in the
+`ccache -s` (hit and miss counts), `ls -l /dev/serial/by-id /dev/v4l/by-id` on the host and in the container, whether `/dev/video0` in the
 container is the webcam's by-id node, and whether the two calibration files exist. `--check-only` prints
 only the list. `test_pi_scripts.py` checks both scripts with a fake `docker`.
 

@@ -78,6 +78,37 @@ def test_pi_setup_dry_run_prints_the_whole_plan_without_docker():
     assert 'BUILD_TESTING=OFF' in text
 
 
+CCACHE_DIR_IN_CONTAINER = 'CCACHE_DIR=/home/dinoco123/.cache/ccache'
+
+
+def test_pi_setup_dry_run_builds_with_ccache_by_default():
+    done = run(PI_SETUP, '--dry-run', env={'PATH': '/usr/bin:/bin'})
+    assert done.returncode == 0, done.stderr
+    text = done.stdout
+    assert 'apt-get install -y ccache' in text
+    assert '-DCMAKE_C_COMPILER_LAUNCHER=ccache' in text
+    assert '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache' in text
+    assert CCACHE_DIR_IN_CONTAINER in text and 'CCACHE_MAXSIZE=5G' in text
+    assert 'ccache is not installed in the container' in text
+    assert 'ccache -s' in text + done.stderr
+    # BUILD_TESTING handling is unchanged.
+    assert '-DBUILD_TESTING=OFF' in text
+
+
+def test_pi_setup_no_ccache_builds_as_before():
+    done = run(PI_SETUP, '--dry-run', '--no-ccache', '--with-tests', env={'PATH': '/usr/bin:/bin'})
+    assert done.returncode == 0, done.stderr
+    everything = done.stdout + done.stderr
+    assert 'ccache' not in everything and 'CCACHE' not in everything
+    assert '-DBUILD_TESTING=ON' in done.stdout
+    assert any(line.endswith('--cmake-args -DBUILD_TESTING=ON') for line in done.stdout.splitlines())
+
+
+def test_pi_setup_help_mentions_ccache_and_its_opt_out():
+    helped = run(PI_SETUP, '--help').stdout
+    assert 'ccache' in helped and '--no-ccache' in helped
+
+
 def test_pi_setup_check_only_skips_install_and_build(fake_docker, tmp_path):
     env, log = fake_docker
     by_id = tmp_path / 'dev/v4l/by-id'

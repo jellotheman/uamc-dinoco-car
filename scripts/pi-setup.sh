@@ -7,7 +7,7 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 Usage: ./scripts/pi-setup.sh [--container NAME] [--repo-in-container DIR] [--jobs N]
-                             [--with-tests] [--skip-deps] [--skip-build] [--check-only]
+                             [--with-tests] [--no-ccache] [--skip-deps] [--skip-build] [--check-only]
                              [--dry-run] [--help]
 
 On the Pi host, after `git pull` of the A6-phys branch:
@@ -24,11 +24,14 @@ On the Pi host, after `git pull` of the A6-phys branch:
      overlays them on /opt/ros/jazzy;
   3. builds with `colcon build --symlink-install`, one package at a time and MAKEFLAGS=-jN
      (default N=2) so a Pi 5 neither runs out of memory nor throttles; tests are not built unless
-     --with-tests;
+     --with-tests. The build goes through ccache (installed in step 1; cache in
+     /home/dinoco123/.cache/ccache, capped at 5G, on the host-mounted container home so it
+     survives a recreated container), so a rebuild after a small change or a clean `build/`
+     reuses earlier compiles. --no-ccache builds without it;
   4. prints a check list: apt policy of the Nav2 controller, RPP and usb_cam packages, whether
      the ROS packages resolve (usb_cam must resolve to ros2_ws/install, not /opt/ros/jazzy),
      `ls -l /dev/serial/by-id /dev/v4l/by-id` on the host and in the
-     container, whether /dev/video0 in the container is the webcam's by-id node, and whether the
+     container, ccache's statistics (when ccache is used), whether /dev/video0 in the container is the webcam's by-id node, and whether the
      two calibration files are in the config directory.
 
 Options:
@@ -37,6 +40,7 @@ Options:
                             /home/dinoco123/uamc-dinoco-car).
   --jobs N                  make parallelism for the build (default 2).
   --with-tests              Build with BUILD_TESTING=ON (slower; the default turns it off).
+  --no-ccache               Build without ccache, and do not install it.
   --skip-deps               Skip steps 1 and 2.
   --skip-build              Skip step 3.
   --check-only              Only print the check list (same as --skip-deps --skip-build).
@@ -53,9 +57,13 @@ container=uamc-jazzy
 repo=/home/dinoco123/uamc-dinoco-car
 jobs=2
 with_tests=0
+use_ccache=1
 skip_deps=0
 skip_build=0
 dry_run=0
+# ccache lives under the container home, a host directory, so it survives a recreated container.
+ccache_dir=/home/dinoco123/.cache/ccache
+ccache_size=5G
 # Overridable for tests: where the host's device nodes are.
 dev_root=${UAMC_DEV_ROOT:-/dev}
 
@@ -67,6 +75,7 @@ while (( $# > 0 )); do
       [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*$ ]] || { echo '--jobs requires a positive integer.' >&2; exit 2; }
       jobs=$2; shift 2 ;;
     --with-tests) with_tests=1; shift ;;
+    --no-ccache) use_ccache=0; shift ;;
     --skip-deps) skip_deps=1; shift ;;
     --skip-build) skip_build=1; shift ;;
     --check-only) skip_deps=1; skip_build=1; shift ;;
@@ -124,6 +133,9 @@ if (( ! skip_deps )); then
   echo '== 1. Dependencies (as root in the container; the first run takes several minutes)'
   in_container root 'apt-get update && apt-get install -y python3-vcstool python3-colcon-common-extensions python3-rosdep git' \
     || problem 'apt-get install of the build tools failed'
+  if (( use_ccache )); then
+    in_container root 'apt-get install -y ccache' || problem 'apt-get install of ccache failed'
+  fi
   in_container root '[[ -f /etc/ros/rosdep/sources.list.d/20-default.list ]] || rosdep init; rosdep update --rosdistro jazzy' \
     || problem 'rosdep init/update failed'
   in_container root 'cd ros2_ws && rosdep install --from-paths src --ignore-src --rosdistro jazzy -y' \
@@ -138,8 +150,13 @@ if (( ! skip_build )); then
   echo "== 3. Build (MAKEFLAGS=-j$jobs, one package at a time)"
   testing=OFF
   (( with_tests )) && testing=ON
-  in_container user "cd ros2_ws && MAKEFLAGS=-j$jobs colcon build --symlink-install --executor sequential --cmake-args -DBUILD_TESTING=$testing" \
-    || problem 'colcon build failed'
+  if (( use_ccache )); then
+    in_container user "command -v ccache >/dev/null || { echo 'ccache is not installed in the container: run without --skip-deps, or pass --no-ccache' >&2; exit 1; }; export CCACHE_DIR=$ccache_dir CCACHE_MAXSIZE=$ccache_size && mkdir -p \$CCACHE_DIR && cd ros2_ws && MAKEFLAGS=-j$jobs colcon build --symlink-install --executor sequential --cmake-args -DBUILD_TESTING=$testing -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache" \
+      || problem 'colcon build failed (with ccache)'
+  else
+    in_container user "cd ros2_ws && MAKEFLAGS=-j$jobs colcon build --symlink-install --executor sequential --cmake-args -DBUILD_TESTING=$testing" \
+      || problem 'colcon build failed'
+  fi
 fi
 
 echo '== Check list'
@@ -176,6 +193,15 @@ for package in "${ros_packages[@]}"; do
     problem "ros: package $package does not resolve in the container (build not done or incomplete)"
   fi
 done
+
+if (( use_ccache )); then
+  echo "-- ccache -s (container, cache $ccache_dir)"
+  if (( dry_run )); then
+    container_output "CCACHE_DIR=$ccache_dir ccache -s" >/dev/null
+  else
+    container_output "CCACHE_DIR=$ccache_dir ccache -s" || echo '(ccache is not installed in the container, or has no statistics yet)'
+  fi
+fi
 
 echo '-- ls -l /dev/serial/by-id /dev/v4l/by-id (host)'
 ls -l "$dev_root/serial/by-id" "$dev_root/v4l/by-id" 2>&1 || true

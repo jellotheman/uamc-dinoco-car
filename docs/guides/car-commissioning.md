@@ -140,7 +140,9 @@ switch the car on with the cutoff pressed. **I** then do the following:
    (`uamc_course`, `uamc_task`, `uamc_localization`, `uamc_sim_guard`) and new dependencies, such
    as `yaml-cpp`, `tinyxml2`, `libssl-dev`, `vision_msgs` and the `gz` vendor packages of
    `uamc_sim`. So `rosdep` installs more and the build takes longer than T7's 4 minutes. A
-   failure names the package. If `rosdep` fails on a package that only the simulator needs,
+   failure names the package. The build goes through ccache (installed by the script; cache in the
+   container home, so it survives a recreated container), so the first build is the slow one and later
+   rebuilds reuse its compiles; `--no-ccache` turns it off. If `rosdep` fails on a package that only the simulator needs,
    I report it before working round it.
 3. `pi-setup.sh --check-only` must show:
    - `usb_cam` resolving to `ros2_ws/install`, not `/opt/ros/jazzy` (F3);
@@ -288,7 +290,10 @@ The profile reads `camera_calibration.yaml` and `actuator_calibration.yaml` from
    `mounts.camera_link`, with new provenance, and commit on `increment-3`.
 2. With your OK I push. On the Pi host: `git pull`. Then build only that package:
    `docker exec uamc-jazzy bash -c 'source /opt/ros/jazzy/setup.bash && cd ros2_ws && MAKEFLAGS=-j2
-   colcon build --symlink-install --packages-select uamc_bringup'`.
+   colcon build --symlink-install --packages-select uamc_bringup'`. (`pi-setup.sh` builds through ccache; to
+   use the same cache here, run `export CCACHE_DIR=/home/dinoco123/.cache/ccache` first and add
+   `-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache` after `--cmake-args`, or
+   just run `./scripts/pi-setup.sh --skip-deps`.)
 3. `./scripts/pi-setup.sh --check-only` now shows both calibration files.
 
 A rebuild of only the changed packages takes minutes. Building for the Pi's ARM64 on the laptop
