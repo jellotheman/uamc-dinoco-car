@@ -41,6 +41,8 @@ another. 4. Stated fallback: run a failing case alone once, then fix within
 the group or revert it. 5. No group waits silently on a decision. 6. New
 features are data-gated, so tasks that do not declare them run today's path.
 
+**How to work on these steps** (who plans, who builds, logging, merging, shared worktree): see [Working method for Track B](#working-method-for-track-b-2026-12-13) at the end of this file. Read it before starting or resuming any step.
+
 Checks follow the [cheap-check ladder](../../wiki/2026-12-13-sim-feedback-speed.md):
 a change's own unit test first, then `--incremental` package tests, then the
 named sim cases on one reused install. The full gate runs once, at B14.
@@ -788,3 +790,103 @@ pedestrian point lies inside its zone for all three route crosswalks
 `test-sim.sh course` on the merged branch, pass (87 s). **Unverified:** the
 LiDAR returning the pedestrian in Gazebo; the first scenario that places it
 (B7 to B9) proves it. The worker wrote tests alongside the code, not red first.
+
+## Working method for Track B (2026-12-13)
+
+The user's standing instructions for working on this plan, collected in one
+place so a compaction or handoff carries them. Newer instructions are added
+here with a date.
+
+**Roles.**
+
+- The main session is the coordinator (chief of staff). It briefs subagents,
+  reviews their branches, merges, runs the sims and records results. It never
+  nests a coordinator inside a worker.
+- **Each B step has two subagents** (2026-12-13):
+  1. **A planner on Opus** writes the step's task plan:
+     `docs/development/plans/YYYY-MM-DD-bN-topic.md`, in the style of the
+     A3 to A6 task plans. It covers tickets, the files each touches, the
+     failing test or identity check written first, the exact test command,
+     and the fallback. It adds a row to the plans README table and commits
+     the plan on its own.
+  2. **An implementer on Sonnet** follows that plan. It ticks each item as
+     it lands and stops to report if an item turns out to change behaviour
+     or to be bigger than planned.
+- Opus is also used for code reviews. Docs passes and fixers use Sonnet.
+- **Every brief** gives context pointers and lets the worker find the
+  details itself:
+  - AGENTS.md, README.md, docs/README.md and the package READMEs;
+  - this plan's Current plan row and its group row;
+  - the review and scenario-trace entries.
+
+  It names the skills (`codebase-design`, `tdd`, `diagnosing-bugs`,
+  `writing-for-agents`) and Context7 for library APIs. It names the exact
+  test command for the change.
+
+**Branches and the shared worktree.**
+
+- Each worker gets its own git worktree and branch from `increment-3`. The
+  coordinator merges it into `increment-3`, then removes the worktree and the
+  branch.
+- Steps that edit the same files run one after another (rule 3). Disjoint
+  steps run in parallel.
+- `/home/sreer/projects/uamc-increment-3` is shared with the car
+  commissioning session (Track A). Never stage, revert, stash or reformat its
+  files. Commit with explicit paths only.
+- If its uncommitted files block a merge, ask the user to have them
+  committed. Then rerun the step's identity test on the merged result.
+- Never push without the user's approval. Approval covers one push only.
+
+**Machine and runs.**
+
+- At most one build or one Gazebo at a time:
+  - Parallel workers build only their own packages, with `UAMC_BUILD_JOBS=2`
+    and `--ctest-jobs 2`.
+  - A Python-only worker reuses an existing install
+    (`~/.cache/uamc-ros-ws/<hash>/install`), puts its source first on
+    `PYTHONPATH`, and does not build.
+  - Workers never run Gazebo. The coordinator runs the sims after merging,
+    one at a time, on ROS domain 50 (never 97), and stops the daemon after.
+- **Every run is visible to the user:**
+  - Every build, test, sim, rescore and pytest goes through
+    `./scripts/run-logged.sh LOG COMMAND...`, with LOG at
+    `~/.local/state/uamc/runs/HHMM-<step>-<what>.log`.
+  - The user watches with `tail -F ~/.local/state/uamc/runs/*.log`.
+  - Never start watcher, polling or `until pgrep` loops. Use one background
+    task per run, which notifies when it exits.
+- **Checks match the change size:**
+  - a change's own unit test first;
+  - then `--incremental` tests of the touched packages;
+  - then the step's named sim cases on one reused install;
+  - the full gate only at B14.
+- **Failures:**
+  - Run a failing case alone once to tell load from a real failure. The user
+    may waive this rerun.
+  - Record known flakes without chasing them:
+    - `ekf_synthetic_test` under load;
+    - `test_terminal_continuity` and `mission_authority_contract_test` in
+      the parallel pass;
+    - Basic `stale` and `prohibited` receipt timing;
+    - the authority join blip;
+    - the recorder starting without the perception topics ("Recorder
+      missing, stale or blocked"), which still needs an owner before B14.
+  - Known red, accepted by the user for now: `route_reference_config_test`.
+    The car's measured radius is 0.592 m, while the course reference is
+    drawn at 0.411 m.
+- **Evidence and identity checks:**
+  - Evidence goes in
+    `~/.local/state/uamc/rewrite-delivery/increment-03-evidence/<step>/`.
+  - The B1 `score.json` files are the identity baseline. Rescore a recording
+    offline with the speed-wiki recipe (§2) instead of rerunning a sim
+    whenever the question is about the scorer.
+
+**Records and reports.**
+
+- Each step's result is appended to this file as a dated section, with its
+  commits, checks and anything unverified. Earlier text is never deleted;
+  superseded text is marked.
+- Reports to the user are short: the outcome first, then any decision
+  needed, in plain words. They say what is sim-only and what is on the car,
+  and end with a list of every check run and its result.
+- Qualification and Basic behaviour do not change, the speed does not
+  increase, and nothing in Track B counts as physical evidence.
