@@ -178,6 +178,9 @@ std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Ove
     const std::string what = "stop line '" + s.id + "'";
     check_edge(s.edge, what);
     check_offset(s.edge, s.offset_m, 0.0, what);
+    if (!s.zone.empty() && !zones.count(s.zone)) {
+      problem("overlay.unknown_ref", what + " refers to zone '" + s.zone + "', which is not defined");
+    }
     stop_lines.insert(s.id);
   }
   for (const auto & s : overlay.signals) {

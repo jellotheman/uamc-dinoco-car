@@ -133,6 +133,8 @@ public:
       if (task_->has_handler(kinds::Crosswalk)) {
         crosswalk_bindings_ = crosswalk_routes(*route_->course, *route_->path);
       }
+      // A stop line on the route is honoured by every route task (no kind is listed for it).
+      stop_line_bindings_ = stop_line_routes(*route_->course, *route_->path);
       if (route_id_.empty() || (signal_rules && !signal_binding_) ||
         (roundabout_rules && !roundabout_binding_))
       {
@@ -381,6 +383,11 @@ private:
       steps.push_back({kinds::Crosswalk, i, crosswalk_bindings_[i].line.route_s_m, hold_s});
       yield_zone_ids_.push_back(crosswalk_bindings_[i].zone_id);
     }
+    for (std::size_t i = 0; i < stop_line_bindings_.size(); ++i) {
+      const double hold_s = hold_short(stop_line_bindings_[i].line);
+      steps.push_back({kinds::StopLine, i, stop_line_bindings_[i].line.route_s_m, hold_s});
+      yield_zone_ids_.push_back(stop_line_bindings_[i].zone_id);
+    }
     if (parking_binding_) {
       // Where the parking handler begins: the front bumper by which the bay must have been seen.
       const double inspect_m = parking_binding_->inspect_s_m + footprint_front_m_;
@@ -399,7 +406,9 @@ private:
     if (task_->has_handler(kinds::RouteFinish)) {
       steps.push_back({kinds::RouteFinish, 0, route_->path->length()});
     }
-    route_sequence_ = route_sequence(task_->handlers, std::move(steps));
+    auto listed = task_->handlers;
+    listed.push_back(kinds::StopLine);  // stop lines on the route are honoured by every route task
+    route_sequence_ = route_sequence(listed, std::move(steps));
   }
 
   // The parking task's assigned bay, maneuver tuning and its own reverse tracker (a pure pursuit
@@ -604,6 +613,11 @@ private:
             const auto & crossing = crosswalk_bindings_.at(route_sequence_[step].binding);
             return std::make_unique<YieldHandler>(kCrosswalkYield, crossing.line, crossing.zone_id,
               stop_distance_m, cruise, footprint_front_m_, timeout_ns, kCrosswalkReleaseWindowM);
+          }
+          if (kind == kinds::StopLine) {
+            const auto & stop = stop_line_bindings_.at(route_sequence_[step].binding);
+            return std::make_unique<YieldHandler>(kStopLineYield, stop.line, stop.zone_id,
+              stop_distance_m, cruise, footprint_front_m_, timeout_ns, 0.0, true);
           }
           if (kind == kinds::Signal) {
             return std::make_unique<SignalHandler>(signal_binding_->line, stop_distance_m, cruise,
@@ -1180,6 +1194,7 @@ private:
   std::optional<SignalRoute> signal_binding_;
   std::optional<RoundaboutRoute> roundabout_binding_;
   std::vector<CrosswalkRoute> crosswalk_bindings_;
+  std::vector<StopLineRoute> stop_line_bindings_;
   // The route task's handlers in route order (T12), and the zones its yield handlers read.
   std::vector<RouteStep> route_sequence_;
   std::vector<std::string> yield_zone_ids_;

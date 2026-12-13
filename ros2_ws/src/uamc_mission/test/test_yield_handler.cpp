@@ -246,3 +246,119 @@ TEST(YieldHandler, WithoutAReleaseWindowTheDecisionIsMadeAfreshEveryTick)
   EXPECT_EQ(handler.propose(at(2.4, t4), zone(Coverage::Occupied, t4)).hold, HoldDirective::Wait);
 }
 }  // namespace uamc
+
+// --- Stop lines mean stop (T12 rules, REQ-BASIC-01) -------------------------------------------
+
+namespace uamc
+{
+namespace
+{
+// A stop line 1.0 m along: the shared yield rule with a full stop first, on the junction's zone.
+YieldHandler stop_line()
+{
+  return YieldHandler(kStopLineYield, {uamc_course::StopRule::Stop, 1.0}, "z_cw", 0.52, 0.16, 0.30,
+           350'000'000, 0.0, true);
+}
+
+HandlerInput held_at(double along, std::int64_t now, std::int64_t hold_started)
+{
+  return HandlerInput{now, hold_started, RouteCursor{0, 0.0, along, 2}, along};
+}
+}  // namespace
+
+TEST(StopLineYield, AClearJunctionStillNeedsAFullStopFirst)
+{
+  auto handler = stop_line();
+  // Approaching, it cruises; at the hold point a clear junction does not let it roll through.
+  EXPECT_EQ(handler.propose(at(0.0), zone(Coverage::Clear)).hold, HoldDirective::ReleaseWhenStopped);
+  const auto proposal = handler.propose(at(0.35), zone(Coverage::Clear));
+  EXPECT_EQ(proposal.hold, HoldDirective::Wait);
+  EXPECT_STREQ(proposal.handler.c_str(), "stop_line");
+  EXPECT_STREQ(proposal.narrative.activity, "waiting_stop_line");
+  // Once the hold is in force, a clear view from before the hold began is not enough...
+  EXPECT_EQ(handler.propose(held_at(0.36, kNow + 200'000'000, kNow + 100'000'000),
+    zone(Coverage::Clear, kNow)).hold, HoldDirective::Wait);
+  // ...a fresh one taken during the hold asks the hold engine for release after its measured
+  // standstill dwell.
+  const auto later = kNow + 300'000'000;
+  EXPECT_EQ(handler.propose(held_at(0.36, later, kNow + 100'000'000), zone(Coverage::Clear, later)).hold,
+    HoldDirective::ReleaseWhenStopped);
+}
+
+TEST(StopLineYield, ItStopsWithAMeasuredStandstillThenCrossesWithoutStoppingAgain)
+{
+  TaskRunner<RouteEvidence> runner("stop", {"stop_line"},
+    [](std::string_view, double, std::size_t) {return std::make_unique<YieldHandler>(stop_line());},
+    0.16, 0.015, 0.45);
+  auto now = kNow;
+  // Arriving at the hold point at speed with the junction clear: a hold begins.
+  EXPECT_EQ(runner.tick(now, RouteCursor{0, 0.0, 0.35, 2}, 0.35, zone(Coverage::Clear, now),
+    MeasuredMotion{now, 0.12}, 0.0).outcome.state, TaskState::Hold);
+  // It only travels after the standstill dwell (0.45 s at or below 0.015 m/s).
+  std::int64_t travel_ns = 0;
+  for (int i = 0; i < 20 && !travel_ns; ++i) {
+    now += 100'000'000;
+    const double speed = i < 3 ? 0.05 : 0.0;
+    runner.observe_motion(MeasuredMotion{now, speed}, true);
+    if (runner.tick(now, RouteCursor{0, 0.0, 0.37, 2}, 0.37, zone(Coverage::Clear, now),
+      MeasuredMotion{now, speed}, 0.0).outcome.state == TaskState::Travel)
+    {
+      travel_ns = now;
+    }
+  }
+  ASSERT_GT(travel_ns, 0);
+  EXPECT_GE(travel_ns - (kNow + 400'000'000), 450'000'000);  // standing still from the 4th tick
+  // Moving off through the hold point on a clear junction: no second stop.
+  for (int i = 0; i < 3; ++i) {
+    now += 100'000'000;
+    runner.observe_motion(MeasuredMotion{now, 0.08}, true);
+    EXPECT_EQ(runner.tick(now, RouteCursor{0, 0.0, 0.38 + 0.01 * i, 2}, 0.38 + 0.01 * i,
+      zone(Coverage::Clear, now), MeasuredMotion{now, 0.08}, 0.0).outcome.state, TaskState::Travel);
+  }
+}
+
+TEST(StopLineYield, AfterTheStopAnOccupiedJunctionHoldsUntilItClears)
+{
+  auto handler = stop_line();
+  handler.propose(at(0.35), zone(Coverage::Clear));
+  const auto hold = kNow + 100'000'000;
+  EXPECT_EQ(handler.propose(held_at(0.36, hold + 100'000'000, hold), zone(Coverage::Occupied, hold)).hold,
+    HoldDirective::Wait);
+  EXPECT_EQ(handler.propose(held_at(0.36, hold + 900'000'000, hold),
+    zone(Coverage::Clear, hold + 900'000'000)).hold, HoldDirective::ReleaseWhenStopped);
+}
+
+TEST(StopLineRoute, BindsEveryStopKindLineOnTheRouteToItsZone)
+{
+  auto overlay = uamc_course::load_overlay_file(kData + "/practice_intermediate_section_overlay.yaml");
+  const auto build = [&]() {
+      return uamc_course::CourseSnapshot::build(
+        uamc_course::load_graphml_file(kData + "/Competition_track_graph.graphml"), overlay);
+    };
+  const auto course = build();
+  const auto path = uamc_course::plan_route_reference(
+    *course, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{}, nullptr);
+  // The drawing has no stop bar on the route's approaches: the signal and yield lines are not stops.
+  EXPECT_TRUE(stop_line_routes(*course, *path).empty());
+
+  // A stop line on the route (the east road, past the junction) binds to the zone it names.
+  overlay.stop_lines.push_back({"sl_test", 1281, 0.05, "stop", "z_junction_north_exit"});
+  const auto with_stop = build();
+  const auto stop_path = uamc_course::plan_route_reference(
+    *with_stop, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{}, nullptr);
+  const auto stops = stop_line_routes(*with_stop, *stop_path);
+  ASSERT_EQ(stops.size(), 1U);
+  EXPECT_EQ(stops[0].line_id, "sl_test");
+  EXPECT_EQ(stops[0].zone_id, "z_junction_north_exit");
+  EXPECT_EQ(stops[0].line.rule, uamc_course::StopRule::Stop);
+  const auto crosswalks = crosswalk_routes(*with_stop, *stop_path);
+  EXPECT_LT(stops[0].line.route_s_m, crosswalks[1].line.route_s_m);  // before cw_east_road
+
+  // A stop line with no zone to check its junction in cannot be bound: refused.
+  overlay.stop_lines.back().zone.clear();
+  const auto unobserved = build();
+  const auto unobserved_path = uamc_course::plan_route_reference(
+    *unobserved, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{}, nullptr);
+  EXPECT_THROW(stop_line_routes(*unobserved, *unobserved_path), std::invalid_argument);
+}
+}  // namespace uamc

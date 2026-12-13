@@ -843,6 +843,24 @@ TEST(OverlayValidation, ACrosswalkNamesTheZoneItsCrossingIsObservedIn)
     "crosswalks:\n  - {id: cw, edge: 1073, offset_m: 0.1, length_m: 0.3}\n").crosswalks[0].zone.empty());
 }
 
+TEST(OverlayValidation, AStopLineNamesTheZoneItsJunctionIsObservedIn)
+{
+  // T12 rules: a route task stops at a stop line, then goes when its conflict area is seen clear,
+  // through the zone named on the line as on a crosswalk. The zone must exist.
+  const auto named = overlay_from(
+    "stop_lines:\n  - {id: sl, edge: 1073, offset_m: 0.1, kind: stop, zone: z_junction}\n"
+    "zones:\n  - {id: z_junction, kind: junction, polygon: [[0, 0], [1, 0], [1, 1]],\n"
+    "     rules: [{type: require_clear}]}\n");
+  ASSERT_EQ(named.stop_lines.size(), 1U);
+  EXPECT_EQ(named.stop_lines[0].zone, "z_junction");
+  EXPECT_TRUE(issues_of_build(real_graph(), named).empty());
+  const auto missing = overlay_from(
+    "stop_lines:\n  - {id: sl, edge: 1073, offset_m: 0.1, kind: stop, zone: nozone}\n");
+  EXPECT_TRUE(has_code(issues_of_build(real_graph(), missing), "overlay.unknown_ref"));
+  EXPECT_TRUE(overlay_from(
+    "stop_lines:\n  - {id: sl, edge: 1073, offset_m: 0.1, kind: stop}\n").stop_lines[0].zone.empty());
+}
+
 TEST(OverlayValidation, GraphPinMismatchIsReported)
 {
   auto overlay = minimal_overlay(TrafficSide::KeepRight);

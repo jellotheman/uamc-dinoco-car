@@ -35,6 +35,10 @@ starts:
 # 2.884) and a 4 cm transverse bar (centre y 2.941) between it and the junction:
 # the stop line is that bar, so in keep-left a car crosses the crosswalk first
 # (the drawing's bar is the crosswalk's own bar for keep-right traffic, D10).
+# No `kind: stop` line (T12 rules): along the route the drawing's solid bars at junctions without a
+# light are keep-right approach bars, which the keep-left route crosses only when leaving the junction
+# (loop road near (16.17, 3.99), Cuza Voda lane (15.32, 4.52), ring arm (16.25, 9.55), bottom road
+# (14.78, 0.93)). A stop line names the zone its junction is observed in (`zone`), as a crosswalk does.
 stop_lines:
   - {id: sl_junction_south, edge: 1069, offset_m: 0.26, kind: signal}
   - {id: sl_ring_342, edge: 1366, offset_m: 0.30, kind: yield}

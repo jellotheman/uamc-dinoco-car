@@ -37,11 +37,22 @@ Proposal YieldHandler::propose(const HandlerInput & input, const RouteEvidence &
       released_ = false;
     }
   }
+  // A stop line: a full stop at the hold point before the yield rule may let the car go.
+  bool stopping = false;
+  if (full_stop_ && !stopped_ && !entered_ && at_hold_point) {
+    if (input.hold_started_ns) {
+      stop_hold_ns_ = *input.hold_started_ns;
+    } else if (stop_hold_ns_) {
+      stopped_ = true;  // the hold engine released the hold after its measured standstill
+    }
+    stopping = !stopped_ && !(stop_hold_ns_ && fresh &&
+      zone.coverage == uamc_assessment::Coverage::Clear && zone.stamp_ns >= *stop_hold_ns_);
+  }
   Proposal proposal;
   proposal.handler = id();
   proposal.kind = kind();
   proposal.phase = wording_.phase;
-  if (!entered_ && (!route_valid || !target.distance_m || (at_hold_point && !released_))) {
+  if (!entered_ && (!route_valid || !target.distance_m || (at_hold_point && (!released_ || stopping)))) {
     proposal.hold = HoldDirective::Wait;
     proposal.narrative = route_valid ? wording_.waiting :
       Narrative{"waiting_route", "Waiting for route position"};

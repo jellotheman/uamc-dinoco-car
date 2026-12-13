@@ -36,6 +36,28 @@ inline constexpr double kCrosswalkReleaseWindowM = 1.5;
 inline constexpr YieldWording kCrosswalkYield{"crosswalk", "approach_crosswalk",
   {"waiting_crosswalk", "Waiting for the crosswalk to clear"},
   {"approach_crosswalk", "Crossing the crosswalk"}};
+
+// One pass of the route over a stop line of kind `stop` (T12 rules): the line on the route, and the
+// overlay zone its junction or conflict area is observed in.
+struct StopLineRoute
+{
+  ExpectedStop line;
+  std::string line_id;
+  std::string zone_id;
+};
+
+// Every `stop` line the route passes, each pass once, in route order, bound to the zone the line
+// names, as the crosswalks are. Signal and yield lines are not stops: their own rules bind them.
+// Throws std::invalid_argument for a stop line on the route that names no zone, or one with no
+// polygon to observe: the car cannot check a junction it cannot observe.
+std::vector<StopLineRoute> stop_line_routes(
+  const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path);
+
+// Stop lines mean stop (REQ-BASIC-01 on a route): the shared yield-to-zone rule (`YieldHandler`)
+// with a full stop first, on the line and its zone. A confirmed sign stays a cross-check only.
+inline constexpr YieldWording kStopLineYield{"stop_line", "approach_stop_line",
+  {"waiting_stop_line", "Stopped at the stop line; waiting for the junction to clear"},
+  {"approach_stop_line", "Crossing the stop line"}};
 }  // namespace uamc
 
 #endif  // UAMC_MISSION__CROSSWALK_ROUTE_HPP_

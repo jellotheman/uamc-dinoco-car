@@ -147,7 +147,7 @@ std::string snapshot_to_json(const CourseSnapshot & course)
     });
   list(j, "stop_lines", o.stop_lines, [&](const StopLine & s) {
       j.field("id", s.id).field("edge", static_cast<int>(s.edge))
-      .field("offset_m", s.offset_m).field("kind", s.kind);
+      .field("offset_m", s.offset_m).field("kind", s.kind).field("zone", s.zone);
     });
   list(j, "signals", o.signals, [&](const Signal & s) {
       j.field("id", s.id).field("stop_line", s.stop_line);

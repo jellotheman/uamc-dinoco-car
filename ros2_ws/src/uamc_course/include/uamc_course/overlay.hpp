@@ -39,6 +39,10 @@ struct StopLine
   EdgeId edge = 0;
   double offset_m = 0.0;
   std::string kind;
+  /// Optional zone the line's junction or conflict area is observed in (T12 rules): a route task
+  /// stops at a `stop` line, then goes when this zone is seen clear, as it yields to a crosswalk
+  /// through the crosswalk's `zone`. Empty: no route task binds the line to a conflict area.
+  std::string zone;
 };
 
 struct SignalMovement

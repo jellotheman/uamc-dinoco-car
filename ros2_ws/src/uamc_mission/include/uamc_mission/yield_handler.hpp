@@ -2,6 +2,7 @@
 #define UAMC_MISSION__YIELD_HANDLER_HPP_
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "uamc_mission/rule_handler.hpp"
@@ -38,6 +39,10 @@ struct YieldWording
 //     and the stop distance at cruise. Without a window (the roundabout) nothing is kept: every
 //     tick it goes only on a fresh clear view;
 //   - once the front reaches the line it never holds again, and hands on.
+// With `full_stop` (a stop line, REQ-BASIC-01; T12 rules) the car first comes to a full stop at the
+// hold point whatever the zone shows: it holds until the hold engine's hold is in force, goes only on
+// a fresh clear view taken during that hold (the engine then releases after its measured standstill
+// dwell), and after that stop yields as above without a window.
 // It holds for a route position while the route is not localised. Pure logic, stepped with injected
 // time.
 class YieldHandler : public RuleHandler<RouteEvidence>
@@ -45,10 +50,11 @@ class YieldHandler : public RuleHandler<RouteEvidence>
 public:
   YieldHandler(const YieldWording & wording, ExpectedStop line, std::string zone_id,
     double stop_distance_m, double cruise_mps, double footprint_front_m,
-    std::int64_t evidence_timeout_ns, double release_window_m = 0.0)
+    std::int64_t evidence_timeout_ns, double release_window_m = 0.0, bool full_stop = false)
   : wording_(wording), line_(line), zone_id_(std::move(zone_id)), stop_distance_m_(stop_distance_m),
     cruise_mps_(cruise_mps), footprint_front_m_(footprint_front_m),
-    evidence_timeout_ns_(evidence_timeout_ns), release_window_m_(release_window_m) {}
+    evidence_timeout_ns_(evidence_timeout_ns), release_window_m_(release_window_m),
+    full_stop_(full_stop) {}
   const char * id() const override {return wording_.id;}
   HandlerKind kind() const override {return HandlerKind::Constraint;}
   Proposal propose(const HandlerInput & input, const RouteEvidence & evidence) override;
@@ -68,6 +74,10 @@ private:
   bool released_{false};
   std::int64_t release_stamp_ns_{0};
   bool entered_{false};
+  bool full_stop_;
+  // The full stop: when the hold at the hold point began, and whether the engine has released it.
+  std::optional<std::int64_t> stop_hold_ns_;
+  bool stopped_{false};
 };
 }  // namespace uamc
 

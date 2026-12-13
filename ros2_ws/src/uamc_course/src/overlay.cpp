@@ -240,7 +240,7 @@ Overlay parse_overlay(const std::string & text, const std::string & label)
     });
 
   each_item(root, "stop_lines", reader, [&](const YAML::Node & n, const std::string & path) {
-      if (!reader.map_with_keys(n, path, {"id", "edge", "offset_m", "kind"})) {return;}
+      if (!reader.map_with_keys(n, path, {"id", "edge", "offset_m", "kind", "zone"})) {return;}
       StopLine s;
       reader.required(n, "id", path, s.id);
       reader.required(n, "edge", path, s.edge);
@@ -248,6 +248,7 @@ Overlay parse_overlay(const std::string & text, const std::string & label)
       if (reader.required(n, "kind", path, s.kind)) {
         reader.one_of(s.kind, {"stop", "yield", "signal"}, path, "kind");  // = StopRule
       }
+      reader.optional(n, "zone", path, s.zone);
       overlay.stop_lines.push_back(std::move(s));
     });
 
