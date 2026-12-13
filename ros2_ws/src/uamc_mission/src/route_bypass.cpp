@@ -72,6 +72,29 @@ std::vector<BypassStretch> bypass_stretches(
   return result;
 }
 
+std::optional<Proposal> lane_obstacle_hold(
+  const std::vector<BypassStretch> & stretches, double along_m, std::optional<double> contact_m,
+  double hold_distance_m)
+{
+  if (!contact_m || !std::isfinite(*contact_m) || *contact_m > hold_distance_m ||
+    !std::isfinite(along_m))
+  {
+    return std::nullopt;
+  }
+  for (const auto & stretch : stretches) {
+    if (along_m >= stretch.begin_s_m && along_m <= stretch.end_s_m) {
+      return std::nullopt;
+    }
+  }
+  Proposal proposal;
+  proposal.handler = "lane_obstacle";
+  proposal.kind = HandlerKind::Constraint;
+  proposal.phase = "lane_obstacle";
+  proposal.hold = HoldDirective::Wait;
+  proposal.narrative = {"waiting_obstacle", "Obstacle in the lane outside a bypass stretch"};
+  return proposal;
+}
+
 void refuse_crossings_in_bypass(
   const std::vector<RouteStep> & steps, const std::vector<BypassStretch> & stretches)
 {

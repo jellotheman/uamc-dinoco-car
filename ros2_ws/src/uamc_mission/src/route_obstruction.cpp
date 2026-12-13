@@ -71,6 +71,33 @@ uamc_assessment::ScanTransform RouteObstruction::scan_transform(
       {basis[2][0], basis[2][1], basis[2][2]}}}};
 }
 
+std::optional<double> RouteObstruction::lane_contact(
+  std::int64_t now_ns, double curvature, double horizon_m)
+{
+  if (!std::isfinite(curvature) || !scan_.current(now_ns, config_.sensor_timeout_s) ||
+    (*scan_.value)->header.frame_id.empty() || (*scan_.value)->ranges.empty())
+  {
+    return std::nullopt;
+  }
+  const auto & scan = **scan_.value;
+  uamc_assessment::ScanTransform base_from_scan;
+  try {
+    base_from_scan = scan_transform(scan);
+  } catch (const tf2::TransformException &) {
+    return std::nullopt;
+  }
+  const uamc_assessment::Scan ranges{scan.angle_min, scan.angle_increment, scan.range_min,
+    scan.range_max, scan.ranges};
+  const auto swept = uamc_assessment::assess(
+    ranges, base_from_scan, config_.footprint, curvature, horizon_m);
+  if (swept.coverage == Coverage::Occupied && std::isfinite(swept.contact_travel_m) &&
+    swept.contact_travel_m > 0.0)
+  {
+    return swept.contact_travel_m;
+  }
+  return std::nullopt;
+}
+
 void RouteObstruction::observe(
   std::int64_t now_ns, double route_s_m, const std::optional<MeasuredMotion> & motion,
   const RouteBypassHandler & live, RouteEvidence & evidence)

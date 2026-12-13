@@ -31,6 +31,13 @@ struct BypassStretch
 std::vector<BypassStretch> bypass_stretches(
   const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path);
 
+// S-16 (B7): an obstacle in the lane within `hold_distance_m` (the swept contact) while the car is
+// outside every bypass stretch holds the run with a reason, as a standing constraint beside the live
+// handlers. Inside a stretch the bypass handler owns the obstacle. Empty otherwise.
+std::optional<Proposal> lane_obstacle_hold(
+  const std::vector<BypassStretch> & stretches, double along_m, std::optional<double> contact_m,
+  double hold_distance_m);
+
 // Throws std::invalid_argument when a signal, roundabout, crosswalk or stop line step's line
 // (`s_m`) or stop point (`hold_s_m`) lies within a bypass stretch [begin_s_m, end_s_m]. The runner
 // makes steps live one after another, so it would not be live while the bypass is (S-17).

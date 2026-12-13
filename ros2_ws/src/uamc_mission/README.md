@@ -103,6 +103,14 @@ off the 6 m window, a grid older than `route_bypass_costmap_timeout_s`
 return". The scan still gives the obstacle contact and the return check.
 Authority keeps its own scan check.
 
+**Obstacle outside a bypass stretch (B7, S-16).** In a task with a route
+bypass, an obstacle within the hold distance (0.5 m), swept along the lane
+steering's arc, holds the run outside every bypass stretch. It does not
+apply while parking stops or reverses. The reason is "Obstacle in the lane
+outside a bypass stretch" (handler `lane_obstacle`, a standing constraint
+passed to `TaskRunner::tick`). The hold releases when the obstacle goes.
+Other route tasks still rely on authority's scan veto.
+
 ### Parking (sim only, T11)
 
 `parking` drives the course route to its bay (`parking_bay` parameter, the overlay's `bay_s2`) with one

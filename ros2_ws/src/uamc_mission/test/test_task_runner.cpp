@@ -213,5 +213,32 @@ TEST(TaskRunner, HandlersSeeTheHoldInForceAndTheirPosition)
   EXPECT_EQ(handler.last_input.hold_started_ns, 100'000'000);
   EXPECT_DOUBLE_EQ(handler.last_input.along_track_m, 0.3);
 }
+
+// S-16: a standing proposal from the task adapter joins the arbiter after the live handlers, so its
+// hold and reason are recorded; ties still go to the handlers.
+TEST(TaskRunner, AStandingProposalJoinsAfterTheHandlersAndCanHoldWithItsReason)
+{
+  Proposal standing;
+  standing.handler = "lane_obstacle";
+  standing.hold = HoldDirective::Wait;
+  standing.narrative = {"waiting_obstacle", "Obstacle in the lane outside a bypass stretch"};
+
+  FakeRun run({"a"});
+  run.now_ns += 100'000'000;
+  const auto alone = run.runner.tick(run.now_ns, std::nullopt, 1.0, FakeEvidence{},
+    MeasuredMotion{run.now_ns, 0.1}, 0.05, nullptr, standing);
+  EXPECT_EQ(alone.arbiter.proposals.back().handler, "lane_obstacle");
+  EXPECT_EQ(alone.arbiter.hold_owner, "lane_obstacle");
+  EXPECT_STREQ(alone.arbiter.narrative.reason, "Obstacle in the lane outside a bypass stretch");
+  EXPECT_EQ(alone.outcome.state, TaskState::Hold);
+
+  FakeRun tie({"a"});
+  tie.now_ns += 100'000'000;
+  FakeEvidence waiting;
+  waiting.hold = HoldDirective::Wait;
+  const auto both = tie.runner.tick(tie.now_ns, std::nullopt, 1.0, waiting,
+    MeasuredMotion{tie.now_ns, 0.1}, 0.05, nullptr, standing);
+  EXPECT_EQ(both.arbiter.hold_owner, "a");
+}
 }  // namespace
 }  // namespace uamc

@@ -68,6 +68,10 @@ public:
     std::int64_t now_ns, double route_s_m, const std::optional<MeasuredMotion> & motion,
     const RouteBypassHandler & live, RouteEvidence & evidence);
 
+  // S-16: how far ahead the footprint swept along `curvature` first meets the current scan, out to
+  // `horizon_m`; empty when the scan is not current, a transform is missing or nothing is met.
+  std::optional<double> lane_contact(std::int64_t now_ns, double curvature, double horizon_m);
+
 private:
   struct Candidate
   {

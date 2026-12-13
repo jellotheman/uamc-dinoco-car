@@ -990,8 +990,21 @@ private:
     if (bypass) {
       route_obstruction_->observe(now_ns, cursor->route_s_m, fresh_motion(now_ns), *bypass, evidence);
     }
+    // S-16: an obstacle in the lane where no bypass may pass it holds the run with its reason. Only a
+    // task with a route bypass reads the scan here; inside a stretch the bypass handler owns the
+    // obstacle, and the parking maneuver's stops and reverse are left to it.
+    std::optional<Proposal> lane_obstacle;
+    if (route_obstruction_ && cursor && cursor->localised() && steering &&
+      !(parking && parking->phase() != ParkingPhase::Approach))
+    {
+      lane_obstacle = lane_obstacle_hold(bypass_stretches_, cursor->route_s_m,
+        route_obstruction_->lane_contact(now_ns, std::tan(*steering) / tracking_config_.wheelbase_m,
+        route_bypass_config_.hold_distance_m + 0.10),
+        route_bypass_config_.hold_distance_m);
+    }
     const auto tick = route_runner_->tick(now_ns, cursor,
-      cursor ? cursor->route_s_m : 0.0, evidence, fresh_motion(now_ns), steering.value_or(0.0));
+      cursor ? cursor->route_s_m : 0.0, evidence, fresh_motion(now_ns), steering.value_or(0.0),
+      nullptr, lane_obstacle);
     auto decision = tick.outcome;
     // One steering choice (D-6): the hold's frozen steering, else the path owner's, else the lane's.
     const auto published = route_steering(decision, tick.arbiter, steering);

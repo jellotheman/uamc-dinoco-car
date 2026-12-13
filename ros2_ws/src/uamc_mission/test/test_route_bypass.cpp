@@ -423,5 +423,27 @@ TEST(RouteBypassGuard, TheIntermediateRouteHasNoCrossingInItsStretch)
   ASSERT_EQ(stretches.size(), 1U);
   EXPECT_NO_THROW(refuse_crossings_in_bypass(built.steps, stretches));
 }
+
+TEST(LaneObstacle, AnObstacleWithinTheHoldDistanceOutsideEveryStretchHoldsWithAReason)
+{
+  const auto hold = lane_obstacle_hold({kStretch}, 5.0, 0.45, 0.5);
+  ASSERT_TRUE(hold);
+  EXPECT_EQ(hold->hold, HoldDirective::Wait);
+  EXPECT_EQ(hold->kind, HandlerKind::Constraint);
+  EXPECT_FALSE(hold->owns_path);
+  EXPECT_EQ(hold->handler, "lane_obstacle");
+  EXPECT_STREQ(hold->narrative.activity, "waiting_obstacle");
+  EXPECT_STREQ(hold->narrative.reason, "Obstacle in the lane outside a bypass stretch");
+  EXPECT_TRUE(lane_obstacle_hold({kStretch}, 21.0, 0.2, 0.5));
+}
+
+TEST(LaneObstacle, InsideAStretchTheBypassOwnsItAndAFarOrNoObstacleIsNothing)
+{
+  EXPECT_FALSE(lane_obstacle_hold({kStretch}, 12.0, 0.3, 0.5));
+  EXPECT_FALSE(lane_obstacle_hold({kStretch}, 10.0, 0.3, 0.5));
+  EXPECT_FALSE(lane_obstacle_hold({kStretch}, 5.0, 0.6, 0.5));
+  EXPECT_FALSE(lane_obstacle_hold({kStretch}, 5.0, std::nullopt, 0.5));
+  EXPECT_FALSE(lane_obstacle_hold({}, 5.0, std::nan(""), 0.5));
+}
 }  // namespace
 }  // namespace uamc
