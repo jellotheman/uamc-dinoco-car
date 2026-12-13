@@ -49,6 +49,13 @@ private:
   bool done_{false};
 };
 
+// A handler of its own concrete type, to find among the live ones.
+class MarkedHandler : public FakeHandler
+{
+public:
+  using FakeHandler::FakeHandler;
+};
+
 struct FakeRun
 {
   explicit FakeRun(std::vector<std::string> script)
@@ -122,6 +129,24 @@ TEST(TaskRunner, AnEntryThatJoinsThePreviousOneIsLiveWithIt)
   const auto third = tick(1.1);
   ASSERT_EQ(third.arbiter.proposals.size(), 1U);
   EXPECT_STREQ(runner.live().id(), "a");
+}
+
+TEST(TaskRunner, LiveAsSearchesEveryLiveHandlerAndIsNullAfterAFault)
+{
+  std::vector<double> starts;
+  TaskRunner<FakeEvidence> runner("Fake", {"a", "b"},
+    [&](std::string_view kind, double start_m, std::size_t) -> std::unique_ptr<RuleHandler<FakeEvidence>> {
+      if (kind == "b") {return std::make_unique<MarkedHandler>(std::string(kind), start_m, starts);}
+      return std::make_unique<FakeHandler>(std::string(kind), start_m, starts);
+    }, 0.16, 0.015, 0.45, {false, true});
+  // The first live handler is "a"; the marked one is the second, and is still found.
+  EXPECT_STREQ(runner.live().id(), "a");
+  ASSERT_NE(runner.live_as<MarkedHandler>(), nullptr);
+  EXPECT_STREQ(runner.live_as<MarkedHandler>()->id(), "b");
+  EXPECT_NE(runner.live_as<FakeHandler>(), nullptr);
+  std::int64_t now = 100'000'000;
+  runner.tick(now, std::nullopt, 0.2, {false, "boom"}, MeasuredMotion{now, 0.1}, 0.0);
+  EXPECT_EQ(runner.live_as<MarkedHandler>(), nullptr);
 }
 
 TEST(TaskRunner, RefusesAJoinListThatDoesNotMatchTheScript)

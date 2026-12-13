@@ -956,8 +956,7 @@ private:
       if (const auto motion = fresh_motion(now_ns)) {evidence.speed_mps = motion->speed_mps;}
     }
     // Reversing into the bay is steered from the bay's own plan, not from the route.
-    const auto * parking = parking_binding_ && !route_runner_->fault_reason() ?
-      dynamic_cast<const ParkingHandler *>(&route_runner_->live()) : nullptr;
+    const auto * parking = parking_binding_ ? route_runner_->live_as<ParkingHandler>() : nullptr;
     const bool maneuver = parking && (parking->phase() == ParkingPhase::Reversing ||
       parking->phase() == ParkingPhase::Correcting);
     if (maneuver) {
@@ -999,8 +998,8 @@ private:
       evidence.zones = zone_observations(*zones_.value, yield_zone_ids_);
     }
     // The obstruction's evidence while the bypass handler is the live one.
-    const auto * bypass = route_obstruction_ && !route_runner_->fault_reason() && cursor &&
-      cursor->localised() ? dynamic_cast<const RouteBypassHandler *>(&route_runner_->live()) : nullptr;
+    const auto * bypass = route_obstruction_ && cursor && cursor->localised() ?
+      route_runner_->live_as<RouteBypassHandler>() : nullptr;
     if (bypass) {
       route_obstruction_->observe(now_ns, cursor->route_s_m, fresh_motion(now_ns), *bypass, evidence);
     }

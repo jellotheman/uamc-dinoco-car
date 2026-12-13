@@ -149,6 +149,17 @@ public:
   Handler & at(std::size_t index) {return *handlers_.at(index);}
   const Handler & at(std::size_t index) const {return *handlers_.at(index);}
 
+  // The first live handler of type `T`, or null: a handler of one concrete kind may be any of the
+  // live ones (a route task's signal and crosswalk are live together).
+  template<typename T>
+  const T * find() const
+  {
+    for (const auto & handler : handlers_) {
+      if (const auto * found = dynamic_cast<const T *>(handler.get())) {return found;}
+    }
+    return nullptr;
+  }
+
   std::vector<Proposal> propose(const HandlerInput & input, const Evidence & evidence)
   {
     std::vector<Proposal> proposals;
