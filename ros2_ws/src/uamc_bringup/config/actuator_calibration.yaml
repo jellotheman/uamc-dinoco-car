@@ -1,0 +1,33 @@
+version: 1
+provenance:
+  board: "ESP32 drive board on /dev/serial/by-id/usb-1a86_USB_Single_Serial_5B15011164-if00"
+  firmware: "READY,UAMC,2,DRIVE drive firmware (steering and throttle as PWM, S,steer,throttle frames)"
+  esc: "ESC, tiles, battery full"
+  servo: "servo, tiles, battery full"
+  measured_on: "2026-12-13 (UTC)"
+  method: "Open-loop steps from actuator_sweep, settled window only. Throttle: mean wheel speed per step. Steering: curvature = mean gyro z (profile gyro scale 1.07, base_link) / mean wheel speed, angle = atan(0.232 * curvature), positive left; centre interpolated where the angle crosses zero"
+  conditions: "white tiles, battery full; vehicle profile physical-2026-12-10-10"
+  reference: "ros2_ws/src/uamc_bringup/README.md#actuator-sweep-and-calibration-fit; recordings throttle2.jsonl (sha256 096acf4da5e1617f) and steer1.jsonl (sha256 f921b578b24d341f)"
+steering:
+  deadband_rad: 0.007663
+  samples:
+    - [-0.374264, 1.000000]
+    - [-0.313295, 0.750000]
+    - [-0.211632, 0.500000]
+    - [-0.092813, 0.250000]
+    - [0.000000, 0.019068]
+    - [0.007663, 0.000000]
+    - [0.097217, -0.250000]
+    - [0.196613, -0.500000]
+    - [0.303599, -0.750000]
+    - [0.405417, -1.000000]
+throttle:
+  deadband_mps: 0.000000
+  samples:
+    - [0.000000, 0.000000]
+    - [0.035726, 0.225000]
+    - [0.089916, 0.300000]
+    - [0.123728, 0.350000]
+    - [0.127301, 0.375000]
+    - [0.132058, 0.400000]
+    - [0.179379, 0.425000]
