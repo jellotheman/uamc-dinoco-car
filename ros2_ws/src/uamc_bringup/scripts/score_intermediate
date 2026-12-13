@@ -4,7 +4,8 @@
 One run, scored by the evaluators of its parts and keyed by overlay IDs: each crosswalk on the
 route before the bay (`route_crosswalk`), the signal (`signal_junction`), the roundabout entry
 and exit (`roundabout`) and the parking bay (`parking`). The probe's hold, if any, belongs to the
-crosswalk in the `crosswalk` case and to the signal in `red_green`.
+crosswalk in the `crosswalk` case and to the signal in `red_green`. No hold may leave the car on a
+crosswalk (`no_hold_on_crosswalk`, T12 rules).
 """
 from argparse import ArgumentParser
 import json
@@ -57,6 +58,11 @@ def score(directory, trace):
     signal = {**common, 'id': line_id, 'kind': 'signal_junction', 'case': signal_case,
               'signal_id': signal_id, 'movement_id': movement_id, 'exit_zone_id': exit_zone_id,
               'cross_required': True, **(held if case == 'red_green' else {})}
+    # The signal line lies just past a crosswalk, so the signal holds short of it (T12 rules).
+    reach = crosswalk_events.hold_reach(recording)
+    signal_short_of = crosswalk_events.hold_short_crosswalk(snapshot, line_id, reach)
+    if signal_short_of:
+        signal['hold_line_pose'] = crosswalk_events.near_edge(scene['index']['crosswalks'][signal_short_of])
     signal_crossed = signal_events.first_crossing(recording, line_id, begin, end)
 
     roundabout, _, entry_line = roundabout_events.route_entry(snapshot)
@@ -77,6 +83,9 @@ def score(directory, trace):
             event['start_s'] = ring_crossed
         if case == 'crosswalk' and crosswalk_id == manifest['intermediate']['crosswalk']:
             event.update(held)
+        elif case == 'red_green' and crosswalk_id == signal_short_of:
+            # Held short of it by the red light: crossed without stopping once the hold ended.
+            event['start_s'] = held['hold_end_s']
         crosswalks.append(event)
 
     parking = {**common, 'id': bay_id, 'kind': 'parking', 'case': 'free'}
@@ -90,6 +99,8 @@ def score(directory, trace):
     except (IndexError, ValueError):
         continuous = False
     ledger.check('run', 'truth_covers_run', continuous)
+    ledger.check('run', 'no_hold_on_crosswalk', not crosswalk_events.holds_on_crosswalks(
+        recording, begin, end, limits['standstill_speed_mps']))
     results = [m for m in recording.messages('/mission/result') if m.identity.run_id == trace['run_id']]
     ledger.check('run', 'matching_terminal_result', len(results) == 1 and results[0].outcome == 1)
     return {'case': case, 'session_id': recording.settings['session_id'], **ledger.verdict()}

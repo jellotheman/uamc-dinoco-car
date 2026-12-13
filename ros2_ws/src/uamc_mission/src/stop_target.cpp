@@ -9,6 +9,8 @@ namespace
 {
 // A line this far behind the car's position is behind it, not at it.
 constexpr double BEHIND_TOLERANCE_M = 0.05;
+// A crosswalk starting this close to a stop point starts at it (a crosswalk's own line).
+constexpr double CROSSWALK_TOLERANCE_M = 1e-6;
 }  // namespace
 
 std::optional<ExpectedStop> expected_stop_ahead(
@@ -37,21 +39,56 @@ std::optional<ExpectedStop> expected_stop_ahead(
   return ExpectedStop{*rule, *best};
 }
 
+std::vector<RouteSpan> crosswalk_spans(
+  const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path)
+{
+  std::vector<RouteSpan> spans;
+  for (const auto & crosswalk : course.overlay().crosswalks) {
+    for (const double s : path.s_of_edge_offset(crosswalk.edge, crosswalk.offset_m)) {
+      spans.push_back({s, s + crosswalk.length_m});
+    }
+  }
+  std::sort(spans.begin(), spans.end(),
+    [](const RouteSpan & a, const RouteSpan & b) {return a.near_s_m < b.near_s_m;});
+  return spans;
+}
+
+ExpectedStop hold_short_of_crosswalks(
+  ExpectedStop stop, const std::vector<RouteSpan> & crosswalks, double reach_m)
+{
+  // Each step moves the stop point back to a crosswalk's near edge, so it ends.
+  for (bool moved = true; moved; ) {
+    moved = false;
+    const double point = stop.hold_s_m();
+    for (const auto & span : crosswalks) {
+      if (span.near_s_m < point - CROSSWALK_TOLERANCE_M && span.far_s_m > point - reach_m) {
+        stop.hold_short_m = stop.route_s_m - span.near_s_m;
+        moved = true;
+        break;
+      }
+    }
+  }
+  return stop;
+}
+
 StopTarget decide_stop_target(
   std::optional<double> camera_distance_m, const std::optional<ExpectedStop> & expected,
   const HandlerInput & input, const StopTargetLimits & limits)
 {
   const bool camera = camera_distance_m && std::isfinite(*camera_distance_m);
   const bool route_trusted = expected && input.route && input.route->localised();
+  // The camera sees the line; the stop point may be a crosswalk's near edge before it.
+  const double hold_short_m = expected ? expected->hold_short_m : 0.0;
   if (route_trusted) {
     const double route_distance = expected->route_s_m - input.along_track_m;
     if (camera && std::abs(*camera_distance_m - route_distance) <= limits.camera_agreement_m) {
-      return {*camera_distance_m, StopTargetSource::Camera};
+      return {*camera_distance_m - hold_short_m, StopTargetSource::Camera};
     }
-    return {std::max(0.0, route_distance - limits.route_margin_m), StopTargetSource::Route};
+    return {std::max(0.0, route_distance - hold_short_m - limits.route_margin_m),
+      StopTargetSource::Route};
   }
   if (camera) {
-    return {*camera_distance_m, StopTargetSource::Camera};
+    return {*camera_distance_m - hold_short_m, StopTargetSource::Camera};
   }
   return {};
 }

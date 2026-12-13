@@ -56,16 +56,24 @@ public:
 
   // `title` names the task in refusals and in the exhausted-list fault ("Basic"). `script` is the
   // task definition's handler list, in activation order. `cruise_speed_mps` is the speed when no
-  // handler caps it.
+  // handler caps it. `with_previous`, when given, has one flag per entry: an entry flagged is
+  // activated together with the one before it, so both are live (a route task's signal that holds
+  // short of the crosswalk before its line, `route_sequence`). The first entry cannot be flagged.
   TaskRunner(
     std::string title, std::vector<std::string> script, Factory factory, double cruise_speed_mps,
-    double standstill_speed_mps, double standstill_dwell_s)
+    double standstill_speed_mps, double standstill_dwell_s, std::vector<bool> with_previous = {})
   : title_(std::move(title)), script_(std::move(script)), factory_(std::move(factory)),
     cruise_speed_mps_(cruise_speed_mps), task_(standstill_speed_mps, standstill_dwell_s),
-    exhausted_reason_("The " + title_ + " handler list ended before the finish")
+    exhausted_reason_("The " + title_ + " handler list ended before the finish"),
+    with_previous_(std::move(with_previous))
   {
     if (script_.empty()) {
       throw std::invalid_argument("The " + title_ + " task has no rule handlers");
+    }
+    if (!with_previous_.empty() &&
+      (with_previous_.size() != script_.size() || with_previous_.front()))
+    {
+      throw std::invalid_argument("The " + title_ + " task's joined handlers do not match its list");
     }
     for (std::size_t step = 0; step < script_.size(); ++step) {
       if (!factory_(script_[step], 0.0, step)) {
@@ -142,14 +150,17 @@ private:
     fault_reason_ = fault_reason_ ? fault_reason_ : reason;
   }
 
-  // The next kind of the task's list, started at `start_m`. False when the list is exhausted.
+  // The next kind of the task's list, and those joined to it, started at `start_m`. False when the
+  // list is exhausted.
   bool activate_next(double start_m)
   {
     if (next_handler_ >= script_.size()) {
       return false;
     }
-    stack_.add(factory_(script_[next_handler_], start_m, next_handler_));
-    ++next_handler_;
+    do {
+      stack_.add(factory_(script_[next_handler_], start_m, next_handler_));
+      ++next_handler_;
+    } while (next_handler_ < with_previous_.size() && with_previous_[next_handler_]);
     return true;
   }
 
@@ -160,6 +171,7 @@ private:
   TaskPolicy task_;
   // Owned here so the fault reason (a `const char *`, as every narrative is) outlives the tick.
   std::string exhausted_reason_;
+  std::vector<bool> with_previous_;
   std::size_t next_handler_{0};
   HandlerStack<Evidence> stack_;
   const char * fault_reason_{nullptr};

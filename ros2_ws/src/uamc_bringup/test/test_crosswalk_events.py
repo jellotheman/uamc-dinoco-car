@@ -94,3 +94,46 @@ def test_occupied_until_reads_the_truth_observers_schedule():
     assert events.occupied_until({'occupied_zones': ['z']}, 'z') == float('inf')
     assert events.occupied_until({'occupied_until_zones': ['z'], 'occupied_until_s': 45.0}, 'z') == 45.0
     assert events.occupied_until({}, 'z') is None
+
+
+# --- Never stop on a crosswalk (T12 rules) ------------------------------------------------------
+
+def route_snapshot(line_s, crosswalks):
+    """A snapshot whose planned route passes `line` at `line_s` and each (id, near s, length)."""
+    return {'planned_route': {'landmarks': [{'id': 'line', 's': [line_s]}] +
+                              [{'id': cw, 's': [s]} for cw, s, _ in crosswalks]},
+            'crosswalks': [{'id': cw, 'length_m': length} for cw, _, length in crosswalks]}
+
+
+# Route margin 0.15, footprint front 0.3, stop target 0.22, rear 0.1.
+REACH = 0.15 + 0.3 + 0.22 + 0.1
+
+
+def test_a_line_just_past_a_crosswalk_is_held_short_of_the_crosswalk():
+    # The Intermediate signal line: 3.7 cm past its crosswalk.
+    snapshot = route_snapshot(1.43, [('cw', 1.04, 0.35)])
+    assert events.hold_short_crosswalk(snapshot, 'line', REACH) == 'cw'
+    # Out of reach behind the line, beyond it, or none at all: the line is the stop point.
+    assert events.hold_short_crosswalk(route_snapshot(1.43, [('cw', 0.2, 0.35)]), 'line', REACH) is None
+    assert events.hold_short_crosswalk(route_snapshot(1.43, [('cw', 1.5, 0.35)]), 'line', REACH) is None
+    assert events.hold_short_crosswalk(route_snapshot(1.43, []), 'line', REACH) is None
+    # Holding short of one crosswalk must not leave the car on the one before it.
+    chained = route_snapshot(3.0, [('near', 2.3, 0.35), ('first', 1.6, 0.35)])
+    assert events.hold_short_crosswalk(chained, 'line', REACH) == 'first'
+
+
+def stationary_recording(truth):
+    rec = recording(truth, [])
+    rec.settings['limits'] = {'standstill_speed_mps': 0.015}
+    return rec
+
+
+def test_a_hold_with_the_footprint_on_a_crosswalk_is_found_from_truth():
+    # The front 6 cm onto the crosswalk (near edge y = 1.0) while standing still: found.
+    on = drive([(0.0, 0.0), (0.5, 0.4), (1.0, 0.76), (1.5, 0.76), (2.0, 0.76), (2.5, 1.2)])
+    assert events.holds_on_crosswalks(stationary_recording(on), 0.0, 2.5, 0.015) == ['cw']
+    # Held short of it, or driving over it without stopping: none.
+    short = drive([(0.0, 0.0), (0.5, 0.4), (1.0, 0.6), (1.5, 0.6), (2.0, 0.6), (2.5, 1.2)])
+    assert events.holds_on_crosswalks(stationary_recording(short), 0.0, 2.5, 0.015) == []
+    over = drive([(t / 4, 0.25 * t / 4 * 2) for t in range(0, 25)])
+    assert events.holds_on_crosswalks(stationary_recording(over), 0.0, 6.0, 0.015) == []

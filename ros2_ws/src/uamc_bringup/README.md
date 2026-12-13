@@ -76,7 +76,11 @@ it, then turns green. `./scripts/test-sim.sh intermediate` runs the three cases.
 `score_intermediate` scores each recording with the signal, roundabout and parking evaluators and
 `route_crosswalk` (`crosswalk_events.py`), all keyed by overlay IDs. `route_crosswalk` checks that the
 car stays outside while the crossing is scheduled occupied, last saw it clear before entering, and
-holds short of it (in the `crosswalk` case) or crosses without stopping. Perception is the truth
+holds short of it (in the `crosswalk` case) or crosses without stopping. `score_signal` and
+`score_intermediate` also check from truth that no hold left the car on a crosswalk
+(`no_hold_on_crosswalk`), and judge the signal hold at its stop point: the near edge of the crosswalk
+the line is held short of, derived from the overlay like the mission's (`crosswalk_events.hold_line`).
+Perception is the truth
 observer. `detector:=true observation:=true` (or `test-sim.sh --detector PARAMS --observation`) moves
 signs and lights to the camera node, while zones and bays stay with the truth observer; this has not
 been verified for this task. Not a car check. The `no_standstill_before_entry` checks could fail

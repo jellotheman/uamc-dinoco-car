@@ -20,6 +20,69 @@ def near_edge(crosswalk):
     return {'x': crosswalk['x'] - c * half, 'y': crosswalk['y'] - s * half, 'yaw': crosswalk['yaw']}
 
 
+def crosswalk_rectangle(crosswalk):
+    """The crosswalk's corners from the world index (centre, yaw, length along travel, width)."""
+    c, s = math.cos(crosswalk['yaw']), math.sin(crosswalk['yaw'])
+    half_l, half_w = crosswalk['length_m'] / 2, crosswalk['width_m'] / 2
+    return [(crosswalk['x'] + c * along - s * across, crosswalk['y'] + s * along + c * across)
+            for along, across in ((-half_l, -half_w), (half_l, -half_w), (half_l, half_w), (-half_l, half_w))]
+
+
+def hold_short_crosswalk(snapshot, line_id, reach):
+    """The crosswalk whose near edge a hold for the line `line_id` stays short of, or None (T12
+    rules; the mission's `hold_short_of_crosswalks`, from the same overlay data): one the car's
+    footprint could stand on while it holds, that is one starting before the stop point and ending
+    within `reach` behind it, and again for any crosswalk before that one."""
+    passes = {item['id']: item['s'] for item in snapshot['planned_route']['landmarks']}
+    spans = sorted((s, s + crosswalk['length_m'], crosswalk['id']) for crosswalk in snapshot['crosswalks']
+                   for s in passes.get(crosswalk['id'], []))
+    point, found = min(passes[line_id]), None
+    while True:
+        under = [span for span in spans if span[0] < point - 1e-6 and span[1] > point - reach]
+        if not under:
+            return found
+        point, _, found = under[0]
+
+
+def hold_reach(recording):
+    """How far behind its stop point a holding car's footprint can reach: the route margin, the
+    front overhang plus the stop target (the stop distance), and the rear overhang."""
+    profile, limits = recording.settings['profile'], recording.settings['limits']
+    return (signal_events.ROUTE_MARGIN_M + profile['footprint_front'] + limits['stop_target_m'] +
+            profile['footprint_rear'])
+
+
+def hold_line(recording, line_id):
+    """The stop point of a hold for the line `line_id` as a line pose: the near edge of the
+    crosswalk the hold stays short of, or None when that is the line itself."""
+    crosswalk_id = hold_short_crosswalk(recording.scene['snapshot'], line_id, hold_reach(recording))
+    return near_edge(recording.scene['index']['crosswalks'][crosswalk_id]) if crosswalk_id else None
+
+
+def holds_on_crosswalks(recording, begin, end, standstill_speed_mps, interval_s=0.1):
+    """IDs of the crosswalks the truth footprint stood on between `begin` and `end`: standing is a
+    truth speed (over at least `interval_s`) at or below the standstill speed."""
+    profile = recording.settings['profile']
+    rectangles = {cw_id: crosswalk_rectangle(cw) for cw_id, cw in recording.scene['index']['crosswalks'].items()}
+    truth = sorted((stamp(m.header), m.pose.position.x, m.pose.position.y, yaw(m.pose.orientation))
+                   for m in recording.messages('/sim/truth'))
+    found, later = set(), 0
+    for sample in truth:
+        if not begin <= sample[0] <= end:
+            continue
+        while later < len(truth) and truth[later][0] - sample[0] < interval_s:
+            later += 1
+        if later == len(truth):
+            break
+        other = truth[later]
+        if math.dist(sample[1:3], other[1:3]) > standstill_speed_mps * (other[0] - sample[0]):
+            continue
+        corners = footprint(sample[1:], profile['footprint_front'], profile['footprint_rear'],
+                            profile['footprint_half_width'])
+        found.update(cw_id for cw_id, rectangle in rectangles.items() if overlap(corners, rectangle))
+    return sorted(found)
+
+
 def occupied_until(observer, zone_id):
     """Until when (sim s) the truth observer's schedule had the zone occupied: inf for a zone it
     always reports occupied, None for one it never does."""

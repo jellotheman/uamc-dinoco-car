@@ -97,6 +97,45 @@ TEST(TaskRunner, ActivatesTheNextHandlerWhereTheLastHandedOn)
   EXPECT_EQ(run.starts, (std::vector<double>{0.0, 0.0, 0.0, 1.25}));
 }
 
+TEST(TaskRunner, AnEntryThatJoinsThePreviousOneIsLiveWithIt)
+{
+  // A route task's signal that holds short of the crosswalk before it: both live at once, and the
+  // signal stays when the crosswalk hands on.
+  std::vector<double> starts;
+  TaskRunner<FakeEvidence> runner("Fake", {"a", "b", "a"},
+    [&](std::string_view kind, double start_m, std::size_t) {
+      return std::make_unique<FakeHandler>(std::string(kind), start_m, starts);
+    }, 0.16, 0.015, 0.45, {false, true, false});
+  std::int64_t now = 0;
+  const auto tick = [&](double along, FakeEvidence evidence = {}) {
+      now += 100'000'000;
+      return runner.tick(now, std::nullopt, along, evidence, MeasuredMotion{now, 0.1}, 0.0);
+    };
+  const auto both = tick(0.2);
+  ASSERT_EQ(both.arbiter.proposals.size(), 2U);
+  EXPECT_EQ(both.arbiter.proposals[0].handler, "a");
+  EXPECT_EQ(both.arbiter.proposals[1].handler, "b");
+  // Either one holding holds the car.
+  EXPECT_EQ(tick(0.3, {false, nullptr, HoldDirective::Wait}).outcome.state, TaskState::Hold);
+  // Both hand on at once here (the fake reads one evidence); the third entry starts alone.
+  tick(1.0, {true});
+  const auto third = tick(1.1);
+  ASSERT_EQ(third.arbiter.proposals.size(), 1U);
+  EXPECT_STREQ(runner.live().id(), "a");
+}
+
+TEST(TaskRunner, RefusesAJoinListThatDoesNotMatchTheScript)
+{
+  std::vector<double> starts;
+  const auto factory = [&](std::string_view kind, double start_m, std::size_t) {
+      return std::make_unique<FakeHandler>(std::string(kind), start_m, starts);
+    };
+  EXPECT_THROW(TaskRunner<FakeEvidence>("Fake", {"a", "b"}, factory, 0.16, 0.015, 0.45, {true}),
+    std::invalid_argument);
+  EXPECT_THROW(TaskRunner<FakeEvidence>("Fake", {"a", "b"}, factory, 0.16, 0.015, 0.45, {true, false}),
+    std::invalid_argument);
+}
+
 TEST(TaskRunner, TheFactoryIsToldWhichEntryOfTheListItMakes)
 {
   // A route task lists one kind more than once (a crosswalk before and after the junction): the

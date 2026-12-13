@@ -3,6 +3,7 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "uamc_course/graph.hpp"
@@ -104,6 +105,75 @@ TEST(StopTarget, ANonFiniteCameraDistanceIsNoCameraLine)
   EXPECT_EQ(decide_stop_target(std::nan(""), std::nullopt, without_route(0.0), {}).source,
     StopTargetSource::None);
   EXPECT_EQ(decide_stop_target(std::nan(""), LINE, on_route(4.0), {}).source, StopTargetSource::Route);
+}
+
+// --- Never stop on a crosswalk (T12 rules, REQ-BASIC-02, REQ-ROUTE-02) ---------------------------
+
+// The Intermediate signal line lies 3.7 cm past its crosswalk: a hold at the line would leave the car
+// on the crossing. Route positions: the crosswalk from 1.04 to 1.39 m, the line at 1.43 m.
+const std::vector<RouteSpan> kCrosswalkBeforeLine{{1.04, 1.39}};
+// How far behind its stop point a holding car can reach: route margin 0.15, stop target 0.22,
+// front 0.30 and rear 0.10 m.
+constexpr double kReach = 0.15 + 0.22 + 0.30 + 0.10;
+
+TEST(HoldShort, AStopPointThatWouldLeaveTheFootprintOnACrosswalkMovesToItsNearEdge)
+{
+  const auto line = hold_short_of_crosswalks({uamc_course::StopRule::Signal, 1.43},
+      kCrosswalkBeforeLine, kReach);
+  EXPECT_DOUBLE_EQ(line.route_s_m, 1.43);  // the line itself stays where it is
+  EXPECT_NEAR(line.hold_short_m, 0.39, 1e-12);
+  EXPECT_NEAR(line.hold_s_m(), 1.04, 1e-12);
+}
+
+TEST(HoldShort, ACrosswalkOutOfReachOrBeyondTheLineChangesNothing)
+{
+  // Behind the car's reach at the hold, beyond the line, or the crosswalk's own near edge.
+  for (const auto & spans : {std::vector<RouteSpan>{{0.20, 0.55}}, std::vector<RouteSpan>{{1.45, 1.80}},
+      std::vector<RouteSpan>{{1.43, 1.78}}, std::vector<RouteSpan>{}})
+  {
+    EXPECT_DOUBLE_EQ(hold_short_of_crosswalks({uamc_course::StopRule::Stop, 1.43}, spans, kReach)
+      .hold_short_m, 0.0);
+  }
+}
+
+TEST(HoldShort, HoldingShortOfOneCrosswalkMustNotLeaveTheCarOnTheOneBeforeIt)
+{
+  const auto line = hold_short_of_crosswalks({uamc_course::StopRule::Stop, 3.0},
+      {{2.30, 2.65}, {1.60, 1.95}}, kReach);
+  EXPECT_NEAR(line.hold_s_m(), 1.60, 1e-12);
+}
+
+TEST(HoldShort, TheStopTargetIsTheHoldPointWithTheSameMargin)
+{
+  StopTargetLimits limits;
+  const auto line = hold_short_of_crosswalks({uamc_course::StopRule::Signal, 5.0},
+      {{4.60, 4.95}}, kReach);
+  const auto route = decide_stop_target(std::nullopt, line, on_route(4.0), limits);
+  EXPECT_EQ(route.source, StopTargetSource::Route);
+  EXPECT_NEAR(*route.distance_m, 0.60 - limits.route_margin_m, 1e-12);
+  // A camera line agreeing with the route is still the line itself; the car holds short of it by
+  // the same distance as on the route alone.
+  const auto camera = decide_stop_target(1.05, line, on_route(4.0), limits);
+  EXPECT_EQ(camera.source, StopTargetSource::Camera);
+  EXPECT_NEAR(*camera.distance_m, 1.05 - 0.40, 1e-12);
+}
+
+TEST(HoldShort, FindsTheCrosswalksTheRoutePasses)
+{
+  const auto course = uamc_course::CourseSnapshot::build(
+    uamc_course::load_graphml_file(kData + "/Competition_track_graph.graphml"),
+    uamc_course::load_overlay_file(kData + "/practice_intermediate_section_overlay.yaml"));
+  const auto path = uamc_course::plan_route_reference(
+    *course, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{});
+  const auto spans = crosswalk_spans(*course, *path);
+  // cw_junction_south, cw_east_road and cw_bottom_road, each 0.35 m, in route order.
+  ASSERT_EQ(spans.size(), 3U);
+  EXPECT_NEAR(spans[0].near_s_m, 1.04, 0.05);
+  for (const auto & span : spans) {EXPECT_NEAR(span.far_s_m - span.near_s_m, 0.35, 1e-9);}
+  EXPECT_LT(spans[0].near_s_m, spans[1].near_s_m);
+  const auto junction = expected_stop_ahead(*course, *path, "sl_junction_south", 0.0);
+  ASSERT_TRUE(junction);
+  EXPECT_NEAR(hold_short_of_crosswalks(*junction, spans, kReach).hold_s_m(), spans[0].near_s_m, 1e-9);
 }
 
 // --- Sign cross-check ----------------------------------------------------------------------

@@ -53,6 +53,19 @@ the route ends) is never yielded to. Mission also refuses a crosswalk on the par
 forward approach. The runner's factory gets the step index, so one kind can bind several features. The
 older route tasks compose the same scripts as before.
 
+**Never stop on a crosswalk (T12 rules, sim only).** No hold may leave any part of the car on a
+crosswalk. Mission moves each bound line's stop point once, when it composes the route
+(`hold_short_of_crosswalks` in `stop_target.hpp`): when a hold at the line could leave the footprint on
+a crosswalk on the route (one that starts before the stop point and ends within the route margin, stop
+distance and rear overhang behind it), the car holds short of that crosswalk's near edge instead, with
+the same margins (`ExpectedStop::hold_short_m`; `decide_stop_target` measures to that point). The line
+itself does not move, so a handler still enters at its line. `sl_junction_south` lies 3.7 cm past
+`cw_junction_south`, so the signal now holds 0.39 m earlier, outside the crosswalk, in `signal_junction`
+and `intermediate`. A step whose stop point lies at or before the place the step before it begins to
+act is live together with it (`RouteStep::with_previous`, `TaskRunner`'s `with_previous`): in
+`intermediate` the signal and the crosswalk before it are live at once, and the car holds for either.
+Qualification and Basic have no course route, so nothing changes for them.
+
 ### Parking (sim only, T11)
 
 `parking` drives the course route to its bay (`parking_bay` parameter, the overlay's `bay_s2`) with one

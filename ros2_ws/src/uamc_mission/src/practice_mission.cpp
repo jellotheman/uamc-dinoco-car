@@ -357,14 +357,28 @@ private:
   void compose_route_sequence()
   {
     namespace kinds = uamc::task::handler_kind;
+    // No hold may leave the car on a crosswalk: every line is held short of the crosswalks a hold at
+    // it would stand on (T12 rules). The reach is how far behind its stop point a holding car can be.
+    const auto crosswalks = crosswalk_spans(*route_->course, *route_->path);
+    const double reach_m = StopTargetLimits{}.route_margin_m + footprint_front_m_ +
+      drive_limits_.stop_target_m + footprint_rear_m_;
+    const auto hold_short = [&](ExpectedStop & line) {
+        line = hold_short_of_crosswalks(line, crosswalks, reach_m);
+        return line.hold_s_m();
+      };
     std::vector<RouteStep> steps;
-    if (signal_binding_) {steps.push_back({kinds::Signal, 0, signal_binding_->line.route_s_m});}
+    if (signal_binding_) {
+      const double hold_s = hold_short(signal_binding_->line);
+      steps.push_back({kinds::Signal, 0, signal_binding_->line.route_s_m, hold_s});
+    }
     if (roundabout_binding_) {
-      steps.push_back({kinds::Roundabout, 0, roundabout_binding_->line.route_s_m});
+      const double hold_s = hold_short(roundabout_binding_->line);
+      steps.push_back({kinds::Roundabout, 0, roundabout_binding_->line.route_s_m, hold_s});
       yield_zone_ids_.push_back(roundabout_binding_->ring_zone_id);
     }
     for (std::size_t i = 0; i < crosswalk_bindings_.size(); ++i) {
-      steps.push_back({kinds::Crosswalk, i, crosswalk_bindings_[i].line.route_s_m});
+      const double hold_s = hold_short(crosswalk_bindings_[i].line);
+      steps.push_back({kinds::Crosswalk, i, crosswalk_bindings_[i].line.route_s_m, hold_s});
       yield_zone_ids_.push_back(crosswalk_bindings_[i].zone_id);
     }
     if (parking_binding_) {
@@ -598,10 +612,14 @@ private:
           return nullptr;
         };
       std::vector<std::string> script;
-      for (const auto & step : route_sequence_) {script.push_back(step.kind);}
+      std::vector<bool> with_previous;
+      for (const auto & step : route_sequence_) {
+        script.push_back(step.kind);
+        with_previous.push_back(step.with_previous);
+      }
       route_runner_ = std::make_unique<TaskRunner<RouteEvidence>>(
         task_->title, std::move(script), factory, drive_limits_.cruise_speed_mps,
-        drive_limits_.standstill_speed_mps, drive_limits_.standstill_dwell_s);
+        drive_limits_.standstill_speed_mps, drive_limits_.standstill_dwell_s, std::move(with_previous));
     } else {
       qualification_.emplace(drive_limits_, task_->handlers);
     }

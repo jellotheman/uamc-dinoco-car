@@ -91,3 +91,17 @@ def test_entry_requires_green_and_clear_at_crossing_not_a_later_green():
     ledger = core.Ledger()
     signal_events.signal_observation_checks(event, fake, ledger)
     assert not ledger.verdict()['pass']
+
+
+def test_a_hold_short_of_the_crosswalk_before_the_line_is_judged_at_that_crosswalk():
+    # The line at y = 1.0, its crosswalk's near edge 0.39 m before it (y = 0.61). Held with the front
+    # 0.31 m short of the crosswalk: 0.70 m from the line, still a hold at the stop point.
+    event = {'id': 'line', 'kind': 'signal_junction', 'hold_start_s': 1.0, 'hold_end_s': 2.0,
+             'max_truth_gap_s': 0.6, 'position_uncertainty_m': 0.01,
+             'hold_line_pose': {'x': 0.0, 'y': 0.61, 'yaw': 1.5707963267948966}}
+    short = recording([truth(1.0, 0.0), truth(1.5, 0.0), truth(2.0, 0.0)])
+    assert core.evaluate_events([event], short).verdict()['pass']
+    # Standing on the crosswalk is not before the stop point, though it is before the line.
+    on = recording([truth(1.0, 0.4), truth(1.5, 0.4), truth(2.0, 0.4)])
+    checks = core.evaluate_events([event], on).verdict()['events']['line']['checks']
+    assert not checks['front_stays_before_line']

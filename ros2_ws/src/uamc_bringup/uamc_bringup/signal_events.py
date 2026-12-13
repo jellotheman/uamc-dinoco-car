@@ -5,33 +5,38 @@ import math
 from uamc_bringup.scorer_core import bracket, corner_envelope, evaluator, footprint, lower_margin, stamp, yaw
 
 
+# The mission's route margin (uamc_mission StopTargetLimits::route_margin_m), in metres.
+ROUTE_MARGIN_M = 0.15
 # The hold starts within the handler's stop distance (0.52 m) of the route-derived stop target,
-# which sits a route margin (0.15 m) before the line; the extra 0.05 m is stopping tolerance.
-HOLD_CLEARANCE_LIMIT_M = 0.52 + 0.15 + 0.05
+# which sits a route margin (0.15 m) before the stop point; the extra 0.05 m is stopping tolerance.
+HOLD_CLEARANCE_LIMIT_M = 0.52 + ROUTE_MARGIN_M + 0.05
 
 
 @evaluator('signal_junction')
 def signal_junction(event, recording, ledger):
-    """The front crossed the line, and a hold stayed short of it. The line is the overlay stop line
-    of the event's ID, or `line_pose` ({x, y, yaw}) for a line that is no stop line (a crosswalk's
-    near edge, T12)."""
+    """The front crossed the line, and a hold stayed short of its stop point. The line is the
+    overlay stop line of the event's ID, or `line_pose` ({x, y, yaw}) for a line that is no stop
+    line (a crosswalk's near edge, T12). The stop point is the line, or `hold_line_pose` when the
+    hold stays short of the crosswalk before the line (`crosswalk_events.hold_line`, T12 rules)."""
     event_id = event['id']
     profile = recording.settings['profile']
     line = event.get('line_pose') or recording.scene['index']['stop_lines'][event_id]
+    hold_line = event.get('hold_line_pose') or line
     truth = sorted((stamp(m.header), m.pose.position.x, m.pose.position.y, yaw(m.pose.orientation))
                    for m in recording.messages('/sim/truth'))
-    direction = math.cos(line['yaw']), math.sin(line['yaw'])
 
     def corners(sample):
         return footprint(sample[1:], profile['footprint_front'], profile['footprint_rear'],
                          profile['footprint_half_width'])
 
-    def margin(sample):
-        return min((line['x'] - x) * direction[0] + (line['y'] - y) * direction[1]
-                   for x, y in corners(sample))
+    def margin_to(pose):
+        direction = math.cos(pose['yaw']), math.sin(pose['yaw'])
+        return lambda sample: min((pose['x'] - x) * direction[0] + (pose['y'] - y) * direction[1]
+                                  for x, y in corners(sample))
 
+    margin = margin_to(hold_line)
     if event.get('cross_required'):
-        ledger.check(event_id, 'front_crossed', bool(truth) and min(map(margin, truth)) < 0.0)
+        ledger.check(event_id, 'front_crossed', bool(truth) and min(map(margin_to(line), truth)) < 0.0)
     if 'hold_start_s' not in event:
         return
     begin, end = event['hold_start_s'], event['hold_end_s']
