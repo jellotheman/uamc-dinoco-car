@@ -32,6 +32,7 @@
 #include "uamc_mission/roundabout_handler.hpp"
 #include "uamc_mission/route_bypass.hpp"
 #include "uamc_mission/route_steps.hpp"
+#include "uamc_mission/route_steering.hpp"
 #include "route_obstruction.hpp"
 #include "uamc_mission/signal_handler.hpp"
 #include "uamc_mission/signal_observations.hpp"
@@ -1003,22 +1004,21 @@ private:
     }
     const auto tick = route_runner_->tick(now_ns, cursor,
       cursor ? cursor->route_s_m : 0.0, evidence, fresh_motion(now_ns), steering.value_or(0.0));
-    // The bypass owns the path while it departs and returns: its steering, not the route's.
-    if (tick.arbiter.path_owner == uamc::task::handler_kind::Bypass && evidence.bypass_steering_rad) {
-      steering = evidence.bypass_steering_rad;
-    }
     auto decision = tick.outcome;
-    if (!steering && decision.state == TaskState::Travel) {
+    // One steering choice (D-6): the hold's frozen steering, else the path owner's, else the lane's.
+    const auto published = route_steering(decision, tick.arbiter, steering);
+    // No usable steering for travel: hold, and say why (tested before the state is changed).
+    const bool untracked = !published && decision.state == TaskState::Travel;
+    if (untracked) {
       decision.state = TaskState::Hold;
       decision.speed_mps = 0.0;
     }
     state_.phase = tick.arbiter.narrative.activity;
-    state_.reason = steering || decision.state != TaskState::Travel ?
-      tick.arbiter.narrative.reason : "Cannot track course: " + track_reason;
+    state_.reason = untracked ? "Cannot track course: " + track_reason : tick.arbiter.narrative.reason;
     if (cursor) {state_.progress_m = std::max(state_.progress_m, cursor->route_s_m);}
     // The maneuver's travel is backward; its odometry progress (distance driven) keeps growing.
     const bool backward = tick.arbiter.reverse && decision.state == TaskState::Travel;
-    publish_command(time, decision, steering.value_or(0.0), backward);
+    publish_command(time, decision, published.value_or(0.0), backward);
     TaskStateMsg task = base_task_state(
       tick.arbiter.narrator, state_.phase, decision.state, state_.progress_m, state_.reason);
     task.identity = state_.identity;

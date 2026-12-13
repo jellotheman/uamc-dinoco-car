@@ -79,6 +79,13 @@ Qualification and Basic have no course route, so nothing changes for them. Missi
 crosswalk or stop line (line or stop point) lies inside a bypass stretch:
 its handler could not be live while the bypass is (B6, S-17).
 
+**Steering (B7a, D-6).** A route task publishes one steering choice
+(`route_steering.hpp`). While a hold, finish or fault is in force, it
+publishes the steering frozen when the hold began. In travel it publishes
+the path owner's steering (the bypass), else the lane tracker's (the parking
+tracker's while parking reverses). With none usable in travel the car holds
+with "Cannot track course: <reason>".
+
 ### Parking (sim only, T11)
 
 `parking` drives the course route to its bay (`parking_bay` parameter, the overlay's `bay_s2`) with one
