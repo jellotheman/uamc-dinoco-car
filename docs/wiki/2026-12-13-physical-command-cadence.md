@@ -42,3 +42,34 @@ and `test-sim.sh quick` (Qualification and Basic) passed. The clean `test-ros.sh
 reported the already-known `route_reference_config_test` failure: reference
 radius 0.411 m versus the T10 physical profile's 0.592 m. T11/T12 physical
 driving and the final stopping-envelope checks remain open.
+
+## C1 driver correction and remaining coverage (2026-12-13)
+
+Driver patch `7cbadaf` corrects the angular endpoints and maps each actual
+nonzero return to its nearest angular bin, preserving empty bins and invalid
+zero-distance samples as NaN. The Pi built the patched pinned driver with
+ccache. A stationary scan on the track contained 720 bins at 0.5° spacing:
+446 finite returns, 274 NaNs and zero infinity readings. Of 60 bins within
+±15° of the car's forward axis, 23 were unknown. The former reported
+full-circle geometry error no longer occurs. The patch does not relax stopping
+assessment checks.
+
+The live assessment instead reported `Swept footprint extends outside scan
+ranges`. The vendor driver reports `range_min` 0.15 m, while the scanner is
+approximately 0.071 m behind the front bumper. Slamtec specifies the C1's
+minimum distance as 0.05 m ([manufacturer specifications](https://www.slamtec.com/en/c1/spec));
+the driver still reports 0.15 m pending near-range vehicle verification. An
+offline call to the production assessment with this captured scan and the
+physical straight-path geometry changed the result to `Invalid beam inside
+swept footprint` when given 0.05 m. Thus changing the minimum alone does not
+establish the missing coverage. The scan and the 0.15/0.08/0.05 m range checks
+are saved outside the repo at
+`~/.local/state/uamc/rewrite-delivery/increment-03-evidence/car/t11-c1-scan/`.
+A direct device mode query reported Standard and DenseBoost at 5 kHz each; no
+higher sample-rate mode was offered. T11 remains unarmed while the coverage
+model is resolved.
+
+The driver was built on the Pi; focused Pi setup and binning tests passed (23,
+with two ShellCheck-dependent skips). The source patch also built against the
+exact pinned driver on Jazzy. `test-ros.sh` and the simulation check are tracked
+separately from this stationary hardware evidence.
