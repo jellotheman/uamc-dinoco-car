@@ -55,7 +55,7 @@ Status: `[ ]` open, `[~]` in progress, `[x]` landed.
 
 ### (a) Route evidence and route binders (review D-3, D-5)
 
-Status: `[~]` in progress.
+Status: `[x]` landed.
 
 Three commits:
 
@@ -76,7 +76,7 @@ Three commits:
   function bodies move unchanged (`git diff --color-moved` shows only moves);
   the existing binder cases in `test_signal_handler`, `test_roundabout_handler`,
   `test_yield_handler` and `test_parking_handler` pass unchanged.
-- [ ] **a3. Drop `RouteEvidence::stop_line_m`.** Allowed only if no path sets
+- [x] **a3. Drop `RouteEvidence::stop_line_m`.** Allowed only if no path sets
   it. Grep of every writer found: production code never sets
   `RouteEvidence::stop_line_m` (the live writers at `basic_course.cpp` set
   Basic's own `BasicEvidence::stop_line_m`); only

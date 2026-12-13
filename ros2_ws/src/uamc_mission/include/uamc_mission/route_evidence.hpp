@@ -25,7 +25,6 @@ struct ZoneEvidence
 // ring, crosswalks) and the assigned bay (parking). A task fills what its handlers bind.
 struct RouteEvidence
 {
-  std::optional<double> stop_line_m;
   SignalAspect signal{SignalAspect::Unknown};
   std::int64_t signal_stamp_ns{0};
   uamc_assessment::Coverage exit{uamc_assessment::Coverage::Unknown};
