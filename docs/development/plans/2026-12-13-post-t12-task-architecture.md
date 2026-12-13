@@ -537,3 +537,29 @@ declare the new source runs today's path, which the regression cases prove.
   Intermediate and full course, in sim and on the car, to find every missing
   producer or consumer before any group starts. Its gaps are added here as a
   dated section.
+
+## Update 2026-12-13: scenario trace (proposed groups, awaiting the user)
+
+Source: the [scenario trace](../reviews/2026-12-13-scenario-trace.md) at
+`a129fac` (read-only, Opus). It registers 38 gaps (S-1 to S-38); 29 have no
+group above. Checked by the coordinator before recording: S-2
+(`physical_practice.py:72-76` starts no matcher, detector or observation
+node), S-3 (`motion_authority.cpp:425`: Start needs a localised course
+reference) and S-24 (route tasks require only `CourseReference`,
+`task_definition.cpp:81-82`). S-25 is an unverified absence.
+
+Proposed new groups. None starts until the user accepts it (rule 5).
+
+| # | Group | Gaps | Where it runs |
+| --- | --- | --- | --- |
+| GV | **Route tasks on the car.** Allow Basic and route tasks in the physical launch; start the course matcher, detector and observation node there. | S-1, S-2, S-7 (part), S-35 | Car launch |
+| GP | **Car perception adapters.** Sign and bay landmarks for the matcher; detected pedestrians and cars turned into crosswalk, ring, junction and bay occupancy; one writer per observation topic. | S-3 to S-6, S-9 | Both |
+| GR | **Run limits and readiness.** Declared capabilities that refuse Ready when only a placeholder or the sim truth observer provides them; the camera as a required input on route tasks; a run deadline; give-up rules for endless holds; unknown overlay rules refused; the start light. | S-15, S-24, S-27, S-33, S-38 | Both |
+| GS | **Sim coverage.** A pedestrian with a body, zones that become occupied at a time, and a full-arena Semifinal course. | S-12, S-13, S-36 | Sim |
+| GF | **Finale.** Mid-run closures and detours, and a random start. | S-28, S-30 | Both, later |
+
+Gaps folded into existing groups: S-10 into G7 (D-5); S-16 into GC; S-17
+and S-20 into G5; S-21 and S-23 into GL with C4; S-29 a guard now with the
+G6 seam later; S-32 into G2; S-34 the adapter's reverse into GV. S-25 (no
+check of commanded against measured motion after the cutoff) and S-31 (hand
+placement) are car-safety and runbook items for the commissioning work.
