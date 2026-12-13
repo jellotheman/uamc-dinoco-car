@@ -28,6 +28,7 @@
 #include "uamc_interfaces/msg/zone_observation.hpp"
 #include "uamc_course/course_route.hpp"
 #include "uamc_mission/crosswalk_route.hpp"
+#include "uamc_mission/maneuver_path.hpp"
 #include "uamc_mission/parking_handler.hpp"
 #include "uamc_mission/roundabout_handler.hpp"
 #include "uamc_mission/route_bypass.hpp"
@@ -459,12 +460,8 @@ private:
   std::optional<double> route_bypass_steering(
     const std::vector<BypassTrackingPoint> & points, std::int64_t now_ns, bool tracking)
   {
-    std::vector<BodyPoint> body;
-    body.reserve(points.size());
-    for (const auto & point : points) {
-      body.push_back({point.x, point.y});
-    }
-    const auto tracked = track_reference(*bypass_tracker_, *bypass_adapter_, body, now_ns, now_ns);
+    const auto tracked = track_maneuver(*bypass_tracker_, *bypass_adapter_,
+      maneuver_path(points, now_ns), "no bypass path", now_ns);
     if (tracked.steering) {
       bypass_hold_.record(tracked.steering->steering_rad, now_ns);
       return tracked.steering->steering_rad;
@@ -476,7 +473,7 @@ private:
   }
 
   // The parking task's assigned bay, maneuver tuning and its own reverse tracker (a pure pursuit
-  // with a short lookahead; the reverse path is mirrored for it, see `parking_reference`).
+  // with a short lookahead; the reverse path is mirrored for it, see `maneuver_path.hpp`).
   void setup_parking()
   {
     const auto bay_id = declare_parameter("parking_bay", std::string{});
@@ -517,6 +514,9 @@ private:
     parking_lookahead_m_ = config.lookahead_m;
     config.parameters_file.clear();
     parking_tracker_ = load_tracker("uamc_tracking/PurePursuitTracker", config);
+    // Its paths reach it through the one maneuver tracking call (`track_maneuver`).
+    parking_adapter_.emplace(parking_tracker_->reference_frame(), timeout_,
+      [this](std::int64_t stamp_ns) {return odom_from_body(stamp_ns);});
   }
 
   std::optional<std::uint64_t> reserve_start(const std::string & arm_id, const std::string & run_id)
@@ -912,23 +912,6 @@ private:
     }
   }
 
-  // The reverse reference of the parking maneuver as a forward tracker takes it (mirrored in x,
-  // see parking_plan.hpp) and the steering it gives. Empty steering with the reason otherwise.
-  TrackResult parking_reference(const ParkingHandler & parking, const AxlePose & car, std::int64_t now_ns)
-  {
-    const auto reference = parking.reverse_reference(car, parking_lookahead_m_);
-    if (!reference || reference->points.size() < 2) {
-      return {std::nullopt, CannotTrack{TrackFailure::NoReference, "no bay path ahead"}};
-    }
-    ReferencePath path;
-    path.stamp_ns = now_ns;
-    path.id = ++parking_path_id_;
-    for (const auto & point : reference->points) {
-      path.poses.push_back({point.x, point.y, 0.0});
-    }
-    return track_path(*parking_tracker_, path, now_ns);
-  }
-
   void drive_route(const rclcpp::Time & time)
   {
     const auto now_ns = time.nanoseconds();
@@ -959,7 +942,8 @@ private:
     if (maneuver) {
       track_reason = "Bay position unavailable";
       if (car) {
-        const auto tracked = parking_reference(*parking, *car, now_ns);
+        const auto tracked = track_maneuver(*parking_tracker_, *parking_adapter_,
+          maneuver_path(*parking, *car, parking_lookahead_m_, now_ns), "no bay path ahead", now_ns);
         if (tracked.steering) {steering = tracked.steering->steering_rad;}
         else if (tracked.failure) {track_reason = tracked.failure->reason;}
       }
@@ -1150,6 +1134,18 @@ private:
     return track_reference(*tracker_, *adapter_, points, lane_stamp_ns, now_ns);
   }
 
+  // The one tracking call of every maneuver (Q-4): the maneuver's path, adapted for `tracker`'s
+  // frame and tracked. No path is NoReference with `missing` as the reason.
+  TrackResult track_maneuver(
+    Tracker & tracker, ReferenceAdapter & adapter, const std::optional<ManeuverPath> & path,
+    const char * missing, std::int64_t now_ns)
+  {
+    if (!path) {
+      return {std::nullopt, CannotTrack{TrackFailure::NoReference, missing}};
+    }
+    return track_reference(tracker, adapter, path->points, path->stamp_ns, now_ns);
+  }
+
   // Adapts body-frame points for `tracker`'s frame and tracks them: the one path both the lane
   // and the Basic bypass take. For an odom-frame tracker the state is the latest odometry.
   TrackResult track_reference(
@@ -1275,9 +1271,9 @@ private:
   std::optional<ParkingRoute> parking_binding_;
   ParkingConfig parking_config_;
   std::shared_ptr<Tracker> parking_tracker_;
+  std::optional<ReferenceAdapter> parking_adapter_;
   // The reference is padded past the plan's end by this much (the tracker's lookahead).
   double parking_lookahead_m_{0.0};
-  std::uint64_t parking_path_id_{0};
   std::string route_id_;
   double footprint_front_m_{0.0};
   double footprint_rear_m_{0.0};

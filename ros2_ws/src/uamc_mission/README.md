@@ -86,6 +86,14 @@ the path owner's steering (the bypass), else the lane tracker's (the parking
 tracker's while parking reverses). With none usable in travel the car holds
 with "Cannot track course: <reason>".
 
+**Maneuver seam (B7a, Q-4).** Parking and the route bypass hand tracking
+one type, `ManeuverPath` (`maneuver_path.hpp`). That type is body-frame
+points from the rear axle, for a forward tracker; a reverse maneuver hands
+its path mirrored. Both are tracked by one call, `track_maneuver`. The
+handlers keep the rules: one path owner, their holds, no parking path before
+the measured standstill, and a hold or fault with a reason when a maneuver
+has no path. The Finale's overtake is the third adapter.
+
 ### Parking (sim only, T11)
 
 `parking` drives the course route to its bay (`parking_bay` parameter, the overlay's `bay_s2`) with one
