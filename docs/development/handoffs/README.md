@@ -42,3 +42,4 @@ for recorded evidence and open gates, and the
 for the scope of the completed authority follow-up. Local paths point to
 evidence from the original host. On another host, start with the checked-in
 docs and verify which local artifacts are available.
+| 2026-12-13 | [Post-T12 Track B, part 1](2026-12-13-post-t12-track-b-part-01.md) | B1 to B5 done in sim on `increment-3` (B3 split; B3b planned on `b3b-session-settings`, not implemented); working method at the top of the post-T12 plan; next: B3b implementer, then B6 when the user says. Not pushed. |
