@@ -8,7 +8,9 @@ Proposal YieldHandler::propose(const HandlerInput & input, const RouteEvidence &
 {
   const bool route_valid = input.route && input.route->localised() &&
     std::isfinite(input.along_track_m);
-  if (route_valid && input.along_track_m + footprint_front_m_ >= line_.route_s_m) {
+  // Entered once the front passes the stop point (Q-2, review 7.2): a stop line held short of a
+  // crosswalk does not stop the car on that crosswalk. Without one the stop point is the line.
+  if (route_valid && input.along_track_m + footprint_front_m_ >= line_.hold_s_m()) {
     entered_ = true;
   }
   const StopTargetLimits limits;

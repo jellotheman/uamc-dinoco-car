@@ -330,6 +330,41 @@ TEST(StopLineYield, AfterTheStopAnOccupiedJunctionHoldsUntilItClears)
     zone(Coverage::Clear, hold + 900'000'000)).hold, HoldDirective::ReleaseWhenStopped);
 }
 
+// A stop line held 1.0 m short, at a crosswalk's near edge (review 7.2, S-14; Q-2: commit to entry
+// at the stop point). After its full stop the car goes on a clear view; a zone seen occupied once
+// its front is past the stop point does not stop it on the crosswalk.
+TEST(StopLineYield, HeldShortOfACrosswalkItIsCommittedOnceItsFrontPassesTheStopPoint)
+{
+  YieldHandler handler(kStopLineYield, {uamc_course::StopRule::Stop, 2.0, 1.0}, "z_cw", 0.52, 0.16,
+    0.30, 350'000'000, 0.0, true);
+  EXPECT_EQ(handler.propose(at(0.35), zone(Coverage::Clear)).hold, HoldDirective::Wait);
+  const auto hold = kNow + 100'000'000;
+  const auto later = hold + 200'000'000;
+  EXPECT_EQ(handler.propose(held_at(0.36, later, hold), zone(Coverage::Clear, later)).hold,
+    HoldDirective::ReleaseWhenStopped);
+  // The engine released the hold; the car moves off and its front passes the stop point.
+  EXPECT_EQ(handler.propose(at(0.37, later + 600'000'000), zone(Coverage::Clear, later + 600'000'000)).hold,
+    HoldDirective::ReleaseWhenStopped);
+  const auto seen = later + 2'000'000'000;
+  EXPECT_EQ(handler.propose(at(0.75, seen), zone(Coverage::Occupied, seen)).hold,
+    HoldDirective::ReleaseWhenStopped);
+  EXPECT_TRUE(handler.done());
+}
+
+TEST(StopLineYield, HeldShortOfACrosswalkAnOccupiedZoneBeforeTheStopPointStillHolds)
+{
+  YieldHandler handler(kStopLineYield, {uamc_course::StopRule::Stop, 2.0, 1.0}, "z_cw", 0.52, 0.16,
+    0.30, 350'000'000, 0.0, true);
+  handler.propose(at(0.35), zone(Coverage::Clear));
+  const auto hold = kNow + 100'000'000;
+  handler.propose(held_at(0.36, hold + 200'000'000, hold), zone(Coverage::Clear, hold + 200'000'000));
+  handler.propose(at(0.37, hold + 800'000'000), zone(Coverage::Clear, hold + 800'000'000));
+  // Front at 0.98 m, short of the stop point at 1.0 m: an occupied zone still holds it there.
+  const auto seen = hold + 900'000'000;
+  EXPECT_EQ(handler.propose(at(0.68, seen), zone(Coverage::Occupied, seen)).hold, HoldDirective::Wait);
+  EXPECT_FALSE(handler.done());
+}
+
 TEST(StopLineRoute, BindsEveryStopKindLineOnTheRouteToItsZone)
 {
   auto overlay = uamc_course::load_overlay_file(kData + "/practice_intermediate_section_overlay.yaml");

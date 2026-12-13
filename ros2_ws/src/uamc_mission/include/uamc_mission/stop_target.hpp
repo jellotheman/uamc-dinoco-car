@@ -61,7 +61,8 @@ std::vector<RouteSpan> crosswalk_spans(
 // behind its stop point a holding car's footprint can extend: the route margin, the stop distance
 // (the front overhang plus the stop target) and the rear overhang. A crosswalk beyond the stop
 // point, or one starting at it (a crosswalk's own line), changes nothing. The line itself stays
-// where it is (`route_s_m`): a handler still enters at the line.
+// where it is (`route_s_m`); a handler commits to entry once the front passes the stop point
+// (`hold_s_m`), so permission lost on the crosswalk does not stop the car there (Q-2).
 ExpectedStop hold_short_of_crosswalks(
   ExpectedStop stop, const std::vector<RouteSpan> & crosswalks, double reach_m);
 

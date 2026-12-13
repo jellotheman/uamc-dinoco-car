@@ -57,6 +57,43 @@ TEST(SignalHandler, AfterEntryLossOfRouteDoesNotStopInsideTheJunction)
   evidence.signal = SignalAspect::Red;
   EXPECT_EQ(handler.propose(input, evidence).hold, HoldDirective::ReleaseWhenStopped);
 }
+// Held short of a crosswalk (review 7.2, S-14; Q-2: commit to entry at the stop point). The line is
+// 2.0 m along and the car holds 1.0 m short of it, at the crosswalk's near edge.
+TEST(SignalHandler, PermissionLostOnTheCrosswalkDoesNotStopTheCarOnIt)
+{
+  SignalHandler handler({uamc_course::StopRule::Signal, 2.0, 1.0}, 0.54, 0.16, 0.30, 350'000'000, 3.0, 0.10);
+  // Green and a clear exit; the front (rear axle 0.75 m plus 0.30 m) is past the stop point.
+  HandlerInput input{5'000'000'000, std::nullopt, RouteCursor{0, 0.0, 0.75, 2}, 0.75};
+  RouteEvidence evidence;
+  evidence.signal = SignalAspect::Green;
+  evidence.signal_stamp_ns = input.now_ns;
+  evidence.exit = uamc_assessment::Coverage::Clear;
+  evidence.exit_stamp_ns = input.now_ns;
+  ASSERT_EQ(handler.propose(input, evidence).hold, HoldDirective::ReleaseWhenStopped);
+  // The light turns red while the car is on the crosswalk, before the line: it goes on.
+  input.now_ns += 30'000'000;
+  input.route = RouteCursor{0, 0.0, 0.80, 2};
+  input.along_track_m = 0.80;
+  evidence.signal = SignalAspect::Red;
+  evidence.signal_stamp_ns = input.now_ns;
+  EXPECT_EQ(handler.propose(input, evidence).hold, HoldDirective::ReleaseWhenStopped);
+}
+TEST(SignalHandler, PermissionLostBeforeTheStopPointStillHoldsShortOfTheCrosswalk)
+{
+  SignalHandler handler({uamc_course::StopRule::Signal, 2.0, 1.0}, 0.54, 0.16, 0.30, 350'000'000, 3.0, 0.10);
+  // Green inside the hold zone, but the front (0.50 + 0.30 m) is still short of the stop point.
+  HandlerInput input{5'000'000'000, std::nullopt, RouteCursor{0, 0.0, 0.50, 2}, 0.50};
+  RouteEvidence evidence;
+  evidence.signal = SignalAspect::Green;
+  evidence.signal_stamp_ns = input.now_ns;
+  evidence.exit = uamc_assessment::Coverage::Clear;
+  evidence.exit_stamp_ns = input.now_ns;
+  ASSERT_EQ(handler.propose(input, evidence).hold, HoldDirective::ReleaseWhenStopped);
+  input.now_ns += 30'000'000;
+  evidence.signal = SignalAspect::Red;
+  evidence.signal_stamp_ns = input.now_ns;
+  EXPECT_EQ(handler.propose(input, evidence).hold, HoldDirective::Wait);
+}
 TEST(SignalHandler, UsesConfiguredEvidenceTimeout)
 {
   SignalHandler handler({uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16, 0.30, 100'000'000, 2.0, 0.10);

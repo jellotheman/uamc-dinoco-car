@@ -59,7 +59,11 @@ crosswalk. Mission moves each bound line's stop point once, when it composes the
 a crosswalk on the route (one that starts before the stop point and ends within the route margin, stop
 distance and rear overhang behind it), the car holds short of that crosswalk's near edge instead, with
 the same margins (`ExpectedStop::hold_short_m`; `decide_stop_target` measures to that point). The line
-itself does not move, so a handler still enters at its line. `sl_junction_south` lies 3.7 cm past
+itself does not move, but a handler commits to entry once the front passes the stop point
+(`ExpectedStop::hold_s_m`, decision Q-2, post-T12 plan B2): the signal when it has a fresh green and a
+clear exit there, a stop line after its full stop and clear view. Permission lost while the car
+crosses the crosswalk before the line (a light turning amber or red) is then crossed on, not held on
+the crosswalk. `sl_junction_south` lies 3.7 cm past
 `cw_junction_south`, so the signal now holds 0.39 m earlier, outside the crosswalk, in `signal_junction`
 and `intermediate`. A step whose stop point lies at or before the place the step before it begins to
 act is live together with it (`RouteStep::with_previous`, `TaskRunner`'s `with_previous`): in

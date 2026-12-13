@@ -58,8 +58,11 @@ Proposal SignalHandler::propose(const HandlerInput & input, const RouteEvidence 
   const bool permitted = route_valid && evidence.signal == SignalAspect::Green &&
     current(evidence.signal_stamp_ns) && evidence.exit == uamc_assessment::Coverage::Clear &&
     current(evidence.exit_stamp_ns);
+  // Entry is committed at the stop point (Q-2, review 7.2): when the car holds short of a crosswalk,
+  // permission lost while it crosses the crosswalk must not stop it there. Without a crosswalk the
+  // stop point is the line.
   if (permitted && input.route && input.route->localised() &&
-    input.along_track_m + footprint_front_m_ >= line_.route_s_m)
+    input.along_track_m + footprint_front_m_ >= line_.hold_s_m())
   {
     entered_ = true;
   }

@@ -38,7 +38,8 @@ struct YieldWording
 //     one to go. The release expires after the evidence timeout plus the time to drive the window
 //     and the stop distance at cruise. Without a window (the roundabout) nothing is kept: every
 //     tick it goes only on a fresh clear view;
-//   - once the front reaches the line it never holds again, and hands on.
+//   - once the front reaches the stop point (the line, or the near edge of a crosswalk it holds
+//     short of) it never holds again, and hands on.
 // With `full_stop` (a stop line, REQ-BASIC-01; T12 rules) the car first comes to a full stop at the
 // hold point whatever the zone shows: it holds until the hold engine's hold is in force, goes only on
 // a fresh clear view taken during that hold (the engine then releases after its measured standstill
