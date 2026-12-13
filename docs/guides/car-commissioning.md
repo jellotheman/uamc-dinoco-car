@@ -359,6 +359,20 @@ A rejected request or timeout is not a successful command. Check the authority
 and mission status before retrying. Reset clears a fault only when accepted; it
 does not start a run.
 
+With the cutoff pressed, check `/perception/stopping` and `/authority/status`
+before the first run. Secure any wire clear of the LiDAR's scan plane. For a stationary
+sensor check, temporarily put the box about 40 cm straight ahead of the front
+bumper and compare the forward `/scan` returns with and without the box. This
+checks that the LiDAR can see the box at that position. Confirm `ready: true`
+in `/authority/status` with the course set up before arming.
+
+For supervised T11/T12 commissioning on this track, add
+`allow_unobserved_stopping_corridor:=true` to the physical launch. The scan
+assessment still reports unknown coverage, and a detected obstacle still
+triggers braking. The override allows the car to move through areas the scan
+could not verify. Keep the physical cutoff within reach throughout the run.
+Missing or stale scans and invalid scan geometry still block driving.
+
 1. **Static lane check.** Car in the lane at the start, cutoff pressed. *(Pi)*
    `ros2 launch uamc_bringup practice.launch.py environment:=physical task:=qualification
    headless:=true`. In a second Pi shell I run `car_probe --strict`. With the car centred, the lane
@@ -383,6 +397,8 @@ measurements are the result. I copy the session folders I need to the laptop's e
 
 The same course and checks with `tracker:=rpp` added to the launch command, three runs each with
 `lane_steering` and `rpp`. You pick the default tracker from the results.
+Stop and disarm before changing trackers, and shut down the first launch
+before starting the second in the same ROS domain.
 
 ## Summary
 

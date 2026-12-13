@@ -58,6 +58,12 @@ public:
     if (!task_) {
       throw std::invalid_argument("Unknown practice task");
     }
+    if (declare_parameter("allow_unobserved_stopping_corridor", false)) {
+      if (task_->id != "obstacle_stop") {
+        throw std::invalid_argument("Incomplete stopping coverage is only allowed for Qualification");
+      }
+      sweep_coverage_ = uamc_assessment::SweepCoverage::PrioritizeDetectedObstacles;
+    }
     wheelbase_ = declare_parameter<double>("wheelbase");
     footprint_ = {
       declare_parameter<double>("footprint_front"),
@@ -244,7 +250,8 @@ private:
       const bool backing = request && request->command.drive.speed < 0.0;
       const auto geometry = backing ?
         uamc_assessment::assess_reverse(scan_values, transform, footprint_, curvature, horizon_) :
-        uamc_assessment::assess(scan_values, transform, footprint_, curvature, horizon_);
+        uamc_assessment::assess(
+          scan_values, transform, footprint_, curvature, horizon_, sweep_coverage_);
       result.coverage = static_cast<uint8_t>(geometry.coverage);
       result.horizon_m = geometry.horizon_m;
       result.contact_travel_m = geometry.contact_travel_m;
@@ -258,6 +265,7 @@ private:
 
   std::string session_;
   const uamc::task::TaskDefinition * task_{};
+  uamc_assessment::SweepCoverage sweep_coverage_{uamc_assessment::SweepCoverage::RequireObserved};
   double wheelbase_{};
   double horizon_{};
   double max_steering_{};

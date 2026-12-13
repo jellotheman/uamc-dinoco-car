@@ -50,6 +50,10 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
   if (!task_) {
     throw std::invalid_argument("Unknown practice task");
   }
+  allow_unobserved_stopping_corridor_ = declare_parameter("allow_unobserved_stopping_corridor", false);
+  if (allow_unobserved_stopping_corridor_ && task_->id != "obstacle_stop") {
+    throw std::invalid_argument("Unobserved stopping corridor override requires Qualification");
+  }
   // A task that lists TaskState sources is gated on its TaskState; one with course marks on the
   // course features. The scan and the reference sources are required of every task.
   needs_task_state_ = !task_->state_sources.empty();

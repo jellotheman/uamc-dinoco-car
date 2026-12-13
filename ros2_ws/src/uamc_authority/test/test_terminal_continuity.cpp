@@ -123,6 +123,7 @@ protected:
   bool route_task() const {return signal_task() || parking_task();}
   virtual bool activate_run() const {return true;}
   virtual bool auto_setup_phase() const {return true;}
+  virtual bool allow_unobserved_stopping_corridor() const {return false;}
 
   void SetUp() override
   {
@@ -138,6 +139,7 @@ protected:
       {"footprint_half_width", 0.125}, {"standstill_dwell_s", standstill_dwell()},
       {"command_timeout_s", command_timeout()}, {"control_period_ms", control_period_ms()},
       {"sensor_timeout_s", sensor_timeout()}, {"use_sim_time", use_sim_clock()},
+      {"allow_unobserved_stopping_corridor", allow_unobserved_stopping_corridor()},
       {"task", signal_task() ? "signal_junction" : parking_task() ? "parking" :
         basic_task() ? "basic_heat" : "obstacle_stop"},
       {"route_id", "route"},
@@ -1187,7 +1189,8 @@ protected:
     bool publish_lane = true, bool publish_scan = true,
     bool backend_ready = true, bool recorder_ready = true,
     bool publish_starting = true, double speed = 0.0,
-    bool publish_backend = true, bool publish_recorder = true)
+    bool publish_backend = true, bool publish_recorder = true,
+    uint8_t starting_coverage = Assessment::CLEAR)
   {
     const auto now = node_->now();
     last_readiness_stamp_ = now;
@@ -1239,7 +1242,7 @@ protected:
       assessment.header.stamp = now;
       assessment.header.frame_id = "base_link";
       assessment.identity.session_id = "test_session";
-      assessment.coverage = Assessment::CLEAR;
+      assessment.coverage = starting_coverage;
       assessment.horizon_m = 0.8;
       assessment_->publish(assessment);
     }
@@ -1260,7 +1263,8 @@ protected:
     const std::string & arm_id, const std::string & run_id,
     bool hold, double speed_cap, double steering,
     uint8_t coverage, double contact_travel_m = 0.20,
-    double nearest_separation_m = 0.20, bool publish_request_and_assessment = true)
+    double nearest_separation_m = 0.20, bool publish_request_and_assessment = true,
+    double horizon_m = 0.8)
   {
     const auto now = node_->now();
     Intent intent;
@@ -1308,7 +1312,7 @@ protected:
     assessment.coverage = coverage;
     assessment.contact_travel_m = contact_travel_m;
     assessment.nearest_separation_m = nearest_separation_m;
-    assessment.horizon_m = 0.8;
+    assessment.horizon_m = horizon_m;
     assessment_->publish(assessment);
     executor_->spin_some();
   }
@@ -1385,6 +1389,48 @@ class BasicRunPhaseStateMachine : public RunPhaseStateMachine
 protected:
   bool basic_task() const override {return true;}
 };
+
+class CommissioningAuthority : public RunPhaseStateMachine
+{
+protected:
+  bool allow_unobserved_stopping_corridor() const override {return true;}
+};
+
+TEST_F(CommissioningAuthority, AcceptsUnknownCoverageButKeepsObstacleAndInvalidScanVetoes)
+{
+  const auto refresh = [this]() {
+    publish_readiness(true, true, true, true, true, 0.0, true, true, Assessment::UNKNOWN);
+  };
+  for (int i = 0; i < 20 && !status_.ready; ++i) {
+    refresh();
+    wait_for_next_status();
+  }
+  ASSERT_TRUE(status_.ready);
+  const auto arm = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm.accepted);
+  ASSERT_TRUE(register_cmd(arm.arm_id, "commissioning").accepted);
+  for (int i = 0; i < 5 && !status_.permitted; ++i) {
+    refresh();
+    publish_run_step(arm.arm_id, "commissioning", false, 0.16, 0.0, Assessment::UNKNOWN);
+    wait_for_next_status();
+  }
+  ASSERT_TRUE(status_.permitted);
+  EXPECT_GT(authorized_log_.back().command.drive.speed, 0.0);
+
+  refresh();
+  publish_run_step(arm.arm_id, "commissioning", false, 0.16, 0.0, Assessment::OCCUPIED, 0.02);
+  wait_for_next_status();
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_EQ(status_.reason, "Obstacle veto in stopping envelope");
+  EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.speed, 0.0);
+
+  refresh();
+  publish_run_step(
+    arm.arm_id, "commissioning", false, 0.16, 0.0, Assessment::UNKNOWN, 0.0, 0.0, true, 0.0);
+  wait_for_next_status();
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_TRUE(status_.faulted);
+}
 
 TEST_F(RunPhaseStateMachine, StopDuringRegistrationRevokesAndRejectsSubsequentIntent)
 {

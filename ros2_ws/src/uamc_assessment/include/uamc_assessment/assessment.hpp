@@ -55,6 +55,14 @@ struct Result
 Result assess(
   const Scan & scan, const ScanTransform & base_from_scan, const Footprint & footprint,
   double curvature, double horizon);
+enum class SweepCoverage {RequireObserved, PrioritizeDetectedObstacles};
+
+// The commissioning policy reports occupied from measured returns even in an
+// incomplete sweep. A nonzero horizon on unknown means the sweep completed
+// with some observations in newly traversed space, not that the space is clear.
+Result assess(
+  const Scan & scan, const ScanTransform & base_from_scan, const Footprint & footprint,
+  double curvature, double horizon, SweepCoverage policy);
 // The same query for backing up with the wheels at the same steering (`curvature` is the forward
 // curvature tan(steering)/wheelbase): the car's rear arc is swept, from the rear of the
 // footprint. Used by the stopping assessment when a request asks for negative speed.

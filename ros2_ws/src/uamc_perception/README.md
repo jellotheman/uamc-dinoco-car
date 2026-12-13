@@ -388,6 +388,12 @@ to their own inputs. See the [interface control document](../../../docs/design/i
 the `task` parameter's definition ([`uamc_task`](../uamc_task/README.md)) declares,
 not only `lane_tracker`.
 
+For physical Qualification commissioning, the opt-in
+`allow_unobserved_stopping_corridor` parameter reports any measured contact
+in the forward sweep even when part of the sweep is unobserved. If it finds no
+contact in an incomplete sweep, coverage remains unknown. See the assessment
+library for the horizon reported alongside an unknown result.
+
 ## Conflict-area check (Basic)
 
 With `observe_course_marks`, `stopping_assessment` pairs each course-feature image with a scan

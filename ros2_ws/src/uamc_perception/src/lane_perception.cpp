@@ -86,7 +86,12 @@ public:
           camera_ = read_camera_calibration(*info);
           calibration_ = std::move(info);
         });
-    camera_image_ = create_subscription<Image>("/camera/image_raw", rclcpp::SensorDataQoS(),
+    auto image_qos = rclcpp::SensorDataQoS();
+    if (declare_parameter("reliable_camera_images", false)) {
+      // Keep the newest frame if the subscriber falls behind.
+      image_qos.keep_last(1).reliable();
+    }
+    camera_image_ = create_subscription<Image>("/camera/image_raw", image_qos,
         [this](Image::ConstSharedPtr image) {process(image);});
   }
 

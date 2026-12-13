@@ -299,7 +299,9 @@ std::string MotionAuthority::blocker(int64_t ros_now, bool check_starting) const
     return task_->title + " course observation missing, invalid or stale";
   }
   if (check_starting && (!starting_.current(ros_now, sensor_timeout_) ||
-    !contains(scan_history_, starting_.stamp) || starting_.value->coverage == Assessment::UNKNOWN))
+    !contains(scan_history_, starting_.stamp) ||
+    (starting_.value->coverage == Assessment::UNKNOWN &&
+    !allows_unobserved_corridor(*starting_.value, stopping_distance(0.0)))))
   {
     return "Scan assessment missing or unknown";
   }
@@ -443,6 +445,12 @@ bool MotionAuthority::covers_stopping_distance(const Assessment & assessment, do
   return observed && std::isfinite(assessment.horizon_m) && assessment.horizon_m >= needed;
 }
 
+bool MotionAuthority::allows_unobserved_corridor(const Assessment & assessment, double needed) const
+{
+  return allow_unobserved_stopping_corridor_ && assessment.coverage == Assessment::UNKNOWN &&
+    std::isfinite(assessment.horizon_m) && assessment.horizon_m >= needed;
+}
+
 void MotionAuthority::authorize_run(int64_t ros_now, SteadyClock::time_point wall, double dt)
 {
   auto * active = std::get_if<Active>(&phase_);
@@ -522,7 +530,10 @@ void MotionAuthority::authorize_run(int64_t ros_now, SteadyClock::time_point wal
   const bool occupied = assessment.coverage == Assessment::OCCUPIED;
   const double steering = request.command.drive.steering_angle;
   const double needed = stopping_distance(motion_.value->speed_mps);
-  if (!matches_assessment(request, assessment) || !covers_stopping_distance(assessment, needed)) {
+  const bool unobserved = allows_unobserved_corridor(assessment, needed);
+  if (!matches_assessment(request, assessment) ||
+    (!unobserved && !covers_stopping_distance(assessment, needed)))
+  {
     revoke(Outcome::FAULTED, "Scan corridor unknown: " + assessment.reason);
     output(0.0, 0.0, revoked_reason_);
     return;
@@ -548,7 +559,7 @@ void MotionAuthority::authorize_run(int64_t ros_now, SteadyClock::time_point wal
   }
   const double magnitude = std::min(permitted_cap, std::abs(speed_) + acceleration_ * dt);
   output(backward ? -magnitude : magnitude, std::clamp(steering, -max_steering_, max_steering_),
-    "Run authorized");
+    unobserved ? "Commissioning: scan corridor unknown: " + assessment.reason : "Run authorized");
 }
 
 double MotionAuthority::braking_speed(double distance) const

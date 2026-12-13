@@ -197,6 +197,7 @@ def test_perception_gets_the_profiles_physical_group(physical):
     launch, context, _, _, _ = physical
     _, nodes = assemble(launch, context)
     parameters = nodes['lane_perception']['parameters'][0]
+    assert parameters['reliable_camera_images'] is True
     assert (parameters['rear_axle_height'], parameters['lane_min_brightness'],
             parameters['paint_center_spacing_m']) == (0.042, 145, 0.37)
     assert type(parameters['lane_min_brightness']) is int
@@ -215,6 +216,16 @@ def test_mission_requires_the_vehicle_links_two_input_diagnostics(physical):
                         'bypass_tracker': 'uamc_tracking/PurePursuitTracker'}
 
 
+def test_commissioning_override_is_recorded_and_wired_to_assessment_and_authority(physical):
+    launch, context, directory, _, _ = physical
+    context.launch_configurations['allow_unobserved_stopping_corridor'] = 'true'
+    actions, nodes = assemble(launch, context)
+    assert session(directory)[1]['arguments']['allow_unobserved_stopping_corridor'] is True
+    for name in ('motion_authority', 'stopping_assessment'):
+        assert nodes[name]['parameters'][0]['allow_unobserved_stopping_corridor'] is True
+    assert isinstance(actions[-1], launch.TimerAction)
+
+
 def test_rpp_runs_the_cars_entry_with_a_wall_clock_parameters_file(physical):
     launch, context, directory, _, _ = physical
     context.launch_configurations['tracker'] = 'rpp'
@@ -223,7 +234,8 @@ def test_rpp_runs_the_cars_entry_with_a_wall_clock_parameters_file(physical):
     entry = load_trackers(BRINGUP / 'config/trackers.yaml')['rpp_car']
     assert settings['trackers']['lane'] == {'selection': 'rpp_car', 'entry': entry}
     assert settings['trackers']['bypass']['selection'] == DEFAULT_BYPASS_TRACKER
-    assert settings['arguments'] == {'task': 'qualification', 'tracker': 'rpp'}
+    assert settings['arguments'] == {
+        'task': 'qualification', 'tracker': 'rpp', 'allow_unobserved_stopping_corridor': False}
     _, trackers = nodes['practice_mission']['parameters']
     assert trackers == {
         'tracker': 'uamc_tracking_nav2/Nav2ControllerTracker',

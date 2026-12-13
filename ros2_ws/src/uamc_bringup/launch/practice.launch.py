@@ -14,7 +14,7 @@ from ament_index_python.packages import get_package_prefix, get_package_share_di
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument, EmitEvent, ExecuteProcess, IncludeLaunchDescription, LogInfo,
-    OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable,
+    OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable, TimerAction,
 )
 from launch.event_handlers import OnProcessExit, OnShutdown
 from launch.events import Shutdown
@@ -195,6 +195,7 @@ def assemble_physical(context, value, selections):
         revision=source_revision(), staged=staged), indent=2) + '\n')
     # Everything below reads the snapshot, never the arguments.
     settings = json.loads(settings_path.read_text())
+    commissioning = settings['arguments'].get('allow_unobserved_stopping_corridor', False)
     omitted = value('omit_record_topic')
     topics = [topic for topic in physical_practice.RECORD_TOPICS if topic != omitted]
     # Written first so a killed launch still leaves an explicitly incomplete capture.
@@ -219,6 +220,15 @@ def assemble_physical(context, value, selections):
     nodes = physical_practice.build_nodes(
         settings, settings_path=settings_path, bag=bag, record_dir=record_dir, make_node=Node,
         owner_prefix=owner_prefix, omit_record_topic=omitted, headless=prepared.headless)
+    children = [recorder, *nodes.values()]
+    if commissioning:
+        # On the Pi, starting rosbag alongside the nodes left the camera topics
+        # unsubscribed. Start discovery after the sensor publishers have come up.
+        children = [
+            LogInfo(msg='Commissioning override active: unknown LiDAR coverage '
+                        'does not block driving. Keep the cutoff within reach.'),
+            *nodes.values(), TimerAction(period=4.0, actions=[recorder]),
+        ]
     return [
         # Unlike the simulator, the car's graph is not confined to localhost: another machine on
         # the same domain may watch it, as with physical_sensors.launch.py.
@@ -228,7 +238,7 @@ def assemble_physical(context, value, selections):
             target_action=nodes['vehicle_link'], on_exit=link_exit)),
         RegisterEventHandler(OnProcessExit(target_action=recorder, on_exit=recorder_exit)),
         LogInfo(msg=f'Physical practice in ROS domain {domain}. Evidence at {record_dir}'),
-        recorder, *nodes.values(),
+        *children,
     ]
 
 
@@ -279,6 +289,7 @@ def assemble(context):
 
     detector = value('detector', 'false') == 'true'
     observation = value('observation', 'false') == 'true'
+    allow_unobserved = value('allow_unobserved_stopping_corridor', 'false') == 'true'
     if value('environment', 'simulation') == 'physical':
         if detector or observation:
             raise ValueError('detector:=true and observation:=true are simulation only for now '
@@ -292,7 +303,10 @@ def assemble(context):
             'crossing': value('crossing', ''), 'marks': value('marks', ''),
             'basic_intersection_allowed': value('basic_intersection_allowed', ''),
             'basic_bypass_allowed': value('basic_bypass_allowed', ''),
+            'allow_unobserved_stopping_corridor': allow_unobserved,
         })
+    if allow_unobserved:
+        raise ValueError('allow_unobserved_stopping_corridor is for physical Qualification commissioning')
     domain = live_domain(context.environment, '78')
 
     sim_share = Path(get_package_share_directory('uamc_sim'))
@@ -660,6 +674,10 @@ def generate_launch_description():
                               description='Physical only: a whole physical vehicle profile YAML '
                                           '(default config/physical_vehicle.yaml); its calibration '
                                           'files are read relative to it'),
+        DeclareLaunchArgument('allow_unobserved_stopping_corridor', default_value='false',
+                              choices=['true', 'false'],
+                              description='Physical Qualification commissioning only: allow driving '
+                                          'with unknown coverage from a current assessed scan'),
         DeclareLaunchArgument('task', default_value='obstacle_stop',
                               choices=list(tasks.launch_names()),
                               description='qualification is the Qualification task; obstacle_stop '

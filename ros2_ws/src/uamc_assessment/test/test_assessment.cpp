@@ -222,6 +222,52 @@ TEST(SweptAssessment, FiniteSensorRangeMustReachTheSweptFootprint)
   EXPECT_EQ(result.reason, "Swept footprint extends outside scan ranges");
 }
 
+TEST(SweptAssessment, CommissioningReportsThePhysicalBoxDespiteUnknownCoverage)
+{
+  Scan scan{-PI, PI / 360.0F, 0.15F, 16.0F, std::vector<float>(720, INVALID_RETURN)};
+  // The scanner is turned 180 degrees and is 7.1 cm behind the bumper.
+  // A return at 47.4 cm from the scanner puts the box 40.3 cm ahead of the bumper.
+  ScanTransform transform{0.210, 0.0, {{{-1.0, 0.0, 0.0}, {0.0, -1.0, 0.0}, {0.0, 0.0, 1.0}}}};
+  constexpr Footprint footprint{0.281, 0.049, 0.1025};
+  scan.ranges.front() = 0.474F;
+
+  const auto strict = assess(scan, transform, footprint, 0.0, TEST_HORIZON);
+  EXPECT_EQ(strict.coverage, Coverage::Unknown);
+  EXPECT_DOUBLE_EQ(strict.horizon_m, 0.0);
+  const auto commissioning = assess(
+    scan, transform, footprint, 0.0, TEST_HORIZON, SweepCoverage::PrioritizeDetectedObstacles);
+  ASSERT_EQ(commissioning.coverage, Coverage::Occupied);
+  EXPECT_DOUBLE_EQ(commissioning.horizon_m, TEST_HORIZON);
+  EXPECT_NEAR(commissioning.nearest_separation_m, 0.403, 0.001);
+  EXPECT_NEAR(commissioning.contact_travel_m, 0.403, 0.015);
+}
+
+TEST(SweptAssessment, CommissioningDistinguishesPartialCoverageFromNoDataInTheSweep)
+{
+  auto scan = full_scan();
+  std::fill(scan.ranges.begin(), scan.ranges.end(), INVALID_RETURN);
+  // A return well behind the vehicle does not establish forward coverage.
+  scan.ranges[beam_at(scan, 180.0F)] = 1.50F;
+  const auto evaluate = [&scan] {
+      return assess(scan, practice_transform(), TEST_FOOTPRINT, 0.0, TEST_HORIZON,
+        SweepCoverage::PrioritizeDetectedObstacles);
+    };
+  const auto blind = evaluate();
+  EXPECT_EQ(blind.coverage, Coverage::Unknown);
+  EXPECT_DOUBLE_EQ(blind.horizon_m, 0.0);
+
+  scan.ranges[beam_at(scan, 0.0F)] = 1.50F;
+  const auto partial = evaluate();
+  EXPECT_EQ(partial.coverage, Coverage::Unknown);
+  EXPECT_DOUBLE_EQ(partial.horizon_m, TEST_HORIZON);
+  EXPECT_EQ(partial.reason, "Invalid beam inside swept footprint");
+
+  scan.ranges.resize(700);
+  const auto malformed = evaluate();
+  EXPECT_EQ(malformed.coverage, Coverage::Unknown);
+  EXPECT_DOUBLE_EQ(malformed.horizon_m, 0.0);
+}
+
 TEST(SweptAssessment, VerticalScanPlaneCannotEstablishCoverage)
 {
   auto transform = practice_transform();

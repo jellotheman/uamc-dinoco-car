@@ -25,6 +25,13 @@ sweep. The [ROS adapter](../uamc_perception/README.md) handles source freshness,
 TF lookup at acquisition time, and request provenance under
 [IF-OBSTACLE](../../../docs/design/interface-control.md#if-obstacle).
 
+The forward sweep's optional `PrioritizeDetectedObstacles` policy is used for
+physical Qualification commissioning. It reports detected obstacles even if
+coverage elsewhere in the sweep is incomplete. An unknown result gives the
+calculated horizon when some newly traversed space was observed. It gives
+zero for invalid geometry or a sweep with no usable observations. The horizon
+on an unknown result describes the sweep length, not the observed clear distance.
+
 Run the deterministic geometry fixtures from the built
 [workspace](../README.md) with `colcon test --packages-select uamc_assessment`.
 

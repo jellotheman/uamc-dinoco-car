@@ -73,3 +73,27 @@ The driver was built on the Pi; focused Pi setup and binning tests passed (23,
 with two ShellCheck-dependent skips). The source patch also built against the
 exact pinned driver on Jazzy. `test-ros.sh` and the simulation check are tracked
 separately from this stationary hardware evidence.
+
+With the car disarmed and the box placed about 40 cm ahead of the front bumper,
+12 consecutive scans had a return 0.402–0.407 m ahead of the bumper in the
+central 20 cm corridor. The live assessment still reported that the footprint
+extends outside scan ranges. This confirms the sensor saw the box on the
+straight during the stationary check. T11 driving and T12 remain open.
+
+## Lane delivery during commissioning
+
+Start was rejected after authority revoked the arm on a stale lane observation.
+With the car stationary, all 95 lane messages in a 10 s sample reported paired
+markings, but the largest gap plus delivery age was about 468 ms against the
+350 ms freshness limit. In a separate 8 s sample, the camera published 118
+camera-info messages with about 70 ms between capture stamps. Lane perception
+published 88 observations with matching capture stamps. These samples locate
+the timing problem after capture without distinguishing image delivery,
+callback scheduling, and processing time.
+
+The physical launch now asks for reliable camera image delivery with a
+one-frame queue. It keeps the freshness limit at 350 ms. In commissioning
+mode it also starts the recorder four seconds after the other nodes, which
+resolved the missed camera subscriptions in a live restart. The Pi built the
+camera change with ccache. The battery ran out before its lane timing could be
+checked on the car.

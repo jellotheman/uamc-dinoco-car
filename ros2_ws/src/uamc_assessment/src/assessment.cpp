@@ -365,6 +365,13 @@ Result assess(
   const Scan & scan, const ScanTransform & base_from_scan, const Footprint & footprint,
   double curvature, double horizon)
 {
+  return assess(scan, base_from_scan, footprint, curvature, horizon, SweepCoverage::RequireObserved);
+}
+
+Result assess(
+  const Scan & scan, const ScanTransform & base_from_scan, const Footprint & footprint,
+  double curvature, double horizon, SweepCoverage policy)
+{
   Result result;
   if (!valid_scan(scan)) {
     result.reason = "Assessment requires a full azimuth scan with valid range and angular geometry";
@@ -455,25 +462,48 @@ Result assess(
     }
   }
 
+  const bool prioritize_obstacles = policy == SweepCoverage::PrioritizeDetectedObstacles;
+  const char * incomplete = nullptr;
+  bool observed_new_space = false;
   for (std::size_t index = 0; index < beams.size(); ++index) {
     const auto & beam = beams[index];
     if (beam.needed <= beam.initial_reach + GEOMETRY_EPSILON) {
       continue;
     }
+    const double observed_end = beam.state == BeamState::Return ?
+      scan.ranges[index] : scan.range_max;
+    if (beam.state != BeamState::Invalid &&
+      std::min(beam.needed, observed_end) >
+      std::max(beam.initial_reach, double{scan.range_min}) + GEOMETRY_EPSILON)
+    {
+      observed_new_space = true;
+    }
+    const char * issue = nullptr;
     if (beam.needed > scan.range_max || beam.initial_reach < scan.range_min) {
-      result.reason = "Swept footprint extends outside scan ranges";
-      return result;
-    }
-    if (beam.state == BeamState::Invalid) {
-      result.reason = "Invalid beam inside swept footprint";
-      return result;
-    }
-    if (beam.state == BeamState::Return && !beam.in_path &&
+      issue = "Swept footprint extends outside scan ranges";
+    } else if (beam.state == BeamState::Invalid) {
+      issue = "Invalid beam inside swept footprint";
+    } else if (beam.state == BeamState::Return && !beam.in_path &&
       scan.ranges[index] + GEOMETRY_EPSILON < beam.needed)
     {
-      result.reason = "Occluded swept footprint";
-      return result;
+      issue = "Occluded swept footprint";
     }
+    if (issue) {
+      if (!prioritize_obstacles) {
+        result.reason = issue;
+        return result;
+      }
+      if (!incomplete) {
+        incomplete = issue;
+      }
+    }
+  }
+  if (incomplete && !std::isfinite(contact)) {
+    result.reason = incomplete;
+    if (observed_new_space) {
+      result.horizon_m = horizon;
+    }
+    return result;
   }
 
   result.coverage = std::isfinite(contact) ? Coverage::Occupied : Coverage::Clear;
@@ -482,6 +512,9 @@ Result assess(
   result.nearest_separation_m = clearance;
   result.reason = result.coverage == Coverage::Occupied ?
     "LiDAR return in swept footprint" : "Clear to assessed horizon";
+  if (incomplete) {
+    result.reason += std::string{"; incomplete coverage: "} + incomplete;
+  }
   return result;
 }
 CoverageResult assess_path(

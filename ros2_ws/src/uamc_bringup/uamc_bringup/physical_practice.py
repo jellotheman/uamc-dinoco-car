@@ -277,7 +277,11 @@ def prepare(selections, *, profile_path, limits, trackers, find_package=get_pack
         trackers=deepcopy(trackers), tracker=tracker, camera_info=camera_info,
         camera_file=camera_file, actuator_file=actuator_file, actuator_check=actuator_check,
         headless=headless,
-        arguments={name: selections[name] for name in ('task', 'tracker')})
+        arguments={
+            **{name: selections[name] for name in ('task', 'tracker')},
+            'allow_unobserved_stopping_corridor': selections.get(
+                'allow_unobserved_stopping_corridor', False),
+        })
 
 
 def stage(prepared, record_dir):
@@ -447,17 +451,26 @@ def build_nodes(settings, *, settings_path, bag, record_dir, make_node, owner_pr
             # The authority reads the simulator's backend topic by name; here it reads the
             # vehicle's. Both come from the same adapter, so one remap binds it.
             extra['remappings'] = [('/sim/backend', BACKEND_STATUS_TOPIC)]
-        node_parameters = [parameters]
+        node_parameters = parameters
+        if executable == 'lane_perception':
+            node_parameters = {**node_parameters, 'reliable_camera_images': True}
+        if executable in ('motion_authority', 'stopping_assessment'):
+            node_parameters = {
+                **node_parameters,
+                'allow_unobserved_stopping_corridor': settings['arguments'].get(
+                    'allow_unobserved_stopping_corridor', False),
+            }
         if executable == 'motion_authority':
             # Match the 20 Hz drive cadence verified on the ESP32 during T8/T10.
-            node_parameters = [{**parameters, 'control_period_ms': 50}]
+            node_parameters = {**node_parameters, 'control_period_ms': 50}
+        parameter_sources = [node_parameters]
         if executable == 'practice_mission':
-            node_parameters = [{
+            parameter_sources = [{
                 **parameters, 'required_diagnostics': list(REQUIRED_DIAGNOSTICS),
             }, mission]
         nodes.append(make_node(
             package=package, executable=executable, exec_name=executable,
-            parameters=node_parameters, **common, **extra))
+            parameters=parameter_sources, **common, **extra))
     if not headless:
         nodes.append(make_node(
             package='uamc_operator', executable='practice_view', exec_name='practice_view',

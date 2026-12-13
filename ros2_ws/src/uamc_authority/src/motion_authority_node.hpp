@@ -190,6 +190,7 @@ private:
   void observe_candidate_sources();
   static bool matches_assessment(const Request & request, const Assessment & assessment);
   static bool covers_stopping_distance(const Assessment & assessment, double needed);
+  bool allows_unobserved_corridor(const Assessment & assessment, double needed) const;
   void authorize_run(int64_t ros_now, SteadyClock::time_point wall, double dt);
   double braking_speed(double distance) const;
   void missing_after_activation(const Active & active, const std::string & reason);
@@ -235,6 +236,7 @@ private:
   std::atomic<bool> clock_reset_{false};
   const uamc::task::TaskDefinition * task_{};
   bool needs_task_state_{false};
+  bool allow_unobserved_stopping_corridor_{false};
   bool needs_course_{false};
   SteadyClock::time_point clock_advanced_{};
   double speed_{};
