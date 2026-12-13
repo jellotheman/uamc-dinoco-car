@@ -80,6 +80,25 @@ std::vector<StepValue> step_values(const SweepConfig & config)
         }
         break;
       }
+    case Mode::Reverse: {
+        // Brake attempt, reverse attempt (the same -0.15 again after a neutral), then deeper
+        // reverse steps, then forward for the sign reference. A neutral item follows every step.
+        std::vector<double> levels;
+        for (int i = 0; 0.15 + 0.10 * i <= config.reverse_max + 1e-9; ++i) {
+          levels.push_back(0.15 + 0.10 * i);
+        }
+        if (levels.empty() || config.reverse_max > levels.back() + 1e-9) {
+          levels.push_back(config.reverse_max);
+        }
+        levels.insert(levels.begin(), levels.front());
+        for (const double level : levels) {
+          values.push_back({0.0, -level, value_label("throttle", -level) + " (watch the rear wheels)"});
+          values.push_back({0.0, 0.0, "neutral"});
+        }
+        values.push_back({0.0, kReverseForwardStep, value_label("throttle", kReverseForwardStep) + " (forward, for the wheel sign)"});
+        values.push_back({0.0, 0.0, "neutral"});
+        break;
+      }
     case Mode::Bench: {
         for (const double steer : {-config.bench_steer, 0.0, config.bench_steer}) {
           values.push_back({steer, 0.0, value_label("steer", steer) + ", throttle 0 (watch the front wheels)"});
@@ -145,6 +164,7 @@ const char * mode_name(Mode mode)
     case Mode::Bench: return "bench";
     case Mode::Throttle: return "throttle";
     case Mode::Steer: return "steer";
+    case Mode::Reverse: return "reverse";
   }
   return "?";
 }
@@ -164,6 +184,7 @@ double default_hold_s(Mode mode)
 {
   switch (mode) {
     case Mode::Bench: return 3.0;
+    case Mode::Reverse: return 3.0;
     case Mode::Throttle: return 2.5;
     case Mode::Steer: return 4.0;
   }
@@ -177,7 +198,8 @@ void validate_config(const SweepConfig & config)
       {"throttle_stop", config.throttle_stop}, {"throttle_step", config.throttle_step},
       {"straight_steer", config.straight_steer}, {"steer_throttle", config.steer_throttle},
       {"steer_limit", config.steer_limit}, {"bench_steer", config.bench_steer},
-      {"bench_throttle_max", config.bench_throttle_max}, {"hold_s", config.hold_s},
+      {"bench_throttle_max", config.bench_throttle_max}, {"reverse_max", config.reverse_max},
+      {"hold_s", config.hold_s},
       {"gap_s", config.gap_s}, {"arming_neutral_s", config.arming_neutral_s},
       {"ready_timeout_s", config.ready_timeout_s}, {"stall_ms", config.stall_ms},
       {"max_speed_mps", config.max_speed_mps}, {"max_motion_s", config.max_motion_s},
@@ -252,6 +274,11 @@ void validate_config(const SweepConfig & config)
         fail(format("bench throttle cap must be in (0, %.2f]", kThrottleCeiling));
       }
       break;
+    case Mode::Reverse:
+      if (config.reverse_max <= 0.0 || config.reverse_max > -kReverseThrottleFloor) {
+        fail(format("reverse max must be in (0, %.2f]", -kReverseThrottleFloor));
+      }
+      break;
   }
 
   // The plan must fit its own time cap with room to spare; the runner enforces the cap too.
@@ -269,7 +296,17 @@ std::vector<PlanItem> build_plan(const SweepConfig & config)
   return make_plan(config);
 }
 
-void validate_plan(const std::vector<PlanItem> & plan)
+double throttle_floor(Mode mode)
+{
+  return mode == Mode::Reverse ? kReverseThrottleFloor : kThrottleFloor;
+}
+
+bool throttle_allowed(Mode mode, double throttle)
+{
+  return throttle >= throttle_floor(mode) && throttle <= kThrottleCeiling;
+}
+
+void validate_plan(const std::vector<PlanItem> & plan, double min_throttle)
 {
   if (plan.size() < 2 || plan.front().phase != Phase::Arming) {
     fail("a plan starts with an arming item and has something after it");
@@ -281,10 +318,11 @@ void validate_plan(const std::vector<PlanItem> & plan)
     {
       fail("plan values must be finite");
     }
-    if (item.throttle < kThrottleFloor || item.throttle > kThrottleCeiling) {
+    if (item.throttle < min_throttle || item.throttle > kThrottleCeiling) {
       fail(format(
-        ("plan throttle outside [0, " + format("%.2f", kThrottleCeiling) +
-        "]: %.3f (reverse and brake are forbidden)").c_str(), item.throttle));
+        ("plan throttle outside [" + format("%.2f", min_throttle) + ", " +
+        format("%.2f", kThrottleCeiling) +
+        "]: %.3f (reverse and brake are forbidden outside the reverse mode)").c_str(), item.throttle));
     }
     if (std::fabs(item.steer) > kSteerCeiling) {
       fail(format(

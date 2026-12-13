@@ -14,8 +14,13 @@ namespace uamc::actuator_sweep
 /// messages and the usage text print it, and a test checks that the Python fitter's copy
 /// (actuator_fit.THROTTLE_CEILING) equals it.
 constexpr double kThrottleCeiling = 0.45;
-/// Reverse and brake are forbidden: a throttle below neutral is never sent.
+/// Reverse and brake are forbidden: a throttle below neutral is never sent, except in the
+/// wheels-lifted reverse mode (kReverseThrottleFloor, see throttle_floor()).
 constexpr double kThrottleFloor = 0.0;
+/// Reverse mode only: the lowest throttle it may command.
+constexpr double kReverseThrottleFloor = -0.5;
+/// Reverse mode: the forward step at the end of the plan, for the wheel sign reference.
+constexpr double kReverseForwardStep = 0.35;
 constexpr double kSteerCeiling = 1.0;
 /// The ESC needs about 3 s of neutral after power-up (docs/reference/camera-driver-and-esc-research.md
 /// section 5), and the firmware holds neutral for 3 s at start.
@@ -35,7 +40,7 @@ constexpr double kMaxStraightSteer = 0.5;
 constexpr double kMaxBenchSteer = 0.5;
 constexpr int kMaxSteps = 40;
 
-enum class Mode { Bench, Throttle, Steer };
+enum class Mode { Bench, Throttle, Steer, Reverse };
 /// Pause is never in a plan: the runner uses it to label the commands of an operator pause.
 enum class Phase { Arming, Neutral, Step, Pause };
 
@@ -64,7 +69,12 @@ struct SweepConfig
   double bench_steer{0.3};
   double bench_throttle_max{0.25};
 
-  /// Seconds each step is held; zero means the mode's default (bench 3, throttle 2.5, steer 4).
+  // reverse mode (wheels lifted): the largest reverse magnitude (steps 0.15, 0.25, 0.35, ...
+  // up to it, never above kReverseThrottleFloor), and a forward 0.35 step at the end.
+  double reverse_max{0.35};
+
+  /// Seconds each step is held; zero means the mode's default (bench 3, reverse 3, throttle 2.5,
+  /// steer 4).
   double hold_s{0.0};
   /// Neutral between steps (and before the first and after the last).
   double gap_s{2.0};
@@ -102,10 +112,16 @@ void validate_config(const SweepConfig & config);
 /// The command sequence, starting with the arming neutral. Validates the config first.
 std::vector<PlanItem> build_plan(const SweepConfig & config);
 
-/// Throws if any item breaks a hard limit (non-finite, throttle outside [0, 0.45], |steer| above
+/// Throws if any item breaks a hard limit (non-finite, throttle outside [min_throttle, 0.45], |steer| above
 /// 1, a non-positive duration, a step before an arming item...). The runner calls this on
 /// whatever plan it is given, so a plan from anywhere is checked the same way.
-void validate_plan(const std::vector<PlanItem> & plan);
+void validate_plan(const std::vector<PlanItem> & plan, double min_throttle = kThrottleFloor);
+
+/// The lowest throttle a mode may command: 0 everywhere except the wheels-lifted reverse mode.
+double throttle_floor(Mode mode);
+
+/// The runner's send-time check: is `throttle` inside the mode's range [floor, 0.45]?
+bool throttle_allowed(Mode mode, double throttle);
 
 /// Seconds of the plan after the arming item (the motion time the cap applies to).
 double motion_duration_s(const std::vector<PlanItem> & plan);

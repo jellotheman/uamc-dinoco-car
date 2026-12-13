@@ -210,6 +210,125 @@ TEST(SweepPlan, TheSafetyLimitsCanOnlyBeTightened)
   EXPECT_NO_THROW(build_plan(tight));
 }
 
+// ---------------------------------------------------------------- reverse mode (wheels lifted)
+
+SweepConfig reverse_config()
+{
+  SweepConfig config;
+  config.mode = Mode::Reverse;
+  return config;
+}
+
+std::vector<double> step_throttles(const std::vector<PlanItem> & plan)
+{
+  std::vector<double> values;
+  for (const auto & item : plan) {
+    if (item.phase == Phase::Step) {
+      values.push_back(item.throttle);
+    }
+  }
+  return values;
+}
+
+TEST(SweepPlan, ReversePlanIsBrakeAttemptThenReverseAttemptThenForwardWithNeutralBetween)
+{
+  const auto plan = build_plan(reverse_config());
+  EXPECT_EQ(plan.front().phase, Phase::Arming);
+  EXPECT_GE(plan.front().duration_s, 3.0);
+  const std::vector<double> expected = {
+    -0.15, 0.0, -0.15, 0.0, -0.25, 0.0, -0.35, 0.0, 0.35, 0.0};
+  const auto actual = step_throttles(plan);
+  ASSERT_EQ(actual.size(), expected.size());
+  for (size_t i = 0; i < expected.size(); ++i) {
+    EXPECT_NEAR(actual[i], expected[i], 1e-9) << "step " << i;
+  }
+  for (const auto & item : plan) {
+    EXPECT_DOUBLE_EQ(item.steer, 0.0);
+    if (item.phase == Phase::Step) {
+      EXPECT_DOUBLE_EQ(item.duration_s, 3.0);
+    }
+  }
+  // Every step is preceded by a neutral item, so the ESC sees neutral between commands.
+  for (size_t i = 1; i < plan.size(); ++i) {
+    if (plan[i].phase == Phase::Step) {
+      EXPECT_EQ(plan[i - 1].phase, Phase::Neutral);
+    }
+  }
+  EXPECT_NO_THROW(validate_plan(plan, throttle_floor(Mode::Reverse)));
+}
+
+TEST(SweepPlan, ReverseMaxSetsTheLargestReverseStepAndIsCapped)
+{
+  auto lowest = [](double reverse_max) {
+      SweepConfig c = reverse_config();
+      c.reverse_max = reverse_max;
+      const auto values = step_throttles(build_plan(c));
+      return *std::min_element(values.begin(), values.end());
+    };
+  EXPECT_NEAR(lowest(0.15), -0.15, 1e-9);
+  EXPECT_NEAR(lowest(0.25), -0.25, 1e-9);
+  EXPECT_NEAR(lowest(0.35), -0.35, 1e-9);
+  EXPECT_NEAR(lowest(0.5), -0.5, 1e-9);
+  auto reject = [](auto edit) {
+      SweepConfig c = reverse_config();
+      edit(c);
+      EXPECT_THROW(build_plan(c), std::invalid_argument);
+    };
+  reject([](SweepConfig & c) {c.reverse_max = 0.51;});
+  reject([](SweepConfig & c) {c.reverse_max = 1.0;});
+  reject([](SweepConfig & c) {c.reverse_max = 0.0;});
+  reject([](SweepConfig & c) {c.reverse_max = -0.2;});
+  reject([](SweepConfig & c) {c.reverse_max = std::nan("");});
+  reject([](SweepConfig & c) {c.arming_neutral_s = 2.0;});
+  reject([](SweepConfig & c) {c.hold_s = 10.0;});  // too long for the motion cap
+}
+
+TEST(SweepPlan, OnlyTheReverseModeMayCommandANegativeThrottle)
+{
+  const auto reverse_plan = build_plan(reverse_config());
+  EXPECT_DOUBLE_EQ(throttle_floor(Mode::Bench), 0.0);
+  EXPECT_DOUBLE_EQ(throttle_floor(Mode::Throttle), 0.0);
+  EXPECT_DOUBLE_EQ(throttle_floor(Mode::Steer), 0.0);
+  EXPECT_DOUBLE_EQ(throttle_floor(Mode::Reverse), -0.5);
+  // Plan validation: a plan with negative throttle is refused under every other mode's floor.
+  for (const Mode mode : {Mode::Bench, Mode::Throttle, Mode::Steer}) {
+    EXPECT_THROW(validate_plan(reverse_plan, throttle_floor(mode)), std::invalid_argument);
+  }
+  EXPECT_THROW(validate_plan(reverse_plan), std::invalid_argument);  // the default floor is 0
+  // Even in reverse mode the floor is -0.5 and the ceiling stays 0.45.
+  auto bad = [&](auto edit) {
+      auto plan = reverse_plan;
+      edit(plan);
+      EXPECT_THROW(validate_plan(plan, throttle_floor(Mode::Reverse)), std::invalid_argument);
+    };
+  bad([](auto & p) {p[2].throttle = -0.51;});
+  bad([](auto & p) {p[2].throttle = -1.0;});
+  bad([](auto & p) {p[2].throttle = 0.46;});
+  bad([](auto & p) {p[2].throttle = std::nan("");});
+  // The send-time check (the runner's last guard) uses the same per-mode range.
+  EXPECT_TRUE(throttle_allowed(Mode::Reverse, -0.5));
+  EXPECT_FALSE(throttle_allowed(Mode::Reverse, -0.51));
+  EXPECT_FALSE(throttle_allowed(Mode::Reverse, 0.46));
+  for (const Mode mode : {Mode::Bench, Mode::Throttle, Mode::Steer}) {
+    EXPECT_FALSE(throttle_allowed(mode, -0.01));
+    EXPECT_TRUE(throttle_allowed(mode, 0.0));
+    EXPECT_TRUE(throttle_allowed(mode, 0.45));
+    EXPECT_FALSE(throttle_allowed(mode, 0.46));
+  }
+  // The other modes' builders still refuse a negative throttle.
+  SweepConfig bench;
+  bench.mode = Mode::Bench;
+  bench.bench_throttle_max = -0.2;
+  EXPECT_THROW(build_plan(bench), std::invalid_argument);
+  SweepConfig steer;
+  steer.mode = Mode::Steer;
+  steer.steer_throttle = -0.2;
+  EXPECT_THROW(build_plan(steer), std::invalid_argument);
+  SweepConfig throttle = throttle_config();
+  throttle.throttle_start = -0.2;
+  EXPECT_THROW(build_plan(throttle), std::invalid_argument);
+}
+
 TEST(SweepPlan, EveryAcceptedPlanKeepsEveryCommandInsideTheHardCaps)
 {
   std::mt19937 random(1234);
@@ -1176,6 +1295,58 @@ TEST_F(SweepRun, ABadPlanNeverOpensThePortOrCreatesARecording)
   plan = build_plan(quick_throttle());
   plan[2].steer = 1.2;
   result_ = run_sweep(quick_throttle(), plan, profile_, options_, io_);
+  EXPECT_EQ(result_.exit_code, kExitUsage);
+  EXPECT_FALSE(car_.moved());
+}
+
+TEST_F(SweepRun, AReverseRunSendsTheNegativeStepsAndEndsInNeutral)
+{
+  SweepConfig c;
+  c.mode = Mode::Reverse;
+  c.reverse_max = 0.15;
+  c.hold_s = 1.0;
+  c.gap_s = 1.0;
+  c.ready_timeout_s = 8.0;
+  start(c);
+  type("go\n");
+  const RunResult result = finish();
+  ASSERT_EQ(result.exit_code, kExitCompleted) << result.reason << err_.str();
+  EXPECT_TRUE(result.moved);
+  const auto commands = car_.commands();
+  ASSERT_FALSE(commands.empty());
+  double lowest = 0.0;
+  double highest = 0.0;
+  for (const auto & cmd : commands) {
+    EXPECT_TRUE(cmd.valid);
+    EXPECT_DOUBLE_EQ(cmd.steer, 0.0);
+    lowest = std::min(lowest, cmd.throttle);
+    highest = std::max(highest, cmd.throttle);
+  }
+  EXPECT_DOUBLE_EQ(lowest, -0.15);
+  EXPECT_DOUBLE_EQ(highest, 0.35);
+  EXPECT_EQ(commands.back().throttle, 0.0) << "the last frame the car got must be neutral";
+  const std::string recording = read_file(options_.out_path);
+  EXPECT_NE(recording.find("\"mode\":\"reverse\""), std::string::npos);
+  EXPECT_NE(recording.find("\"throttle\":-0.15"), std::string::npos);
+  EXPECT_NE(recording.find("\"status\":\"completed\""), std::string::npos);
+}
+
+TEST_F(SweepRun, ANegativeThrottlePlanIsRefusedInEveryModeButReverse)
+{
+  SweepConfig reverse;
+  reverse.mode = Mode::Reverse;
+  const auto reverse_plan = build_plan(reverse);
+  for (const Mode mode : {Mode::Bench, Mode::Throttle, Mode::Steer}) {
+    SweepConfig c = quick_throttle();
+    c.mode = mode;
+    result_ = run_sweep(c, reverse_plan, profile_, options_, io_);
+    EXPECT_EQ(result_.exit_code, kExitUsage) << mode_name(mode);
+    EXPECT_NE(::access(options_.out_path.c_str(), F_OK), 0) << mode_name(mode);
+  }
+  // Below the reverse floor is refused even in reverse mode.
+  auto plan = reverse_plan;
+  plan[2].throttle = -0.6;
+  result_ = run_sweep(reverse, plan, profile_, options_, io_);
   EXPECT_EQ(result_.exit_code, kExitUsage);
   EXPECT_FALSE(car_.moved());
 }

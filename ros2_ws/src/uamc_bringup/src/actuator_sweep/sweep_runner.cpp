@@ -355,9 +355,11 @@ void Session::print_summary()
 {
   int steps = 0;
   double max_throttle = 0.0;
+  double min_throttle = 0.0;
   for (const PlanItem & item : plan_) {
     steps += item.phase == Phase::Step ? 1 : 0;
     max_throttle = std::max(max_throttle, item.throttle);
+    min_throttle = std::min(min_throttle, item.throttle);
   }
   out() << "\nactuator_sweep " << mode_name(config_.mode) << ": " << steps << " steps, "
         << static_cast<int>(motion_duration_s(plan_)) << " s of motion after "
@@ -367,7 +369,10 @@ void Session::print_summary()
         << "  profile   " << profile_.revision << "\n"
         << "  recording " << options_.out_path << "\n"
         << "  limits    throttle at most " << max_throttle << " (hard ceiling " << kThrottleCeiling
-        << ", never below 0), steering within +/-1, speed cap " << config_.max_speed_mps
+        << (config_.mode == Mode::Reverse ? ", reverse allowed down to " : ", never below ")
+        << (config_.mode == Mode::Reverse ? min_throttle : 0.0)
+        << (config_.mode == Mode::Reverse ? " in this wheels-lifted mode only" : "")
+        << "), steering within +/-1, speed cap " << config_.max_speed_mps
         << " m/s, telemetry stall " << config_.stall_ms << " ms, motion time cap "
         << config_.max_motion_s << " s\n"
         << "  stops     during motion ANY input, Ctrl-C, SIGTERM or end of input send neutral and exit at "
@@ -375,7 +380,7 @@ void Session::print_summary()
         << "            The firmware watchdog (300 ms) is the backstop if this program dies.\n"
         << "  The car must be restrained as the mode requires, the cutoff within reach, and "
            "someone beside it.\n";
-  if (config_.mode != Mode::Bench) {
+  if (config_.mode != Mode::Bench && config_.mode != Mode::Reverse) {
     out() << "  Throttle steps move the car on the ground: clear the floor ahead.\n";
   }
   if (config_.paced) {
@@ -480,7 +485,7 @@ Stop Session::tick(const PlanItem & item, OnInput on_input)
   }
   if (now - last_send_ns_ >= std::chrono::duration_cast<std::chrono::nanoseconds>(kSendPeriod).count()) {
     // The last guard before the wire: a plan is checked up front, and each command again here.
-    if (!(item.throttle >= kThrottleFloor && item.throttle <= kThrottleCeiling) ||
+    if (!throttle_allowed(config_.mode, item.throttle) ||
       !(std::fabs(item.steer) <= kSteerCeiling))
     {
       stop_reason_ = "command outside the hard limits refused";
@@ -493,7 +498,7 @@ Stop Session::tick(const PlanItem & item, OnInput on_input)
       stop_reason_ = "the serial link refused the command";
       return Stop::Link;
     }
-    if (item.throttle > 0.0) {
+    if (item.throttle != 0.0) {
       moved_ = true;
     }
   }
@@ -666,7 +671,7 @@ RunResult Session::abort_on_exception(const std::string & what) noexcept
 RunResult Session::run()
 {
   try {
-    validate_plan(plan_);
+    validate_plan(plan_, throttle_floor(config_.mode));
     recorder_ = std::make_unique<Recorder>(options_.out_path);
   } catch (const std::exception & error) {
     err() << "actuator_sweep: " << error.what() << "\n";

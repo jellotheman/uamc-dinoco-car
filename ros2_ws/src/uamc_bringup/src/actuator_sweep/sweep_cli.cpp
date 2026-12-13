@@ -40,6 +40,9 @@ std::string usage_text()
     "  bench      wheels lifted: steer -0.3, 0, +0.3, then throttle 0.10 .. cap, each held\n"
     "  throttle   on the ground, straight: throttle steps with neutral between (never below 0)\n"
     "  steer      on the ground, slow circles: steering steps across [-1, 1] at one throttle\n"
+    "  reverse    WHEELS LIFTED ONLY: checks the ESC's brake/reverse behaviour with throttle\n"
+    "             -0.15, neutral, -0.15, neutral, -0.25 ... -REVERSE_MAX, then forward 0.35.\n"
+    "             The only mode that sends a negative throttle (never below -0.5)\n"
     "\n"
     "common options\n"
     "  --profile PATH          physical profile (default: the installed config)\n"
@@ -48,7 +51,7 @@ std::string usage_text()
     "                          (default: actuator-sweep-MODE-<UTC time>.jsonl)\n"
     "  --note TEXT             surface, battery, anything that matters later; required for\n"
     "                          throttle and steer (it becomes calibration provenance)\n"
-    "  --hold-s S              seconds per step (bench 3, throttle 2.5, steer 4; 1..10)\n"
+    "  --hold-s S              seconds per step (bench 3, reverse 3, throttle 2.5, steer 4; 1..10)\n"
     "  --gap-s S               neutral between steps (default 2, at least 1)\n"
     "  --arming-s S            neutral before the first move (default and minimum 3)\n"
     "  --ready-timeout-s S     give up without moving if telemetry is not ready (default 10)\n"
@@ -66,6 +69,8 @@ std::string usage_text()
     "  --steer-points N        odd count across the range, includes 0 (default 9)\n"
     "  --steer-limit L         largest steering magnitude (default 1.0)\n"
     "  --fixed-schedule        run the steps back to back (default: operator-paced, below)\n"
+    "reverse options\n"
+    "  --reverse-max T         largest reverse magnitude (default 0.35, at most 0.5)\n"
     "bench options\n"
     "  --bench-steer S         steering magnitude (default 0.3, at most 0.5)\n"
     "  --bench-throttle-max T  throttle cap of the bench steps (default 0.25, at most @CEILING@)\n"
@@ -73,7 +78,7 @@ std::string usage_text()
     "Operator-paced schedule (throttle and steer, unless --fixed-schedule): after each step the\n"
     "car goes to neutral and the program waits for the encoder to show it standing still, says\n"
     "which step comes next, and waits. Reposition the car, then type n + Enter to run that step,\n"
-    "or q + Enter to end the run. The distance each step went is printed. Bench is always fixed.\n"
+    "or q + Enter to end the run. The distance each step went is printed. Bench and reverse are always fixed.\n"
     "\n"
     "Stops: during motion ANY input (a key and Enter, or just Enter), Ctrl-C, SIGTERM and end of\n"
     "input send neutral and exit at once, as do a telemetry stall, the speed cap and the motion\n"
@@ -102,7 +107,7 @@ CliArgs parse_cli(
     };
 
   if (args.empty()) {
-    return fail("missing MODE (bench, throttle or steer)");
+    return fail("missing MODE (bench, throttle, steer or reverse)");
   }
   size_t index = 0;
   if (args[0] == "-h" || args[0] == "--help") {
@@ -116,24 +121,28 @@ CliArgs parse_cli(
     cli.config.mode = Mode::Throttle;
   } else if (mode == "steer") {
     cli.config.mode = Mode::Steer;
+  } else if (mode == "reverse") {
+    cli.config.mode = Mode::Reverse;
   } else {
-    return fail("unknown mode '" + mode + "' (bench, throttle or steer)");
+    return fail("unknown mode '" + mode + "' (bench, throttle, steer or reverse)");
   }
 
+  const std::set<Mode> all_modes = {Mode::Bench, Mode::Throttle, Mode::Steer, Mode::Reverse};
   const std::map<std::string, std::set<Mode>> numeric = {
-    {"--hold-s", {Mode::Bench, Mode::Throttle, Mode::Steer}},
-    {"--gap-s", {Mode::Bench, Mode::Throttle, Mode::Steer}},
-    {"--arming-s", {Mode::Bench, Mode::Throttle, Mode::Steer}},
-    {"--ready-timeout-s", {Mode::Bench, Mode::Throttle, Mode::Steer}},
-    {"--handshake-timeout-s", {Mode::Bench, Mode::Throttle, Mode::Steer}},
-    {"--stall-ms", {Mode::Bench, Mode::Throttle, Mode::Steer}},
-    {"--max-speed", {Mode::Bench, Mode::Throttle, Mode::Steer}},
-    {"--max-motion-s", {Mode::Bench, Mode::Throttle, Mode::Steer}},
+    {"--hold-s", all_modes},
+    {"--gap-s", all_modes},
+    {"--arming-s", all_modes},
+    {"--ready-timeout-s", all_modes},
+    {"--handshake-timeout-s", all_modes},
+    {"--stall-ms", all_modes},
+    {"--max-speed", all_modes},
+    {"--max-motion-s", all_modes},
     {"--start", {Mode::Throttle}}, {"--stop", {Mode::Throttle}}, {"--step", {Mode::Throttle}},
     {"--straight-steer", {Mode::Throttle}},
     {"--steer-throttle", {Mode::Steer}}, {"--steer-points", {Mode::Steer}},
     {"--steer-limit", {Mode::Steer}},
-    {"--bench-steer", {Mode::Bench}}, {"--bench-throttle-max", {Mode::Bench}}};
+    {"--bench-steer", {Mode::Bench}}, {"--bench-throttle-max", {Mode::Bench}},
+    {"--reverse-max", {Mode::Reverse}}};
   const std::set<std::string> text_options = {"--profile", "--device", "--out", "--note"};
 
   std::set<std::string> seen;
@@ -145,8 +154,8 @@ CliArgs parse_cli(
       return cli;
     }
     if (name == "--fixed-schedule") {
-      if (cli.config.mode == Mode::Bench) {
-        return fail("bench always runs its fixed schedule; --fixed-schedule does not apply");
+      if (cli.config.mode == Mode::Bench || cli.config.mode == Mode::Reverse) {
+        return fail(std::string(mode) + " always runs its fixed schedule; --fixed-schedule does not apply");
       }
       if (!seen.insert(name).second) {
         return fail("option --fixed-schedule given twice");
@@ -211,14 +220,16 @@ CliArgs parse_cli(
     else if (name == "--steer-limit") {c.steer_limit = number;}
     else if (name == "--bench-steer") {c.bench_steer = number;}
     else if (name == "--bench-throttle-max") {c.bench_throttle_max = number;}
+    else if (name == "--reverse-max") {c.reverse_max = number;}
   }
 
-  cli.config.paced = cli.config.mode != Mode::Bench && !fixed_schedule;
-  if (cli.config.mode != Mode::Bench && cli.note.size() < 8) {
+  const bool lifted = cli.config.mode == Mode::Bench || cli.config.mode == Mode::Reverse;
+  cli.config.paced = !lifted && !fixed_schedule;
+  if (!lifted && cli.note.size() < 8) {
     return fail("--note is required for throttle and steer (surface, battery, ...; at least 8 characters)");
   }
-  if (cli.config.mode == Mode::Bench && cli.note.empty()) {
-    cli.note = "bench check, wheels lifted";
+  if (lifted && cli.note.empty()) {
+    cli.note = std::string(mode) + " check, wheels lifted";
   }
   if (cli.out_path.empty()) {
     cli.out_path = std::string("actuator-sweep-") + mode_name(cli.config.mode) + "-" + utc_stamp + ".jsonl";

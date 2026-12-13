@@ -411,7 +411,7 @@ car in this step, with a person beside it.
 ### actuator_sweep
 
 ```bash
-ros2 run uamc_bringup actuator_sweep MODE [options]    # MODE: bench | throttle | steer
+ros2 run uamc_bringup actuator_sweep MODE [options]    # MODE: bench | throttle | steer | reverse
 ```
 
 It owns the ESP32 port (drive firmware, `DRIVE` banner) through the A2 serial transport
@@ -425,6 +425,9 @@ wheel sign). Stop `vehicle_link` first. Run `actuator_sweep --help` for every op
 | `bench` | wheels lifted | steer -0.3, 0, +0.3, then throttle steps up to `--bench-throttle-max` (0.25), 3 s each, neutral between |
 | `throttle` | on the ground, straight | throttle `--start` 0.20 to `--stop` 0.45 by `--step` 0.025, 2.5 s each, neutral between |
 | `steer` | on the ground, slow circles | 9 steering values across [-1, 1] including +-1 and 0 at `--steer-throttle` 0.30, 4 s each |
+| `reverse` | wheels lifted only | ESC brake/reverse check, steering 0: throttle -0.15, neutral, -0.15, neutral, -0.25, -0.35 ... up to `--reverse-max` (0.35, at most 0.5), neutral after each, then forward 0.35, 3 s each; always fixed schedule |
+
+A `reverse` recording is for looking at the `cmd` and `wheel` signs; `actuator_fit` refuses it (negative throttle).
 
 `throttle` and `steer` need `--note` (surface, battery; it becomes calibration provenance). A
 step travels up to about 2 m on the floor (1 m/s cap times 2.5 s), and the steer runs drive slow
@@ -451,7 +454,7 @@ within 10 s of neutral also ends the run. The motion-time cap counts the steps, 
 
 Safety behaviour (each rule has a test in `test_actuator_sweep.cpp` or `test_actuator_sweep_cli.cpp`):
 
-- Hard caps, whatever the flags: throttle in [0, 0.45] (never reverse), steering in [-1, 1]. A plan
+- Hard caps, whatever the flags: throttle in [0, 0.45] (never reverse, except in the wheels-lifted `reverse` mode: [-0.5, 0.45]), steering in [-1, 1]. A plan
   or any single command beyond them is refused before the port is opened and again before each send.
 - Nothing moves until you type `go` and Enter. Anything else, or end of input, cancels with no motion.
 - At least 3 s of neutral after the handshake (the ESC arming time) before the first step, and the

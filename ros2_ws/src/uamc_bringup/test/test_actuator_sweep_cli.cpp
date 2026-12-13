@@ -189,6 +189,9 @@ TEST_F(SweepCli, HelpPrintsTheUsageAndExitsZero)
   Child child({"--help"}, file("out"), file("err"));
   EXPECT_EQ(child.wait().exit_code, 0);
   EXPECT_NE(read_file(file("out")).find("Exit codes"), std::string::npos);
+  const std::string help = read_file(file("out"));
+  EXPECT_NE(help.find("reverse"), std::string::npos);
+  EXPECT_NE(help.find("--reverse-max"), std::string::npos);
 }
 
 TEST_F(SweepCli, UsageErrorsExitTwoWithoutOpeningAnything)
@@ -208,6 +211,12 @@ TEST_F(SweepCli, UsageErrorsExitTwoWithoutOpeningAnything)
     {"steer", "--note", note, "--steer-limit", "1.5"},
     {"steer", "--note", note, "--steer-throttle", "0.6"},
     {"bench", "--bench-throttle-max", "0.5"},
+    {"reverse", "--reverse-max", "0.6"},
+    {"reverse", "--reverse-max", "0"},
+    {"reverse", "--fixed-schedule"},
+    {"reverse", "--bench-steer", "0.3"},
+    {"bench", "--reverse-max", "0.3"},
+    {"throttle", "--note", note, "--reverse-max", "0.3"},
     {"throttle", "--note", note, "--profile", "/nonexistent/profile.yaml"},
   };
   for (const auto & args : bad) {
