@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Send one run-control request to the current practice session."""
+
+import argparse
+import sys
+import time
+
+import rclpy
+from rclpy.action import ActionClient
+from rclpy.node import Node
+from uamc_interfaces.action import DrivePractice
+from uamc_interfaces.msg import AuthorityStatusV2
+from uamc_interfaces.srv import ArmAuthority, ResetAuthority, StopAuthority
+
+
+class RunControl(Node):
+    def __init__(self):
+        super().__init__('run_control_cli')
+        self.status = None
+        self.create_subscription(AuthorityStatusV2, '/authority/status', self.observe, 10)
+
+    def observe(self, status):
+        self.status = status
+
+    def wait(self, predicate, description, timeout=6.0):
+        deadline = time.monotonic() + timeout
+        while not predicate():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(f'{description} timed out')
+            rclpy.spin_once(self, timeout_sec=min(0.1, remaining))
+
+    def execute(self, operation):
+        self.wait(lambda: self.status is not None, 'Authority status')
+        status = self.status
+        session = status.identity.session_id
+        if not session:
+            raise RuntimeError('Authority status has no session ID')
+        if operation == 'start':
+            if not status.armed or not status.identity.arm_id:
+                raise RuntimeError(f'Not armed: {status.reason}')
+            client = ActionClient(self, DrivePractice, '/mission/drive_practice')
+            if not client.wait_for_server(timeout_sec=6.0):
+                raise RuntimeError('Start server unavailable')
+            future = client.send_goal_async(DrivePractice.Goal(
+                session_id=session, arm_id=status.identity.arm_id, task='obstacle_stop'))
+            self.wait(future.done, 'Start reply')
+            goal = future.result()
+            if goal is None or not goal.accepted:
+                raise RuntimeError('Start rejected; inspect mission and authority status')
+            return 'Start accepted'
+        service = {'arm': ArmAuthority, 'stop': StopAuthority, 'reset': ResetAuthority}[operation]
+        client = self.create_client(service, f'/authority/{operation}')
+        if not client.wait_for_service(timeout_sec=6.0):
+            raise RuntimeError(f'{operation.capitalize()} service unavailable')
+        request = service.Request(session_id=session)
+        if operation != 'stop':
+            request.expected_revision = status.revision
+        future = client.call_async(request)
+        self.wait(future.done, f'{operation.capitalize()} reply')
+        response = future.result()
+        if response is None:
+            raise RuntimeError(f'{operation.capitalize()} returned no reply')
+        reply = response.reply
+        if not reply.accepted:
+            raise RuntimeError(f'{operation.capitalize()} rejected: {reply.reason}')
+        return f'{operation.capitalize()} accepted: {reply.reason}'
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('operation', choices=('arm', 'start', 'stop', 'reset'))
+    args = parser.parse_args()
+    rclpy.init()
+    node = RunControl()
+    try:
+        print(node.execute(args.operation))
+        return 0
+    except Exception as exc:
+        print(f'Run control failed: {exc}', file=sys.stderr)
+        return 1
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

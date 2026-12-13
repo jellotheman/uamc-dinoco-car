@@ -9,13 +9,15 @@ says what to do, in what order, what counts as a mistake and how to recover.
 
 Everything here happens **on the car**. Nothing on this page has been proven by the simulator.
 
-**Status (2026-12-13).** T7 was done on 2026-12-10 with the Pi on branch `A6-phys`. The T8 bench
-sweep ran but nothing moved, most likely because the drive battery was flat. T9 started: the
-hand-drawn board was not detected. Records:
-[A6-phys decisions](../wiki/2026-12-10-a6-phys-decisions.md) (entries T7, F3, T8, T9) and the
-[Phase B handoff](../development/handoffs/2026-12-10-a6-phys-phase-b-part-01.md). The work now
-continues on branch **`increment-3`**, which contains all of `A6-phys`. The ESP32 firmware is
-the same on both branches, so the firmware flashed in T7 stays.
+**Status (2026-12-13).** T8 bench checks passed. T10's actuator sweep and
+interim fit are recorded in commit `861eb64`: the speed cap is 0.17 m/s and
+the measured turning radii are 0.541 m left and 0.591 m right. That checkpoint
+calls for repeating the steering sweep after the firmware's wider steering span
+and refreshing the profile. Confirm that result before relying on the steering
+calibration. The camera uses a provisional pinhole model based on the simulator field of view;
+the profile already contains the hand-measured mount. Neither is a T9 calibration. Work continues on
+`increment-3`. The current Pi build and installed calibration must be checked
+on the Pi before a run.
 
 ## Words used here
 
@@ -324,24 +326,41 @@ match the container's library versions exactly.
 On the teammates' track: a straight of at least 1.5–2 m and, if there is one, a curve. Put a box
 about 16 cm tall in the lane near the far end.
 
-**Before the first run, settle how to press Arm and Start.** The operator view is a Qt window on
-the Pi, which has no screen, and the laptop cannot join the Pi's ROS graph (NAT, above). The two
-options are below. Neither has been tried yet, and we choose one before this step.
+**Before the first run:** check the T10 steering sweep follow-up above. The
+camera file is an approximate pinhole model (simulator 1.5 rad horizontal field
+of view, no lens distortion), using the existing hand-measured camera mount.
+Lane position and distance may be wrong; use the static lane check below to
+inspect the observation before moving. Transfer the current committed code and calibration
+to the Pi, rebuild `uamc_bringup`, and run `./scripts/pi-setup.sh --check-only`.
+The physical launch refuses missing calibrations. Check the car's actual installed
+revision and firmware; do not assume the Pi has the laptop's changes.
 
-- **Window over SSH.** WSLg gives the laptop a display, so `ssh -X` could show the Pi's window.
-  This needs X forwarding enabled on the Pi and the display credentials passed into the container.
-- **A small command-line tool**: arm, start, stop and reset, from a Pi shell. The test
-  `practice_smoke.py` already does the same calls. This is a small code change with its own tests,
-  and the event needs it too.
+Use a second [Pi shell](#pi-shells) for run control, with domain 78 and the
+workspace sourced. Each command sends one request and reports acceptance or a
+reason for failure:
 
-Until then, `headless:=true` starts the launch without the window.
+```bash
+ros2 run uamc_bringup run_control arm
+ros2 run uamc_bringup run_control start
+ros2 run uamc_bringup run_control stop
+ros2 run uamc_bringup run_control reset
+```
+
+Arm and Start are separate; Start submits the Qualification obstacle-stop task.
+Stop withdraws permission; use the physical cutoff immediately if necessary.
+After pressing the cutoff, keep it pressed, send Stop, and confirm the car is
+disarmed before releasing it. The software can otherwise still request motion;
+releasing the cutoff alone is not a reset.
+A rejected request or timeout is not a successful command. Check the authority
+and mission status before retrying. Reset clears a fault only when accepted; it
+does not start a run.
 
 1. **Static lane check.** Car in the lane at the start, cutoff pressed. *(Pi)*
    `ros2 launch uamc_bringup practice.launch.py environment:=physical task:=qualification
    headless:=true`. In a second Pi shell I run `car_probe --strict`. With the car centred, the lane
    observation should be valid. Slide the car 5 cm left, then right, by hand: the lane offset
    should change by about 5 cm.
-2. **Slow runs.** Release the cutoff. Arm and Start (the method chosen above). The car drives at the
+2. **Slow runs.** Release the cutoff. Run `run_control arm`, then `run_control start` in the second shell. The car drives at the
    practice cruise speed (0.16 m/s). Walk beside it with your hand near the cutoff.
 3. **Measure.** After each run, record the distance from the car's front bumper to the box (stopping
    clearance), whether any wheel touched a line, and whether the car stayed stopped.
@@ -371,5 +390,5 @@ The same course and checks with `tracker:=rpp` added to the launch command, thre
 | T9 | drive power off | 20 screen-board photos; 2 floor photos with tape | camera driver, intrinsics and mount |
 | T10 | on the ground | throttle and steer sweeps, repositioning | fit and check the calibration |
 | — | — | OK to push | calibrations committed; Pi pulls and rebuilds `uamc_bringup` |
-| T11 | on the track | choose Arm/Start method; static check, runs, measurements | launch, probe, record |
+| T11 | on the track | static check, runs, measurements | launch, probe, record |
 | T12 | on the track | runs with both trackers | comparison |

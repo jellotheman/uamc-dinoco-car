@@ -1473,3 +1473,10 @@ topics and the replay clock and service-event publishers are not visible in the
 live graph, and observes neutral/disarmed live state while playback runs. It does
 not try a second replay, exercise all service or action behavior, or check
 the GUI, seek or restart.
+
+### Shell run control
+
+With the practice launch running and the same ROS domain and workspace sourced,
+`ros2 run uamc_bringup run_control arm`, `start`, `stop`, or `reset` sends one
+request. Start submits the `obstacle_stop` task using the current arm ID. The
+command exits nonzero on refusal or timeout. See the [car commissioning runbook](../../../docs/guides/car-commissioning.md#t11--qualification-on-the-track) for the physical procedure.

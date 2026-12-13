@@ -154,7 +154,7 @@ target_link_libraries(sim_odom_relay sim_odom_relay_lib)
 install(TARGETS sim_odom_relay sim_adapter session_monitor physical_adapter sensor_bridge vehicle_link scan_watchdog actuator_sweep calibration_check DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS scripts/score_practice scripts/score_basic scripts/score_course scripts/score_signal scripts/score_roundabout scripts/score_parking scripts/score_intermediate scripts/tracker_benchmark
   scripts/camera_capture scripts/camera_intrinsics scripts/camera_mount scripts/actuator_fit
-  scripts/car_probe DESTINATION lib/${PROJECT_NAME})
+  scripts/car_probe scripts/run_control DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 ament_python_install_package(${PROJECT_NAME})
 
@@ -276,6 +276,7 @@ if(BUILD_TESTING)
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR})
   uamc_add_sharded_pytest(camera_tools_test test/test_camera_tools.py SHARDS 3 TIMEOUT 300
     PYTHONPATH_DIRS ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/test)
+  ament_add_pytest_test(run_control_test test/test_run_control.py)
   # car_probe against synthetic publishers (an isolated ROS domain) and the Pi shell scripts.
   ament_add_ros_isolated_pytest_test(car_probe_test test/test_car_probe.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR} TIMEOUT 180)
