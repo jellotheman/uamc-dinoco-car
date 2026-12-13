@@ -717,3 +717,25 @@ Intermediate route as drawn; the re-sweep after the ±500 µs firmware span
 (`05dece1`) decides whether the lock reaches 0.436 m. Owner: Track A.
 
 Docs pass: `4d7e0fa`.
+
+## B2 (G1) permission loss, done 2026-12-13
+
+Commit `7377ad1`. `SignalHandler` (with a fresh green and a clear exit) and
+`YieldHandler` commit to entry once the front passes the stop point
+(`ExpectedStop::hold_s_m`) instead of the line, as decided in Q-2. Without a
+crosswalk the stop point is the line, so other paths are unchanged.
+Trade-off, as accepted in Q-2: a light that changes while the car is on the
+crosswalk is crossed on amber or red, and a stop line's junction seen
+occupied after that point no longer stops the car.
+
+| Check | Result |
+| --- | --- |
+| New unit cases (2 signal, 2 stop line) | Failed before the fix for the "goes on" cases; all pass after. |
+| `test-ros.sh --incremental --packages-above uamc_mission` | 1476 tests; only failure the known `route_reference_config_test` red (B1). |
+| `intermediate --cases nominal` | Pass (251 s). |
+| `signal` | Run 1: `green` failed at scoring, as the recorder had missed the perception topics (33 of 40 recorded); the drive itself was correct. Run 2: 6/7 passed; `red_green` failed to reach Ready ("Recorder missing, stale or blocked", 33 topics). `red_green` alone: pass (69 s). |
+
+Evidence: `increment-03-evidence/B2/`. **New finding for a diagnose ticket:**
+the recorder sometimes starts without the perception topics (B1: 4 cases, B2:
+2 cases), so Ready times out or the scorer has no observations. It is not on
+the stage C known-flake list. It needs an owner before B14.
