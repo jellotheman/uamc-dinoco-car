@@ -180,6 +180,20 @@ TEST(SweepPlan, BenchPlanChecksSteeringBothWaysThenThrottleUpToACap)
   reject([](SweepConfig & c) {c.bench_steer = 0.0;});
 }
 
+TEST(SweepPlan, BenchCapAtTheCeilingIsAccepted)
+{
+  // 0.10 + 0.05 * 7 is 0.45000000000000007 in floating point: it must not trip the 0.45 ceiling.
+  SweepConfig c;
+  c.mode = Mode::Bench;
+  c.bench_throttle_max = 0.45;
+  const std::vector<PlanItem> plan = build_plan(c);
+  double top = 0.0;
+  for (const PlanItem & item : plan) {
+    top = std::max(top, item.throttle);
+  }
+  EXPECT_DOUBLE_EQ(top, 0.45);
+}
+
 TEST(SweepPlan, TheSafetyLimitsCanOnlyBeTightened)
 {
   auto reject = [](auto edit) {

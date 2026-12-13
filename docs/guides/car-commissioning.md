@@ -158,50 +158,69 @@ switch the car on with the cutoff pressed. **I** then do the following:
 
 If any check fails, we stop and diagnose before T8. The car is not used until T7b passes.
 
-## T8 · U4 restrained bench test (wheels lifted)
+## T8 · U4 restrained bench test (wheels lifted) — done 2026-12-13
 
-Goal: prove the cutoff works, the steering turns the right way, and the car goes to neutral when
-commands stop. You run the sweep yourself in a Pi shell on the laptop next to the car. No launch
-may be running (rule 4).
+Goal: prove the cutoff works, the steering turns the right way, the car goes to neutral when
+commands stop, and the throttle moves the car forward. You run the sweeps yourself in a Pi shell on
+the laptop next to the car. No launch may be running (rule 4).
 
 Set up: car on the box, wheels free, nothing within 30 cm of the wheels, cutoff pressed, battery
-charged and plugged in.
+charged and plugged in. The Pi's power supply must hold 5 V (`vcgencmd get_throttled` should not
+gain new flags while the motors run).
 
-1. **Power, first.** Release the cutoff (drive power on). The wheels must stay still: nothing is
-   sending commands. Listen for the ESC's arming beep, and turn the front wheels gently by hand: the
-   servo should resist (it is powered). If there is no beep and no resistance, look for the round
-   button or switch on the ESC's front and try it. If that does nothing, the cutoff may be wired to
-   the wrong contact block. Stop and tell me. Press the cutoff again.
-2. *(Pi)* `ros2 run uamc_bringup actuator_sweep bench --out ~/a6phys/bench2.jsonl` (`bench1` is the
-   flat-battery run). Wait for the prompt, release the cutoff, type `go` and Enter. It runs:
-   steering -0.3, 0, +0.3, then small throttle steps up to 0.25, 3 s each, with neutral between.
-3. **Steering sign.** Watch the front wheels on the steering steps and write down which way they turn
-   for -0.3 and for +0.3 (looking from behind the car). The firmware README expects positive = right.
-   We record what really happens either way, and the calibration takes it from the data.
-4. **Throttle direction.** On the throttle steps the rear wheels must spin the way that drives the car
-   **forward**. If they spin backwards, press the cutoff and stop: the motor wiring or ESC direction is
-   wrong, and nothing goes on the ground.
-5. **Cutoff under power.** Run the bench sweep again (`--out ~/a6phys/bench3.jsonl`) and press the
-   cutoff during a throttle step. The wheels must stop within about a second (coasting). Release
-   the cutoff only after the run ends.
-6. **Command expiry.**
-   - Run it again (`bench4`). During a throttle step press Enter. The wheels must stop at once
-     (neutral).
-   - Run it again (`bench5`). During a throttle step pull the ESP32's USB cable out of the Pi. The
-     wheels must stop within about half a second (the 300 ms watchdog). Plug it back in; I run
-     `docker restart uamc-jazzy`.
-7. Press the cutoff. Tell me the results. I read the recordings.
+1. **Power, first.** Release the cutoff (drive power on). The wheels must stay still. Listen for the
+   ESC's arming beep, and turn the front wheels gently by hand: the servo should resist. If there is
+   no beep and no resistance, look for the round button or switch on the ESC's front. Press the
+   cutoff again.
+2. **The bench command** (change `--out` for each run). Wait for the prompt, release the cutoff, type
+   `go` and Enter:
+   ```bash
+   ros2 run uamc_bringup actuator_sweep bench --bench-throttle-max 0.45 --bench-steer 0.5 --out ~/a6phys/bench3.jsonl
+   ```
+   It runs steering -0.5, 0, +0.5, then throttle 0.10, 0.15 ... up to the cap, 3 s each, with
+   neutral between. Below about 0.25 the motor does not turn (its dead zone), so the first steps show
+   nothing; that is normal. A cap of 0.45 was refused by the first 2026-12-13 build because of a
+   floating-point rounding bug; with that fix the last step is 0.45. Older builds: use 0.44.
+3. **Runs:**
 
-| Check | Pass | Fail means |
+| Run | What you do | Pass |
 | --- | --- | --- |
-| No commands, power on | wheels still; ESC beeps; servo resists | stop; the ESC or firmware isn't neutral at rest, or no drive power |
-| Steering -0.3 / +0.3 | turns one way, then the other, centres at 0 | note it; centring badly needs a servo trim check |
-| Throttle steps | rear wheels spin forward, faster with each step | stop if backwards |
-| Cutoff during a step | wheels stop | stop: the cutoff doesn't cut drive power |
-| Enter during a step | wheels stop at once | stop |
-| USB pulled during a step | wheels stop within about 0.5 s | stop: the watchdog isn't working |
+| `bench3` | Plain run. Watch the front wheels (note which way for -0.5 and +0.5, from behind the car) and the rear wheels. | Steering -ve left, +ve right; rear wheels spin forward, faster with each step |
+| `bench4` | Press the **cutoff** during a high throttle step. Release it only after the run ends. | Wheels stop within about 1 s |
+| `bench5` | Press **Enter** during a high throttle step. | Wheels stop at once |
+| `bench6` | **Pull the ESP32's USB cable** from the Pi during a high throttle step. Plug it back in; I run `docker restart uamc-jazzy`. | Wheels stop within about 0.5 s |
+| `rev1` | Reverse check, below. | Reverse exists; the wheel sign flips |
 
-U4 passes only if every row passes. Then, and with your agreement, the car may drive on the ground.
+4. **Reverse run (C1).** Wheels lifted. The `reverse` mode is the only mode that may send a negative
+   throttle:
+   ```bash
+   ros2 run uamc_bringup actuator_sweep reverse --out ~/a6phys/rev1.jsonl
+   ```
+   It sends -0.15, neutral, -0.15, neutral, -0.25, neutral, -0.35, neutral, then a forward +0.35
+   step as the sign reference. Tell me which steps spin the rear wheels backward. `--reverse-max`
+   (default 0.35, at most 0.5) sets the deepest step.
+
+### Results (2026-12-13, recordings in the evidence folder `increment-03-evidence/car/a6phys-t8/`)
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| No commands, power on | pass | wheels still, speed 0 in the arming and neutral records |
+| Steering | pass | -0.3/-0.5 turns **left**, +0.3/+0.5 turns **right**, from behind the car (matches the firmware's positive = right) |
+| Throttle direction | pass | rear wheels spin forward; no motion below 0.25 (dead zone); wheel speed (unloaded) 0.06 m/s at 0.25, 0.11 at 0.30, 0.15 at 0.35, 0.14 at 0.40 |
+| Cutoff during a step (`bench4`) | pass | the wheel speed fell from 0.106 to 0.006 m/s within 0.1 s of the cutoff (the software still commanded 0.35; the cutoff cut drive power) |
+| Enter during a step (`bench5`) | pass | the run ended `aborted: operator pressed Enter` at the first tick; neutral sent at once |
+| USB pulled during a step (`bench6`) | pass | the run ended `serial link lost` mid-step; you saw the wheels stop in under 0.5 s (the log has no wheel data after the cable left, so this is your observation plus the 300 ms firmware watchdog) |
+| Reverse (C1, `rev1`) | pass | see below |
+
+**Reverse results.** The first -0.15 already reverses the wheels: the ESC has no brake-first step
+in this configuration. Wheel speed is negative in reverse (-0.043 at -0.15, -0.053 at -0.25, -0.068
+at -0.35 m/s), and the forward +0.35 reference gives +0.15 m/s, so the encoder sign flips
+as expected. Reverse is slower than forward for the same throttle (0.068 against 0.15 m/s at 0.35),
+and there is no dead zone at -0.15 in reverse, unlike forward. Steering sign in reverse is a
+geometry question (the same steering angle, the car travels the other way); confirm it on the
+ground in the first slow reverse.
+
+U4 passed on 2026-12-13. Then, and with your agreement, the car may drive on the ground.
 
 ## T9 · Camera calibration (drive power off)
 
@@ -348,7 +367,7 @@ The same course and checks with `tracker:=rpp` added to the launch command, thre
 | --- | --- | --- | --- |
 | Before | — | charge the pack; make the 5 cm board; book the track | — |
 | T7b | on, cutoff pressed | power on; give the Pi address | push (with your OK), pull, `pi-setup.sh`, sensor probe |
-| T8 | wheels lifted | power check, cutoff, steering, throttle, expiry | read the recordings |
+| T8 | wheels lifted | power check, `bench3`-`bench6`, `rev1` (done 2026-12-13) | read the recordings |
 | T9 | drive power off | 20 screen-board photos; 2 floor photos with tape | camera driver, intrinsics and mount |
 | T10 | on the ground | throttle and steer sweeps, repositioning | fit and check the calibration |
 | — | — | OK to push | calibrations committed; Pi pulls and rebuilds `uamc_bringup` |

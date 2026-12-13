@@ -85,7 +85,7 @@ std::vector<StepValue> step_values(const SweepConfig & config)
         // reverse steps, then forward for the sign reference. A neutral item follows every step.
         std::vector<double> levels;
         for (int i = 0; 0.15 + 0.10 * i <= config.reverse_max + 1e-9; ++i) {
-          levels.push_back(0.15 + 0.10 * i);
+          levels.push_back(std::round((0.15 + 0.10 * i) * 1000.0) / 1000.0);
         }
         if (levels.empty() || config.reverse_max > levels.back() + 1e-9) {
           levels.push_back(config.reverse_max);
@@ -106,7 +106,8 @@ std::vector<StepValue> step_values(const SweepConfig & config)
         // Throttle steps 0.10, 0.15, ... up to the cap; a cap under 0.10 gives just the cap.
         std::vector<double> levels;
         for (int i = 0; 0.10 + 0.05 * i <= config.bench_throttle_max + 1e-9; ++i) {
-          levels.push_back(0.10 + 0.05 * i);
+          // Rounded: 0.10 + 0.05 * 7 is 0.45000000000000007, which the 0.45 ceiling refuses.
+          levels.push_back(std::round((0.10 + 0.05 * i) * 1000.0) / 1000.0);
         }
         if (levels.empty()) {
           levels.push_back(config.bench_throttle_max);

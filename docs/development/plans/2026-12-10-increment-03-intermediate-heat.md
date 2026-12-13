@@ -223,7 +223,7 @@ Run C1–C3 and C5 whenever the car is next out for Phase B.
 
 | # | Check | For | Gate | Done |
 | --- | --- | --- | --- | --- |
-| **C1** | **Required before physical parking** (Q7). ESC reverse behaviour on the bench: brake, neutral, reverse sequence, reverse steering sign, odometry sign in reverse. | T11 | U4 bench test passed | ☐ |
+| **C1** | **Required before physical parking** (Q7). ESC reverse behaviour on the bench: brake, neutral, reverse sequence, reverse steering sign, odometry sign in reverse. | T11 | U4 bench test passed | ☑ 2026-12-13 (`rev1` and the U4 bench runs: reverse exists with no brake-first step, wheel sign negative in reverse, forward reference positive; steering sign in reverse still to confirm on the ground; see [car commissioning](../../guides/car-commissioning.md) T8) |
 | **C2** | Slowest steady speed, forward and reverse. | T11, T9 | C1 | ☐ |
 | **C3** | Camera capture of printed signs, the traffic-light toy, the doll, an obstacle car, white stop lines and crosswalks, in several lights. The car stays still or is pushed by hand. | T7, T8 training and hold-out data | Camera calibrated (A6-phys T9) | ☐ |
 | **C4** | A slow supervised route loop on a keep-left practice layout: odometry drift between landmarks, correction rate, junction and roundabout turns. | T5, T9, T10 | A6-phys T11 passed and the user agrees | ☐ |
