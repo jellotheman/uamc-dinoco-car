@@ -376,7 +376,11 @@ Observations TruthObserver::observe(const Pose2 & car, double time_s)
     }
     const auto until = config_.occupied_zones_until_s.find(zone.id);
     const bool scheduled = until != config_.occupied_zones_until_s.end() && time_s < until->second;
-    out.zones.push_back({zone.id, config_.occupied_zones.count(zone.id) > 0 || scheduled, coverage});
+    const auto from = config_.occupied_zones_from_s.find(zone.id);
+    const bool arrived = from != config_.occupied_zones_from_s.end() && time_s >= from->second.first &&
+      (from->second.second < 0.0 || time_s < from->second.second);
+    out.zones.push_back(
+      {zone.id, config_.occupied_zones.count(zone.id) > 0 || scheduled || arrived, coverage});
   }
 
   for (std::size_t i = 0; i < scene_.landmarks.size(); ++i) {

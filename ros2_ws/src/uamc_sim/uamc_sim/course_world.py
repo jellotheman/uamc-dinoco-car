@@ -683,6 +683,9 @@ def write_course_world(base, destination, snapshot, manifest, textures, ground=N
         # The Intermediate run's static obstruction on its straight stretch (a case of the manifest).
         for box in world.manifest.get('route_obstacles', []):
             _prop(world_el, box)
+        # A pedestrian with a body in a crosswalk (S-12; a case of the manifest, none otherwise).
+        for doll in world.manifest.get('pedestrians', []):
+            _prop(world_el, doll)
         if sky:
             backdrop.enable_sky(world_el)
     else:

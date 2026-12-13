@@ -228,6 +228,24 @@ TEST(Visibility, AScheduledZoneIsOccupiedUntilItsTimeThenClear)
   EXPECT_TRUE(observer.observe({0.0, 0.0, 0.0}).zones[0].occupied);
 }
 
+TEST(Visibility, AZoneOccupiedFromATimeIsClearBeforeItAndOccupiedAfterUntilItsEnd)
+{
+  TruthScene scene;
+  scene.camera = default_camera();
+  scene.zones.push_back({"zone_x", {{1.0, -0.1, 0.0}, {1.4, -0.1, 0.0}, {1.2, 0.0, 0.0}}});
+  scene.zones.push_back({"zone_y", {{1.0, 0.1, 0.0}, {1.4, 0.1, 0.0}, {1.2, 0.0, 0.0}}});
+  ObserverConfig config = quiet();
+  config.occupied_zones_from_s = {{"zone_x", {30.0, 50.0}}, {"zone_y", {30.0, -1.0}}};
+  TruthObserver observer(scene, config);
+  const auto at = [&](double t) {return observer.observe({0.0, 0.0, 0.0}, t);};
+  EXPECT_FALSE(at(29.9).zones[0].occupied);
+  EXPECT_FALSE(at(29.9).zones[1].occupied);
+  EXPECT_TRUE(at(30.0).zones[0].occupied);
+  EXPECT_TRUE(at(49.9).zones[0].occupied);
+  EXPECT_FALSE(at(50.0).zones[0].occupied);   // a window: it leaves again
+  EXPECT_TRUE(at(500.0).zones[1].occupied);   // no end: it stays
+}
+
 TEST(Noise, SameSeedGivesTheSameDraws)
 {
   NoiseModel a(7);

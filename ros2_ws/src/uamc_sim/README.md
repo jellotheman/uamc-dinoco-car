@@ -393,6 +393,15 @@ default); the other values are node parameters.
 | `occupied_bays`, `occupied_zones` | empty | Overlay IDs reported as occupied (the hook for placed objects) |
 | `unknown_bays` | empty | Bays reported seen but with unknown occupancy and no confidence (the parking `uncertain` case; sim only) |
 | `occupied_until_zones`, `occupied_until_s` | empty, 0 | Zones occupied until that sim time, then clear (the roundabout `wait` case's ring car, the Intermediate `crosswalk` case's pedestrian; sim only) |
+| `occupied_from_zones`, `occupied_from_s`, `occupied_from_until_s` | empty, 0, -1 | Zones clear until `occupied_from_s` of sim time, then occupied until `occupied_from_until_s` (negative: stays occupied). The mirror of `occupied_until_*`; no scenario sets them yet (a pedestrian who steps out late; sim only) |
+
+**Pedestrian with a body (sim only, S-12).** `uamc_sim/pedestrian_scenarios.py`
+places a static 0.05 x 0.05 x 0.25 m box (taller than the scan plane, `laser_z`
+0.215 m, with collision) on the lane centre of a named crosswalk through the
+manifest's `pedestrians` list, which the world writer draws like parked cars;
+`observer_with_pedestrian` marks the crosswalk's zone occupied. No existing case
+places one. It never moves; for a zone that fills from a time use
+`occupied_from_*` above.
 
 **Hard guard.** The node reads `session_file` before it does anything else and
 refuses to start (it logs why and exits non-zero) unless that file says

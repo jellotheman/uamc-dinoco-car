@@ -16,6 +16,7 @@
 #include <set>
 #include <string>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "uamc_course/reference.hpp"
@@ -142,6 +143,8 @@ struct ObserverConfig
   std::set<std::string> occupied_zones;
   /// Scheduled occupancy: the zone is occupied while the observer's time is before this (sim s).
   std::map<std::string, double> occupied_zones_until_s;
+  /// Late occupancy: occupied from `first` (sim s) until `second`; a negative `second` never clears.
+  std::map<std::string, std::pair<double, double>> occupied_zones_from_s;
 };
 
 struct SignSeen
