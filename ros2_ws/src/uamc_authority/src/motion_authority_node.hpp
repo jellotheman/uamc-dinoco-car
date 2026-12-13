@@ -116,6 +116,8 @@ private:
     std::optional<int64_t> finish_dwell_since;
     bool finish_dwell_complete{false};
     Sample<Intent> intent;
+    // The intent before `intent`, kept to join the state it matched (see joined_intent).
+    Sample<Intent> previous_intent;
     Sample<TaskState> task_state;
     Sample<Assessment> candidate;
     Sample<Assessment> proven_finish;
@@ -165,6 +167,7 @@ private:
   void receive_intent(const Intent & message);
   void receive_task_state(const TaskState & message);
   bool task_state_current(const Active & active, int64_t ros_now) const;
+  std::optional<Intent> joined_intent(const Active & active, int64_t ros_now) const;
   bool task_intent_joined(const Active & active, int64_t ros_now) const;
   const std::deque<int64_t> * source_history(uamc::task::Source source) const;
   void await_task_join(

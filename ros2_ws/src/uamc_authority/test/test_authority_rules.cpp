@@ -157,4 +157,66 @@ TEST(RouteFinish, RequiresCurrentLocalisedProgressNearTheDeclaredEnd)
   progress.status = progress.LOST;
   EXPECT_FALSE(route_end_proven(progress, 10.0, 0.2, 5'100'000'000, 0.35, 4'900'000'000));
 }
+
+using Intent = uamc_interfaces::msg::DriveIntentV2;
+
+uamc::Sample<Intent> intent_sample(int64_t stamp_ns, bool hold, double cap)
+{
+  Intent intent;
+  intent.header.stamp = at(stamp_ns);
+  intent.hold = hold;
+  intent.speed_cap_mps = cap;
+  uamc::Sample<Intent> sample;
+  sample.update(intent, intent.header.stamp);
+  return sample;
+}
+
+constexpr int64_t kNow = 5'000'000'000;
+constexpr double kLimit = 0.35;
+
+TEST(JoinedIntent, TheLatestIntentJoinsAStateWithTheSameStamp)
+{
+  const auto latest = intent_sample(kNow, false, 0.16);
+  const auto joined = joined_intent(latest, intent_sample(kNow - 30'000'000, false, 0.30), at(kNow), kNow, kLimit);
+  ASSERT_TRUE(joined);
+  EXPECT_EQ(uamc::stamp_ns(joined->header.stamp), kNow);
+  EXPECT_DOUBLE_EQ(joined->speed_cap_mps, 0.16);
+}
+
+TEST(JoinedIntent, AnIntentPublishedBeforeItsStateLeavesThePreviousPairJoined)
+{
+  // The mission publishes the intent, then the state. Between the two the latest intent is a tick
+  // ahead of the state; the intent that matched the state is kept, at the lower of the two caps.
+  const auto previous = intent_sample(kNow - 30'000'000, false, 0.16);
+  const auto latest = intent_sample(kNow, false, 0.10);
+  auto joined = joined_intent(latest, previous, at(kNow - 30'000'000), kNow, kLimit);
+  ASSERT_TRUE(joined);
+  EXPECT_EQ(uamc::stamp_ns(joined->header.stamp), kNow - 30'000'000);
+  EXPECT_DOUBLE_EQ(joined->speed_cap_mps, 0.10);
+  // It never raises the cap.
+  joined = joined_intent(intent_sample(kNow, false, 0.30), previous, at(kNow - 30'000'000), kNow, kLimit);
+  ASSERT_TRUE(joined);
+  EXPECT_DOUBLE_EQ(joined->speed_cap_mps, 0.16);
+}
+
+TEST(JoinedIntent, ANewerHoldAppliesAtOnce)
+{
+  const auto previous = intent_sample(kNow - 30'000'000, false, 0.16);
+  EXPECT_FALSE(joined_intent(intent_sample(kNow, true, 0.0), previous, at(kNow - 30'000'000), kNow, kLimit));
+}
+
+TEST(JoinedIntent, OnlyAnIntentThatMatchedTheStateAndIsCurrentIsKept)
+{
+  const auto latest = intent_sample(kNow, false, 0.16);
+  // The state belongs to neither intent.
+  EXPECT_FALSE(joined_intent(latest, intent_sample(kNow - 60'000'000, false, 0.16), at(kNow - 30'000'000), kNow, kLimit));
+  // The previous intent is too old.
+  EXPECT_FALSE(joined_intent(latest, intent_sample(kNow - 500'000'000, false, 0.16), at(kNow - 500'000'000),
+    kNow, kLimit));
+  // The state is ahead of both (its own intent has not arrived).
+  EXPECT_FALSE(joined_intent(latest, intent_sample(kNow - 30'000'000, false, 0.16), at(kNow + 30'000'000),
+    kNow, kLimit));
+  // No intent at all.
+  EXPECT_FALSE(joined_intent(uamc::Sample<Intent>{}, uamc::Sample<Intent>{}, at(kNow), kNow, kLimit));
+}
 }  // namespace

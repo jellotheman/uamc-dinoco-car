@@ -5,13 +5,16 @@
 // previous one (epoch order), when reverse may be requested, and which reference sources are
 // current. The node applies them; test_authority_rules.cpp pins them.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 
+#include "uamc_interfaces/msg/drive_intent_v2.hpp"
 #include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_interfaces/msg/route_progress.hpp"
 #include "uamc_perception/sample.hpp"
@@ -33,6 +36,32 @@ inline bool route_end_proven(
     progress.route_s_m >= length_m - tolerance_m && progress.route_s_m <= length_m &&
     stamp_ns(progress.header.stamp) >= epoch_ns &&
     current_stamp(progress.header.stamp, now_ns, timeout_s);
+}
+
+// The intent that joins the task state of `state_stamp`. Mission publishes the intent just before
+// the state, so a tick of authority can see the next intent while the state is still the last one.
+// That tick uses the intent that matched this state, if it is still current and the newer intent is
+// not a hold (a newer hold applies at once), and never at a higher speed cap than the newer one
+// allows. Otherwise there is none.
+inline std::optional<uamc_interfaces::msg::DriveIntentV2> joined_intent(
+  const uamc::Sample<uamc_interfaces::msg::DriveIntentV2> & latest,
+  const uamc::Sample<uamc_interfaces::msg::DriveIntentV2> & previous,
+  const builtin_interfaces::msg::Time & state_stamp, int64_t ros_now, double limit)
+{
+  if (!latest.value) {
+    return std::nullopt;
+  }
+  if (stamp_ns(latest.stamp) == stamp_ns(state_stamp)) {
+    return latest.value;
+  }
+  if (!previous.current(ros_now, limit) || stamp_ns(previous.stamp) != stamp_ns(state_stamp) ||
+    latest.value->hold)
+  {
+    return std::nullopt;
+  }
+  auto joined = *previous.value;
+  joined.speed_cap_mps = std::min(joined.speed_cap_mps, latest.value->speed_cap_mps);
+  return joined;
 }
 
 enum class StateOrder {Reject, SameEpoch, NewEpoch};

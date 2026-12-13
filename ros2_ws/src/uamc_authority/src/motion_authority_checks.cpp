@@ -85,6 +85,9 @@ void MotionAuthority::receive_intent(const Intent & message)
     ++revision_;
   }
   if (auto * active = std::get_if<Active>(&phase_); active && matches_run_identity(message.identity)) {
+    if (stamp_ns(message.header.stamp) > stamp_ns(active->intent.stamp)) {
+      active->previous_intent = active->intent;
+    }
     update_finish_input(active->intent, message, message.header.stamp, command_timeout_);
   }
 }
@@ -149,13 +152,23 @@ bool MotionAuthority::task_state_current(const Active & active, int64_t ros_now)
   return true;
 }
 
+std::optional<Intent> MotionAuthority::joined_intent(const Active & active, int64_t ros_now) const
+{
+  if (!active.task_state.value) {
+    return std::nullopt;
+  }
+  return uamc::authority::joined_intent(
+    active.intent, active.previous_intent, active.task_state.stamp, ros_now, command_timeout_);
+}
+
 bool MotionAuthority::task_intent_joined(const Active & active, int64_t ros_now) const
 {
   if (!task_state_current(active, ros_now) || !active.intent.current(ros_now, command_timeout_)) {
     return false;
   }
   const auto & state = *active.task_state.value;
-  if (active.task_state.stamp != active.intent.stamp || state.hold != active.intent.value->hold) {
+  const auto intent = joined_intent(active, ros_now);
+  if (!intent || state.hold != intent->hold) {
     return false;
   }
   for (const auto source : task_->state_sources) {
@@ -453,6 +466,14 @@ void MotionAuthority::authorize_run(int64_t ros_now, SteadyClock::time_point wal
       "Waiting for matching current " + task_->title + " state, intent and observations");
     return;
   }
+  // The intent this tick acts on: for a task with a state, the one joined to that state.
+  const auto joined = needs_task_state_ ? joined_intent(*active, ros_now) : std::nullopt;
+  if (needs_task_state_ && !joined) {
+    await_task_join(*active, wall, ros_now,
+      "Waiting for matching current " + task_->title + " state, intent and observations");
+    return;
+  }
+  const Intent & intent = joined ? *joined : *active->intent.value;
   if (!active->candidate.current(ros_now, command_timeout_) ||
     !current_stamp(active->candidate.value->header.stamp, ros_now, sensor_timeout_))
   {
@@ -475,20 +496,20 @@ void MotionAuthority::authorize_run(int64_t ros_now, SteadyClock::time_point wal
     // The neutral output continues a present hold while its new sources join.
     output(0.0, 0.0, waiting,
       needs_task_state_ ? finish_awaited(*active, ros_now) :
-      active->finish_hold_since && active->intent.value->hold);
+      active->finish_hold_since && intent.hold);
     return;
   }
   active->unmatched_since.reset();
   const auto & request = *matched_request;
   if (needs_task_state_ && (!request_in_epoch(*active, request) ||
-    (active->intent.value->hold && request.command.drive.speed != 0.0)))
+    (intent.hold && request.command.drive.speed != 0.0)))
   {
     await_task_join(*active, wall, ros_now,
       "Waiting for a request within the active " + task_->title + " reference");
     return;
   }
   active->state_unmatched_since.reset();
-  if (needs_task_state_ && active->intent.value->hold && matches_assessment(request, assessment)) {
+  if (needs_task_state_ && intent.hold && matches_assessment(request, assessment)) {
     // Live regional uncertainty is compatible with neutral. Propulsion and
     // completion still require qualified exact-request stopping coverage.
     output(0.0, 0.0, "Mission hold", finish_awaited(*active, ros_now));
@@ -506,15 +527,15 @@ void MotionAuthority::authorize_run(int64_t ros_now, SteadyClock::time_point wal
     output(0.0, 0.0, revoked_reason_);
     return;
   }
-  if (active->intent.value->hold || (occupied && assessment.contact_travel_m <= needed)) {
+  if (intent.hold || (occupied && assessment.contact_travel_m <= needed)) {
     output(0.0, 0.0,
-      active->intent.value->hold ? "Mission hold" : "Obstacle veto in stopping envelope",
-      active->intent.value->hold);
+      intent.hold ? "Mission hold" : "Obstacle veto in stopping envelope",
+      intent.hold);
     return;
   }
 
   const double permitted_cap = std::min({
-    max_speed_, active->intent.value->speed_cap_mps, std::abs(double{request.command.drive.speed}),
+    max_speed_, intent.speed_cap_mps, std::abs(double{request.command.drive.speed}),
     braking_speed(occupied ? assessment.contact_travel_m : assessment.horizon_m)
   });
   // The direction changes only through a measured standstill: a car still rolling the other way

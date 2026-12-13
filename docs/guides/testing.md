@@ -148,11 +148,12 @@ summary table and exits non-zero if any case fails.
     `crosswalk`, where someone is on the first crosswalk until they leave; and `red_green`. Each is
     scored by `score_intermediate` from sim truth. Perception is the truth observer; `--detector` is
     not verified for this mode. Not part of `quick`/`all`. Not a car check. Known intermittent
-    failure: when the authority's 20 ms tick coincides with the mission's 30 ms tick, it sees the
-    new intent before the matching task state and outputs neutral for that tick ("Waiting for
-    matching current ... state"). Whether a run gets these depends on the timers' phase at start.
-    On this long route two close blips can register as a stop (`no_standstill_before_entry`).
-    This predates T12 (T11 parking had them too) and is open.
+    failure (reduced by the T12 review fix): when the authority's 20 ms tick coincides with the
+    mission's 30 ms tick, it sees the new intent before the matching task state. Authority now keeps
+    the intent that matched the state (`joined_intent`, at the lower speed cap, never when the newer
+    intent is a hold) so that tick no longer outputs neutral ("Waiting for matching current ...
+    state"). If blips still show in a recording, two close ones can register as a stop
+    (`no_standstill_before_entry`).
   - `observe`: the camera observation node's check (T8b, sim only): the Intermediate scene
     with `detector:=true observation:=true`, the car placed 0.5 to 2.0 m in front of each sign
     and the junction's light, twice: with an **oracle detector** (boxes projected from the true
