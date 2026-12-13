@@ -155,9 +155,16 @@ scoring and an operator course view. Update 2026-12-13: stages B and C are built
 signal, roundabout and parking handlers and the end-to-end Intermediate run are checked in
 simulation with the truth observer: `test-sim.sh signal` (REQ-ROUTE-02), `roundabout`
 (REQ-ROUTE-03), `parking` (REQ-ROUTE-04) and `intermediate` (REQ-ROUTE-05: nominal, crosswalk
-and red_green). The trained detector's hold-out table meets its light-state target and misses the
-sign targets, so no real-detector run has been made. REQ-ROUTE-05 also wants the Basic stop-sign
-and static-obstruction events in the same run, which the sim route does not have. Nothing is
+and red_green). T12 closed in simulation on the user's reduced gate at `54bf2dc` (one
+`intermediate --cases nominal` pass; `test-scorer-compat.sh` 13 of 13), merged into
+`increment-3`. The Intermediate run now includes the static-obstruction bypass on route
+tasks (`6ae8d78`) and stop lines on the route (`6604499`, `e2c6871`). The sim scene still
+places no stop-sign face; the stop-line event covers the stop rule. The checks the
+reduced gate skipped are being run: the clean rebuild and per-mode sims in B1, replay in
+B14 of the [current plan](../development/plans/2026-12-13-post-t12-task-architecture.md#current-plan-overhaul-2026-12-13);
+no results are claimed here. The trained detector's hold-out meets its provisional targets
+([verified training](../wiki/2026-12-13-verified-detector-training.md)), but no
+real-detector Intermediate run has been made, so the closed-loop check stays open. Nothing is
 physical evidence. The truth observer's output is
 never perception evidence. See the
 [Increment 3 plan](../development/plans/2026-12-10-increment-03-intermediate-heat.md)

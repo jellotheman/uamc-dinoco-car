@@ -17,18 +17,23 @@ platform is ROS 2 Jazzy, C++17 and Gazebo Harmonic.
 - [Development handoffs](docs/development/handoffs/README.md) and the
   [wiki](docs/wiki/index.md) record earlier work and where to resume.
 
-**Status (2026-12-12):** Qualification and Basic Heat run in simulation and
+**Status (2026-12-13):** Qualification and Basic Heat run in simulation and
 replay. Increment 3 (Intermediate Heat) is partial, on branch `increment-3`
-(not pushed): stages S and A (course model, behaviour layer, route
+(pushed): stages S and A (course model, behaviour layer, route
 localization, course-driven sim, operator course view) and stage B (white
 marks, the 2-D detector node, the camera observation node, the dataset
 generator, Kaggle training and the offline evaluation) are built and gated in
 simulation. The detector's verified training run meets the provisional simulated hold-out
-targets. Closed-loop detector evidence remains open. Junction, roundabout and
-parking are built in simulation, with T12 integration checks still open. The
-car checks (stage D) remain open.
+targets. Closed-loop detector evidence remains open. Junction, roundabout, parking and the end-to-end
+Intermediate run are built in simulation. T12 closed in simulation on a reduced
+gate; the skipped checks are being run in steps B1 and B14 of the
+[current plan](docs/development/plans/2026-12-13-post-t12-task-architecture.md#current-plan-overhaul-2026-12-13),
+which the post-T12 work follows. Car commissioning is in progress: the U4
+bench test and car check C1 (ESC reverse) have passed; the other car checks
+remain open.
 Nothing is physical evidence. See the
 [Increment 3 plan](docs/development/plans/2026-12-10-increment-03-intermediate-heat.md),
 the [stage B decisions log](docs/wiki/2026-12-10-increment-03-decisions.md) and
-the [stage B remaining](docs/development/handoffs/2026-12-12-increment-03-stage-b-remaining.md)
-and [stage C](docs/development/handoffs/2026-12-12-increment-03-stage-c.md) handoffs.
+the [stage B remaining](docs/development/handoffs/2026-12-12-increment-03-stage-b-remaining.md),
+[stage C](docs/development/handoffs/2026-12-12-increment-03-stage-c.md) and
+[stage C close](docs/development/handoffs/2026-12-13-increment-03-stage-c-close.md) handoffs.

@@ -14,7 +14,8 @@
 - [Run the Intermediate course scene in simulation](../ros2_ws/src/uamc_bringup/README.md#course-session-sim-only)
   (`practice.launch.py course:=intermediate obstacle:=absent`, `test-sim.sh course`,
   `test-sim.sh localize`, `test-sim.sh observe`, `test-replay.sh --course`). Increment 3 is partial: this is
-  sim only, with T12 integration checks still open.
+  sim only. T12 closed in sim on a reduced gate; the skipped checks are run in steps B1 and B14 of the
+  [current plan](development/plans/2026-12-13-post-t12-task-architecture.md#current-plan-overhaul-2026-12-13).
 - [Generate the detector's training dataset, train it in Colab and score it offline](../ros2_ws/src/uamc_sim/training/README.md)
   (`scripts/dataset.sh generate|check|evaluate`; sim only, T8c).
   `scripts/train.sh` trains it unattended on Kaggle (T8e). The [verified training result](wiki/2026-12-13-verified-detector-training.md) meets the provisional simulated hold-out targets. The reusable script still needs mounted-dataset identity verification.
@@ -52,11 +53,12 @@
 ## Continue project work
 
 - [Development](development/README.md) links implementation plans and handoffs.
-  Start with the newest handoffs, the
-  [Increment 3 stage B remaining](development/handoffs/2026-12-12-increment-03-stage-b-remaining.md)
-  (stage B checkpoint) and
-  [stage C](development/handoffs/2026-12-12-increment-03-stage-c.md) (starting checkpoint; T9–T12 have since been built in simulation), after the
-  [stages S and A handoff](development/handoffs/2026-12-11-increment-03-stages-s-a.md).
+  Start with the [stage C close](development/handoffs/2026-12-13-increment-03-stage-c-close.md)
+  handoff (what T12 delivered, what was skipped) and the
+  [current plan](development/plans/2026-12-13-post-t12-task-architecture.md#current-plan-overhaul-2026-12-13),
+  then the [Increment 3 stage B remaining](development/handoffs/2026-12-12-increment-03-stage-b-remaining.md),
+  [stage C](development/handoffs/2026-12-12-increment-03-stage-c.md) (starting checkpoint) and
+  [stages S and A](development/handoffs/2026-12-11-increment-03-stages-s-a.md) handoffs.
   The [physical navigation handoff](development/handoffs/2026-12-04-pre-increment-03-physical-navigation.md)
   covers the work ahead of Intermediate Heat.
 - [Wiki](wiki/index.md) holds dated decisions, inspection findings and results
