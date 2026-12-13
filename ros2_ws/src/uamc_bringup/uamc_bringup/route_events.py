@@ -13,20 +13,8 @@ settings, never the car's own estimate:
 import math
 
 from uamc_bringup import crosswalk_events, signal_events
-from uamc_bringup.parking_events import overlap, rectangle
-from uamc_bringup.scorer_core import evaluator, footprint, min_separation, stamp, yaw
-
-
-def truth_samples(recording, begin=-math.inf, end=math.inf):
-    """(time, x, y, yaw) of the recorded truth between `begin` and `end`, in time order."""
-    return sorted((stamp(m.header), m.pose.position.x, m.pose.position.y, yaw(m.pose.orientation))
-                  for m in recording.messages('/sim/truth') if begin <= stamp(m.header) <= end)
-
-
-def car_corners(recording, sample):
-    profile = recording.settings['profile']
-    return footprint(sample[1:], profile['footprint_front'], profile['footprint_rear'],
-                     profile['footprint_half_width'])
+from uamc_bringup.scorer_core import (
+    car_corners, evaluator, min_separation, overlap, rectangle, stamp, truth_samples)
 
 
 def standstill_runs(truth, speed_limit):

@@ -9,8 +9,7 @@ course and truth observer settings; nothing from the car's own estimate.
 import math
 
 from uamc_bringup import roundabout_events, signal_events
-from uamc_bringup.parking_events import overlap
-from uamc_bringup.scorer_core import evaluator, footprint, stamp, yaw
+from uamc_bringup.scorer_core import evaluator, footprint, overlap, stamp, yaw
 
 
 def near_edge(crosswalk):

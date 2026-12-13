@@ -53,6 +53,38 @@ def footprint(pose, front, rear, half_width):
     )]
 
 
+def truth_samples(recording, begin=-math.inf, end=math.inf):
+    """(time, x, y, yaw) of the recorded truth between `begin` and `end`, in time order."""
+    return sorted((stamp(m.header), m.pose.position.x, m.pose.position.y, yaw(m.pose.orientation))
+                  for m in recording.messages('/sim/truth') if begin <= stamp(m.header) <= end)
+
+
+def car_corners(recording, sample):
+    """The recorded profile's footprint corners at a `truth_samples` sample."""
+    profile = recording.settings['profile']
+    return footprint(sample[1:], profile['footprint_front'], profile['footprint_rear'],
+                     profile['footprint_half_width'])
+
+
+def rectangle(x, y, angle, length, width):
+    """Corners of a rectangle centred at (x, y) with `length` along `angle`."""
+    c, s = math.cos(angle), math.sin(angle)
+    return [(x + u * c - v * s, y + u * s + v * c)
+            for u, v in ((-length / 2, -width / 2), (length / 2, -width / 2),
+                         (length / 2, width / 2), (-length / 2, width / 2))]
+
+
+def overlap(first, second):
+    """Whether two convex polygons (corner lists) overlap (separating axis test)."""
+    for polygon in (first, second):
+        for (ax, ay), (bx, by) in zip(polygon, polygon[1:] + polygon[:1]):
+            axis = (ay - by, bx - ax)
+            spans = [[x * axis[0] + y * axis[1] for x, y in other] for other in (first, second)]
+            if max(spans[0]) <= min(spans[1]) or max(spans[1]) <= min(spans[0]):
+                return False
+    return True
+
+
 def edges(polygon):
     return zip(polygon, polygon[1:] + polygon[:1])
 
