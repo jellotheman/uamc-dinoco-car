@@ -440,10 +440,14 @@ private:
     config.aligned_lateral_m = declare_parameter<double>("route_bypass_aligned_lateral_m");
     config.departure_contact_m = route_bypass_config_.hold_distance_m + 0.10;
     config.sensor_timeout_s = timeout_;
+    config.costmap_topic = declare_parameter("route_bypass_costmap_topic", config.costmap_topic);
+    config.costmap_timeout_s =
+      declare_parameter("route_bypass_costmap_timeout_s", config.costmap_timeout_s);
     config.standstill_speed_mps = drive_limits_.standstill_speed_mps;
     config.keep_out = bypass_keep_out(*route_->course);
     if (!(route_bypass_config_.hold_distance_m > 0.0) || !std::isfinite(config.aligned_lateral_m) ||
       !(config.aligned_lateral_m > 0.0) || !(config.horizon_m > config.departure_contact_m) ||
+      !(config.costmap_timeout_s > 0.0) ||
       !BypassReference::make({0.0, 0.0}, config.max_curvature, geometry))
     {
       throw std::invalid_argument("Invalid route bypass geometry or vehicle profile");

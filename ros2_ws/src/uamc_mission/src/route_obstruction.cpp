@@ -20,6 +20,15 @@ constexpr double DEPARTURE_DRIFT_M = 0.004;
 constexpr double REALIGN_LATERAL_M = 0.008;
 constexpr double REALIGN_HEADING_RAD = 0.04;
 constexpr const char * KEEP_OUT_REFUSAL = "Bypass would enter the bus lane, a crosswalk or a junction";
+
+GridView grid_view(const nav_msgs::msg::OccupancyGrid & grid)
+{
+  const auto & q = grid.info.origin.orientation;
+  return {grid.header.frame_id, stamp_ns(grid.header.stamp), grid.info.resolution,
+    grid.info.origin.position.x, grid.info.origin.position.y,
+    uamc_assessment::yaw_from_quaternion(q.x, q.y, q.z, q.w), grid.info.width, grid.info.height,
+    grid.data};
+}
 }  // namespace
 
 RouteObstruction::RouteObstruction(
@@ -32,6 +41,11 @@ RouteObstruction::RouteObstruction(
   scan_sub_ = node.create_subscription<sensor_msgs::msg::LaserScan>(
     "/scan", rclcpp::SensorDataQoS(), [this](sensor_msgs::msg::LaserScan::ConstSharedPtr message) {
       scan_.update(message, message->header.stamp);
+    });
+  grid_sub_ = node.create_subscription<nav_msgs::msg::OccupancyGrid>(
+    config_.costmap_topic, rclcpp::QoS(1).reliable().transient_local(),
+    [this](nav_msgs::msg::OccupancyGrid::ConstSharedPtr message) {
+      grid_.update(message, message->header.stamp);
     });
 }
 
@@ -162,19 +176,22 @@ void RouteObstruction::observe(
     if (bypass_enters(candidate.reference.path(), config_.footprint, candidate.pose, config_.keep_out)) {
       candidate.refusal = KEEP_OUT_REFUSAL;
     }
+    candidate.base_in_odom = odom;
     candidate_ = std::move(candidate);
   }
   evidence.bypass_refusal = candidate_->refusal.value_or(nullptr);
   if (candidate_->refusal) {
     return;
   }
-  if (scan_ns != candidate_->scan_stamp_ns) {
-    candidate_->coverage = uamc_assessment::assess_path(
-      ranges, base_from_scan, config_.footprint, candidate_->reference.path()).coverage;
-    candidate_->scan_stamp_ns = scan_ns;
-  }
-  evidence.bypass = candidate_->coverage;
-  evidence.bypass_stamp_ns = candidate_->scan_stamp_ns;
+  // The bypass's clearance is the local costmap's (B7, GC): the whole way out and back, swept by the
+  // footprint from the departure in odom. No current grid is Unknown, and the car waits.
+  const auto grid = grid_.current(now_ns, config_.costmap_timeout_s) ? *grid_.value : nullptr;
+  const auto clearance = grid ?
+    path_clearance(grid_view(*grid), now_ns, config_.costmap_timeout_s, candidate_->base_in_odom,
+    config_.footprint, candidate_->reference.path()) :
+    Clearance{Coverage::Unknown, "No current local costmap"};
+  evidence.bypass = clearance.coverage;
+  evidence.bypass_stamp_ns = grid ? stamp_ns(grid->header.stamp) : 0;
   evidence.bypass_length_m = candidate_->reference.path().back().progress_m;
   evidence.bypass_steering_rad = steering_(
     candidate_->reference.tracking_points(0.0, candidate_->checked), now_ns, false);

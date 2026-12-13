@@ -94,6 +94,15 @@ handlers keep the rules: one path owner, their holds, no parking path before
 the measured standstill, and a hold or fault with a reason when a maneuver
 has no path. The Finale's overtake is the third adapter.
 
+**Clearance from the local costmap (B7, GC).** The bypass's departure and
+return are checked in the newest `/local_costmap/costmap` grid
+(`costmap_clearance.hpp`). A lethal cell under the swept footprint holds
+with "Bypass departure or return is occupied". An unknown cell, a footprint
+off the 6 m window, a grid older than `route_bypass_costmap_timeout_s`
+(1.5 s) or another frame holds with "Waiting for observed-clear bypass and
+return". The scan still gives the obstacle contact and the return check.
+Authority keeps its own scan check.
+
 ### Parking (sim only, T11)
 
 `parking` drives the course route to its bay (`parking_bay` parameter, the overlay's `bay_s2`) with one
