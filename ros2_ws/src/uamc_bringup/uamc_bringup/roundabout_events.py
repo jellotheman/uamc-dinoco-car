@@ -56,6 +56,15 @@ def cleared_after(recording, zone_id, after):
 def route_entry(snapshot):
     """The roundabout whose entry the planned route drives, that entry and its yield line ID."""
     route = snapshot['planned_route']['edges']
+    passes = {item['id']: sorted(item['s']) for item in snapshot['planned_route']['landmarks']}
+    for roundabout in snapshot['roundabouts']:
+        edges = [entry['edge'] for entry in roundabout['entries']]
+        n = sum(route.count(edge) for edge in edges)
+        line_s = sorted(s for line in snapshot['stop_lines'] if line['edge'] in edges
+                        for s in passes.get(line['id'], []))
+        if n >= 2:
+            raise ValueError(f"Route enters roundabout '{roundabout['id']}' {n} times (yield lines at s "
+                             f"{', '.join(f'{s:.2f}' for s in line_s)}); the scorer binds one visit per roundabout")
     matches = [(roundabout, entry) for roundabout in snapshot['roundabouts']
                for entry in roundabout['entries'] if entry['edge'] in route]
     if len(matches) != 1:

@@ -71,6 +71,17 @@ def signal_junction(event, recording, ledger):
 def route_binding(snapshot):
     """The signal the planned route passes: its stop line, signal, movement and the junction exit
     zone of that movement, as overlay IDs."""
+    route = snapshot['planned_route']
+    steps = list(pairwise(route['edges']))
+    passes = {item['id']: sorted(item['s']) for item in route['landmarks']}
+    for signal in snapshot['signals']:
+        line_s = passes.get(signal['stop_line'], [])
+        taken = sum(steps.count((m['from_edge'], m['to_edge'])) for m in signal['movements'])
+        n = max(len(line_s), taken)
+        if n >= 2:
+            raise ValueError(f"Route passes signal '{signal['id']}' {n} times (stop line "
+                             f"'{signal['stop_line']}' at s {', '.join(f'{s:.2f}' for s in line_s)}); "
+                             'the scorer binds one visit per signal')
     pairs = set(pairwise(snapshot['planned_route']['edges']))
     matches = [(signal, movement, zone) for signal in snapshot['signals']
                for movement in signal['movements']

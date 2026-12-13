@@ -52,7 +52,9 @@ and `parking_route` are in `route_binding.hpp`; the evidence types in `route_evi
 ends at the finish (parking or `route_finish`), so a crosswalk beyond the bay (`cw_bottom_road`, where
 the route ends) is never yielded to. Mission also refuses a crosswalk on the parking manoeuvre's
 forward approach. The runner's factory gets the step index, so one kind can bind several features. The
-older route tasks compose the same scripts as before.
+older route tasks compose the same scripts as before. A route
+that passes the same signal or roundabout twice is refused at start,
+naming the feature and its route positions (B6 T1).
 
 **Never stop on a crosswalk (T12 rules, sim only).** No hold may leave any part of the car on a
 crosswalk. Mission moves each bound line's stop point once, when it composes the route

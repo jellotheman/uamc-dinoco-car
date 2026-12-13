@@ -1,7 +1,16 @@
 #include <gtest/gtest.h>
 
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "uamc_course/graph.hpp"
 #include "uamc_course/overlay.hpp"
+#include "uamc_course/reference.hpp"
+#include "uamc_course/snapshot.hpp"
+#include "uamc_mission/route_binding.hpp"
 #include "uamc_mission/roundabout_handler.hpp"
 #include "uamc_mission/task_runner.hpp"
 #include "uamc_mission/yield_handler.hpp"
@@ -11,6 +20,39 @@ namespace uamc
 namespace
 {
 const std::string kData = UAMC_COURSE_DATA_DIR;
+
+// A route by overlay start, via nodes and end; `radius` is the reference's minimum radius.
+struct Fixture { std::string start; std::vector<std::string> via; std::string to; double radius; };
+const Fixture SIGNAL_TWICE{"start_route", {"318", "333", "261"}, "330", 0.25};
+const Fixture RING_TWICE{"start_ring_318", {"318", "333", "321"}, "405", 0.25};
+// The real route tasks (uamc_bringup/test/data/course_task_setup.json).
+const Fixture SIGNAL_JUNCTION{"start_route", {"56"}, "330", 0.411};
+const Fixture ROUNDABOUT_405{"start_ring_318", {"318"}, "405", 0.411};
+const Fixture ROUNDABOUT_397{"start_ring_318", {"318"}, "397", 0.411};
+const Fixture ROUNDABOUT_367{"start_ring_318", {"318"}, "367", 0.411};
+const Fixture INTERMEDIATE{"start_route", {"318", "333"}, "227", 0.411};
+
+struct Planned {
+  std::shared_ptr<const uamc_course::CourseSnapshot> course;
+  std::shared_ptr<const uamc_course::ArcLengthPath> path;
+  std::vector<uamc_course::EdgeId> edges;
+};
+Planned plan(const Fixture & f)
+{
+  Planned p;
+  p.course = uamc_course::CourseSnapshot::build(
+    uamc_course::load_graphml_file(kData + "/Competition_track_graph.graphml"),
+    uamc_course::load_overlay_file(kData + "/practice_intermediate_section_overlay.yaml"));
+  p.path = uamc_course::plan_route_reference(
+    *p.course, f.start, f.via, f.to, uamc_course::ReferenceConfig{f.radius, 0.05}, &p.edges);
+  return p;
+}
+// The message of the std::invalid_argument `call` throws, or "" when it throws none.
+template<typename F> std::string refusal(F call)
+{
+  try {call();} catch (const std::invalid_argument & e) {return e.what();}
+  return "";
+}
 
 using uamc_assessment::Coverage;
 constexpr std::int64_t kNow = 5'000'000'000;
@@ -135,5 +177,26 @@ TEST(RoundaboutRoute, BindsTheEntryYieldLineAndRingZoneFromTheRoute)
   const auto signal_path = uamc_course::plan_route_reference(
     *course, "start_route", {"56"}, "330", uamc_course::ReferenceConfig{}, &other);
   EXPECT_FALSE(roundabout_route(*course, *signal_path, other));
+}
+
+TEST(RoundaboutRoute, RefusesARouteThatEntersTheRoundaboutTwice)
+{
+  const auto p = plan(RING_TWICE);
+  const auto message = refusal([&] {roundabout_route(*p.course, *p.path, p.edges);});
+  EXPECT_NE(message.find("rb1"), std::string::npos) << message;
+  EXPECT_NE(message.find("2 times"), std::string::npos) << message;
+}
+
+TEST(RoundaboutRoute, TheRealRoundaboutRoutesBindAsBefore)
+{
+  for (const auto & [f, s] : std::vector<std::pair<Fixture, double>>{
+      {ROUNDABOUT_405, 1.27}, {ROUNDABOUT_397, 1.27}, {ROUNDABOUT_367, 1.27}, {INTERMEDIATE, 8.22}}) {
+    const auto p = plan(f);
+    const auto ring = roundabout_route(*p.course, *p.path, p.edges);
+    ASSERT_TRUE(ring) << f.to;
+    EXPECT_EQ(ring->roundabout_id, "rb1");
+    EXPECT_EQ(ring->ring_zone_id, "z_rb1_ring");
+    EXPECT_NEAR(ring->line.route_s_m, s, 0.01);
+  }
 }
 }  // namespace uamc

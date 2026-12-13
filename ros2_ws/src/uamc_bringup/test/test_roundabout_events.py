@@ -1,5 +1,8 @@
 from types import SimpleNamespace
 
+import pytest
+from route_fixtures import REAL_ROUTES, RING_TWICE, route_snapshot
+
 from uamc_bringup import roundabout_events as events
 from uamc_bringup import scorer_core as core
 
@@ -118,3 +121,19 @@ def test_wait_needs_an_occupied_hold_and_an_entry_only_after_the_ring_cleared():
     assert ledger.verdict()['pass'], ledger.verdict()
     early = line_recording(truth, [zones(0.5, 2), zones(1.0, 2), zones(3.5, 1)], edges)
     assert not core.evaluate_events([event(**wait)], early).verdict()['pass']
+
+
+def test_route_entry_refuses_a_route_that_enters_the_roundabout_twice():
+    with pytest.raises(ValueError, match=r'rb1.*2 times'):
+        events.route_entry(route_snapshot(RING_TWICE, 0.25))
+
+
+@pytest.mark.parametrize('name', sorted(REAL_ROUTES))
+def test_route_entry_is_unchanged_on_every_real_route(name):
+    snapshot = route_snapshot(REAL_ROUTES[name])
+    if name.startswith('roundabout') or name == 'intermediate':
+        roundabout, entry, line = events.route_entry(snapshot)
+        assert (roundabout['id'], entry['id'], line) == ('rb1', 'rb1_entry_318', 'sl_ring_318')
+    else:
+        with pytest.raises(ValueError, match='Expected one roundabout entry on the route, found 0'):
+            events.route_entry(snapshot)

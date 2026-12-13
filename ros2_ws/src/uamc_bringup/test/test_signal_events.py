@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
+from route_fixtures import REAL_ROUTES, SIGNAL_TWICE, route_snapshot, setup_routes
 
 from uamc_bringup import scorer_core as core
 from uamc_bringup import signal_events  # registers the event
@@ -117,3 +118,23 @@ def test_hold_clearance_limit_is_the_recorded_stop_distance_and_margin():
     assert signal_events.hold_clearance_limit(rec.settings) == 0.52 + 0.15 + 0.05
     rec.settings['route_rules'] = {'route_margin_m': 0.25}
     assert signal_events.hold_clearance_limit(rec.settings) == pytest.approx(0.82)
+
+
+def test_the_real_routes_are_the_task_setup_routes():
+    assert {(s, tuple(v), t) for s, v, t in REAL_ROUTES.values()} == setup_routes()
+
+
+def test_route_binding_refuses_a_route_that_passes_the_signal_twice():
+    with pytest.raises(ValueError, match=r'tl_junction.*2 times'):
+        signal_events.route_binding(route_snapshot(SIGNAL_TWICE, 0.25))
+
+
+@pytest.mark.parametrize('name', sorted(REAL_ROUTES))
+def test_route_binding_is_unchanged_on_every_real_route(name):
+    snapshot = route_snapshot(REAL_ROUTES[name])
+    if name in ('signal_junction', 'intermediate'):
+        assert signal_events.route_binding(snapshot) == (
+            'sl_junction_south', 'tl_junction', 'tl_junction_to_56', 'z_junction_north_exit')
+    else:
+        with pytest.raises(ValueError, match='Expected one signal route binding, found 0'):
+            signal_events.route_binding(snapshot)
