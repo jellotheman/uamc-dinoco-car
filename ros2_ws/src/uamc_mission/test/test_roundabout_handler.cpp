@@ -31,6 +31,7 @@ const Fixture ROUNDABOUT_405{"start_ring_318", {"318"}, "405", 0.411};
 const Fixture ROUNDABOUT_397{"start_ring_318", {"318"}, "397", 0.411};
 const Fixture ROUNDABOUT_367{"start_ring_318", {"318"}, "367", 0.411};
 const Fixture INTERMEDIATE{"start_route", {"318", "333"}, "227", 0.411};
+const Fixture VIA_342{"start_route", {"342"}, "405", 0.411};
 
 struct Planned {
   std::shared_ptr<const uamc_course::CourseSnapshot> course;
@@ -209,5 +210,12 @@ TEST(RoundaboutRoutes, BindsEachEntryPassOfATwoPassRouteInRouteOrder)
     EXPECT_EQ(visit.roundabout_id, "rb1");
     EXPECT_EQ(visit.ring_zone_id, "z_rb1_ring");
   }
+}
+
+TEST(RoundaboutRoutes, AnEntryWithoutItsOwnZoneIsRefusedWhenAnotherHasOne)
+{
+  const auto p = plan(VIA_342);
+  const auto message = refusal([&] {roundabout_routes(*p.course, *p.path, p.edges);});
+  EXPECT_NE(message.find("rb1_entry_342"), std::string::npos) << message;
 }
 }  // namespace uamc

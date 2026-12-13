@@ -182,6 +182,7 @@ std::string snapshot_to_json(const CourseSnapshot & course)
       edge_ids(j, "ring_edges", r.ring_edges);
       list(j, "entries", r.entries, [&](const RoundaboutPort & p) {
           j.field("id", p.id).field("edge", static_cast<int>(p.edge));
+          if (!p.zone.empty()) {j.field("zone", p.zone);}
         });
       list(j, "exits", r.exits, [&](const RoundaboutPort & p) {
           j.field("id", p.id).field("edge", static_cast<int>(p.edge));

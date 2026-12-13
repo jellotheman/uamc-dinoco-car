@@ -103,7 +103,7 @@ roundabouts:
     entries:
       - {id: rb1_entry_342, edge: 1366}
       - {id: rb1_entry_398, edge: 1370}
-      - {id: rb1_entry_318, edge: 1374}
+      - {id: rb1_entry_318, edge: 1374, zone: z_rb1_ring}
     exits:
       - {id: rb1_exit_367, edge: 1400}
       - {id: rb1_exit_397, edge: 1430}
@@ -134,7 +134,8 @@ zones:
   # The ring zone a car at the entry from node 318 yields to (T10): the part of the ring just ahead
   # of that entry, small enough for the 86 degree camera to see whole from the road before the
   # yield line (a box round the whole ring is never fully in view from the approach).
-  # The patch serves entry 318 only and lies on the upstream side of that entry, where circulating
+  # The patch serves entry 318 only (that entry names it; entries 342 and 398 name no zone, so a route
+  # through them is refused) and lies on the upstream side of that entry, where circulating
   # traffic comes from.
   - id: z_rb1_ring
     kind: roundabout_ring

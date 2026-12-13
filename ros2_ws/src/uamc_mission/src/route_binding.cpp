@@ -178,16 +178,23 @@ std::vector<RoundaboutRoute> roundabout_routes(
 {
   std::vector<RoundaboutRoute> result;
   for (const auto & roundabout : course.overlay().roundabouts) {
-    if (roundabout.ring_zone.empty()) {continue;}
+    const bool own = std::any_of(roundabout.entries.begin(), roundabout.entries.end(),
+      [](const auto & entry) {return !entry.zone.empty();});
+    if (!own && roundabout.ring_zone.empty()) {continue;}
     for (const auto & entry : roundabout.entries) {
       if (std::find(edges.begin(), edges.end(), entry.edge) == edges.end()) {continue;}
+      const std::string zone = own ? entry.zone : roundabout.ring_zone;
+      if (zone.empty()) {
+        throw std::invalid_argument("Route enters roundabout '" + roundabout.id + "' at entry '" + entry.id +
+          "', which names no zone");
+      }
       for (const auto & stop_line : course.overlay().stop_lines) {
         if (stop_line.edge != entry.edge) {continue;}
         int visit = 0;
         for (const double s : path.s_of_edge_offset(stop_line.edge, stop_line.offset_m)) {
           const auto line = expected_stop_ahead(course, path, stop_line.id, s);
           if (!line || line->rule != uamc_course::StopRule::Yield) {continue;}
-          result.push_back(RoundaboutRoute{*line, roundabout.id, roundabout.ring_zone, ++visit});
+          result.push_back(RoundaboutRoute{*line, roundabout.id, zone, ++visit});
         }
       }
     }

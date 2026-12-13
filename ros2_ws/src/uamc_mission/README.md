@@ -53,6 +53,7 @@ ends at the finish (parking or `route_finish`), so a crosswalk beyond the bay (`
 the route ends) is never yielded to. Mission also refuses a crosswalk on the parking manoeuvre's
 forward approach. The runner's factory gets the step index, so one kind can bind several features. The
 older route tasks compose the same scripts as before.
+A roundabout entry yields to its own overlay zone when the roundabout's entries name zones (B6, S-20).
 Every pass of a signal, roundabout entry,
 crosswalk or stop line is its own visit, with its own binding and handler,
 in route order (B6). The run reads the signal evidence of the first visit

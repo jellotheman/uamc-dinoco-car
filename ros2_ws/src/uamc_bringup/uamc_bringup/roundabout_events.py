@@ -86,10 +86,15 @@ def route_entries(snapshot):
     found = []
     for roundabout in snapshot['roundabouts']:
         exits = [port['edge'] for port in roundabout['exits']]
+        own = any(entry.get('zone') for entry in roundabout['entries'])
         for entry in roundabout['entries']:
             indices = [index for index, edge in enumerate(route) if edge == entry['edge']]
             if not indices:
                 continue
+            zone = entry.get('zone') if own else roundabout['ring_zone']
+            if own and not zone:
+                raise ValueError(f"Route enters roundabout '{roundabout['id']}' at entry '{entry['id']}', "
+                                 'which names no zone')
             lines = [line['id'] for line in snapshot['stop_lines']
                      if line['edge'] == entry['edge'] and line['kind'] == 'yield']
             if len(lines) != 1:
@@ -103,7 +108,7 @@ def route_entries(snapshot):
                 if taken is None:
                     raise ValueError('The planned route leaves the ring on no exit')
                 found.append({'key': visit_key(lines[0], visit), 'visit': visit, 'roundabout': roundabout,
-                              'entry': entry, 'line_id': lines[0], 'zone_id': roundabout['ring_zone'],
+                              'entry': entry, 'line_id': lines[0], 'zone_id': zone,
                               'exit_edge': taken, 'other_exit_edges': [e for e in exits if e != taken], 's': s})
     if not found:
         raise ValueError('Expected one roundabout entry on the route, found 0')
