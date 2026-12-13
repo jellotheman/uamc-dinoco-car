@@ -337,3 +337,16 @@ already proves a finding, cite that evidence here.
 | D-9 · Task-state assembly | AR5 consolidates shared fields as needed and proves event identity and the authority join. | ☐ |
 | D-10 · Repeated bindings and scorer geometry | AR2/AR4/AR6 align relevant binding, rule settings and shared primitives while retaining independent verdicts. | ☐ |
 | D-11 · Route evidence and locality | AR4/AR7 move shared evidence as callers need it, verify any camera stop input, and record the standalone matcher driver's test role. | ☐ |
+
+## Inputs added 2026-12-13 (map comparison)
+
+Source: the review's [section 6](../reviews/2026-12-13-increment-03-task-architecture.md#6-map-comparison-and-steering-facts-added-2026-12-13).
+None of these items changes a ticket's scope by itself. Each needs a decision with the user.
+
+| Decision | Proposed direction | Settle with | Done |
+| --- | --- | --- | --- |
+| Traffic side on the arena (D10) | Confirm with the organiser, or at the 16 Dec practice slot, which side the arena drives on and where its stop bars are painted. If it is keep-right, or the bars stay keep-right, move the four unpainted stop lines or switch `traffic_side`: overlay data, not code. Gate any camera stop-line input on a route (AR4, AR7) on this answer. | Organiser answer; then `test_track_paint.py` overlay checks. | ☐ |
+| Local costmap on route tasks | It is started but unread. Decide whether a route task's obstacle handling or RPP should consume it, or leave it as recorded data only. | AR3 or AR7 discussion. | ☐ |
+| Overhead map paint layer (optional, operator display only) | Draw the committed paint tiles under the graph bands, so the map looks like the camera floor. | User choice; one viewer test. | ☐ |
+
+The map comparison found no track mismatch, so no ticket's evidence is invalidated.

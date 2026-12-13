@@ -372,3 +372,33 @@ Each item names the divergence it closes.
 8. **Tidy-ups (D-9, D-10, D-11; S each).** Add one `TaskState` builder. Move
    the parking geometry into `scorer_core`. Export the release window once.
    Move the route types to `route_evidence.hpp`.
+
+## 6. Map comparison and steering facts (added 2026-12-13)
+
+Added after this review was written, at `933a8d6`. Simulation and source evidence only. Full report and
+images: `~/.local/state/uamc/rewrite-delivery/increment-03-evidence/T12-obstruction/map-comparison.md`
+(local evidence, not in the repository).
+
+- **One track everywhere.** The operator overhead map, the Gazebo floor and every T9–T12 recording use
+  the organiser's track: GraphML `4e946838…` and the drawing `Track.svg` `5ed9ba62…`. The overlay hash
+  changed per ticket as edits landed. No stale install or old course was in use.
+- **The overhead map is a schematic.** It draws only the section's graph edges as straight bands with
+  lane lines at a fixed offset, plus overlay marks (`course_view.cpp:141-166`). It never draws the
+  organiser's paint. Turning edges inside the junction and the ring cross each other there. Only 35 %
+  (junction) and 59 % (ring) of its lines lie on paint, against 88–100 % elsewhere.
+- **New finding for D10 (traffic side).** Four overlay stop lines have no drawn bar within 3 cm:
+  `sl_junction_north`, `sl_bottom_road`, `sl_ring_318` and `sl_ring_342`. The drawing's bars are placed
+  for keep-right traffic, and the course is read keep-left. In simulation the car stops at the overlay
+  line. On the car, a camera stop-line distance (`decide_stop_target`) would see the drawn bar in a
+  different place. D10's question to the organiser is still open and now gates camera stop lines on the
+  route (D-11, AR4, AR7).
+- **D-4, stated precisely.**
+  - Route tasks steer along the Dijkstra route (`DijkstraRouteProvider`, `plan_route_reference`). Mission
+    passes a window of that route to the selected tracker (`practice_mission.cpp:976`).
+  - The default tracker is our own pure pursuit, `lane_steering` (`effective_session.py:49, 52`). The
+    T12 nominal run recorded it for both lane and bypass. Nav2 RPP runs only with `tracker:=rpp`.
+  - Camera lane detection is not a steering source on route tasks.
+- **Local costmap.** `practice.launch.py:593` starts the standalone `/local_costmap` and the recorder
+  keeps it. No mission, authority or tracker code subscribes to it. The RPP host builds its own costmap
+  with no layers (`nav2_controller_tracker.cpp:113-115`). Obstacle stopping comes from authority's
+  stopping assessment on the scan. Whether route tasks should use the costmap has no ticket yet.

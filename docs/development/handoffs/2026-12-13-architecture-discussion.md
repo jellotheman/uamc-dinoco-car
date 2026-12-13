@@ -99,3 +99,15 @@ delegation and the wiki.
    deferrals they accept, and whether the map-comparison session found anything.
 5. Produce the refined plan: every D entry and every AR ticket, grouped, ordered, each group with its own check
    and fallback, using the cheapest checks first. Present it to the user for approval before any implementation.
+
+## Update 2026-12-13: map comparison result
+
+The map-comparison session finished; this answers next action 4's last question. **No track mismatch.**
+The overhead map, the Gazebo floor and all T9–T12 tests use the organiser's track. The map only looks
+different because it is a schematic of graph edges.
+
+One real item: four stop lines sit off the drawn bars because of the keep-left reading (D10). It is
+recorded in the review's section 6 and in the plan's "Inputs added 2026-12-13". The same section records
+the D-4 and costmap facts: route tasks steer on the Dijkstra route with our pure pursuit by default, RPP
+is opt-in, and nothing reads `/local_costmap`. Report:
+`~/.local/state/uamc/rewrite-delivery/increment-03-evidence/T12-obstruction/map-comparison.md`.
