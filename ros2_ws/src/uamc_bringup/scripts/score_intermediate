@@ -14,6 +14,8 @@ from uamc_bringup import crosswalk_events, parking_events, roundabout_events, si
 from uamc_bringup.scorer_core import Ledger, bracket, evaluate_events, open_recording, stamp
 
 MAX_TRUTH_GAP_S = 0.2
+# The mission's crosswalk release window (uamc_mission kCrosswalkReleaseWindowM), in metres.
+CROSSWALK_RELEASE_WINDOW_M = 1.5
 
 
 def route_exit(snapshot, roundabout):
@@ -44,7 +46,11 @@ def score(directory, trace):
     held = {key: trace[key] for key in ('hold_start_s', 'hold_end_s') if key in trace}
     common = {'start_s': begin, 'result_s': end, 'max_truth_gap_s': MAX_TRUTH_GAP_S,
               'position_uncertainty_m': 0.01, 'sensor_timeout_s': limits['sensor_timeout_s'],
-              'standstill_speed_mps': limits['standstill_speed_mps']}
+              'standstill_speed_mps': limits['standstill_speed_mps'],
+              # The time the car needs at cruise to drive from the start of the release window to the
+              # crosswalk's line: the oldest clear view a release may rest on, with the sensor timeout.
+              'release_window_s': (CROSSWALK_RELEASE_WINDOW_M + recording.settings['profile']['footprint_front'] +
+                                   limits['stop_target_m']) / limits['cruise_speed_mps']}
 
     line_id, signal_id, movement_id, exit_zone_id = signal_events.route_binding(snapshot)
     signal_case = 'red_green' if case == 'red_green' else 'green'

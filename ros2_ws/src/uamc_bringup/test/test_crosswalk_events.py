@@ -37,7 +37,8 @@ def recording(truth, observed, observer=None):
 
 def event(**changes):
     base = {'id': 'cw', 'kind': 'route_crosswalk', 'zone_id': 'z_cw', 'start_s': 0.0, 'result_s': 6.0,
-            'standstill_speed_mps': 0.015, 'max_truth_gap_s': 0.6, 'position_uncertainty_m': 0.01}
+            'standstill_speed_mps': 0.015, 'sensor_timeout_s': 0.35, 'release_window_s': 9.4,
+            'max_truth_gap_s': 0.6, 'position_uncertainty_m': 0.01}
     base.update(changes)
     return base
 
@@ -78,6 +79,15 @@ def test_stopping_for_a_clear_crossing_or_going_on_an_unseen_one_fails():
     truth = drive([(t / 4, 0.25 * t / 4 * 2) for t in range(0, 25)])
     partial = [zones(0.5, 1, coverage=0.6)]
     assert not core.evaluate_events([event()], recording(truth, partial)).verdict()['pass']
+
+
+def test_a_clear_view_older_than_the_timeout_plus_the_window_time_does_not_count():
+    # Clear last seen at 0.5 s, entry at 1.4 s: 0.9 s old. Allowed 0.35 s plus the window time.
+    truth = drive([(t / 4, 0.25 * t / 4 * 2) for t in range(0, 25)])
+    observed = [zones(0.5, 1)]
+    assert core.evaluate_events([event(release_window_s=0.9)], recording(truth, observed)).verdict()['pass']
+    verdict = core.evaluate_events([event(release_window_s=0.2)], recording(truth, observed)).verdict()
+    assert not verdict['events']['cw']['checks']['seen_clear_before_entry']
 
 
 def test_occupied_until_reads_the_truth_observers_schedule():

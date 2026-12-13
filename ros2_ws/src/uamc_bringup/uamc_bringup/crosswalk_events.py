@@ -31,14 +31,15 @@ def occupied_until(observer, zone_id):
 
 
 def last_full_observation(recording, zone_id, before):
-    """Occupancy of the zone in the latest valid, fully covered observation before `before`."""
-    latest = None
+    """(occupancy, stamp) of the zone in the latest valid, fully covered observation before
+    `before`; (None, None) if there is none."""
+    latest = None, None
     for message in sorted(recording.messages('/perception/zones'), key=lambda m: stamp(m.header)):
         if stamp(message.header) >= before or not message.meta.valid:
             continue
         rows = [item for item in message.zones if item.zone_id == zone_id and item.coverage == 1.0]
         if len(rows) == 1:
-            latest = rows[0].occupancy
+            latest = rows[0].occupancy, stamp(message.header)
     return latest
 
 
@@ -64,10 +65,14 @@ def route_crosswalk(event, recording, ledger):
                  until is None or not any(sample[0] < until and inside(sample) for sample in truth))
     ledger.check(event_id, 'entered_after_crossing_cleared',
                  crossed is not None and (until is None or crossed >= until))
+    seen, seen_s = last_full_observation(recording, event['zone_id'], crossed) if crossed is not None \
+        else (None, None)
+    # The clear view the car went on must not be older than the sensor timeout plus the time the
+    # release window takes to drive.
     ledger.check(event_id, 'seen_clear_before_entry',
-                 crossed is not None and last_full_observation(recording, event['zone_id'], crossed) == 1)
+                 seen == 1 and crossed - seen_s <= event['sensor_timeout_s'] + event['release_window_s'])
     if 'hold_start_s' in event:
-        held = last_full_observation(recording, event['zone_id'], event['hold_start_s'])
+        held, _ = last_full_observation(recording, event['zone_id'], event['hold_start_s'])
         ledger.check(event_id, 'occupied_while_held', held == 2)
         ledger.check(event_id, 'entered_after_hold', crossed is not None and crossed > event['hold_end_s'])
     elif crossed is not None:
