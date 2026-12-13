@@ -397,3 +397,23 @@ def test_score_basic_reads_the_task_from_the_registry():
         scorer['scored_task']({'task': 'obstacle_stop'})
     with pytest.raises(ValueError, match='Basic'):
         scorer['scored_task']({'task': 'unknown_task'})
+
+
+def test_a_recording_without_route_rules_scores_with_todays_values():
+    assert core.route_rules({}) == core.LEGACY_ROUTE_RULES
+    assert core.LEGACY_ROUTE_RULES == {
+        'crosswalk_release_window_m': 1.5, 'route_bypass_hold_distance_m': 0.5,
+        'route_bypass_offset_m': 0.10, 'route_bypass_length_m': 2.55,
+        'route_bypass_shift_out_end_m': 0.83, 'route_bypass_return_start_m': 1.52,
+        'route_bypass_aligned_lateral_m': 0.06}
+
+
+def test_a_recording_with_route_rules_is_scored_with_its_own():
+    own = {**core.LEGACY_ROUTE_RULES, 'crosswalk_release_window_m': 2.0, 'route_bypass_hold_distance_m': 0.6,
+           'route_bypass_offset_m': 0.12, 'route_bypass_length_m': 2.75, 'route_bypass_aligned_lateral_m': 0.05}
+    assert core.route_rules({'route_rules': own}) == own
+
+
+def test_a_number_a_recording_lacks_is_todays():
+    rules = core.route_rules({'route_rules': {'crosswalk_release_window_m': 2.0}})
+    assert rules == {**core.LEGACY_ROUTE_RULES, 'crosswalk_release_window_m': 2.0}

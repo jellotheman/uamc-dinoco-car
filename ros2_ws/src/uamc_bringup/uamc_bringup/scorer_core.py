@@ -206,6 +206,20 @@ class NotScorable(ValueError):
 
 # Topics read when the session is a course session (`scene.course`): the signal truth, the
 # truth observer's observations, and the mission's task state and per-tick decision record.
+# The mission's route rules for a recording made before B3b, which does not hold them (the values the
+# mission ran with then; config/route_rules.yaml is their source since).
+LEGACY_ROUTE_RULES = {'crosswalk_release_window_m': 1.5, 'route_bypass_hold_distance_m': 0.5,
+                      'route_bypass_offset_m': 0.10, 'route_bypass_length_m': 2.55,
+                      'route_bypass_shift_out_end_m': 0.83, 'route_bypass_return_start_m': 1.52,
+                      'route_bypass_aligned_lateral_m': 0.06}
+
+
+def route_rules(settings):
+    """The route rules the mission ran with: the recording's `route_rules`, any number it lacks
+    being the legacy value."""
+    return {**LEGACY_ROUTE_RULES, **settings.get('route_rules', {})}
+
+
 COURSE_TOPICS = topic_groups.SCORER_COURSE_TOPICS
 RUN_TOPICS = ('/sim/truth', '/mission/result', '/mission/status', '/drive/authorized', '/feedback/motion')
 

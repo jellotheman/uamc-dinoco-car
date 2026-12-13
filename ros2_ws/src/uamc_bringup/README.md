@@ -87,7 +87,7 @@ holds short of it (in the `crosswalk` case) or crosses without stopping. `score_
 (`no_hold_on_crosswalk`), and judge the signal hold at its stop point: the near edge of the crosswalk
 the line is held short of, derived from the overlay like the mission's (`crosswalk_events.hold_line`).
 The bypass of the static obstruction (`route_obstruction`) must be back on the route's line within
-0.06 m (`RETURN_TOLERANCE_M` in `score_intermediate`), the mission's own alignment limit; it was
+0.06 m (the recorded `route_bypass_aligned_lateral_m`, or 0.06 m for an older recording), the mission's own alignment limit; it was
 0.08 m, a sim choice with no design basis (Q-6 of the post-T12 plan).
 Every course scorer (`score_signal`, `score_roundabout`, `score_parking`, `score_intermediate`) also
 counts lane departures from truth (`route_events.lane_departure_check`, the Brief's penalty, "wheels fully

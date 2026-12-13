@@ -268,11 +268,31 @@ def test_route_times_follow_the_route_in_order_through_a_place_it_passes_twice()
     assert 7.1 <= second <= 7.3               # 7 m along the route is y = 3 on the way back (t 7.2), not y = 2 on the way up
 
 
-def test_the_intermediate_scorer_holds_the_return_to_the_missions_own_tolerance():
+def intermediate_scorer():
     from importlib.machinery import SourceFileLoader
-    scorer = SourceFileLoader('score_intermediate', str(
+    return SourceFileLoader('score_intermediate', str(
         Path(__file__).resolve().parents[1] / 'scripts' / 'score_intermediate')).load_module()
-    assert scorer.RETURN_TOLERANCE_M == 0.06
+
+
+def test_the_obstruction_numbers_are_the_recorded_route_rules():
+    from uamc_bringup import scorer_core
+    scorer = intermediate_scorer()
+    assert scorer.obstruction_numbers(scorer_core.LEGACY_ROUTE_RULES) == {
+        'hold_distance_m': 0.5, 'min_offset_m': 0.05, 'return_by_m': 1.95, 'return_tolerance_m': 0.06}
+    other = scorer.obstruction_numbers({**scorer_core.LEGACY_ROUTE_RULES, 'route_bypass_hold_distance_m': 0.6,
+                                        'route_bypass_offset_m': 0.12, 'route_bypass_length_m': 2.75,
+                                        'route_bypass_aligned_lateral_m': 0.05})
+    assert other == pytest.approx(
+        {'hold_distance_m': 0.6, 'min_offset_m': 0.06, 'return_by_m': 2.15, 'return_tolerance_m': 0.05})
+
+
+def test_the_release_window_in_seconds_is_the_recorded_window_at_cruise():
+    from uamc_bringup import scorer_core
+    scorer = intermediate_scorer()
+    settings = {'profile': {'footprint_front': 0.30}, 'limits': {'stop_target_m': 0.22, 'cruise_speed_mps': 0.16}}
+    assert scorer.release_window_s(scorer_core.LEGACY_ROUTE_RULES, settings) == (1.5 + 0.30 + 0.22) / 0.16
+    wider = {**scorer_core.LEGACY_ROUTE_RULES, 'crosswalk_release_window_m': 2.0}
+    assert scorer.release_window_s(wider, settings) == (2.0 + 0.30 + 0.22) / 0.16
 
 
 # --- Lane departure (Brief p. 6: wheels fully outside the lane, each time) ---------------------------
