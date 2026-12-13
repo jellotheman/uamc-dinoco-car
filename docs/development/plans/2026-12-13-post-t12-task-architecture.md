@@ -739,3 +739,37 @@ Evidence: `increment-03-evidence/B2/`. **New finding for a diagnose ticket:**
 the recorder sometimes starts without the perception topics (B1: 3 cases, B2:
 2 cases), so Ready times out or the scorer has no observations. It is not on
 the stage C known-flake list. It needs an owner before B14.
+
+## B3 and B3′ (G2 part, G3), done 2026-12-13
+
+Merged into `increment-3` as `14fa3f9` (B3a) and `61a191b` (B3′), on top of
+the car session's `30130b6`. **B3 was split:** B3a here is the scorer-only
+part; B3b (mission numbers recorded in the session settings and read by the
+scorers) edits the same mission files as B4, so it runs after B4 (rule 3).
+
+**B3a, scorers** (`dee213d`, `8265dd1`, `d1e2f3c`). Shared geometry
+(`truth_samples`, `car_corners`, `rectangle`, `overlap`) moved to
+`scorer_core.py`; the scorer's bypass return tolerance is 0.06 m (Q-6); a new
+route-task check `no_lane_departure` with a `lane_departures` count (S-32):
+an episode is all four modelled wheels outside the lane, the lane being the
+0.35 m clear width about the planned route path (provisional; about 3 cm from
+the scene's lane centre), with legal bypasses and bay manoeuvres excluded.
+Identity: all 22 B1 recordings with a `score.json` rescored byte-identically
+before and after the move; after the new check the 15 route recordings differ
+only by `no_lane_departure: true` and `lane_departures: 0`. B1 Intermediate
+return offset 0.0099 m. The bypass exclusion is covered by synthetic tests
+only. Scorer pytest 149 passed.
+
+**B3′, launch by table** (`325dad5`, `489dbe6`, `1890ddc`). Characterisation
+test `course_task_setup_test` (23 launch rows: spawn pose, start, route, matcher
+start and dead-reckoning gap, bay, case keys, observer parameters), written and
+passing before the refactor and unchanged after. `CASE_SETUP` table replaces the
+per-task branches and `ROUTE_TASKS`; `route` and `start_id` come from the task
+registry; bay and `dead_reckoning_after_m` from the manifest's per-task block.
+`test-sim.sh course` failed before and after the refactor (the red bus lane
+counted as a red lamp, since `a3bbe75`; stage C never ran `course`); fixed in
+the smoke by a blob size cap (`1890ddc`), then passed (84 s).
+
+**Merged check:** `test-ros.sh --incremental --packages-above uamc_task`:
+2126 tests, only the known `route_reference_config_test` red;
+`course_task_setup_test` 24/24. Logs: `~/.local/state/uamc/runs/`.
