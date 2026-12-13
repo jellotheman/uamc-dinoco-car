@@ -36,7 +36,7 @@ fully observed clear exit say go. The roundabout entry and every route crosswalk
 `kCrosswalkYield`), its line and the overlay zone it yields to: it holds at the hold point while the
 zone is occupied (anyone seen in any part of it, even a partly seen zone), unknown, stale or not
 fully observed, and releases on a fresh, fully observed clear there. A crosswalk also releases on such a view taken up to 1.5 m before the hold point
-(`kCrosswalkReleaseWindowM`; `cw_east_road` is approached out of a turn and is seen whole only
+(the session parameter `crosswalk_release_window_m`, 1.5 m in `route_rules.yaml`; `cw_east_road` is approached out of a turn and is seen whole only
 there). Once a crosswalk is released, only a fresh occupied observation holds it again, because the
 camera loses a zone that starts at the line during the last few centimetres; the release expires
 after the evidence timeout plus the time to drive the window and the stop distance at cruise. The
@@ -316,6 +316,13 @@ T8f-c): the zones named by `course_intersection_zone_id` and `course_crosswalk_z
 for Basic, no default; the session's Basic scene names them), paired with the course-feature image
 in `meta.inputs[0]`. An absent zone is an area not observed. Clear, occupied and unknown are the
 one `uamc_assessment::Coverage` (mission's own `CourseCondition` is gone).
+
+The route tasks' rules are required session parameters with no code default too, from
+`uamc_bringup/config/route_rules.yaml` (the launch records the same values in `session.json` as `route_rules`, and
+`score_intermediate` reads them there): `crosswalk_release_window_m` for every route task, and for a task with a
+bypass `route_bypass_hold_distance_m`, `route_bypass_offset_m`, `route_bypass_length_m`,
+`route_bypass_shift_out_end_m`, `route_bypass_return_start_m` and `route_bypass_aligned_lateral_m` (the return
+tolerance). The pure-logic types keep their struct defaults for unit tests; the node never falls back to them.
 
 Every Basic number (`basic_*`, `course_intersection_length_m`, `course_crosswalk_length_m`,
 `course_pair_max_skew_s`, `paint_center_spacing_m`, the two permissions) is a required session

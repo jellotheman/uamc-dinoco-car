@@ -10,6 +10,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -227,6 +228,21 @@ private:
   int complete_requests_{0};
 };
 
+// The session parameters the mission runs with; the route rules are the launch's `route_rules`.
+std::vector<rclcpp::Parameter> mission_overrides(bool signal)
+{
+  return {{"session_id", "mission_run_session"},
+    {"wheelbase", 0.232}, {"max_steering", 0.5}, {"footprint_front", 0.30}, {"footprint_rear", 0.10},
+    {"footprint_half_width", 0.125}, {"sensor_timeout_s", 0.15},
+    {"standstill_dwell_s", 0.20},
+    {"task", signal ? "signal_junction" : "obstacle_stop"},
+    {"graph_file", std::string(UAMC_COURSE_DATA_DIR) + "/Competition_track_graph.graphml"},
+    {"overlay_file", std::string(UAMC_COURSE_DATA_DIR) + "/practice_intermediate_section_overlay.yaml"},
+    {"route_start_id", "start_route"}, {"route_via", std::vector<std::string>{"318", "333"}},
+    {"route_to", "227"}, {"route_min_radius_m", 0.411}, {"route_spacing_m", 0.05},
+    {"crosswalk_release_window_m", 1.5}};
+}
+
 class PracticeMissionRun : public testing::Test
 {
 protected:
@@ -239,15 +255,7 @@ protected:
     init.set_domain_id(test_domain_id(79));
     context_->init(0, nullptr, init);
     auto options = rclcpp::NodeOptions().context(context_).parameter_overrides(
-      {{"session_id", "mission_run_session"},
-        {"wheelbase", 0.232}, {"max_steering", 0.5}, {"footprint_front", 0.30}, {"footprint_rear", 0.10},
-        {"footprint_half_width", 0.125}, {"sensor_timeout_s", 0.15},
-        {"standstill_dwell_s", 0.20},
-        {"task", signal_task() ? "signal_junction" : "obstacle_stop"},
-        {"graph_file", std::string(UAMC_COURSE_DATA_DIR) + "/Competition_track_graph.graphml"},
-        {"overlay_file", std::string(UAMC_COURSE_DATA_DIR) + "/practice_intermediate_section_overlay.yaml"},
-        {"route_start_id", "start_route"}, {"route_via", std::vector<std::string>{"318", "333"}},
-        {"route_to", "227"}, {"route_min_radius_m", 0.411}, {"route_spacing_m", 0.05}});
+      mission_overrides(signal_task()));
     mission_ = uamc::make_practice_mission(options);
     sim_node_ = std::make_shared<rclcpp::Node>("authority_sim", options);
     sim_ = std::make_unique<AuthoritySim>(sim_node_);
@@ -527,6 +535,40 @@ class SignalMissionRun : public PracticeMissionRun
 protected:
   bool signal_task() const override {return true;}
 };
+
+TEST_F(SignalMissionRun, TheCrosswalkReleaseWindowIsTheSessionsParameter)
+{
+  EXPECT_DOUBLE_EQ(mission_->get_parameter("crosswalk_release_window_m").as_double(), 1.5);
+}
+
+// A route task's rules come only from the session: a launch that leaves one out stops the node.
+void expect_no_route_mission_with(std::optional<double> window)
+{
+  auto context = std::make_shared<rclcpp::Context>();
+  rclcpp::InitOptions init;
+  init.set_domain_id(test_domain_id(79));
+  context->init(0, nullptr, init);
+  auto overrides = mission_overrides(true);
+  overrides.erase(std::remove_if(overrides.begin(), overrides.end(), [](const rclcpp::Parameter & p) {
+        return p.get_name() == "crosswalk_release_window_m";
+      }), overrides.end());
+  if (window) {
+    overrides.emplace_back("crosswalk_release_window_m", *window);
+  }
+  auto options = rclcpp::NodeOptions().context(context).parameter_overrides(overrides);
+  EXPECT_ANY_THROW(uamc::make_practice_mission(options));
+  context->shutdown("test done");
+}
+
+TEST(PracticeMissionRouteRules, ARouteTaskWithoutItsReleaseWindowDoesNotStart)
+{
+  expect_no_route_mission_with(std::nullopt);
+}
+
+TEST(PracticeMissionRouteRules, ARouteTaskWithAZeroReleaseWindowDoesNotStart)
+{
+  expect_no_route_mission_with(0.0);
+}
 
 TEST_F(SignalMissionRun, GreenClearPublishesACourseBoundDriveRequest)
 {

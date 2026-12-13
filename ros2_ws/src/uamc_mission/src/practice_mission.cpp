@@ -215,6 +215,8 @@ public:
     adapter_.emplace(tracker_->reference_frame(), timeout_, lookup);
     if (route_rules) {
       route_finish_tolerance_m_ = declare_parameter("route_finish_tolerance_m", 0.20);
+      // The route rules come from the session (uamc_bringup/config/route_rules.yaml), no code default.
+      crosswalk_release_window_m_ = declare_parameter<double>("crosswalk_release_window_m");
       footprint_front_m_ = declare_parameter<double>("footprint_front");
       footprint_rear_m_ = declare_parameter<double>("footprint_rear");
       footprint_half_width_m_ = declare_parameter<double>("footprint_half_width");
@@ -223,6 +225,9 @@ public:
         !std::isfinite(route_finish_tolerance_m_) || route_finish_tolerance_m_ <= 0.0 ||
         route_finish_tolerance_m_ >= route_->path->length()) {
         throw std::invalid_argument("Invalid route task footprint");
+      }
+      if (!std::isfinite(crosswalk_release_window_m_) || crosswalk_release_window_m_ <= 0.0) {
+        throw std::invalid_argument("Invalid crosswalk release window");
       }
       if (parking_rules) {
         setup_parking();
@@ -433,24 +438,25 @@ private:
       throw std::invalid_argument("Route task lists a bypass but its route has no bypass stretch");
     }
     BypassGeometry geometry;
-    geometry.offset_m = declare_parameter("route_bypass_offset_m", geometry.offset_m);
-    geometry.length_m = declare_parameter("route_bypass_length_m", geometry.length_m);
-    geometry.shift_out_end_m = declare_parameter("route_bypass_shift_out_end_m", geometry.shift_out_end_m);
-    geometry.return_start_m = declare_parameter("route_bypass_return_start_m", geometry.return_start_m);
+    geometry.offset_m = declare_parameter<double>("route_bypass_offset_m");
+    geometry.length_m = declare_parameter<double>("route_bypass_length_m");
+    geometry.shift_out_end_m = declare_parameter<double>("route_bypass_shift_out_end_m");
+    geometry.return_start_m = declare_parameter<double>("route_bypass_return_start_m");
     geometry.side = course_.bypass_side();
     route_bypass_config_.cruise_mps = drive_limits_.cruise_speed_mps;
-    route_bypass_config_.hold_distance_m = declare_parameter(
-      "route_bypass_hold_distance_m", route_bypass_config_.hold_distance_m);
+    route_bypass_config_.hold_distance_m = declare_parameter<double>("route_bypass_hold_distance_m");
     RouteObstruction::Config config;
     config.geometry = geometry;
     config.footprint = {footprint_front_m_, footprint_rear_m_, footprint_half_width_m_};
     config.max_curvature = std::tan(tracking_config_.max_steering_rad) / tracking_config_.wheelbase_m;
     config.horizon_m = declare_parameter("route_bypass_horizon_m", config.horizon_m);
+    config.aligned_lateral_m = declare_parameter<double>("route_bypass_aligned_lateral_m");
     config.departure_contact_m = route_bypass_config_.hold_distance_m + 0.10;
     config.sensor_timeout_s = timeout_;
     config.standstill_speed_mps = drive_limits_.standstill_speed_mps;
     config.keep_out = bypass_keep_out(*route_->course);
-    if (!(route_bypass_config_.hold_distance_m > 0.0) || !(config.horizon_m > config.departure_contact_m) ||
+    if (!(route_bypass_config_.hold_distance_m > 0.0) || !std::isfinite(config.aligned_lateral_m) ||
+      !(config.aligned_lateral_m > 0.0) || !(config.horizon_m > config.departure_contact_m) ||
       !BypassReference::make({0.0, 0.0}, config.max_curvature, geometry))
     {
       throw std::invalid_argument("Invalid route bypass geometry or vehicle profile");
@@ -688,7 +694,7 @@ private:
           if (kind == kinds::Crosswalk) {
             const auto & crossing = crosswalk_bindings_.at(route_sequence_[step].binding);
             return std::make_unique<YieldHandler>(kCrosswalkYield, crossing.line, crossing.zone_id,
-              stop_distance_m, cruise, footprint_front_m_, timeout_ns, kCrosswalkReleaseWindowM);
+              stop_distance_m, cruise, footprint_front_m_, timeout_ns, crosswalk_release_window_m_);
           }
           if (kind == kinds::StopLine) {
             const auto & stop = stop_line_bindings_.at(route_sequence_[step].binding);
@@ -1285,6 +1291,7 @@ private:
   double footprint_rear_m_{0.0};
   double footprint_half_width_m_{0.0};
   double route_finish_tolerance_m_{0.20};
+  double crosswalk_release_window_m_{0.0};
   Sample<uamc_interfaces::msg::RouteProgress> route_progress_;
   Sample<uamc_interfaces::msg::SignalObservation> signals_;
   Sample<uamc_interfaces::msg::ZoneObservation> zones_;
