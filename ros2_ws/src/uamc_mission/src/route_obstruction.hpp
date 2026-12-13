@@ -36,8 +36,8 @@ public:
     double sensor_timeout_s{0.35};
     double standstill_speed_mps{0.015};
     // The car is back on the route within this lateral and heading error, held for the persistence.
-    // 0.06 m settles tighter than the sim scorer's 0.08 m return tolerance (an unconfirmed sim choice
-    // with no design basis, not a requirement: an open item for the car), leaving margin for drift.
+    // 0.06 m matches the sim scorer's return tolerance (0.06 m since B3a; an unconfirmed sim choice
+    // with no design basis, not a requirement: an open item for the car).
     double aligned_lateral_m{0.06};
     double aligned_heading_rad{0.04};
     double aligned_persistence_s{0.5};
