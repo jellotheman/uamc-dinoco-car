@@ -13,7 +13,10 @@ def manifest_for_case(manifest, case):
     colour = case if case in ('red', 'yellow') else 'green'
     phases = [{'state': colour, 'duration_s': 1000.0}]
     if case == 'red_green':
-        phases = [{'state': 'red', 'duration_s': 30.0},
+        # Red for 12 s of sim time: the car holds at the light from about 2.4 s (signal task) and
+        # within a few seconds on the Intermediate route (the light is 1.4 m along it), so it
+        # still arrives on red and holds well past the 0.45 s standstill dwell. Was 30 s.
+        phases = [{'state': 'red', 'duration_s': 12.0},
                   {'state': 'green', 'duration_s': 1000.0}]
     result['signals']['tl_junction']['phases'] = phases
     result['signals']['tl_junction']['repeat'] = False
