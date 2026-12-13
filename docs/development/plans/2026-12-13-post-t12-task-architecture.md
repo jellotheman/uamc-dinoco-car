@@ -901,3 +901,37 @@ pedestrian point lies inside its zone for all three route crosswalks
 `test-sim.sh course` on the merged branch, pass (87 s). **Unverified:** the
 LiDAR returning the pedestrian in Gazebo; the first scenario that places it
 (B7 to B9) proves it. The worker wrote tests alongside the code, not red first.
+
+## B4 (G4) mission moves, done 2026-12-13
+
+Merged as `c7a64bd`; task plan
+[2026-12-13-b4-mission-moves.md](2026-12-13-b4-mission-moves.md). Done, each
+its own commit: (a) route evidence types in `route_evidence.hpp` (`80f63fd`),
+binders in `route_binding.{hpp,cpp}` (`86e7cdf`), the never-set
+`RouteEvidence::stop_line_m` dropped (`66ced27`); (b) one `base_task_state()`
+helper, `phase_id` documented in `TaskState.msg` comments (`6a1ef57`); (d) a
+shared `bypass_departure.hpp` for both bypass handlers (`0346df4`); (e)
+`TaskRunner::live_as<T>()` (`eb024e1`); (f) the stale 0.08 m comment
+(`e58185f`). **(c) stopped and moved to B9 (a):** Basic casts a zone's
+occupancy straight to `Coverage`, while `zone_observation` turns a partly
+covered, zero-confidence or duplicated zone into Unknown, so moving Basic onto
+it makes Basic stricter. That is a behaviour change, so it goes with the
+crosswalk rule change in B9 (a), which runs Basic in full.
+
+| Check (merged `c7a64bd`) | Result |
+| --- | --- |
+| `test-ros.sh --incremental --packages-above uamc_interfaces` | 2124 tests; the known `route_reference_config_test` red; `mission_authority_contract_test` failed in the parallel pass and passed on the serial retry (known flake). |
+| `qual` | 3/4; `operator_stop` drove correctly (outcome Operator Stop) but its launch did not shut down after SIGINT; alone: pass (8 s). Teardown flake under load, same family as the stage B shutdown issue. |
+| `basic` | 6/6. |
+| `intermediate --cases nominal` | Pass (244 s). |
+
+Logs: `~/.local/state/uamc/runs/14*-B4-*`. Evidence: `increment-03-evidence/B4/`.
+
+**B3b planned, not implemented.** The Opus planner wrote
+`2026-12-13-b3b-session-settings.md` on branch `b3b-session-settings`
+(`639b444`, worktree `/home/sreer/projects/uamc-b3b`, not merged): seven
+mission numbers that scorers re-state, one `uamc_bringup/config/route_rules.yaml`
+passed to the mission as required parameters and recorded in `session.json`,
+tickets T0 to T4. Its identity baseline is a fresh rescore at `c7a64bd` (the B1
+route `score.json` files predate the lane-departure check). Next: the Sonnet
+implementer.
