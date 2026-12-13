@@ -411,6 +411,7 @@ private:
     auto listed = task_->handlers;
     listed.push_back(kinds::StopLine);  // stop lines on the route are honoured by every route task
     route_sequence_ = route_sequence(listed, std::move(steps));
+    refuse_crossings_in_bypass(route_sequence_, bypass_stretches_);
   }
 
   // The route's obstruction bypass (T12): the stretches of the route where an obstruction may be

@@ -74,7 +74,9 @@ the crosswalk. `sl_junction_south` lies 3.7 cm past
 and `intermediate`. A step whose stop point lies at or before the place the step before it begins to
 act is live together with it (`RouteStep::with_previous`, `TaskRunner`'s `with_previous`): in
 `intermediate` the signal and the crosswalk before it are live at once, and the car holds for either.
-Qualification and Basic have no course route, so nothing changes for them.
+Qualification and Basic have no course route, so nothing changes for them. Mission also refuses a route whose signal, roundabout,
+crosswalk or stop line (line or stop point) lies inside a bypass stretch:
+its handler could not be live while the bypass is (B6, S-17).
 
 ### Parking (sim only, T11)
 

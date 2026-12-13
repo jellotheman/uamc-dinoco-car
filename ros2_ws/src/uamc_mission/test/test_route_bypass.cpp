@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -10,7 +12,10 @@
 #include "uamc_course/reference.hpp"
 #include "uamc_mission/bypass.hpp"
 #include "uamc_mission/course_context.hpp"
+#include "uamc_mission/route_binding.hpp"
 #include "uamc_mission/route_bypass.hpp"
+#include "uamc_mission/route_steps.hpp"
+#include "uamc_task/task_definition.hpp"
 
 namespace uamc
 {
@@ -371,6 +376,52 @@ TEST(RouteAlignmentSettle, TheCarIsBackOnlyOnceItsOffsetAndHeadingStayWithinTole
   EXPECT_TRUE(settle.update(1200 * MS, 0.0, -0.01));
   settle.reset();
   EXPECT_FALSE(settle.update(1300 * MS, 0.0, 0.0));
+}
+// --- A crossing inside a stretch (S-17) ---------------------------------------------------------
+
+namespace kinds = uamc::task::handler_kind;
+
+TEST(RouteBypassGuard, ACrosswalkInsideAStretchIsRefused)
+{
+  const std::vector<BypassStretch> stretches{{"z_stretch", 4.0, 6.0}};
+  try {
+    refuse_crossings_in_bypass({{kinds::Crosswalk, 0, 5.0}}, stretches);
+    FAIL() << "not refused";
+  } catch (const std::invalid_argument & e) {
+    const std::string message = e.what();
+    EXPECT_NE(message.find("z_stretch"), std::string::npos) << message;
+    EXPECT_NE(message.find("5.00"), std::string::npos) << message;
+  }
+}
+
+TEST(RouteBypassGuard, AStopLineWhoseHoldPointIsInsideAStretchIsRefused)
+{
+  RouteStep stop{kinds::StopLine, 0, 6.5};
+  stop.hold_s_m = 5.9;
+  EXPECT_THROW(refuse_crossings_in_bypass({stop}, {{"z_stretch", 4.0, 6.0}}), std::invalid_argument);
+}
+
+TEST(RouteBypassGuard, FeaturesOutsideEveryStretchAndTheManeuversThemselvesPass)
+{
+  const std::vector<BypassStretch> stretches{{"z_bypass_bottom_road", 23.65, 27.45}};
+  EXPECT_NO_THROW(refuse_crossings_in_bypass({{kinds::StopLine, 1, 23.13}, {kinds::Bypass, 0, 23.65},
+    {kinds::Parking, 0, 27.0}, {kinds::Crosswalk, 2, 30.47}}, stretches));
+}
+
+TEST(RouteBypassGuard, TheIntermediateRouteHasNoCrossingInItsStretch)
+{
+  const auto course = practice_course();
+  std::vector<uamc_course::EdgeId> edges;
+  const auto path = uamc_course::plan_route_reference(
+    *course, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{0.411, 0.05}, &edges);
+  auto signals = signal_routes(*course, *path, edges);
+  auto rings = roundabout_routes(*course, *path, edges);
+  auto crosswalks = crosswalk_routes(*course, *path);
+  auto stops = stop_line_routes(*course, *path);
+  const auto built = feature_steps(signals, rings, crosswalks, stops, crosswalk_spans(*course, *path), 0.77);
+  const auto stretches = bypass_stretches(*course, *path);
+  ASSERT_EQ(stretches.size(), 1U);
+  EXPECT_NO_THROW(refuse_crossings_in_bypass(built.steps, stretches));
 }
 }  // namespace
 }  // namespace uamc

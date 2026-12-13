@@ -13,6 +13,7 @@
 #include "uamc_mission/bypass_departure.hpp"
 #include "uamc_mission/rule_handler.hpp"
 #include "uamc_mission/route_evidence.hpp"
+#include "uamc_mission/route_steps.hpp"
 
 namespace uamc
 {
@@ -29,6 +30,12 @@ struct BypassStretch
 // edges the route does not drive is skipped.
 std::vector<BypassStretch> bypass_stretches(
   const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path);
+
+// Throws std::invalid_argument when a signal, roundabout, crosswalk or stop line step's line
+// (`s_m`) or stop point (`hold_s_m`) lies within a bypass stretch [begin_s_m, end_s_m]. The runner
+// makes steps live one after another, so it would not be live while the bypass is (S-17).
+void refuse_crossings_in_bypass(
+  const std::vector<RouteStep> & steps, const std::vector<BypassStretch> & stretches);
 
 // What a bypass must never overlap: every bus-lane zone (its polygon, and a lane-wide rectangle
 // along each of its edges), every crosswalk's zone, each junction and each roundabout's ring zone.
