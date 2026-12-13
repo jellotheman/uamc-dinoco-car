@@ -1,0 +1,111 @@
+diff --git a/src/rplidar_node.cpp b/src/rplidar_node.cpp
+index ee7e7cf..634d6f7 100644
+--- a/src/rplidar_node.cpp
++++ b/src/rplidar_node.cpp
+@@ -38,0 +39 @@
++#include "uamc_scan_bins.hpp"
+@@ -266 +266,0 @@ class RPlidarNode : public rclcpp::Node
+-            float read_value = (float)nodes[i].dist_mm_q2 / 4.0f / 1000;
+@@ -278,5 +278,2 @@ class RPlidarNode : public rclcpp::Node
+-            if (read_value == 0.0)
+-                scan_msg->ranges[apply_index] = std::numeric_limits<float>::infinity();
+-            else
+-                scan_msg->ranges[apply_index] = read_value;
+-            scan_msg->intensities[apply_index] = (float)(nodes[apply_index].quality >> 2);
++            scan_msg->ranges[apply_index] = uamc::scan_range_m(nodes[i].dist_mm_q2);
++            scan_msg->intensities[apply_index] = (float)(nodes[i].quality >> 2);
+@@ -479 +476,2 @@ public:
+-                op_result = drv->ascendScanData(nodes, count);
++                // Binning uses the original bearings and does not require sorting.
++                op_result = angle_compensate ? SL_RESULT_OK : drv->ascendScanData(nodes, count);
+@@ -484,20 +482,3 @@ public:
+-                        //const int angle_compensate_multiple = 1;
+-                        const int angle_compensate_nodes_count = 360*angle_compensate_multiple;
+-                        int angle_compensate_offset = 0;
+-                        auto angle_compensate_nodes = new sl_lidar_response_measurement_node_hq_t[angle_compensate_nodes_count];
+-                        memset(angle_compensate_nodes, 0, angle_compensate_nodes_count*sizeof(sl_lidar_response_measurement_node_hq_t));
+-
+-                        size_t i = 0, j = 0;
+-                        for( ; i < count; i++ ) {
+-                            if (nodes[i].dist_mm_q2 != 0) {
+-                                float angle = getAngle(nodes[i]);
+-                                int angle_value = (int)(angle * angle_compensate_multiple);
+-                                if ((angle_value - angle_compensate_offset) < 0) angle_compensate_offset = angle_value;
+-                                for (j = 0; j < angle_compensate_multiple; j++) {
+-                                    int angle_compensate_nodes_index = angle_value-angle_compensate_offset + j;
+-                                    if(angle_compensate_nodes_index >= angle_compensate_nodes_count)
+-                                        angle_compensate_nodes_index = angle_compensate_nodes_count - 1;
+-                                    angle_compensate_nodes[angle_compensate_nodes_index] = nodes[i];
+-                                }
+-                            }
+-                        }
++                        auto bins = uamc::compensated_scan_bins(
++                            nodes, count, angle_compensate_multiple);
++                        angle_max = DEG2RAD(uamc::last_bin_degrees(angle_compensate_multiple));
+@@ -505 +486 @@ public:
+-                        publish_scan(scan_pub, angle_compensate_nodes, angle_compensate_nodes_count,
++                        publish_scan(scan_pub, bins.data(), bins.size(),
+@@ -509,5 +489,0 @@ public:
+-
+-                        if (angle_compensate_nodes) {
+-                            delete[] angle_compensate_nodes;
+-                            angle_compensate_nodes = nullptr;
+-                        }
+@@ -532,8 +507,0 @@ public:
+-                } else if (op_result == SL_RESULT_OPERATION_FAIL) {
+-                    // All the data is invalid, just publish them
+-                    float angle_min = DEG2RAD(0.0f);
+-                    float angle_max = DEG2RAD(359.0f);
+-                    publish_scan(scan_pub, nodes, count,
+-                                start_scan_time, scan_duration, inverted, flip_x_axis,
+-                                angle_min, angle_max, max_distance,
+-                                frame_id);
+diff --git a/src/uamc_scan_bins.hpp b/src/uamc_scan_bins.hpp
+new file mode 100644
+index 0000000..915f7b3
+--- /dev/null
++++ b/src/uamc_scan_bins.hpp
+@@ -0,0 +1,43 @@
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <limits>
++#include <vector>
++
++namespace uamc
++{
++constexpr std::size_t degrees_per_turn = 360;
++
++// HQ angles are unsigned turns scaled to 65536. Round to the nearest bin
++// center, wrapping across zero. An empty bin is published as NaN.
++template<typename Node>
++std::vector<Node> compensated_scan_bins(
++    const Node* nodes, std::size_t count, std::size_t bins_per_degree)
++{
++    std::vector<Node> bins(degrees_per_turn * bins_per_degree);
++    for (std::size_t i = 0; i < count; ++i) {
++        const auto& node = nodes[i];
++        if (node.dist_mm_q2 == 0) {
++            continue;
++        }
++        const auto nearest = (std::uint64_t{node.angle_z_q14} * bins.size() + 32768) >> 16;
++        auto& selected = bins[nearest % bins.size()];
++        if (selected.dist_mm_q2 == 0 || node.dist_mm_q2 < selected.dist_mm_q2) {
++            selected = node;
++        }
++    }
++    return bins;
++}
++
++inline double last_bin_degrees(std::size_t bins_per_degree)
++{
++    return degrees_per_turn - 1.0 / bins_per_degree;
++}
++
++inline float scan_range_m(std::uint32_t distance_q2)
++{
++    return distance_q2 == 0 ? std::numeric_limits<float>::quiet_NaN() :
++           static_cast<float>(distance_q2) / 4000.0f;
++}
++}

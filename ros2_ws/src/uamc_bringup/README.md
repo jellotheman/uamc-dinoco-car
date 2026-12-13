@@ -1083,8 +1083,14 @@ dependencies, but the overlay build is the one that runs, and `pi-setup.sh` fail
 cd ros2_ws
 mkdir -p src/external                      # gitignored; vcs import fails without it
 vcs import src/external < pi-drivers.repos
+git -C src/external/rplidar_ros apply --unidiff-zero --ignore-space-change - < driver-patches/rplidar-c1-scan.patch
 colcon build --packages-select rplidar_ros usb_cam uamc_bringup
 ```
+
+The C1 patch matches compensated scan angles to the bin spacing and publishes
+missing or zero-distance samples as NaN. Multiple returns in one bin keep the
+nearest range. Stopping assessment checks the driver’s range limits and can
+still report unobserved portions of the swept footprint.
 
 With `lidar.enabled: true` and the driver missing, the launch fails at the start
 with a message naming `rplidar_ros`. The driver node is respawned every 2 s

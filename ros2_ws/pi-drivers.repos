@@ -2,6 +2,7 @@
 # clean Jazzy check (test-ros.sh), which has neither rplidar_ros nor this usb_cam.
 # Import: cd ros2_ws && vcs import src/external < pi-drivers.repos   (src/external is gitignored)
 # Re-running the import moves an existing clone to the pinned version.
+# pi-setup.sh applies driver-patches/rplidar-c1-scan.patch before building.
 repositories:
   rplidar_ros:
     type: git

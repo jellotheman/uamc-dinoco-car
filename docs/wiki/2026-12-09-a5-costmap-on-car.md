@@ -34,6 +34,12 @@ Inputs from [A4 on the car](2026-12-09-a4-ekf-on-car.md) and
 
 ## Results
 
+**2026-12-13 clarification:** The `inf` values below were observed on the ROS
+scan, but the pinned driver generated `inf` both for invalid returns and for
+unpopulated angular bins. The A5 box and clearing observations remain valid;
+they did not establish that every `inf` represented an observed-clear ray. See
+the [T11 scan investigation](2026-12-13-physical-command-cadence.md).
+
 | Check | Result |
 | --- | --- |
 | Rates | Costmap about 1.7 Hz (publish 2 Hz), scans 10.0 Hz, `odom` 50–51 Hz |

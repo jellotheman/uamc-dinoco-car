@@ -20,8 +20,8 @@ On the Pi host, after `git pull` of the A6-phys branch:
      and must not be the one that runs (step 2);
   2. imports the pinned driver sources into ros2_ws/src/external (ros2_ws/pi-drivers.repos:
      rplidar_ros, and usb_cam at the upstream commit that fixes the 0.8.1 timestamp shift bug)
-     on every run, so an existing clone is moved to the pinned commit; the workspace build then
-     overlays them on /opt/ros/jazzy;
+     on every run, so an existing clone is moved to the pinned commit. The setup applies the
+     C1 scan correction before building the overlay on /opt/ros/jazzy;
   3. builds with `colcon build --symlink-install`, one package at a time and MAKEFLAGS=-jN
      (default N=2) so a Pi 5 neither runs out of memory nor throttles; tests are not built unless
      --with-tests. The build goes through ccache (installed in step 1; cache in
@@ -143,7 +143,25 @@ if (( ! skip_deps )); then
   echo '== 2. Pi driver sources (rplidar_ros, usb_cam at the pinned commit)'
   # Every run: vcs import fetches and checks out the pinned version of an existing clone too.
   in_container user 'cd ros2_ws && mkdir -p src/external && vcs import src/external < pi-drivers.repos' \
-    || problem 'importing ros2_ws/pi-drivers.repos failed'
+    || { problem 'importing ros2_ws/pi-drivers.repos failed'; skip_build=1; }
+fi
+
+if (( ! skip_deps || ! skip_build )); then
+  # The pinned Slamtec source uses CRLF. The patch leaves one whitespace-only
+  # vendor line between hunks. Require the exact pin and a clean source file
+  # before applying these zero-context hunks.
+  in_container user '
+    patch=ros2_ws/driver-patches/rplidar-c1-scan.patch
+    driver=ros2_ws/src/external/rplidar_ros
+    prefix=$(git -C "$driver" rev-parse --show-prefix) &&
+      test -z "$prefix" &&
+      test "$(git -C "$driver" rev-parse HEAD)" = 24cc9b6dea97e045bda1408eaa867ce730fd3fc3 ||
+      { echo "RPLIDAR checkout is missing or at the wrong revision. Run Pi setup without --skip-deps." >&2; exit 1; }
+    if git -C "$driver" diff HEAD --quiet -- src/rplidar_node.cpp; then
+      git -C "$driver" apply --unidiff-zero --ignore-space-change - < "$patch"
+    else
+      git -C "$driver" apply --unidiff-zero --ignore-space-change --reverse --check - < "$patch"
+    fi' || { problem 'applying the pinned RPLIDAR C1 scan correction failed'; skip_build=1; }
 fi
 
 if (( ! skip_build )); then
