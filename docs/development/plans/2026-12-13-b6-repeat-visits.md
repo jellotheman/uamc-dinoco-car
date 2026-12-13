@@ -174,7 +174,7 @@ commit, stop and report.
 
 ## T0. Install, helper scripts and the identity baseline (no commit)
 
-Status: `[ ]`
+Status: `[x]` (INSTALL `/home/sreer/.cache/uamc-ros-ws/bebf7e00c0ed/install`; logs `1604-B6-T0-build`, `1611-B6-rescore-before`: `total 22`, no `DIFF` against the B3b merged outputs; helper scripts and `compare.sh` (the compare step as a script) in the evidence folder; no commit)
 
 1. Build this worktree's incremental install before any edit:
 
@@ -256,7 +256,7 @@ Pass: `total 22 same 22`.
 
 ## T1. The guard: refuse a second visit (mission and scorer)
 
-Status: `[ ]` · Kind: behaviour on new data only.
+Status: `[x]` (`eeae798`; red: the two refuse C++ cases and two refuse pytest cases failed (`1612-B6-T1-red`, `1612-B6-T1-red-b`, `1612-B6-T1-red-py`); green `1613-B6-T1-green`, `1613-B6-T1-green-py` (31 passed); `1613-B6-T1-rescore` total 22 same 22; `1614-B6-T1-mission`: only the known red. Deviation: the real roundabout routes bind at s 1.27, not the table's 1.25 (the base binder gives 1.27, as the plan's own `RING_TWICE` landmark list says), so `TheRealRoundaboutRoutesBindAsBefore` expects 1.27) · Kind: behaviour on new data only.
 
 **Files:**
 - `ros2_ws/src/uamc_mission/src/route_binding.cpp`;
@@ -598,7 +598,7 @@ Commit: `feat(mission,bringup): refuse a route that visits a signal or roundabou
 
 ## T2. One handler per visit (mission)
 
-Status: `[ ]` · Kind: behaviour on new data only.
+Status: `[x]` (`393858c`; red: build failed on the missing functions (`1620-B6-T2-red`); green `1621-B6-T2-green` (its 9 named cases); `1622-B6-T2-mission`: only the known red, `practice_mission_node_test` and `course_task_setup_test` pass. Deviation: `test_route_steps.cpp` already had a helper function named `kinds`, so it is renamed `kind_names` to let the plan's `namespace kinds` alias stand) · Kind: behaviour on new data only.
 
 **Files:**
 - `ros2_ws/src/uamc_mission/include/uamc_mission/route_binding.hpp`;
@@ -1097,7 +1097,7 @@ Commit: `feat(mission): one binding and one handler per visit of a signal or rou
 
 ## T3. One verdict per visit (scorers)
 
-Status: `[ ]` · Kind: behaviour on new data only, identity-checked by the
+Status: `[x]` (`9aeaa9c`; red: 22 new cases failed (`1627-B6-T3-red`); green `1628-B6-T3-green` 122 passed; `1628-B6-T3-rescore` total 22 same 22; `1629-B6-T3-bringup`: only the known red, `course_task_setup_test` passes) · Kind: behaviour on new data only, identity-checked by the
 rescore.
 
 **Files:**
@@ -1573,7 +1573,7 @@ Commit: `feat(bringup): one scored verdict per visit, keyed <id>@<n> after the f
 
 ## T4. S-17: refuse a crossing inside a bypass stretch (mission)
 
-Status: `[ ]` · Kind: behaviour on new data only.
+Status: `[x]` (`3ae1621`; red: build failed on the missing function (`1633-B6-T4-red`); green `1634-B6-T4-green` (4 cases); `1635-B6-T4-mission`: only the known red) · Kind: behaviour on new data only.
 
 **Files:**
 - `ros2_ws/src/uamc_mission/include/uamc_mission/route_bypass.hpp`;
@@ -1715,7 +1715,7 @@ Commit: `feat(mission): refuse a crossing or stop line inside a bypass stretch (
 
 ## T5. S-20: a ring zone per roundabout entry (course, mission, scorer)
 
-Status: `[ ]` · Kind: behaviour on new data only.
+Status: `[x]` (`5fe20bf`; red: the course test build failed on the missing `zone` member and two pytest cases failed (`1640-B6-T5-red`, `1640-B6-T5-red-py`); green `1641-B6-T5-green`, `1644-B6-T5-green-py` (26 passed); `1644-B6-T5-rescore` total 22 same 22; `1645-B6-T5-course`: only the known red, `roundabout_scenarios_test` and `course_task_setup_test` pass; the overlay revision stays r2) · Kind: behaviour on new data only.
 
 `VIA_342` binds two visits after T2. Both use `z_rb1_ring`, which is wrong for
 entry 342. After T5 that route is refused. The real routes use only entry 318,
@@ -2014,3 +2014,18 @@ Commit: `feat(course,mission,bringup): a ring zone per roundabout entry (B6 T5, 
 The implementer ticks each ticket and records here its commit ID, its red and
 green log names, and its rescore result. Report to the coordinator, including
 the T4 finding. The coordinator appends the B6 record to the post-T12 plan.
+
+Recorded 2026-12-13 by the implementer. All of T1 to T5 are done: commits
+`eeae798`, `393858c`, `9aeaa9c`, `3ae1621`, `5fe20bf`. Evidence:
+`~/.local/state/uamc/rewrite-delivery/increment-03-evidence/B6/` (`before`,
+`after-T1`, `after-T3`, `after-T5`); logs `~/.local/state/uamc/runs/*B6*`. No
+flakes and no stops. The rescore of the 22 B1 recordings was 22 identical
+after T1, T3 and T5.
+
+The T4 finding for the coordinator, as the plan says: a repeated pass of a
+bypass stretch is already refused by `bypass_stretches`, but with the unclear
+message "does not follow the route".
+
+Two deviations from the plan text, both in tests only:
+1. The real roundabout routes bind at s 1.27, not 1.25 (T1, above).
+2. `test_route_steps.cpp`'s `kinds` helper function is renamed `kind_names` (T2).
