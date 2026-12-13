@@ -9,7 +9,7 @@ course and truth observer settings; nothing from the car's own estimate.
 import math
 
 from uamc_bringup import roundabout_events, signal_events
-from uamc_bringup.scorer_core import evaluator, footprint, overlap, stamp, yaw
+from uamc_bringup.scorer_core import evaluator, footprint, overlap, route_rules, stamp, yaw
 
 
 def near_edge(crosswalk):
@@ -47,7 +47,7 @@ def hold_reach(recording):
     """How far behind its stop point a holding car's footprint can reach: the route margin, the
     front overhang plus the stop target (the stop distance), and the rear overhang."""
     profile, limits = recording.settings['profile'], recording.settings['limits']
-    return (signal_events.ROUTE_MARGIN_M + profile['footprint_front'] + limits['stop_target_m'] +
+    return (route_rules(recording.settings)['route_margin_m'] + profile['footprint_front'] + limits['stop_target_m'] +
             profile['footprint_rear'])
 
 

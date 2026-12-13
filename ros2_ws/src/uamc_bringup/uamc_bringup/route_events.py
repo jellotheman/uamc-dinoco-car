@@ -226,8 +226,8 @@ def route_stop_line(event, recording, ledger):
     ledger.metric(event_id, 'stop_duration_s', end - begin)
     ledger.metric(event_id, 'stop_front_clearance_m', min(margins))
     ledger.check(event_id, 'front_short_of_line_at_stop', min(margins) >= 0.0)
-    ledger.check(event_id, 'stopped_at_line',
-                 max(margins) <= event.get('hold_clearance_limit_m', signal_events.HOLD_CLEARANCE_LIMIT_M))
+    limit = event.get('hold_clearance_limit_m', signal_events.hold_clearance_limit(recording.settings))
+    ledger.check(event_id, 'stopped_at_line', max(margins) <= limit)
     ledger.check(event_id, 'crossed_after_stop', crossed >= end)
     seen = [m for m in recording.messages('/perception/zones')
             if begin <= stamp(m.header) <= crossed and m.meta.valid and any(

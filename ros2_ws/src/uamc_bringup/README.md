@@ -68,7 +68,7 @@ The criteria are provisional. Motion authority grants a negative speed only to t
 adapter passes it on; there is no reverse on the physical adapter. Not a car check.
 
 Every route task's `session.json` holds `route_rules`: the mission's route numbers (crosswalk release
-window, the route bypass's hold distance, offset, length, shape and return tolerance). Their one source is
+window, the route margin of a route-only stop target, the route bypass's hold distance, offset, length, shape and return tolerance). The scorers' hold clearance limit is the recorded stop distance (front overhang plus stop target) plus the recorded `route_margin_m` plus a 0.05 m tolerance. Their one source is
 `config/route_rules.yaml`. The launch validates it, passes it unchanged to `practice_mission` as parameters
 and records the same dict; `score_intermediate` reads the recorded values, so a scorer cannot judge the
 car against a rule it did not run. Qualification and Basic sessions have no such block.

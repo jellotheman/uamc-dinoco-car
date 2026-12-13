@@ -240,7 +240,7 @@ std::vector<rclcpp::Parameter> mission_overrides(bool signal)
     {"overlay_file", std::string(UAMC_COURSE_DATA_DIR) + "/practice_intermediate_section_overlay.yaml"},
     {"route_start_id", "start_route"}, {"route_via", std::vector<std::string>{"318", "333"}},
     {"route_to", "227"}, {"route_min_radius_m", 0.411}, {"route_spacing_m", 0.05},
-    {"crosswalk_release_window_m", 1.5}};
+    {"crosswalk_release_window_m", 1.5}, {"route_margin_m", 0.15}};
 }
 
 class PracticeMissionRun : public testing::Test
@@ -539,21 +539,22 @@ protected:
 TEST_F(SignalMissionRun, TheCrosswalkReleaseWindowIsTheSessionsParameter)
 {
   EXPECT_DOUBLE_EQ(mission_->get_parameter("crosswalk_release_window_m").as_double(), 1.5);
+  EXPECT_DOUBLE_EQ(mission_->get_parameter("route_margin_m").as_double(), 0.15);
 }
 
 // A route task's rules come only from the session: a launch that leaves one out stops the node.
-void expect_no_route_mission_with(std::optional<double> window)
+void expect_no_route_mission_with(const std::string & name, std::optional<double> value)
 {
   auto context = std::make_shared<rclcpp::Context>();
   rclcpp::InitOptions init;
   init.set_domain_id(test_domain_id(79));
   context->init(0, nullptr, init);
   auto overrides = mission_overrides(true);
-  overrides.erase(std::remove_if(overrides.begin(), overrides.end(), [](const rclcpp::Parameter & p) {
-        return p.get_name() == "crosswalk_release_window_m";
+  overrides.erase(std::remove_if(overrides.begin(), overrides.end(), [&name](const rclcpp::Parameter & p) {
+        return p.get_name() == name;
       }), overrides.end());
-  if (window) {
-    overrides.emplace_back("crosswalk_release_window_m", *window);
+  if (value) {
+    overrides.emplace_back(name, *value);
   }
   auto options = rclcpp::NodeOptions().context(context).parameter_overrides(overrides);
   EXPECT_ANY_THROW(uamc::make_practice_mission(options));
@@ -562,12 +563,22 @@ void expect_no_route_mission_with(std::optional<double> window)
 
 TEST(PracticeMissionRouteRules, ARouteTaskWithoutItsReleaseWindowDoesNotStart)
 {
-  expect_no_route_mission_with(std::nullopt);
+  expect_no_route_mission_with("crosswalk_release_window_m", std::nullopt);
 }
 
 TEST(PracticeMissionRouteRules, ARouteTaskWithAZeroReleaseWindowDoesNotStart)
 {
-  expect_no_route_mission_with(0.0);
+  expect_no_route_mission_with("crosswalk_release_window_m", 0.0);
+}
+
+TEST(PracticeMissionRouteRules, ARouteTaskWithoutItsRouteMarginDoesNotStart)
+{
+  expect_no_route_mission_with("route_margin_m", std::nullopt);
+}
+
+TEST(PracticeMissionRouteRules, ARouteTaskWithANegativeRouteMarginDoesNotStart)
+{
+  expect_no_route_mission_with("route_margin_m", -0.1);
 }
 
 TEST_F(SignalMissionRun, GreenClearPublishesACourseBoundDriveRequest)

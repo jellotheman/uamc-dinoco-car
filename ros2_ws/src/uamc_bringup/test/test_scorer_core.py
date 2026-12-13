@@ -405,7 +405,7 @@ def test_a_recording_without_route_rules_scores_with_todays_values():
         'crosswalk_release_window_m': 1.5, 'route_bypass_hold_distance_m': 0.5,
         'route_bypass_offset_m': 0.10, 'route_bypass_length_m': 2.55,
         'route_bypass_shift_out_end_m': 0.83, 'route_bypass_return_start_m': 1.52,
-        'route_bypass_aligned_lateral_m': 0.06}
+        'route_bypass_aligned_lateral_m': 0.06, 'route_margin_m': 0.15}
 
 
 def test_a_recording_with_route_rules_is_scored_with_its_own():

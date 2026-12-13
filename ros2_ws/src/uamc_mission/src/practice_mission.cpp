@@ -229,6 +229,10 @@ public:
       if (!std::isfinite(crosswalk_release_window_m_) || crosswalk_release_window_m_ <= 0.0) {
         throw std::invalid_argument("Invalid crosswalk release window");
       }
+      stop_target_limits_.route_margin_m = declare_parameter<double>("route_margin_m");
+      if (!std::isfinite(stop_target_limits_.route_margin_m) || stop_target_limits_.route_margin_m < 0.0) {
+        throw std::invalid_argument("Invalid route margin");
+      }
       if (parking_rules) {
         setup_parking();
       }
@@ -377,7 +381,7 @@ private:
     // No hold may leave the car on a crosswalk: every line is held short of the crosswalks a hold at
     // it would stand on (T12 rules). The reach is how far behind its stop point a holding car can be.
     const auto crosswalks = crosswalk_spans(*route_->course, *route_->path);
-    const double reach_m = StopTargetLimits{}.route_margin_m + footprint_front_m_ +
+    const double reach_m = stop_target_limits_.route_margin_m + footprint_front_m_ +
       drive_limits_.stop_target_m + footprint_rear_m_;
     const auto hold_short = [&](ExpectedStop & line) {
         line = hold_short_of_crosswalks(line, crosswalks, reach_m);
@@ -689,21 +693,24 @@ private:
           }
           if (kind == kinds::Roundabout) {
             return std::make_unique<YieldHandler>(kRoundaboutYield, roundabout_binding_->line,
-              roundabout_binding_->ring_zone_id, stop_distance_m, cruise, footprint_front_m_, timeout_ns);
+              roundabout_binding_->ring_zone_id, stop_distance_m, cruise, footprint_front_m_, timeout_ns, 0.0, false,
+              stop_target_limits_);
           }
           if (kind == kinds::Crosswalk) {
             const auto & crossing = crosswalk_bindings_.at(route_sequence_[step].binding);
             return std::make_unique<YieldHandler>(kCrosswalkYield, crossing.line, crossing.zone_id,
-              stop_distance_m, cruise, footprint_front_m_, timeout_ns, crosswalk_release_window_m_);
+              stop_distance_m, cruise, footprint_front_m_, timeout_ns, crosswalk_release_window_m_, false,
+              stop_target_limits_);
           }
           if (kind == kinds::StopLine) {
             const auto & stop = stop_line_bindings_.at(route_sequence_[step].binding);
             return std::make_unique<YieldHandler>(kStopLineYield, stop.line, stop.zone_id,
-              stop_distance_m, cruise, footprint_front_m_, timeout_ns, 0.0, true);
+              stop_distance_m, cruise, footprint_front_m_, timeout_ns, 0.0, true, stop_target_limits_);
           }
           if (kind == kinds::Signal) {
             return std::make_unique<SignalHandler>(signal_binding_->line, stop_distance_m, cruise,
-              footprint_front_m_, timeout_ns, signal_binding_->exit_clear_s_m, footprint_rear_m_);
+              footprint_front_m_, timeout_ns, signal_binding_->exit_clear_s_m, footprint_rear_m_,
+              stop_target_limits_);
           }
           return nullptr;
         };
@@ -1292,6 +1299,7 @@ private:
   double footprint_half_width_m_{0.0};
   double route_finish_tolerance_m_{0.20};
   double crosswalk_release_window_m_{0.0};
+  StopTargetLimits stop_target_limits_;
   Sample<uamc_interfaces::msg::RouteProgress> route_progress_;
   Sample<uamc_interfaces::msg::SignalObservation> signals_;
   Sample<uamc_interfaces::msg::ZoneObservation> zones_;

@@ -169,7 +169,7 @@ that runs in simulation is the code that runs on the car.
   line is. The answer is the camera's stop line, when there is no course expectation (Basic, which is
   unchanged) or the camera sees it within `camera_agreement_m` (0.30 m) of where the route says it is;
   otherwise the overlay line's place on the route (`expected_stop_ahead`, through `ArcLengthPath`) minus
-  the car's `route_s_m`, plus `route_margin_m` (0.15 m, so the car stops short); the route is used only
+  the car's `route_s_m`, plus `route_margin_m` (0.15 m, so the car stops short; on a route task the session parameter `route_margin_m` from `route_rules.yaml`, which the scorers read to judge the hold); the route is used only
   while the matcher is LOCALISED. A sign the camera confirms (`BasicEvidence::confirmed_sign_type`) is a
   cross-check only: with a course, a stop or yield sign that disagrees with the line's rule holds the car
   with the reason "A confirmed sign disagrees with the course's rule for this stop line", which the
@@ -319,7 +319,7 @@ one `uamc_assessment::Coverage` (mission's own `CourseCondition` is gone).
 
 The route tasks' rules are required session parameters with no code default too, from
 `uamc_bringup/config/route_rules.yaml` (the launch records the same values in `session.json` as `route_rules`, and
-`score_intermediate` reads them there): `crosswalk_release_window_m` for every route task, and for a task with a
+`score_intermediate` reads them there): `crosswalk_release_window_m` and `route_margin_m` for every route task, and for a task with a
 bypass `route_bypass_hold_distance_m`, `route_bypass_offset_m`, `route_bypass_length_m`,
 `route_bypass_shift_out_end_m`, `route_bypass_return_start_m` and `route_bypass_aligned_lateral_m` (the return
 tolerance). The pure-logic types keep their struct defaults for unit tests; the node never falls back to them.

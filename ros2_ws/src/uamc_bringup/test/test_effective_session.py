@@ -1403,7 +1403,10 @@ def _with(**changes):
     _with(route_bypass_hold_distance_m=float('nan')),
     _with(route_bypass_return_start_m=2.55),
     _with(route_bypass_length_m=3.5),
-], ids=['missing', 'extra', 'int', 'zero', 'negative', 'nan', 'bypass-order', 'too-long'])
+    _without('route_margin_m'),
+    _with(route_margin_m=0.0),
+], ids=['missing', 'extra', 'int', 'zero', 'negative', 'nan', 'bypass-order', 'too-long',
+        'missing-margin', 'zero-margin'])
 def test_malformed_route_rules_are_refused(rules):
     with pytest.raises(ValueError):
         validate_route_rules(rules)

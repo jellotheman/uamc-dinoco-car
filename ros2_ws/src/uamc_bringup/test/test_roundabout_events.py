@@ -58,7 +58,8 @@ def line_recording(truth_messages, zone_messages, edge_messages):
                 '/sim/route_truth': edge_messages}.get(name, [])
     return SimpleNamespace(
         settings={'profile': {'footprint_front': 0.3, 'footprint_rear': 0.1, 'footprint_half_width': 0.1,
-                              'max_speed': 0.2, 'max_steering': 0.4, 'wheelbase': 0.23}},
+                              'max_speed': 0.2, 'max_steering': 0.4, 'wheelbase': 0.23},
+                  'limits': {'stop_target_m': 0.22}},
         scene={'index': {'stop_lines': {'line': {'x': 0.0, 'y': 1.0, 'yaw': 1.5707963267948966}}}},
         messages=messages)
 

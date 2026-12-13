@@ -2,6 +2,8 @@
 toward a crosswalk whose near edge is at y = 1.0."""
 from types import SimpleNamespace
 
+import pytest
+
 from uamc_bringup import crosswalk_events as events
 from uamc_bringup import scorer_core as core
 
@@ -27,6 +29,7 @@ def recording(truth, observed, observer=None):
     return SimpleNamespace(
         settings={'profile': {'footprint_front': 0.3, 'footprint_rear': 0.1, 'footprint_half_width': 0.1,
                               'max_speed': 0.2, 'max_steering': 0.4, 'wheelbase': 0.23},
+                  'limits': {'stop_target_m': 0.22},
                   'truth_observer': {'parameters': observer or {}}},
         scene={'index': {'crosswalks': {'cw': {'x': 0.0, 'y': 1.175, 'yaw': 1.5707963267948966,
                                                'length_m': 0.35, 'width_m': 0.35}}},
@@ -137,3 +140,11 @@ def test_a_hold_with_the_footprint_on_a_crosswalk_is_found_from_truth():
     assert events.holds_on_crosswalks(stationary_recording(short), 0.0, 2.5, 0.015) == []
     over = drive([(t / 4, 0.25 * t / 4 * 2) for t in range(0, 25)])
     assert events.holds_on_crosswalks(stationary_recording(over), 0.0, 6.0, 0.015) == []
+
+
+def test_the_hold_reach_follows_the_recorded_route_margin():
+    rec = recording([], [])
+    # Margin 0.15 m, front 0.30 m, stop target 0.22 m and rear 0.10 m.
+    assert events.hold_reach(rec) == 0.15 + 0.30 + 0.22 + 0.10
+    rec.settings['route_rules'] = {'route_margin_m': 0.25}
+    assert events.hold_reach(rec) == pytest.approx(0.25 + 0.30 + 0.22 + 0.10)

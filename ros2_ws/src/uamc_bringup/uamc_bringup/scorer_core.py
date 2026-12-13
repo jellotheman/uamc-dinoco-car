@@ -211,7 +211,7 @@ class NotScorable(ValueError):
 LEGACY_ROUTE_RULES = {'crosswalk_release_window_m': 1.5, 'route_bypass_hold_distance_m': 0.5,
                       'route_bypass_offset_m': 0.10, 'route_bypass_length_m': 2.55,
                       'route_bypass_shift_out_end_m': 0.83, 'route_bypass_return_start_m': 1.52,
-                      'route_bypass_aligned_lateral_m': 0.06}
+                      'route_bypass_aligned_lateral_m': 0.06, 'route_margin_m': 0.15}
 
 
 def route_rules(settings):
