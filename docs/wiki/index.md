@@ -52,6 +52,8 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
 
 ## Vehicle inspection and rehearsals
 
+- [2026-12-13 physical command cadence](2026-12-13-physical-command-cadence.md) records the T11 encoder slowdown, 20 Hz workaround, Pi probe and open LiDAR scan gate.
+
 - [2026-12-08 sensor commissioning](2026-12-08-sensor-commissioning.md)
   records the BNO055 mount and bias, the AS5600 counts per metre and
   forward sign, and the firmware cadence fix verified at 50/100 Hz on the car.
