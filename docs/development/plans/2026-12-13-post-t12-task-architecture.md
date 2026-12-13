@@ -935,3 +935,35 @@ passed to the mission as required parameters and recorded in `session.json`,
 tickets T0 to T4. Its identity baseline is a fresh rescore at `c7a64bd` (the B1
 route `score.json` files predate the lane-departure check). Next: the Sonnet
 implementer.
+
+## B3b (G2, second part) session settings, done 2026-12-13
+
+Merged as `f0097b8`; task plan
+[2026-12-13-b3b-session-settings.md](2026-12-13-b3b-session-settings.md). The
+mission numbers that scorers used to re-state (crosswalk release window, five
+route bypass numbers including the 0.06 m return tolerance, and the route
+margin) now have one source, `uamc_bringup/config/route_rules.yaml`. The launch
+validates it, passes it to `practice_mission` as parameters with no code
+default (a missing one stops the node), and records it in `session.json` as
+`route_rules`, for route tasks only. `score_intermediate`, `signal_events`,
+`crosswalk_events` and `route_events` read the recorded values; a recording
+without them is scored with `scorer_core.LEGACY_ROUTE_RULES` (today's values).
+The stop distance (0.52 m) is now read from the recorded profile and limits.
+Commits: `420b417` (T1), `a1dbb06` (T2), `47aa644` (T3), `1232da4` (T4),
+`ec75bc7` (plan ticks), `eeeb761` (comment placement). Qualification and Basic
+sessions, `basic_events.py`, `practice_events.py` and the archived scorers are
+unchanged, so `test-scorer-compat.sh` was not needed. Sim only.
+
+| Check | Result |
+| --- | --- |
+| Tests written first (T1 to T4) | Failed before each edit; the T4 C++ cases fail to compile before it (not built in that state). |
+| Rescore of the 22 B1 recordings, branch after T3 and T4 | 22/22 byte-identical with the `c7a64bd` baseline; the 7 `qual` and `basic` outputs also equal their B1 `score.json`. |
+| `test-ros.sh --incremental --packages-above uamc_mission` (merged) | 1565 tests; only the known `route_reference_config_test` red. |
+| Rescore of the 22 B1 recordings (merged scorers) | 22/22 byte-identical. |
+| `intermediate --cases nominal` (merged, domain 50) | Pass (243 s). `session.json` holds `route_rules`; all 50 checks true, the same checks as B1 nominal plus B3a's `no_lane_departure`; rescoring the recording reproduces its `score.json` byte for byte. |
+
+No flakes. Not covered by a node test: the required bypass parameters on a
+task other than Intermediate (the signal, roundabout and parking tasks use the
+same launch line and parameters; B14 runs every mode). Evidence:
+`increment-03-evidence/B3b/` (`before/`, `after-T3/`, `after-T4/`,
+`after-merged/`, `sim/`). Logs: `~/.local/state/uamc/runs/*B3b*`.
