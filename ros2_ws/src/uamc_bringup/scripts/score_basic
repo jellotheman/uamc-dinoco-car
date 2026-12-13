@@ -120,6 +120,12 @@ def stamp_s(message):
     return stamp_ns(message.header.stamp) / 1e9
 
 
+def same_stamp(message, seconds):
+    """Whether `seconds` (a probe's float) names the message's stamp. Compared in whole nanoseconds:
+    the probe's `sec + nanosec / 1e9` and `stamp_ns / 1e9` can differ in the last bit."""
+    return round(seconds * 1e9) == stamp_ns(message.header.stamp)
+
+
 class CrossingView:
     """A recorded /perception/zones observation read as the crossing check the proofs were written
     against (the archived CrossingOccupancy fields). The two conflict areas are the zones the
@@ -794,7 +800,7 @@ def score(directory, probe_path):
         result.session_id == settings['session_id']
         and result.run_id == trace['run_id'] and result.arm_id == trace['arm_id']
         and result.task == scored_task(settings) and result.outcome == trace['outcome']
-        and result.outcome == trace['action_outcome'] and stamp_s(result) == trace['result_s']
+        and result.outcome == trace['action_outcome'] and same_stamp(result, trace['result_s'])
     )
     if not trace['run_identity_matches']:
         raise ValueError('Recorded result does not match the accepted run and probe result')

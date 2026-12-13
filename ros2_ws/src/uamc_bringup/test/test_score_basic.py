@@ -433,3 +433,13 @@ def test_basic_events_follow_the_overlay_items_of_a_derived_scene_and_the_fixed_
         events = basic_events({'scene': scene, 'obstacle': 'in_path'})
         assert [e['id'] for e in events] == ['run', ids[0], ids[1], 'bypass_zone', ids[2], 'course_containment']
         assert abs(events[1]['x_m'] - 1.15) < 1e-9
+
+
+def test_the_result_time_matches_the_probes_however_each_converted_it_to_seconds():
+    # T12: the probe writes `sec + nanosec / 1e9` (22.951999999999998), the scorer read
+    # `stamp_ns / 1e9` (22.952). The same stamp must match, a different one must not.
+    scorer = run_path(str(Path(__file__).resolve().parents[1] / 'scripts/score_basic'))
+    stamp = SimpleNamespace(sec=22, nanosec=952_000_000)
+    result = SimpleNamespace(header=SimpleNamespace(stamp=stamp))
+    assert scorer['same_stamp'](result, stamp.sec + stamp.nanosec / 1e9)
+    assert not scorer['same_stamp'](result, 22.953)
