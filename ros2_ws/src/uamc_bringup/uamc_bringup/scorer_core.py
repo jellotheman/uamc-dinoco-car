@@ -218,6 +218,13 @@ def route_rules(settings):
     return {**LEGACY_ROUTE_RULES, **settings.get('route_rules', {})}
 
 
+def visit_key(feature_id, visit):
+    """The ledger key of one visit (1-based pass along the planned route) of a course feature: its
+    overlay ID for the first visit, so a route that passes each feature once keeps its keys, and
+    `<id>@<visit>` for each later one."""
+    return feature_id if visit == 1 else f'{feature_id}@{visit}'
+
+
 # Topics read when the session is a course session (`scene.course`): the signal truth, the
 # truth observer's observations, and the mission's task state and per-tick decision record.
 COURSE_TOPICS = topic_groups.SCORER_COURSE_TOPICS

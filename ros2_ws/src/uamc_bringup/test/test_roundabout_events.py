@@ -137,3 +137,39 @@ def test_route_entry_is_unchanged_on_every_real_route(name):
     else:
         with pytest.raises(ValueError, match='Expected one roundabout entry on the route, found 0'):
             events.route_entry(snapshot)
+
+
+def test_route_entries_bind_each_entry_pass_with_its_own_exit():
+    found = events.route_entries(route_snapshot(RING_TWICE, 0.25))
+    assert [e['key'] for e in found] == ['sl_ring_318', 'sl_ring_318@2']
+    assert [e['exit_edge'] for e in found] == [1361, 1439]
+    assert [e['zone_id'] for e in found] == ['z_rb1_ring'] * 2
+    assert found[1]['s'] == pytest.approx(25.67, abs=0.01)
+
+
+@pytest.mark.parametrize('name', sorted(REAL_ROUTES))
+def test_route_entries_on_every_real_route_are_one_visit_as_before(name):
+    snapshot = route_snapshot(REAL_ROUTES[name])
+    if name.startswith('roundabout') or name == 'intermediate':
+        (only,) = events.route_entries(snapshot)
+        roundabout, entry, line = events.route_entry(snapshot)
+        assert (only['roundabout']['id'], only['entry']['id'], only['line_id'], only['visit']) == \
+            (roundabout['id'], entry['id'], line, 1)
+        assert only['exit_edge'] == {'roundabout_405': 1439, 'roundabout_397': 1430,
+                                     'roundabout_367': 1400, 'intermediate': 1361}[name]
+    else:
+        with pytest.raises(ValueError, match='Expected one roundabout entry on the route, found 0'):
+            events.route_entries(snapshot)
+
+
+def test_a_later_visit_on_the_wrong_exit_fails_and_the_first_still_passes():
+    truth = [pose(t / 2, 0.25 * (t / 2)) for t in range(0, 41)]
+    edges = [edge(0.5, '1374'), edge(3.9, '1361'), edge(10.5, '1374'), edge(13.9, '1361')]
+    recording = line_recording(truth, [zones(1.9, 1), zones(11.9, 1)], edges)
+    first = event(id='line', feature_id='line', crossed_s=2.0, start_s=0.0, result_s=10.0,
+                  exit_edge=1361, other_exit_edges=[1439, 1430, 1400])
+    second = event(id='line@2', feature_id='line', crossed_s=12.0, start_s=10.0, result_s=20.0,
+                   exit_edge=1439, other_exit_edges=[1361, 1430, 1400])
+    verdict = core.evaluate_events([first, second], recording).verdict()['events']
+    assert verdict['line']['checks']['left_on_assigned_exit'] is True
+    assert verdict['line@2']['checks']['left_on_assigned_exit'] is False

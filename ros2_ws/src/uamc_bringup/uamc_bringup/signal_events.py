@@ -3,7 +3,7 @@ from itertools import pairwise
 import math
 
 from uamc_bringup.scorer_core import (
-    bracket, corner_envelope, evaluator, footprint, lower_margin, route_rules, stamp, yaw)
+    bracket, corner_envelope, evaluator, footprint, lower_margin, route_rules, stamp, visit_key, yaw)
 
 
 # The stopping tolerance on top of the hold's stop distance, in metres.
@@ -25,11 +25,14 @@ def signal_junction(event, recording, ledger):
     line (a crosswalk's near edge, T12). The stop point is the line, or `hold_line_pose` when the
     hold stays short of the crosswalk before the line (`crosswalk_events.hold_line`, T12 rules)."""
     event_id = event['id']
+    feature = event.get('feature_id', event_id)
     profile = recording.settings['profile']
-    line = event.get('line_pose') or recording.scene['index']['stop_lines'][event_id]
+    line = event.get('line_pose') or recording.scene['index']['stop_lines'][feature]
     hold_line = event.get('hold_line_pose') or line
     truth = sorted((stamp(m.header), m.pose.position.x, m.pose.position.y, yaw(m.pose.orientation))
                    for m in recording.messages('/sim/truth'))
+    if 'feature_id' in event:
+        truth = [s for s in truth if event.get('start_s', -math.inf) <= s[0] <= event.get('result_s', math.inf)]
 
     def corners(sample):
         return footprint(sample[1:], profile['footprint_front'], profile['footprint_rear'],
@@ -92,6 +95,36 @@ def route_binding(snapshot):
         raise ValueError(f'Expected one signal route binding, found {len(matches)}')
     signal, movement, zone = matches[0]
     return signal['stop_line'], signal['id'], movement['id'], zone['id']
+
+
+def route_bindings(snapshot):
+    """Each pass of the planned route over a signal's stop line, in route order, bound to the
+    movement taken after it and its junction exit zone: dicts with key, visit, line_id, signal_id,
+    movement_id, exit_zone_id and s. Line passes and movement passes are paired in route order."""
+    route = snapshot['planned_route']
+    steps = list(pairwise(route['edges']))
+    passes = {item['id']: sorted(item['s']) for item in route['landmarks']}
+    found = []
+    for signal in snapshot['signals']:
+        line_s = passes.get(signal['stop_line'], [])
+        taken = [movement for pair in steps for movement in signal['movements']
+                 if pair == (movement['from_edge'], movement['to_edge'])]
+        if not line_s or not taken:
+            continue
+        if len(line_s) != len(taken):
+            raise ValueError(f"Signal '{signal['id']}': stop line passes at s "
+                             f"{', '.join(f'{s:.2f}' for s in line_s)} do not match {len(taken)} movements taken")
+        for visit, (s, movement) in enumerate(zip(line_s, taken), 1):
+            zones = [zone for zone in snapshot['zones']
+                     if zone['kind'] == 'junction_exit' and movement['to_edge'] in zone['edges']]
+            if len(zones) != 1:
+                raise ValueError(f'Expected one signal route binding, found {len(zones)}')
+            found.append({'key': visit_key(signal['stop_line'], visit), 'visit': visit,
+                          'line_id': signal['stop_line'], 'signal_id': signal['id'],
+                          'movement_id': movement['id'], 'exit_zone_id': zones[0]['id'], 's': s})
+    if not found:
+        raise ValueError('Expected one signal route binding, found 0')
+    return sorted(found, key=lambda binding: binding['s'])
 
 
 def junction_checks(event, trace, recording, ledger):

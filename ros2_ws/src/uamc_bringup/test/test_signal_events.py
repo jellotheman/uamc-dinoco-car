@@ -138,3 +138,37 @@ def test_route_binding_is_unchanged_on_every_real_route(name):
     else:
         with pytest.raises(ValueError, match='Expected one signal route binding, found 0'):
             signal_events.route_binding(snapshot)
+
+
+def test_route_bindings_bind_each_pass_of_a_two_pass_route():
+    found = signal_events.route_bindings(route_snapshot(SIGNAL_TWICE, 0.25))
+    assert [b['key'] for b in found] == ['sl_junction_south', 'sl_junction_south@2']
+    assert [b['visit'] for b in found] == [1, 2]
+    assert [b['movement_id'] for b in found] == ['tl_junction_to_56'] * 2
+    assert found[0]['s'] == pytest.approx(1.41, abs=0.01)
+    assert found[1]['s'] == pytest.approx(25.81, abs=0.01)
+
+
+@pytest.mark.parametrize('name', sorted(REAL_ROUTES))
+def test_route_bindings_on_every_real_route_are_one_visit_as_before(name):
+    snapshot = route_snapshot(REAL_ROUTES[name])
+    if name in ('signal_junction', 'intermediate'):
+        (only,) = signal_events.route_bindings(snapshot)
+        assert (only['line_id'], only['signal_id'], only['movement_id'], only['exit_zone_id']) == \
+            signal_events.route_binding(snapshot)
+        assert (only['key'], only['visit']) == ('sl_junction_south', 1)
+    else:
+        with pytest.raises(ValueError, match='Expected one signal route binding, found 0'):
+            signal_events.route_bindings(snapshot)
+
+
+def test_a_later_visit_is_judged_only_in_its_own_window():
+    # The car crossed the line (y 1) once, at t 2, and the recording ends: visit 2's window
+    # [3, 5] holds no truth, so the missing second pass fails.
+    crossed = recording([truth(1.0, 0.5), truth(2.0, 0.9)])
+    later = {'id': 'line@2', 'feature_id': 'line', 'kind': 'signal_junction', 'cross_required': True,
+             'start_s': 3.0, 'result_s': 5.0}
+    verdict = core.evaluate_events([later], crossed).verdict()
+    assert verdict['events']['line@2']['checks']['front_crossed'] is False
+    first = {'id': 'line', 'kind': 'signal_junction', 'cross_required': True}
+    assert core.evaluate_events([first], crossed).verdict()['events']['line']['checks']['front_crossed']

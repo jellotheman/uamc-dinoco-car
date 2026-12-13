@@ -3,7 +3,7 @@ assigned exit and "no standstill before the entry", all keyed by overlay IDs."""
 import math
 
 from uamc_bringup import signal_events
-from uamc_bringup.scorer_core import evaluator, stamp, yaw
+from uamc_bringup.scorer_core import evaluator, stamp, visit_key, yaw
 
 
 def visited_edges(messages, begin, end):
@@ -75,6 +75,39 @@ def route_entry(snapshot):
     if len(lines) != 1:
         raise ValueError(f'Expected one yield line on the entry edge, found {len(lines)}')
     return roundabout, entry, lines[0]
+
+
+def route_entries(snapshot):
+    """Each pass of the planned route over a roundabout entry's yield line, in route order: dicts
+    with key, visit (per yield line), roundabout, entry, line_id, zone_id, exit_edge (the first ring
+    exit after that entry), other_exit_edges and s."""
+    route = snapshot['planned_route']['edges']
+    passes = {item['id']: sorted(item['s']) for item in snapshot['planned_route']['landmarks']}
+    found = []
+    for roundabout in snapshot['roundabouts']:
+        exits = [port['edge'] for port in roundabout['exits']]
+        for entry in roundabout['entries']:
+            indices = [index for index, edge in enumerate(route) if edge == entry['edge']]
+            if not indices:
+                continue
+            lines = [line['id'] for line in snapshot['stop_lines']
+                     if line['edge'] == entry['edge'] and line['kind'] == 'yield']
+            if len(lines) != 1:
+                raise ValueError(f'Expected one yield line on the entry edge, found {len(lines)}')
+            line_s = passes.get(lines[0], [])
+            if len(line_s) != len(indices):
+                raise ValueError(f"Entry '{entry['id']}' is driven {len(indices)} times but its yield line "
+                                 f"is passed {len(line_s)} times")
+            for visit, (index, s) in enumerate(zip(indices, line_s), 1):
+                taken = next((edge for edge in route[index + 1:] if edge in exits), None)
+                if taken is None:
+                    raise ValueError('The planned route leaves the ring on no exit')
+                found.append({'key': visit_key(lines[0], visit), 'visit': visit, 'roundabout': roundabout,
+                              'entry': entry, 'line_id': lines[0], 'zone_id': roundabout['ring_zone'],
+                              'exit_edge': taken, 'other_exit_edges': [e for e in exits if e != taken], 's': s})
+    if not found:
+        raise ValueError('Expected one roundabout entry on the route, found 0')
+    return sorted(found, key=lambda item: item['s'])
 
 
 @evaluator('roundabout')

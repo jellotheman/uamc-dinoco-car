@@ -9,12 +9,14 @@ crosswalk (`no_hold_on_crosswalk`, T12 rules) and the car never drives on the bu
 (`never_on_bus_lane`).
 """
 from argparse import ArgumentParser
+from collections import Counter
 import json
 from pathlib import Path
 
 from uamc_bringup import (  # noqa: F401
     crosswalk_events, parking_events, roundabout_events, route_events, signal_events)
-from uamc_bringup.scorer_core import Ledger, bracket, evaluate_events, open_recording, route_rules, stamp
+from uamc_bringup.scorer_core import (
+    Ledger, bracket, evaluate_events, open_recording, route_rules, stamp, visit_key)
 
 MAX_TRUTH_GAP_S = 0.2
 # The obstacle is about 0.80 m past the bypass departure (front 0.30 plus hold 0.5), and the car must be back
@@ -56,6 +58,21 @@ def crosswalks_before(snapshot, s_limit):
                   for s in passes.get(crosswalk['id'], []) if s < s_limit)
 
 
+def route_visit_events(snapshot, finish_s):
+    """(s, kind, key, feature_id, visit) of every visit before `finish_s` of a crosswalk, the signal,
+    a roundabout entry's yield line and a stop line, in route order."""
+    passes = {item['id']: sorted(item['s']) for item in snapshot['planned_route']['landmarks']}
+    entry_edges = {entry['edge'] for roundabout in snapshot['roundabouts'] for entry in roundabout['entries']}
+    features = [(crosswalk['id'], 'route_crosswalk') for crosswalk in snapshot['crosswalks']]
+    features += [(signal['stop_line'], 'signal_junction') for signal in snapshot['signals']]
+    features += [(line['id'], 'roundabout') for line in snapshot['stop_lines']
+                 if line['kind'] == 'yield' and line['edge'] in entry_edges]
+    features += [(line['id'], 'route_stop_line') for line in snapshot['stop_lines'] if line['kind'] == 'stop']
+    rows = [(s, kind, visit_key(feature, visit), feature, visit) for feature, kind in features
+            for visit, s in enumerate((s for s in passes.get(feature, []) if s < finish_s), 1)]
+    return sorted(rows)
+
+
 def score(directory, trace):
     recording = open_recording(directory)
     case = trace['case']
@@ -71,7 +88,17 @@ def score(directory, trace):
               'standstill_speed_mps': limits['standstill_speed_mps'],
               'release_window_s': release_window_s(rules, recording.settings)}
 
-    line_id, signal_id, movement_id, exit_zone_id = signal_events.route_binding(snapshot)
+    passes = {item['id']: item['s'] for item in snapshot['planned_route']['landmarks']}
+    bay_id = manifest['parking']['bay']
+    finish_s = min(passes[bay_id])
+    plan = route_visit_events(snapshot, finish_s)
+    repeated = {feature for _, _, _, feature, visit in plan if visit > 1}
+
+    signals = [b for b in signal_events.route_bindings(snapshot) if b['s'] < finish_s]
+    first_signal = signals[0]
+    line_id, signal_id, movement_id, exit_zone_id = (
+        first_signal['line_id'], first_signal['signal_id'], first_signal['movement_id'],
+        first_signal['exit_zone_id'])
     signal_case = 'red_green' if case == 'red_green' else 'green'
     signal = {**common, 'id': line_id, 'kind': 'signal_junction', 'case': signal_case,
               'signal_id': signal_id, 'movement_id': movement_id, 'exit_zone_id': exit_zone_id,
@@ -81,36 +108,67 @@ def score(directory, trace):
     signal_short_of = crosswalk_events.hold_short_crosswalk(snapshot, line_id, reach)
     if signal_short_of:
         signal['hold_line_pose'] = crosswalk_events.near_edge(scene['index']['crosswalks'][signal_short_of])
+    later = []
+    if line_id in repeated:
+        windows = route_events.visit_windows(recording, [b['s'] for b in signals], begin, end)
+        signal.update(feature_id=line_id, start_s=windows[0][0], result_s=windows[0][1])
+        for bound, (w_begin, w_end) in zip(signals[1:], windows[1:]):
+            visit = {**common, 'id': bound['key'], 'feature_id': line_id, 'kind': 'signal_junction',
+                     'case': 'green', 'signal_id': bound['signal_id'], 'movement_id': bound['movement_id'],
+                     'exit_zone_id': bound['exit_zone_id'], 'cross_required': True,
+                     'start_s': w_begin, 'result_s': w_end}
+            short_of = crosswalk_events.hold_short_crosswalk(snapshot, line_id, reach, s=bound['s'])
+            if short_of:
+                visit['hold_line_pose'] = crosswalk_events.near_edge(scene['index']['crosswalks'][short_of])
+            later.append(visit)
     signal_crossed = signal_events.first_crossing(recording, line_id, begin, end)
 
-    roundabout, _, entry_line = roundabout_events.route_entry(snapshot)
+    entries = [e for e in roundabout_events.route_entries(snapshot) if e['s'] < finish_s]
+    roundabout, entry_line = entries[0]['roundabout'], entries[0]['line_id']
     exit_edge, other_exits = route_exit(snapshot, roundabout)
     entry_from = signal_crossed if signal_crossed is not None else begin
     ring_crossed = signal_events.first_crossing(recording, entry_line, entry_from, end)
     ring = {**common, 'id': entry_line, 'kind': 'roundabout', 'case': 'empty', 'start_s': entry_from,
             'ring_zone_id': roundabout['ring_zone'], 'exit_edge': exit_edge, 'other_exit_edges': other_exits,
             'crossed_s': ring_crossed, 'cross_required': True}
+    if entry_line in repeated:
+        windows = route_events.visit_windows(recording, [e['s'] for e in entries], begin, end)
+        ring.update(feature_id=entry_line, result_s=windows[0][1])
+        for entry, (w_begin, w_end) in zip(entries[1:], windows[1:]):
+            later.append({**common, 'id': entry['key'], 'feature_id': entry_line, 'kind': 'roundabout',
+                          'case': 'empty', 'start_s': w_begin, 'result_s': w_end,
+                          'ring_zone_id': entry['zone_id'], 'exit_edge': entry['exit_edge'],
+                          'other_exit_edges': entry['other_exit_edges'], 'cross_required': True,
+                          'crossed_s': signal_events.first_crossing(recording, entry_line, w_begin, w_end)})
 
-    passes = {item['id']: item['s'] for item in snapshot['planned_route']['landmarks']}
-    bay_id = manifest['parking']['bay']
     # The stop lines come first: a crosswalk met after one is crossed without stopping since that line.
-    stops = route_events.stop_line_events(recording, common)
-    stop_crossed = [(min(passes[stop['id']]), signal_events.first_crossing(
-        recording, stop['id'], stop['start_s'], stop['result_s'], stop.get('hold_line_pose'))) for stop in stops]
+    stops = route_events.stop_line_events(recording, common, finish_s=finish_s)
+    stop_crossed = [(stop['route_s_m'], signal_events.first_crossing(
+        recording, stop.get('feature_id', stop['id']), stop['start_s'], stop['result_s'],
+        stop.get('hold_line_pose'))) for stop in stops]
     crosswalks = []
-    for s, crosswalk_id, zone_id in crosswalks_before(snapshot, min(passes[bay_id])):
-        event = {**common, 'id': crosswalk_id, 'kind': 'route_crosswalk', 'zone_id': zone_id}
+    crossing_visits = Counter()
+    crossing_list = crosswalks_before(snapshot, finish_s)
+    for s, crosswalk_id, zone_id in crossing_list:
+        crossing_visits[crosswalk_id] += 1
+        visit = crossing_visits[crosswalk_id]
+        event = {**common, 'id': visit_key(crosswalk_id, visit), 'kind': 'route_crosswalk', 'zone_id': zone_id}
         if s > min(passes[entry_line]) and ring_crossed is not None:
             # Met after the ring: crossed without stopping since the ring entry.
             event['start_s'] = ring_crossed
         for stop_s, crossed in stop_crossed:
             if stop_s < s and crossed is not None:
                 event['start_s'] = max(event.get('start_s', begin), crossed)
-        if case == 'crosswalk' and crosswalk_id == manifest['intermediate']['crosswalk']:
+        if case == 'crosswalk' and crosswalk_id == manifest['intermediate']['crosswalk'] and visit == 1:
             event.update(held)
-        elif case == 'red_green' and crosswalk_id == signal_short_of:
+        elif case == 'red_green' and crosswalk_id == signal_short_of and visit == 1:
             # Held short of it by the red light: crossed without stopping once the hold ended.
             event['start_s'] = held['hold_end_s']
+        if crosswalk_id in repeated:
+            own = [p for p, c, _ in crossing_list if c == crosswalk_id]
+            w_begin, w_end = route_events.visit_windows(recording, own, begin, end)[visit - 1]
+            event.update(feature_id=crosswalk_id, start_s=max(event.get('start_s', begin), w_begin),
+                         result_s=min(event.get('result_s', end), w_end))
         crosswalks.append(event)
 
     config = manifest['intermediate']['obstruction']
@@ -118,7 +176,7 @@ def score(directory, trace):
                    'stretch_s': route_events.zone_stretch_s(snapshot, config['stretch']),
                    **obstruction_numbers(rules)}
     parking = {**common, 'id': bay_id, 'kind': 'parking', 'case': 'free'}
-    ledger = evaluate_events([*crosswalks, *stops, signal, ring, obstruction, parking], recording, Ledger())
+    ledger = evaluate_events([*crosswalks, *stops, signal, ring, *later, obstruction, parking], recording, Ledger())
     route_events.bus_lane_check(recording, ledger, begin, end)
     route_events.lane_departure_check(recording, ledger, begin, end)
     signal_events.junction_checks(signal, trace, recording, ledger)

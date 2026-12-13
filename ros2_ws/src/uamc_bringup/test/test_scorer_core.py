@@ -417,3 +417,8 @@ def test_a_recording_with_route_rules_is_scored_with_its_own():
 def test_a_number_a_recording_lacks_is_todays():
     rules = core.route_rules({'route_rules': {'crosswalk_release_window_m': 2.0}})
     assert rules == {**core.LEGACY_ROUTE_RULES, 'crosswalk_release_window_m': 2.0}
+
+
+def test_the_first_visit_keeps_the_feature_id_and_later_ones_are_numbered():
+    assert core.visit_key('sl', 1) == 'sl'
+    assert core.visit_key('sl', 2) == 'sl@2'
