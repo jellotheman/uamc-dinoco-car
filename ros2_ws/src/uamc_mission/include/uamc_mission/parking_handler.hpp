@@ -10,44 +10,12 @@
 #include "uamc_course/snapshot.hpp"
 #include "uamc_mission/parking_plan.hpp"
 #include "uamc_mission/rule_handler.hpp"
-#include "uamc_mission/signal_handler.hpp"
+#include "uamc_mission/route_binding.hpp"
+#include "uamc_mission/route_evidence.hpp"
 #include "uamc_task/task_definition.hpp"
 
 namespace uamc
 {
-// The assigned bay on the route and the two places the handler acts at (D7, T11).
-struct ParkingRoute
-{
-  std::string bay_id;
-  // The bay in the course frame (the handler works in the frame of the evidence's `bay_centre`;
-  // only the size is used from here).
-  BayFrame bay{};
-  // Rear-axle route position by which the bay must have been seen free, or the car holds.
-  double inspect_s_m{0.0};
-  // Rear-axle route position where the car stops to begin the reverse maneuver.
-  double start_s_m{0.0};
-};
-
-struct ParkingTuning
-{
-  double radius_m{0.60};
-  double tail_m{0.10};
-  // How far past the arcs' ideal start the car is asked to stop: the lead-in makes up the
-  // difference, while a car that stops short cannot be planned. The car stops about 0.05 m before
-  // its stop target (the hold starts early), so the margin leaves 0.07 m of lead-in.
-  double start_margin_m{0.12};
-  // Distance from the front bumper to the bay's near edge at which the car must have seen the bay.
-  double look_m{0.60};
-};
-
-// The assigned bay's place on `path` (its centre projected on the route, which must run along it)
-// and the stopping places derived from it. Empty for an unknown bay, an entry the overlay marks
-// forward-only (reverse is the default; forward entry is not built), a route that does not run
-// along the bay, or a lateral shift two arcs cannot make.
-std::optional<ParkingRoute> parking_route(
-  const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path,
-  const std::string & bay_id, const ParkingFootprint & footprint, const ParkingTuning & tuning);
-
 struct ParkingConfig
 {
   ParkingFootprint footprint{0.30, 0.10, 0.125};

@@ -46,7 +46,8 @@ from the truth observer today; `RouteEvidence::zones` carries each bound zone by
 
 `intermediate` (T12, sim only) is one run on the connected route: crosswalks, signal, roundabout,
 parking. The task lists the kinds it handles, and mission binds each to its features on the route from
-the snapshot. `crosswalk_routes` makes one binding per crosswalk pass, each to the crosswalk's overlay
+the snapshot (the binders `signal_route`, `roundabout_route`, `crosswalk_routes`, `stop_line_routes`
+and `parking_route` are in `route_binding.hpp`; the evidence types in `route_evidence.hpp`). `crosswalk_routes` makes one binding per crosswalk pass, each to the crosswalk's overlay
 `zone`; a crosswalk with no zone is refused. `route_sequence` orders the bindings by route position and
 ends at the finish (parking or `route_finish`), so a crosswalk beyond the bay (`cw_bottom_road`, where
 the route ends) is never yielded to. Mission also refuses a crosswalk on the parking manoeuvre's

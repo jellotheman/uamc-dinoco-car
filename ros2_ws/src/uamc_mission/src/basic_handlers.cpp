@@ -4,14 +4,13 @@
 #include <cmath>
 #include <utility>
 
+#include "uamc_mission/bypass_departure.hpp"
 #include "uamc_task/task_definition.hpp"
 
 namespace uamc
 {
 namespace
 {
-constexpr double BYPASS_SPEED_MPS = 0.10;
-constexpr double RETURN_SPEED_MPS = 0.06;
 constexpr double MAX_LANE_RETURN_TRAVEL_M = 0.18;
 constexpr double BUMPER_MARGIN_M = 0.10;
 
@@ -247,21 +246,18 @@ Proposal BypassHandler::propose(const HandlerInput & input, const BasicEvidence 
         if (!limits.bypass_allowed) {
           return wait(kind, phase, "wait_bypass", "Task prohibits bypass");
         }
-        if (!finite_value(evidence.obstacle_contact_m) || *evidence.obstacle_contact_m <= 0.0 ||
-          *evidence.obstacle_contact_m > limits.bypass_hold_distance_m + BUMPER_MARGIN_M)
-        {
+        if (!bypass_contact_at_departure(evidence.obstacle_contact_m, limits.bypass_hold_distance_m)) {
           return wait(kind, phase, "wait_bypass",
             "Waiting for the in-path obstruction at the bypass departure");
         }
-        if (!clear_after_hold(evidence.bypass, evidence.bypass_stamp_ns, input.hold_started_ns) ||
-          !finite_value(evidence.bypass_length_m) || *evidence.bypass_length_m <= 0.0 ||
-          *evidence.bypass_length_m > 3.0 || !finite_value(evidence.bypass_steering_rad))
+        if (!bypass_clear_to_depart(evidence.bypass, evidence.bypass_stamp_ns, input.hold_started_ns,
+          evidence.bypass_length_m, evidence.bypass_steering_rad))
         {
           return wait(kind, phase, "wait_bypass", evidence.bypass == Coverage::Occupied ?
             "Bypass departure or return is occupied" : "Waiting for observed-clear bypass and return");
         }
         awaiting_departure_ = true;
-        auto proposal = drive(kind, std::min(cruise, BYPASS_SPEED_MPS), phase, "wait_bypass",
+        auto proposal = drive(kind, std::min(cruise, kBypassSpeedMps), phase, "wait_bypass",
           "Holding for measured standstill before bypass");
         proposal.owns_path = true;
         proposal.steering_rad = *evidence.bypass_steering_rad;
@@ -273,7 +269,7 @@ Proposal BypassHandler::propose(const HandlerInput & input, const BasicEvidence 
         if (!finite_value(evidence.bypass_steering_rad)) {
           return fault(kind, "Required bypass tracking evidence lost");
         }
-        auto proposal = drive(kind, std::min(cruise, BYPASS_SPEED_MPS),
+        auto proposal = drive(kind, std::min(cruise, kBypassSpeedMps),
           basic_phase_name(phase_), "bypass",
           "Tracking the observed-clear departure and return reference");
         proposal.owns_path = true;
@@ -282,7 +278,7 @@ Proposal BypassHandler::propose(const HandlerInput & input, const BasicEvidence 
       }
       return_started_ns_ = input.now_ns;
       enter(BasicPhase::VerifyLaneReturn, progress);
-      return lane_drive(std::min(cruise, RETURN_SPEED_MPS), "verify_lane_return",
+      return lane_drive(std::min(cruise, kBypassReturnSpeedMps), "verify_lane_return",
         "Checking lane alignment with a fresh camera observation");
 
     case BasicPhase::VerifyLaneReturn:
@@ -290,7 +286,7 @@ Proposal BypassHandler::propose(const HandlerInput & input, const BasicEvidence 
         if (progress - phase_start_m_ >= MAX_LANE_RETURN_TRAVEL_M) {
           return fault(kind, "Lane return could not be verified");
         }
-        return lane_drive(std::min(cruise, RETURN_SPEED_MPS), "verify_lane_return",
+        return lane_drive(std::min(cruise, kBypassReturnSpeedMps), "verify_lane_return",
           "Checking lane alignment with a fresh camera observation");
       }
       // The finish marker handler takes over from here.
@@ -301,7 +297,7 @@ Proposal BypassHandler::propose(const HandlerInput & input, const BasicEvidence 
         return wait(kind, basic_phase_name(BasicPhase::ApproachFinish), "lane_returned",
           "Fresh camera evidence verified the return to lane");
       }
-      return drive(kind, std::min(cruise, RETURN_SPEED_MPS),
+      return drive(kind, std::min(cruise, kBypassReturnSpeedMps),
         basic_phase_name(BasicPhase::ApproachFinish), "lane_returned",
         "Fresh camera evidence verified the return to lane");
 

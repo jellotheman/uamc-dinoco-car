@@ -28,8 +28,7 @@ add_library(practice_driving STATIC
   src/parking_plan.cpp
   src/qualification_policy.cpp
   src/reference_adapter.cpp
-  src/crosswalk_route.cpp
-  src/roundabout_handler.cpp
+  src/route_binding.cpp
   src/route_bypass.cpp
   src/route_driver.cpp
   src/route_steps.cpp

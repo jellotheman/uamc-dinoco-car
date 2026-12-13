@@ -96,6 +96,14 @@ public:
   // The first live handler: the one the sequence is at. Only valid while the run has not faulted.
   const Handler & live() const {return stack_.at(0);}
 
+  // The live handler of concrete type `T`, searching every live handler; null when there is none
+  // or the run has faulted (the handlers are then stale).
+  template<typename T>
+  const T * live_as() const
+  {
+    return fault_reason_ ? nullptr : stack_.template find<T>();
+  }
+
   // One tick. `route` and `along_track_m` say where the run is (`HandlerInput`); a task whose
   // handlers track no progress passes neither. `lane_steering_rad` is the steering when no
   // handler owns or freezes the path. `evidence_fault`, when non-null, is the task adapter's

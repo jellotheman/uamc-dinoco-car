@@ -110,7 +110,6 @@ TEST(SignalHandler, GreenAndCameraLineCannotReleaseWithoutALocalisedRoute)
   SignalHandler handler({uamc_course::StopRule::Signal, 1.0}, 0.54, 0.16, 0.30, 350'000'000, 2.0, 0.10);
   HandlerInput input{5'000'000'000, std::nullopt, std::nullopt, 0.35};
   RouteEvidence evidence;
-  evidence.stop_line_m = 0.50;
   evidence.signal = SignalAspect::Green;
   evidence.signal_stamp_ns = input.now_ns;
   evidence.exit = uamc_assessment::Coverage::Clear;

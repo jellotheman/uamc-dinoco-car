@@ -187,19 +187,16 @@ Proposal RouteBypassHandler::propose(const HandlerInput & input, const RouteEvid
           return drive(config_.cruise_mps, "approach_obstruction", "watch_obstruction",
             "The obstruction is gone");
         }
-        if (!evidence.scan_current || !finite_value(evidence.obstacle_contact_m) ||
-          *evidence.obstacle_contact_m <= 0.0 ||
-          *evidence.obstacle_contact_m > config_.hold_distance_m + 0.10)
+        if (!evidence.scan_current ||
+          !bypass_contact_at_departure(evidence.obstacle_contact_m, config_.hold_distance_m))
         {
           return wait(phase, "wait_bypass", "Waiting for the in-path obstruction at the bypass departure");
         }
         if (evidence.bypass_refusal) {
           return wait(phase, "wait_bypass", evidence.bypass_refusal);
         }
-        const bool clear_after_hold = evidence.bypass == uamc_assessment::Coverage::Clear &&
-          input.hold_started_ns && evidence.bypass_stamp_ns >= *input.hold_started_ns;
-        if (!clear_after_hold || !finite_value(evidence.bypass_length_m) || *evidence.bypass_length_m <= 0.0 ||
-          *evidence.bypass_length_m > 3.0 || !finite_value(evidence.bypass_steering_rad))
+        if (!bypass_clear_to_depart(evidence.bypass, evidence.bypass_stamp_ns, input.hold_started_ns,
+          evidence.bypass_length_m, evidence.bypass_steering_rad))
         {
           return wait(phase, "wait_bypass", evidence.bypass == uamc_assessment::Coverage::Occupied ?
             "Bypass departure or return is occupied" : "Waiting for observed-clear bypass and return");

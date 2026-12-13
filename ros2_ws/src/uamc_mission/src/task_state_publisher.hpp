@@ -11,12 +11,34 @@
 #include "uamc_interfaces/msg/task_state.hpp"
 #include "uamc_mission/arbiter.hpp"
 #include "uamc_mission/course_context.hpp"
+#include "uamc_mission/task_policy.hpp"
 #include "uamc_task/task_definition.hpp"
 
 namespace uamc
 {
 // The reference source mission steers from today: the lane tracker, through the tracker seam.
 inline constexpr auto kLaneSource = uamc::task::Source::LaneTracker;
+
+// The fields every task fills the same way: handler, phase, the generic state with its hold flag
+// (`hold` is anything but Travel), the progress and the reason. The caller sets the rest (identity,
+// `phase_id`, finish status, route cursor, sources) and may replace `state` where its task reads the
+// outcome differently (Basic's fault phase).
+inline uamc_interfaces::msg::TaskState base_task_state(
+  const std::string & handler, const std::string & phase, uamc::TaskState state,
+  double progress_m, const std::string & reason)
+{
+  using Msg = uamc_interfaces::msg::TaskState;
+  Msg message;
+  message.handler = handler;
+  message.phase = phase;
+  message.state = state == uamc::TaskState::Finish ? Msg::STATE_FINISH :
+    state == uamc::TaskState::Fault ? Msg::STATE_FAULT :
+    state == uamc::TaskState::Hold ? Msg::STATE_HOLD : Msg::STATE_TRAVEL;
+  message.hold = state != uamc::TaskState::Travel;
+  message.progress_m = progress_m;
+  message.reason = reason;
+  return message;
+}
 
 // The one publisher of `/mission/task_state` and `/mission/decision_record` for every task. It
 // owns the epoch, so a record and the state of the same tick always carry the same one: a new

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include "uamc_mission/bypass.hpp"
+#include "uamc_mission/bypass_departure.hpp"
 
 namespace uamc
 {
@@ -234,5 +235,33 @@ TEST(BypassReference, AMirroredLaneAlignmentGivesAMirroredRightPass)
   ASSERT_TRUE(expected_left && expected_right);
   EXPECT_NEAR(expected_right->center_y_m, -expected_left->center_y_m, 1e-9);
   EXPECT_NEAR(expected_right->yaw_rad, -expected_left->yaw_rad, 1e-9);
+}
+
+// The departure tests the Basic and the route bypass handlers share.
+TEST(BypassDeparture, ContactMustBeAheadAndWithinTheHoldDistancePlusMargin)
+{
+  EXPECT_TRUE(bypass_contact_at_departure(0.5, 0.5));
+  EXPECT_TRUE(bypass_contact_at_departure(0.5 + kBypassDepartureMarginM, 0.5));
+  EXPECT_FALSE(bypass_contact_at_departure(0.5 + kBypassDepartureMarginM + 1e-6, 0.5));
+  EXPECT_FALSE(bypass_contact_at_departure(0.0, 0.5));
+  EXPECT_FALSE(bypass_contact_at_departure(std::nullopt, 0.5));
+  EXPECT_FALSE(bypass_contact_at_departure(std::numeric_limits<double>::quiet_NaN(), 0.5));
+}
+
+TEST(BypassDeparture, ClearOnlyWhenObservedClearSinceTheHoldWithAUsableBypass)
+{
+  const auto clear = [](Coverage coverage, std::int64_t stamp, std::optional<std::int64_t> hold,
+      std::optional<double> length, std::optional<double> steering) {
+      return bypass_clear_to_depart(coverage, stamp, hold, length, steering);
+    };
+  EXPECT_TRUE(clear(Coverage::Clear, 100, 100, 1.0, 0.1));
+  EXPECT_FALSE(clear(Coverage::Clear, 99, 100, 1.0, 0.1));
+  EXPECT_FALSE(clear(Coverage::Clear, 100, std::nullopt, 1.0, 0.1));
+  EXPECT_FALSE(clear(Coverage::Occupied, 100, 100, 1.0, 0.1));
+  EXPECT_FALSE(clear(Coverage::Unknown, 100, 100, 1.0, 0.1));
+  EXPECT_TRUE(clear(Coverage::Clear, 100, 100, kBypassMaxLengthM, 0.0));
+  EXPECT_FALSE(clear(Coverage::Clear, 100, 100, kBypassMaxLengthM + 0.01, 0.0));
+  EXPECT_FALSE(clear(Coverage::Clear, 100, 100, 0.0, 0.0));
+  EXPECT_FALSE(clear(Coverage::Clear, 100, 100, 1.0, std::nullopt));
 }
 }  // namespace uamc
