@@ -439,3 +439,19 @@ and one incremental install is reused across sim modes.
 | Q-8 | Lane evidence on route tasks: sim build now, or after C4 car data? | The car has no route localisation evidence | G7 |
 | Q-9 | Should route tasks read `/local_costmap`, or is it recorded data only? | No reader today | G7 |
 | Q-10 | Event dates and year (Brief pp. 4–5: 16–18 December, no year), and the map-comparison result (answered: no mismatch). | If the event is 16–18 December 2026, these groups compete with U4 and A6-phys for the same days. | Order of everything |
+
+### Answers recorded 2026-12-13
+
+- **Q-10:** the event is 16–18 December 2026. The car has not yet driven
+  itself (U4 and A6-phys Phase B open), and only Qualification launches on the
+  car. No group G0–G8 changes what the car can do at the event. The order
+  between these groups and the car work is the next discussion item.
+- **Q-2:** commit at the stop point (G1 unblocked).
+- **Q-1:** stop at every crosswalk, then go on a fresh clear view. This is
+  the Brief's reading, recorded with its evidence in the
+  [decisions log](../../wiki/2026-12-10-increment-03-decisions.md#implementation-log).
+  D-5 then has one rule: route crosswalks use `YieldHandler` with
+  `full_stop`. This adds a behaviour change to G7 (D-5), with checks
+  `intermediate` all cases and `crosswalk` scorer verdicts updated to expect
+  a stop. New open item: a pedestrian waiting beside the crossing.
+- **Q-3 to Q-9:** open, to discuss.
