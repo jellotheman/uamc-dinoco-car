@@ -178,6 +178,7 @@ def test_authority_reads_the_vehicle_links_backend_and_the_cars_limits(physical)
     assert authority['remappings'] == [('/sim/backend', '/physical/backend')]
     parameters = authority['parameters'][0]
     assert parameters['max_steering'] == 0.374 and parameters['max_speed'] == 0.17
+    assert parameters['control_period_ms'] == 50
     assert parameters['wheelbase'] == 0.232
     assert parameters['session_id'] == settings['session_id']
     limits = yaml.safe_load((BRINGUP / 'config/practice_limits.yaml').read_text())

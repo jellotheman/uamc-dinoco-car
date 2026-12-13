@@ -448,6 +448,9 @@ def build_nodes(settings, *, settings_path, bag, record_dir, make_node, owner_pr
             # vehicle's. Both come from the same adapter, so one remap binds it.
             extra['remappings'] = [('/sim/backend', BACKEND_STATUS_TOPIC)]
         node_parameters = [parameters]
+        if executable == 'motion_authority':
+            # Match the 20 Hz drive cadence verified on the ESP32 during T8/T10.
+            node_parameters = [{**parameters, 'control_period_ms': 50}]
         if executable == 'practice_mission':
             node_parameters = [{
                 **parameters, 'required_diagnostics': list(REQUIRED_DIAGNOSTICS),

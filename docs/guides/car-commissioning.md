@@ -330,7 +330,11 @@ about 16 cm tall in the lane near the far end.
 camera file is an approximate pinhole model (simulator 1.5 rad horizontal field
 of view, no lens distortion), using the existing hand-measured camera mount.
 Lane position and distance may be wrong; use the static lane check below to
-inspect the observation before moving. Transfer the current committed code and calibration
+inspect the observation before moving. The physical authority runs its
+periodic check every 50 ms (20 Hz), matching the T8/T10 command cadence; at
+20 ms the ESP32 sensor loop stalled when processing valid drive commands. Stop
+and cancellation still publish neutral immediately. Periodic obstacle and
+stale-input checks may occur up to 30 ms later than at the 20 ms setting. Transfer the current committed code and calibration
 to the Pi, rebuild `uamc_bringup`, and run `./scripts/pi-setup.sh --check-only`.
 The physical launch refuses missing calibrations. Check the car's actual installed
 revision and firmware; do not assume the Pi has the laptop's changes.

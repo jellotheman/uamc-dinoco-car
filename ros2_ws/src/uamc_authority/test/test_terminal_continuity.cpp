@@ -112,6 +112,7 @@ protected:
     Scan scan;
   };
 
+  virtual int64_t control_period_ms() const {return 20;}
   virtual double standstill_dwell() const {return 0.20;}
   virtual double command_timeout() const {return 0.20;}
   virtual double sensor_timeout() const {return 0.15;}
@@ -135,7 +136,7 @@ protected:
       {"session_id", "test_session"},
       {"wheelbase", 0.232}, {"max_steering", 0.5}, {"footprint_front", 0.30}, {"footprint_rear", 0.10},
       {"footprint_half_width", 0.125}, {"standstill_dwell_s", standstill_dwell()},
-      {"command_timeout_s", command_timeout()},
+      {"command_timeout_s", command_timeout()}, {"control_period_ms", control_period_ms()},
       {"sensor_timeout_s", sensor_timeout()}, {"use_sim_time", use_sim_clock()},
       {"task", signal_task() ? "signal_junction" : parking_task() ? "parking" :
         basic_task() ? "basic_heat" : "obstacle_stop"},
@@ -1667,6 +1668,32 @@ TEST_F(RunPhaseStateMachine, RetainedResultSurvivesResetArmAndStopWithoutRun)
   EXPECT_EQ(status_.revoked_run_id, "retained_run_2");
   EXPECT_EQ(status_.revoked_outcome, Outcome::CANCELLED);
   EXPECT_EQ(status_.revoked_reason, "Action cancellation");
+}
+
+class PhysicalCadence : public RunPhaseStateMachine
+{
+protected:
+  int64_t control_period_ms() const override {return 50;}
+};
+
+TEST_F(PhysicalCadence, OperatorStopPublishesNeutralWithoutWaitingForPeriodicTick)
+{
+  wait_until_ready();
+  const auto arm = arm_cmd(status_.revision);
+  ASSERT_TRUE(arm.accepted) << arm.reason;
+  ASSERT_TRUE(register_cmd(arm.arm_id, "physical_stop").accepted);
+  for (int i = 0; i < 8 && (!status_.permitted || authorized_log_.back().command.drive.speed <= 0.0); ++i) {
+    publish_readiness();
+    publish_run_step(arm.arm_id, "physical_stop", false, 0.20, 0.25, Assessment::CLEAR);
+    wait_for_next_status();
+  }
+  ASSERT_GT(authorized_log_.back().command.drive.speed, 0.0);
+  const size_t before = authorized_log_.size();
+  ASSERT_TRUE(stop_cmd().accepted);
+  executor_->spin_some();
+  ASSERT_GT(authorized_log_.size(), before);
+  EXPECT_DOUBLE_EQ(authorized_log_.back().command.drive.speed, 0.0);
+  EXPECT_FALSE(status_.permitted);
 }
 
 TEST_F(RunPhaseStateMachine, NeutralDriveIsPublishedImmediatelyOnTerminationAndDriveTransitions)

@@ -16,6 +16,10 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
 : Node("motion_authority", options)
 {
   session_id_ = declare_parameter("session_id", std::string{});
+  const auto control_period_ms = declare_parameter<int64_t>("control_period_ms", 20);
+  if (control_period_ms < 20 || control_period_ms > 50) {
+    throw std::invalid_argument("control_period_ms must be between 20 and 50");
+  }
   max_speed_ = declare_parameter("max_speed", 0.24);
   max_steering_ = declare_parameter<double>("max_steering");
   acceleration_ = declare_parameter("max_acceleration", 0.55);
@@ -210,7 +214,7 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
   jump.min_backward.nanoseconds = -1;
   clock_jump_ = get_clock()->create_jump_callback(
     nullptr, [this](const rcl_time_jump_t &) {clock_reset_ = true;}, jump);
-  timer_ = create_wall_timer(20ms, [this]() {tick();});
+  timer_ = create_wall_timer(std::chrono::milliseconds(control_period_ms), [this]() {tick();});
 }
 
 std::string MotionAuthority::current_arm_id() const
