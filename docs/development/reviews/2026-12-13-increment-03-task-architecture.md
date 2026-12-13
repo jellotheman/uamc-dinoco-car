@@ -402,3 +402,119 @@ images: `~/.local/state/uamc/rewrite-delivery/increment-03-evidence/T12-obstruct
   keeps it. No mission, authority or tracker code subscribes to it. The RPP host builds its own costmap
   with no layers (`nav2_controller_tracker.cpp:113-115`). Obstacle stopping comes from authority's
   stopping assessment on the scan. Whether route tasks should use the costmap has no ticket yet.
+
+## 7. Reconciliation at `021837d` (added 2026-12-13)
+
+Added after sections 1 to 6, which stay as written. Inputs: the
+[architecture analysis](2026-12-13-architecture-review-analysis.md) and the
+[competition run walkthrough](2026-12-13-competition-run-walkthrough.md), both
+written at `b007b1f`. Every claim below was re-checked against the source at
+`021837d` on `inc3-stage-c`. `git diff b007b1f 021837d -- ros2_ws scripts` is
+empty, so the analysis's line numbers still hold. Source and simulation
+evidence only; nothing here is physical evidence.
+
+### 7.1 Section 4 superseded
+
+Section 4 described T12 before it closed. Its three items now read:
+
+| Section 4 item | Status at `021837d` | Evidence |
+| --- | --- | --- |
+| Stop sign | **Superseded: done in sim.** Route `kind: stop` lines with a conflict zone and a full stop (`6604499`), mirrored for keep-left (`e2c6871`), scored as `route_stop_line`. | `practice_mission.cpp:140-141, 396-399, 423`; `yield_handler.cpp:40-50`; [stage C close](../handoffs/2026-12-13-increment-03-stage-c-close.md) §1 |
+| Static obstruction | **Superseded: done in sim.** `RouteBypassHandler` and `RouteObstruction` (`6ae8d78`, `b6843de`, `54bf2dc`); Intermediate lists `bypass` (`task_definition.cpp:124-126`). One `intermediate --cases nominal` passed at `54bf2dc`. | Stage C close §1 |
+| Red-light hold before the crosswalk | **Partly superseded.** The upstream hold works in the nominal run. The permission-loss transition in the last paragraph of section 4 is **still present** (7.2). | `signal_handler.cpp:61-79` |
+
+The "Open" labels and the uncommitted-code notes in section 4 are therefore
+superseded. The stage C close note lists the checks the user skipped at
+close (code review, clean rebuild, per-mode sims after `2e775f0`, replay,
+real-detector run). They are still not run.
+
+### 7.2 Signal permission-loss: confirmed
+
+`SignalHandler` sets `entered_` only when the front reaches the signal line
+itself: `input.along_track_m + footprint_front_m_ >= line_.route_s_m`
+(`signal_handler.cpp:61-65`). Mission moves the stop point short of the
+crosswalk with `hold_short_m`, but keeps `route_s_m` at the line
+(`stop_target.cpp:56-72`, `practice_mission.cpp:377-384`). The handler holds
+whenever `!entered_ && !permitted && distance <= stop_distance`
+(`signal_handler.cpp:73-79`), and the distance is clamped at zero past the
+stop point (`stop_target.cpp:87`). So if green or the clear exit is lost after
+the car passes the crosswalk's near edge and before its front reaches the
+line, the car holds on the crosswalk. `YieldHandler` has the same shape for a
+stop line held short of a crosswalk (`yield_handler.cpp:11-13, 55`): an
+`Occupied` zone clears `released_` (`:36-37`) while `entered_` is still false.
+No unit test or sim case covers this transition.
+
+### 7.3 Corrections to the analysis
+
+1. **D-2: the scorers do not refuse a repeat visit.** The analysis says the
+   scorers "refuse anything other than exactly one". That holds for two
+   *different* matching features. For two passes over the *same* feature
+   the scorers count one: `signal_events.route_binding` tests membership in
+   `set(pairwise(edges))` (`signal_events.py:65-77`), and
+   `roundabout_events.route_entry` tests `entry['edge'] in route`
+   (`roundabout_events.py:56-69`). Mission also binds only the earliest pass
+   (`expected_stop_ahead` keeps the smallest `s`, `stop_target.cpp:31-35`;
+   `signal_handler.cpp:41`, `roundabout_handler.cpp:20`). Both sides silently
+   drop a second pass. A guard must be added to **both** mission and scorer.
+2. **D-6: the steering change has two conditions the analysis does not
+   state.** (a) `drive_route` turns a missing steering into a hold
+   (`practice_mission.cpp:1014-1017`) using the route tracker's
+   `std::optional`. If the published steering becomes the arbiter's, this
+   check must test the steering actually used, or a failed route tracker
+   would drive on the fallback `0.0` passed at `:1008`. (b) Freezing steering
+   during a hold changes every route task's hold, not only Intermediate and
+   parking. Its check must include `signal` and `roundabout`.
+3. **D-6: `live()` is only the first live handler** (`task_runner.hpp:96-97`).
+   Joined steps (`route_steps.cpp:19-20`) put more than one handler in the
+   stack, and the two `dynamic_cast`s (`practice_mission.cpp:959-960,
+   1002-1003`) see only the first. Today the bypass and parking steps carry no
+   `hold_s_m`, so they are never joined to an earlier step. A later step
+   could still be joined to them. A `live_as<T>()` helper must search every
+   live handler, not only the first.
+4. **"The car has no reverse" is a software statement.** The ESP32 firmware
+   accepts a throttle in [-1, 1] and writes `1500 + 300 × throttle` µs
+   (`uamc_firmware/dinoco_esp32/drive_pwm.h:77, 95-107`). The Pi refuses
+   negative speed: `actuator_calibration.cpp:505-506` throws "reverse
+   unsupported". The actuator sweep caps throttle to [0, 0.45]
+   (`uamc_bringup/README.md:454`). The physical launch accepts only tasks
+   whose registry `physical` flag is set, which today is Qualification only
+   (`physical_practice.py:43, 108-116`; `task_definition.cpp:58`). Whether the
+   car's ESC reverses, and how (some hobby ESCs brake before reversing), is
+   unmeasured: car check C1.
+5. **D-5 reader equivalence holds, with one stamp difference.** For Basic's
+   only producer, the LiDAR check sets `meta.valid`, `confidence = 1` and
+   `coverage` 0 or 1 (`stopping_assessment.cpp:200-211`), so
+   `zone_observation` (`signal_observations.hpp:20-49`) and Basic's cast
+   (`basic_course.cpp:315-324`) give the same coverage. They differ in the
+   stamp: Basic stamps an `Unknown` zone, `zone_observation` leaves it at 0.
+   Basic's `clear_after_hold` reads the stamp only for `Clear`
+   (`basic_handlers.cpp:23-27`). A unit case must pin that.
+6. **D-7 confirmed, with the manifest values.** The launch always passes the
+   manifest's start (`practice.launch.py:609`; `localize_sim.launch.py:61`),
+   so the registry `start_id` fallback (`course_matcher_node.cpp:64-73`) never
+   runs. The manifest starts are `start_route`, `start_ring_318` and
+   `start_bays` (`course_intermediate.json:22, 31, 38`), the same names as
+   the registry's (`task_definition.cpp:86, 98, 111, 129`).
+7. **D-8: no new package dependency is needed.** Authority already depends
+   on `uamc_course` (`uamc_authority/package.xml:12`). IF-RUN gives the parking
+   finish criteria to mission (`interface-control.md:288-292`), and
+   `/authority/complete_run` asks authority for "current continuous finish
+   proof" (`:476`). Section 3's D-8 still stands.
+
+### 7.4 Section 3 at `021837d`
+
+| Finding | Still true? | Change since section 3 |
+| --- | --- | --- |
+| D-1 | Partly | Joined route groups exist (`9aa8a01`). No standing constraint. |
+| D-2 | Yes | Both sides drop a repeat pass (7.3 item 1). |
+| D-3 | Requirement part closed for REQ-ROUTE-05 in sim | T12 added a duplicate: `RouteBypassHandler` repeats `BypassHandler`'s departure test, 3.0 m cap and 0.10 m margin (`route_bypass.cpp:192-202`, `basic_handlers.cpp:13-16, 256-258`). |
+| D-4 | Yes | Restated in section 6. |
+| D-5 | Yes | A third rule exists: the route stop line's full stop (`yield_handler.cpp:40-50`), which matches Basic's crosswalk semantics. |
+| D-6 | Yes, now three paths | Route bypass steering via `RouteObstruction` and a manual override (`practice_mission.cpp:1002-1012`). Route holds do not freeze steering (`:1024` against `:882`). |
+| D-7 | Yes | Registry `start_id` unused at runtime (7.3 item 6). |
+| D-8 | Yes | — |
+| D-9 | Yes | Route `:1025-1048`, Qualification `:1073-1089`, Basic `basic_course.cpp:573-633`. |
+| D-10 | Yes, grown | `truth_samples` and `car_corners` in `route_events.py:20-29`; `rectangle` and `overlap` in `parking_events.py:22-54`; return tolerance 0.08 m in `score_intermediate:30` against the mission's 0.06 m. |
+| D-11 | Yes | — |
+
+The post-T12 plan carries the dispositions and the refined groups.

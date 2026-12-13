@@ -350,3 +350,92 @@ None of these items changes a ticket's scope by itself. Each needs a decision wi
 | Overhead map paint layer (optional, operator display only) | Draw the committed paint tiles under the graph bands, so the map looks like the camera floor. | User choice; one viewer test. | ☐ |
 
 The map comparison found no track mismatch, so no ticket's evidence is invalidated.
+
+## Update 2026-12-13: reconciliation and refined groups (draft for discussion)
+
+Added at `021837d` on `inc3-stage-c`. Nothing above is deleted. Superseded
+lines are listed here and stay in place.
+
+**Superseded above.**
+
+- The status line ("T12 fixes are underway", snapshot `10e604e`). T12
+  closed in sim on the user's reduced gate at `54bf2dc`. `increment-3` is at
+  `933a8d6`, an ancestor of `021837d`.
+- Checkpoint row "T12 closeout": filled in by the
+  [stage C close](../handoffs/2026-12-13-increment-03-stage-c-close.md).
+  Branch `inc3-stage-c`, tested commit `54bf2dc`, one `intermediate --cases
+  nominal` pass, `test-scorer-compat.sh` 13 of 13. The skipped checks are
+  listed in that note's §2.
+- Checkpoint row "Review reconciliation": done as section 7 of the
+  [review](../reviews/2026-12-13-increment-03-task-architecture.md#7-reconciliation-at-021837d-added-2026-12-13).
+- AR4's dependency on AR2 "for resolved event scoring". T12's scoring exists
+  without AR2 (`route_events.py`, `score_intermediate`).
+
+**Sources.** The [analysis](../reviews/2026-12-13-architecture-review-analysis.md)
+proposed groups A to E and five deferrals. The user does not accept deferral
+by default. Each deferral below is a question with its requirement, not a
+decision. Section 7.3 of the review lists five corrections to the analysis;
+the groups below include them.
+
+### How the plan is made not to fail
+
+These rules apply to every group. The guarantee comes from them, not from
+hoping each change works.
+
+1. **Green start.** A group starts only from a commit where its own check
+   passed. G0 makes that first commit.
+2. **Proof chosen by kind of change.** A behaviour-neutral group (a move,
+   merge or table) is proven by an *identity check*. The identity check is
+   written and passing **before** the edit and must pass unchanged after it.
+   Examples: a byte-identical rescore of a saved recording, or a
+   characterisation test of today's output. A behaviour-changing group
+   starts with a failing test that shows the old behaviour. It is then proven
+   by that test passing and by the named sim cases.
+3. **One group, one commit series, one revert.** Each group is a contiguous
+   series of local commits on its own base. Groups that edit the same file
+   run one after another, never in parallel.
+4. **Stated fallback.** If a group's check fails, run the failing case alone
+   once to tell load from a real failure. If it is real and not fixed within
+   the group, revert the group's commits. The finding then becomes a
+   recorded ticket and the next group starts from the same green base.
+   Because of rule 3, a failed group cannot leave the branch broken.
+5. **No group waits silently on a decision.** A group whose design needs a
+   user decision is marked *blocked on Q-n* and does not start until the
+   answer is recorded in the decisions log.
+6. **Data-gated features.** A new runtime feature (speed zone, repeat visit,
+   lane source) activates only when the course or task data declares it.
+   Existing tasks then run the old path by construction. The regression
+   check proves this for each task.
+
+### Groups, in order
+
+Size: S is under a day, M is 1 to 3 days. Checks use the cheapest rung of
+the [sim feedback ladder](../../wiki/2026-12-13-sim-feedback-speed.md) first,
+and one incremental install is reused across sim modes.
+
+| # | Group | D / AR | Kind | Check (pass criterion) | Fallback | After |
+| --- | --- | --- | --- | --- | --- | --- |
+| G0 | **Baseline.** Run the checks skipped at stage close: clean `test-ros.sh`; on that install, `test-sim.sh qual`, `basic`, `signal`, `roundabout`, `parking`, `intermediate`. Save each recording and rescore each one to a baseline `score.json`. | AR0, stage C close §2 | Evidence | Every case passes, or a failure reproduces when run alone. | A real failure becomes its own diagnose ticket. It runs first if a later group touches the failing path; other groups go ahead. | — |
+| G1 | **Signal and stop-line permission loss.** Unit test first: permitted at the stop point, past it, permission lost before the line. Then the fix chosen in Q-2. | review 7.2 (safety) | Behaviour | New unit cases pass. `signal` all cases and `intermediate nominal` pass. | Revert. Then rule out the case in data: the overlay places no hold short of a crosswalk on the scored route. | G0, Q-2 |
+| G2 | **Scorer consolidation.** Move `truth_samples`, `car_corners`, `rectangle` and `overlap` to `scorer_core.py`. Record the crosswalk release window, bypass numbers and the return tolerance in the session settings; scorers read them, falling back to constants for old recordings. | D-10; AR4 and AR6 scorer parts | Neutral | Rescoring each G0 recording gives byte-identical `score.json`. Scorer pytest passes. `test-scorer-compat.sh` passes if `basic_events.py` or `practice_events.py` changed. | Revert (no runtime effect). | G0, Q-6 for the tolerance value |
+| G3 | **Launch setup by table.** Characterisation test first: the effective start, route, bay, matcher gap and observer case for every task and case, from today's launch. Then one table per task, a `route` flag from `tasks.json`, `parking_bay` and `dead_reckoning_after_m` in the manifest's per-task block, the registry `start_id` as the default with the manifest able to override it, and the stale comment at `practice.launch.py:600-602` fixed. | D-7; AR1 | Neutral | The characterisation test passes unchanged. Bringup launch tests and `test-sim.sh course` pass. | Revert. | G0; parallel with G2 (different files) |
+| G4 | **Mission moves with no behaviour change.** (a) Route types to `route_evidence.hpp`; drop the unused `RouteEvidence.stop_line_m`; route binders into one file. (b) One `TaskState` base helper and `phase_id` documented in `TaskState.msg` comments. (c) Basic reads zones through `zone_observation`, with a unit case pinning the `Unknown` stamp (review 7.3 item 5). (d) One shared bypass-departure test and speed constants. (e) `TaskRunner::live_as<T>()` searching every live handler (7.3 item 3). | D-3, D-5 reader, D-9, D-11, D-6 part; AR4 trimmed | Neutral | Mission and authority unit tests and `mission_authority_contract_test` pass. Final-batch `qual`, `basic`, `intermediate` rescores match G0 within the scorer's own verdicts. | Revert per item: each lettered item is its own commit. | G1 (same files) |
+| G5 | **Repeat visits.** Guard now in mission and scorer (review 7.3 item 1). A unit case for each route task's real route shows that no guard trips. Full per-visit binding is Q-3. | D-2; AR2 | Behaviour on new data only | Guard unit cases pass on a two-pass fixture route. Current routes are unchanged (unit case). | Revert. | G4 |
+| G6 | **One steering choice for route tasks.** Publish the arbiter's steering with the hold freeze; delete the override at `practice_mission.cpp:1009-1012`; keep "no usable steering means hold" on the steering actually used (7.3 item 2). The full maneuver-reference seam is Q-4. | D-6; AR3 | Behaviour | Unit test first for the freeze and the no-steering hold. Then `intermediate nominal`, `parking`, `signal` and `roundabout` pass. | Revert. Holds keep today's unfrozen steering, which is the stage C behaviour. | G5 |
+| G7 | **Decision-dependent work.** Each item starts only when its question is answered: speed constraint (Q-5, D-1/AR5), authority bay check (Q-7, D-8/AR6), lane source (Q-8, D-4/AR7/AR8), crosswalk rule (Q-1, D-5), costmap (Q-9). | D-1, D-4, D-5, D-8; AR5–AR8 | Per item | Per item, written when the answer is recorded, under rules 1 to 6. | Per item. | G6 |
+| G8 | **Integrated gate.** Clean `test-ros.sh`; on that install, every `test-sim.sh` mode the groups touched plus `qual` and `basic`; `test-replay.sh --course` (its 75 s limit is shorter than an Intermediate run, so record which run it covers); scorer compatibility if archived scorers changed. Tick the review-finding checklist with commits. | AR9 | Evidence | All pass, or each failure has a reproduced-alone result and a recorded owner. | A failing group is reverted per rule 4. | All groups that ran |
+
+### Questions to settle with the user
+
+| Q | Question | Why it matters | Blocks |
+| --- | --- | --- | --- |
+| Q-1 | Crosswalk rule: must the car stop at a *clear* crosswalk? Basic always stops; route crosswalks go on a fresh clear view. REQ-BASIC-02 allows going on fresh clearance. The Brief penalises "failure to stop for a pedestrian" (p. 6). | One handler or two; D-5 | G7 (D-5) |
+| Q-2 | Signal permission lost between the stop point and the line: commit to entry at the stop point (cross on a late amber or red), or hold where the car is (on the crosswalk)? | Red-light run −10 against stopping on a crossing | G1 |
+| Q-3 | Repeat visits: guard only now, or full per-visit binding now (REQ-COMB-03)? | AR2 size L | G5 full |
+| Q-4 | Maneuver-reference seam now (bypass and parking as two adapters) or with overtake? | AR3 size | G6 full |
+| Q-5 | Speed zones now in sim with a practice zone, or when the organiser's zones arrive (REQ-COMB-02)? | AR5 size L | G7 |
+| Q-6 | Return tolerance after a bypass: one value for mission and scorer (0.06 m or 0.08 m)? | No design basis today | G2 value |
+| Q-7 | Authority bay check now in sim, or before physical parking (IF-RUN :288-292 against :476)? | Physical parking needs reverse first (review 7.3 item 4) | G7 |
+| Q-8 | Lane evidence on route tasks: sim build now, or after C4 car data? | The car has no route localisation evidence | G7 |
+| Q-9 | Should route tasks read `/local_costmap`, or is it recorded data only? | No reader today | G7 |
+| Q-10 | Event dates and year (Brief pp. 4–5: 16–18 December, no year), and the map-comparison result (answered: no mismatch). | If the event is 16–18 December 2026, these groups compete with U4 and A6-phys for the same days. | Order of everything |
