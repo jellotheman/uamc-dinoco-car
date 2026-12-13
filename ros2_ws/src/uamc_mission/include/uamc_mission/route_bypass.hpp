@@ -10,6 +10,7 @@
 #include "uamc_course/reference.hpp"
 #include "uamc_course/snapshot.hpp"
 #include "uamc_mission/bypass.hpp"
+#include "uamc_mission/bypass_departure.hpp"
 #include "uamc_mission/rule_handler.hpp"
 #include "uamc_mission/route_evidence.hpp"
 
@@ -57,8 +58,8 @@ private:
 struct RouteBypassConfig
 {
   double cruise_mps{0.16};
-  double bypass_speed_mps{0.10};
-  double return_speed_mps{0.06};
+  double bypass_speed_mps{kBypassSpeedMps};
+  double return_speed_mps{kBypassReturnSpeedMps};
   // The car holds when the obstruction is this far ahead of its front (Basic's `bypass_hold_distance_m`).
   double hold_distance_m{0.5};
   // The stretch must hold the whole bypass and this much more.
