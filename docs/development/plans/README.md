@@ -31,6 +31,7 @@ When an umbrella plan closes:
 
 | Plan | Purpose |
 | --- | --- |
+| [2026-12-13-post-t12-task-architecture.md](2026-12-13-post-t12-task-architecture.md) | Follow-up to the Increment 3 architecture review, to begin after T12 closeout. Orders routed task setup, maneuvers, concurrent constraints, authority finish and lane evidence by dependency. |
 | [2026-12-10-increment-03-intermediate-heat.md](2026-12-10-increment-03-intermediate-heat.md) | Increment 3 umbrella plan. **Partial (2026-12-11):** stages S and A done in simulation (S3 waits for the Pi), B–D not started. Spikes S1–S3, foundations T1–T6 and the operator course view O1 (course model, reference builder, interfaces T3a and task-neutral authority T3b, behaviour layer, course matcher, course-driven sim with a truth observer), perception T7–T8, capabilities T9–T12, car checks C1–C5. |
 | [2026-12-06-pre-increment-03-physical-navigation.md](2026-12-06-pre-increment-03-physical-navigation.md) | Common checklist and task briefs (`U1–U4`, `A1–A6`) for pre-Increment 3 physical navigation. Partially open (car work only). |
 | [2026-12-08-a3-sensor-bridge.md](2026-12-08-a3-sensor-bridge.md) | Task A3: Pi sensor bridge, physical sensors launch and `/tf_static`, as four tickets. |

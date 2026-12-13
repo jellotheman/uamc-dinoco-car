@@ -1,0 +1,339 @@
+# Post-T12 task architecture plan
+
+**Status (2026-12-13).** Planned follow-up. Stage C T12 fixes are underway.
+The planning snapshot is `inc3-stage-c` at `10e604e`, with the architecture
+review update in the worktree. Use the eventual T12 closeout checkpoint to
+start implementation.
+
+## Goal and starting point
+
+Prepare the routed task stack for the Semifinal's continuous run, speed
+zones and per-event trace (REQ-COMB-01–03). Give the Finale's following and
+overtaking work interfaces it can reuse (REQ-FINAL-01–02). Preserve the
+Qualification, Basic and Intermediate results while those paths evolve.
+The first combined-route proof can use a small simulation fixture with the
+required interactions. The full Semifinal route, moving-traffic perception
+and Finale behavior belong to their heat plans.
+[Architecture review](../reviews/2026-12-13-increment-03-task-architecture.md) ·
+[System requirements](../../design/system-requirements.md)
+
+After T12 closes, record the branch, tested commit and evidence paths below.
+Recheck D-1 and D-3 first. The snapshot already has grouped crosswalk and
+signal steps (`9aa8a01`), route stop-line handling (`6604499`) and a wider
+simulated lamp range (`10e604e`). The stop-sign event, static obstruction
+and upstream signal hold are being addressed in T12. Use the closeout
+evidence to decide what work survives here, especially any route bypass,
+maneuver tracking and scorer changes. Keep the T12 detector, replay and
+other open items with their current owners in the umbrella plan.
+[T12 closeout findings](../reviews/2026-12-13-increment-03-task-architecture.md#4-t12-closeout) ·
+[Increment 3 plan](2026-12-10-increment-03-intermediate-heat.md#stage-c-intermediate-capabilities-sim-provable)
+
+| Checkpoint | Evidence to record | Done |
+| --- | --- | --- |
+| Planning baseline | `inc3-stage-c` at `10e604e`, plus the worktree review. Used to draft the tickets below. | ☑ |
+| T12 closeout | Closeout branch and tested commit, handoff, simulator and replay results, and any open items retained in the umbrella plan. | ☐ |
+| Review reconciliation | T12 changes and evidence mapped to D-1–D-11. Update ticket scope and mark any work proved by the closeout. | ☐ |
+
+## Scope and inherited gates
+
+- **Keep the upgrade incremental.** Reuse the existing course model, task
+  registry, mission runner, tracker, authority and scorer. Start with
+  one runtime consumer of each change, then move the other callers
+  while the old and new paths can still be compared.
+- **Preserve established behavior.** Qualification and Basic keep their
+  run outcomes, authority behavior, speed profiles and archive support.
+  Intermediate keeps the T12 closeout behavior and tolerances unless a
+  ticket specifically changes them with a corresponding regression case.
+  Exercise any change to a recorded format against an older recording
+  and a recording produced by the new code.
+- **Keep motion authority independent.** The mission and arbiter propose
+  motion. Authority retains the final live-input, standstill, stopping
+  and reverse checks. No speed increase or physical actuation work is
+  part of this plan. C1–C5 and the inherited U4 and A6-phys prerequisites
+  stay with the umbrella plan.
+- **Use the existing evidence types.** The combined sim fixture can
+  use truth observations to exercise behavior. A scorer can check
+  the recorded trajectory against independent truth. Perception and
+  physical readiness still use their separate gates.
+
+The scenario table below follows arc42's approach of specifying a situation,
+trigger and measurable response. Record consequential interface choices in
+the existing decisions log with their context, status, choice and consequences.
+[arc42 quality scenarios](https://docs.arc42.org/section-10/#102-quality-scenarios) ·
+[GDS architecture decision guidance](https://gds-way.digital.cabinet-office.gov.uk/standards/architecture-decisions.html)
+
+## Context for implementation
+
+- **Always.** Read the project's required READMEs, the [Increment 3 context
+  packet](2026-12-10-increment-03-intermediate-heat.md#context-ingestion-read-first-in-every-session),
+  the latest [handoff](../handoffs/README.md), the T12 closeout evidence,
+  the architecture review and this plan.
+- **By area.** For route and scoring work, read IF-COURSE, the course and
+  bringup READMEs and T6. For mission and authority, read IF-REFERENCE,
+  IF-STATE and IF-RUN, the package READMEs and the D1/D4 decisions. For
+  crosswalks and lane evidence, add IF-OBSERVATIONS and the perception and
+  localization READMEs. For parking, add D7 and T11. Use the
+  [interface contracts](../../design/interface-control.md) and
+  [decisions log](../../wiki/2026-12-10-increment-03-decisions.md).
+- **History.** Use the review's `ce33c21` baseline and the T12 closeout diff
+  when an older behavior or scorer verdict needs explanation.
+
+## Tickets
+
+Each ticket names its finding, prerequisite and observable done-check.
+Size is for sequencing. **S** is about one focused session, **M** is
+several sessions, and **L** should be split at a reviewable checkpoint
+when the closeout diff shows how much work remains.
+
+| # | Ticket and owners | Finding or requirement | Depends on | Done when | Size | Done |
+| --- | --- | --- | --- | --- | --- | --- |
+| **AR0** | **Pin the closeout and reconcile the review.** Read the T12 commit range, handoff, and saved evidence. Map completed bits to the follow-up tickets and pin representative recordings and their verdicts. | T12 baseline, all findings | T12 closeout | Branch and tested commit recorded. Each of the three T12 items has a linked outcome, and the remaining scope of AR1–AR9 reflects the checkout. | S | ☐ |
+| **AR1** | **Resolve the routed task setup once.** `uamc_task`, bringup and course matcher. Give task capabilities and defaults one owner, resolve legitimate scenario overrides, and record the effective start, route, bay and relevant tuning. | D-7, IF-COURSE, REQ-ROUTE-01 | AR0 | Launch tests cover matching start for spawn and matcher, effective route and bay, and invalid or conflicting assignments. Existing route scenarios retain their effective setup. | M | ☐ |
+| **AR2** | **Bind and score every route visit.** Course, mission and bringup. Separate feature identity from its visits and carry the resolved list into recording and scoring. | D-2, D-10, REQ-COMB-03 | AR0 and AR1's resolved setup for launch wiring | A repeated signal and a repeated roundabout bind in order and receive distinct verdicts. Cover an omitted or wrong second visit and the parking cutoff. Older recordings stay readable. | L | ☐ |
+| **AR3** | **Track a common maneuver reference.** Mission and tracking. Start from the post-T12 bypass and parking paths, including frame, direction and validity. | D-6, IF-REFERENCE, REQ-FINAL-02 groundwork | AR0 | Bypass and parking use the same reference interface. Tests preserve holds, single path ownership, missing-reference behavior and the standstill-to-reverse gate. | M | ☐ |
+| **AR4** | **Share routed Basic rule logic where it matches.** Mission, perception and scorers. Keep stop and yield policy explicit and carry over T12 behavior and scored events. | D-3, D-5, D-10, D-11, REQ-BASIC-01–03, REQ-ROUTE-05 | AR0, AR3 for bypass handoff, AR2 for resolved event scoring | One recording covers the required stop, crossing and static bypass. Unavailable evidence and prohibited or blocked passing have explicit verdicts. Basic keeps its prior behavior. | M | ☐ |
+| **AR5** | **Carry a speed constraint across route steps.** Mission, course and scorer. Make one speed-zone example exercise the arbiter and decision trace through a hold and maneuver. | D-1, D-9, REQ-COMB-01–03, REQ-FINAL-01 groundwork | AR2 visit keys, AR3 maneuver interface | Independent speed and position evidence show compliance at entry, across the handoff and at exit. A replay can trace both the applicable constraint and the selected reason. | L | ☐ |
+| **AR6** | **Verify bay finish independently in authority.** Authority, mission and scorer. Evaluate the assigned bay with a current pose and shared finish tolerances. | D-8, D-10, IF-RUN, REQ-ROUTE-04 | AR1 bay assignment | Correct bay and pose complete after dwell. Wrong bay, pose outside tolerance, stale pose and interrupted dwell refuse completion. Parking and Intermediate run through the new check. | M | ☐ |
+| **AR7** | **Exercise lane evidence and reference handoff in sim.** Localization, mission, perception and authority. Use a painted-to-course transition when a lane steering source is justified. | D-4, D-11, IF-REFERENCE, IF-STATE | AR0 and AR3 for shared reference changes. Use available C3/C4 measurements to choose the vehicle-facing policy. | Lane evidence is qualified independently of steering selection. A representative handoff and stale input have documented simulated outcomes. | M | ☐ |
+| **AR8** | **Qualify lane evidence on the car.** Use the existing C4 drive and C3 observations to validate the assumptions behind AR7. | D-4, C3/C4 | C4 commissioning and user go-ahead. AR7 for validating any new source handoff. | Record lateral and heading error, correction behavior, and any reference handoff on the car. Record what remains provisional. | Car | ☐ |
+| **AR9** | **Review and verify the integrated simulator change.** Use a clean build and one shared combined-route recording for behavior, scoring and replay. | D-1–D-11 disposition, REQ-COMB-01–03 groundwork | AR1–AR7 in the agreed sim scope | Run the integration checklist, record tested commit and evidence, and carry forward the vehicle and heat-specific work. | M | ☐ |
+
+### Definition of done (every ticket)
+
+1. Check the ticket's assumptions against AR0 and start from the smallest
+   fixture that could prove the change. When behavior changes, capture the
+   failure or old behavior before editing, then exercise the normal entry
+   point after editing.
+2. Run the ticket's focused unit, launch, scorer or sim cases. For changes
+   to evidence age, frame, run identity or release, include a case that
+   rejects stale, wrong or missing input.
+3. Document changed interfaces, defaults and failure behavior at the owner.
+   Record and replay any added topic. If a recorded payload changes, show
+   the compatibility path with a fixture from the closeout baseline.
+4. Record the check results, tested commit and evidence path with the
+   ticket. For an architectural choice, add a dated note to the decisions
+   log describing the choice and its consequences. Tick a ticket with
+   the commit or evidence that proves its done-check.
+
+## Order
+
+| Work | Ordering and handoff |
+| --- | --- |
+| Start | **AR0 → AR1 and AR2.** Use a minimal two-pass fixture early in AR2. Hook it to launch once the resolved task settings exist. |
+| Maneuvers and routed rules | **AR0 → AR3 → AR4.** AR3 can start with the actual T12 paths while the planned visit format is being settled. Wire AR4 scoring to AR2 as soon as it can identify the affected visits. |
+| Semifinal composition | **AR2 + AR3 → AR5.** Add one speed zone over a hold and maneuver handoff. Reuse that recording for event trace, playback and back-to-back run checks. |
+| Parking authority | **AR1 → AR6.** Use the same resolved bay assignment and keep this reviewable on its own. |
+| Lane evidence | **AR7 → AR8** for final handoff validation. Feed earlier C3/C4 observations into AR7 when available. Sim integration can finish while venue evidence is pending. |
+| Closeout | **AR1–AR7 → AR9** for the agreed sim scope. Record AR8 with C4. Carry forward any work that still needs the car or an actual later-heat rule. |
+
+## Design and implementation notes
+
+### AR1–AR2 · Routed task setup and feature visits
+
+**D-2, D-7 and the binding part of D-10.** Start with two visits to the same
+signal or roundabout feature in a small test route. Extend the existing
+per-pass binding pattern from crosswalks and T12 stop lines. Give each
+occurrence a stable key from its feature ID and route visit, with route
+position and only the data the handler and scorer need. Add stop lines,
+crosswalks and the parking cutoff to the same resolved event list as each
+consumer is wired in.
+
+Use `uamc_task` for task capabilities and default start IDs. Resolve
+scenario route, start overrides, bay and relevant tuning once during
+bringup and record the effective values. Use the same start for spawning
+and localization. Keep pose geometry in the course overlay and case
+schedules in simulation. Replace the special cases in `ROUTE_TASKS` as
+the equivalent resolved fields take over. Export the bindings with the
+planned route for the scorers to select events. Scorers still judge each
+event from independent truth and retain an input path for older recordings.
+Record the effective crosswalk release window if scoring consumes it, so
+mission and scorer use the same declared value.
+
+**Done.** Existing launch cases resolve their expected route, start and
+bay. Missing or ambiguous bindings give a clear diagnostic. A repeated
+feature creates ordered, distinct mission steps and distinct scored
+verdicts. A scorer fixture catches a missed or wrong second pass. Test
+cutoff behavior at parking and regress the one-pass fixtures and archive
+compatibility where the legacy scorers are touched.
+
+### AR3–AR4 · Maneuver tracking and routed Basic behavior
+
+**D-3, D-5, D-6 and the stop-target part of D-11.** Check the T12 route
+bypass first. Use its actual path and the parking path as the two callers
+of one maneuver reference interface. Carry reference, frame, direction
+and validity to the existing tracking seam. Have the arbiter select at
+most one path owner while all active speed caps and holds still apply.
+Preserve live bypass clearance checks, parking's bay-frame tracking and
+the existing standstill and reverse gate. Stop on an unavailable required
+reference and record the reason.
+
+Use the existing stop target and zone evidence types to share the rule
+logic reached by real callers. Preserve the Basic and route crosswalk
+policies as explicit settings while the applicable competition rule is
+unconfirmed. Test the distinct release behavior through one rule
+interface if it can express both. Reuse zone parsing and scorer checks
+where coverage, freshness and boundary semantics match. Select the
+routed task's terminal event through its finish rule. Preserve standalone
+Qualification and Basic adapters and archive contracts. Move route
+evidence out of the signal header when another handler needs it.
+
+**Done.** One run exercises a stop-line release, a crosswalk and a legal
+route bypass with a return to the lawful lane. Prohibited passing, blocked
+return or lost evidence produces a hold or an explained early result.
+Standalone Basic retains its stop and crossing behavior. Parking still
+tracks its reverse plan, respects direction changes at standstill and
+holds for an unavailable bay. Add focused tests for the changed path
+handoffs and run their simulation cases.
+
+### AR5 · Concurrent constraints and trace
+
+**D-1 and D-9.** Use a speed zone overlapping a signal or a bypass as
+the first consumer. Extend `TaskRunner` so an applicable range constraint
+can contribute across sequenced groups. Reuse the arbiter's minimum cap,
+strongest hold and single path owner rules. Use the route cursor for zone
+entry and exit and define behavior for unavailable or corrected progress.
+Use `DecisionRecord` for concurrent proposals and reasons, and the
+resolved visit keys from AR2 to correlate verdicts. Keep `TaskState`
+as the selected handler and phase used by the authority join. Extend the
+existing publisher for common fields needed by the trace, preserving
+Basic's numeric phases and epoch semantics. Use the existing message fields
+where they carry the trace, and version recorded data if a format change
+is needed.
+
+**Done.** A cap applies at zone entry, survives a hold and maneuver
+handoff, and clears after exit. A stale route position or a correction
+across the boundary cannot clear an applicable cap early. An independent
+scorer verifies speed and position. The recording distinguishes repeated
+passes, shows the winning constraint and preserves a single run identity
+and result across holds and back-to-back starts. Use the same constraint
+interface for following when Increment 5 has a qualified observation.
+
+### AR6 · Independent bay finish
+
+**D-8 and the geometry part of D-10.** Give authority the resolved bay
+assignment and a current full pose in a frame where it can check the bay.
+Use the shared bay finish tolerances. Route distance alone cannot verify
+lateral position or heading. Have authority compute its own finish
+verdict while keeping its existing joined evidence, zero command and
+standstill dwell. Mission still owns approach and parking behavior. Keep
+scorer truth independent. Move a shared scorer geometry primitive when
+parking and crosswalk callers can preserve their touching-edge semantics
+with explicit tests.
+
+**Done.** Authority accepts completion for the correct bay within
+tolerance after measured standstill and refuses wrong bay, out-of-band
+position or heading, missing or stale pose and interrupted dwell. Run
+parking and Intermediate cases. Use this check before physical parking,
+alongside the existing C1/C2 commissioning gates.
+
+### AR7–AR8 · Lane evidence on a route
+
+**D-4 and the remaining D-11 items.** Keep lane-derived lateral and heading
+correction distinct from choosing an active steering reference. Use the
+C4 route evidence and C3 marking observations to identify where lane
+evidence is usable. If the route needs a lane-derived steering reference,
+add one painted-segment example with a transition to a course-only
+junction and back. Bind source selection and freshness through the
+existing reference and authority interfaces. Exercise changes to the
+stop-target inputs here only if the selected route source provides the
+needed camera evidence. Keep the standalone sim route driver for matcher
+coverage while it has that caller.
+
+**Done.** Simulation covers the painted-to-course handoff and a stale or
+missing lane observation with its expected hold or qualified fallback.
+C4 records lateral and heading error, localization corrections and
+reference behavior before this is claimed for the car. Confirm the camera
+stop-distance input and retire any displaced adapter only after its
+replacement is exercised.
+
+## Decisions to settle during the tickets
+
+Record each decision with the chosen rule or interface, the evidence
+that changed the choice, and the effect on existing callers. Use the
+proposed direction to start the smallest experiment.
+
+| Decision | Proposed direction | Settle with | Done |
+| --- | --- | --- | --- |
+| Effective task settings and visit identity | Keep capabilities and defaults in the task registry, poses in the overlay and scenario overrides at bringup. Scope visit identity to the bound route and bind repeated visits explicitly. | AR1/AR2 launch and two-pass fixtures. Check how an older recording without resolved visits is scored. | ☐ |
+| Maneuver reference and failure behavior | Use the actual bypass and bay requests to decide the reference payload and when tracking failure withdraws motion. Preserve independent authority and the existing hold and reverse rules. | AR3 tests for a prospective path, active path, and disappearance of the required path. | ☐ |
+| Clear-crosswalk release | Preserve the Basic full stop and routed yield rules while the competition rule is unresolved. Share clearance interpretation only for inputs with the same observation semantics. | AR4 behavior tests for occupied, uncertain and clear cases. Record the applicable organizer rule if confirmed. | ☐ |
+| Constraint lifetime and recorded state | Retain the selected handler and epoch contract. Record each applicable constraint and correlate events with their visit keys. Decide how route corrections affect activation and release. | AR5 hold, handoff, stale-progress and replay evidence. | ☐ |
+| Bay finish pose source | Use the assigned bay, a fresh frame-qualified full pose and shared tolerances. Make the authority's verdict independent of the mission decision, including its own dwell check. | AR6 tests for frame and age, wrong bay or pose, and a broken dwell. | ☐ |
+| Lane observations and steering source | Choose lane-derived localization corrections and active steering independently. Make any steering handoff explicit per segment with a qualified fallback or hold. | AR7 simulation and C3/C4 evidence in AR8. | ☐ |
+
+## Acceptance scenarios
+
+Use deterministic tests for route and rule edges. Use Gazebo for interactions
+that depend on the driven trajectory, and replay for recorded state and
+verdicts. Record selected speeds, tolerances and source timeouts from
+the tested profile alongside each run.
+
+| Ticket | Situation and trigger | Observable response | Evidence |
+| --- | --- | --- | --- |
+| AR1–AR2 | A scenario overrides the default start and visits the same controlled feature twice. | Spawn and matcher use the same effective start. Mission and scorer agree on two ordered visits. Replacing or omitting the second yields a second-visit failure. A later feature beyond the task finish is outside the event list. | Launch integration test, route and scorer fixtures, saved effective settings. |
+| AR3–AR4 | A routed run clears one intersection and one crossing, then reaches a permitted obstruction. Replay variants with an occupied crossing, prohibited bypass and loss of clearance on return. | A full stop is visible before the stop line and release follows clearance. The legal bypass returns without contact. Every refused branch shows a hold or an explained early result, with no unsafe departure or return. Standalone Basic keeps its established outcomes. | Handler tests and combined simulation trace with scorer verdicts. |
+| AR5 | A speed zone starts before a signal hold and continues across a maneuver. Route progress then goes stale or corrects near the exit. | Speed meets the declared limit and tolerance through zone entry, restart and maneuver. An uncertain exit cannot clear the applicable cap. The record explains the dominant hold or cap and shows one result per run in two back-to-back starts. | Arbiter or runner tests, independent speed/position score and isolated replay. Include another valid phase or placement. |
+| AR6 | Mission requests finish with an in-band pose, then test a pose outside the position or heading tolerance, a different bay, stale or untransformable pose and motion during dwell. | Only the in-band, current pose at the assigned bay with continuous measured standstill gives completion. Invalid evidence interrupts qualification and leaves a reason. | Authority contract tests, parking cases and Intermediate recording. |
+| AR7–AR8 | Paint ends at a course-only movement and resumes afterward. Exercise missing or stale lane data and route localization loss. | During the handoff, the recorded source and authority state agree. The vehicle holds or uses the declared qualified fallback. Report lateral/heading error and correction behavior separately from steering choice. | Sim reference and launch tests, route recording with injected odometry error, then the C4 vehicle record. |
+| AR9 | Re-run representative Qualification, Basic and route tasks using the integrated change. | Baseline outcomes match. Any intended change is tied to a ticket and a test. Current and retained recordings decode with the expected state and scorer verdicts. | Clean Jazzy gate, applicable sim modes and replay, with archive compatibility where applicable. |
+
+## Risks and limits of simulation
+
+| Risk | Check early | Work that still needs evidence |
+| --- | --- | --- |
+| Route setup or scoring drifts during migration | Compare effective settings and event lists against the AR0 baseline before replacing a launch branch. Score a current recording and a retained one. | The final Semifinal route and repeat-visit count belong to its heat plan. |
+| Independent rules compete for motion | Exercise overlapping signal, speed cap and maneuver with injected time. Use the recorded reason and approved command to diagnose handoffs. | Actual moving traffic, following gaps and overtaking remain Increment 5 work. |
+| A shared rule changes a legacy verdict | Pin the legacy conflict-zone and scorer semantics before extracting shared logic. Compare the existing archived outputs when affected. | Official decisions on clear-crosswalk behavior belong in the rules and decision log. |
+| Parking or lane proof depends on a poor pose | Use position and heading as explicit inputs and inject stale data or drift. Compare the independent scored trajectory. | C1/C2 verify reverse and slow speed. C3/C4 verify observations and route state on the car. |
+| Broad suites slow down iteration | Use the smallest reproducing case, cached incremental builds and one combined recording. Repeat a failure when the rerun can distinguish a regression from a known timing issue. | Record the clean integration result and any separate vehicle check. |
+
+## Verification and closeout
+
+- Build incrementally in the implementation worktree and use focused
+  package tests and `test-sim.sh --cases` for the behavior each change
+  touches. Start with deterministic route, handler, authority and scorer
+  fixtures. Reuse those fixtures across successive packages and rerun
+  only the relevant live cases during iteration.
+- Review the integrated diff once against this plan and the baseline.
+  Run one clean `./scripts/test-ros.sh` for the integrated sim packages.
+  Reuse that install with `--install-base` for `test-sim.sh all` plus the
+  affected route modes and the combined-route fixture. Run
+  `test-replay.sh --record` on the combined recording when the recorded
+  event trace or binding lives in the session. Run `test-scorer-compat.sh`
+  for changes to the archived scorers or schemas. Follow the
+  [testing guide](../../guides/testing.md#running-checks-people-and-agents)
+  for logs, test domains and long recording limits.
+- Record tested commit, case results and remaining work against D-1–D-11.
+  Record the vehicle result when C4 is available. Carry the remaining
+  Semifinal and Finale capabilities to the heat plans with their inputs
+  and the tested interfaces they can reuse.
+
+### Integration checklist
+
+| Check | Evidence | Done |
+| --- | --- | --- |
+| Review the implementation since AR0 and address actionable findings. | Review link, fix commits, status of D-1–D-11. | ☐ |
+| Run `./scripts/test-ros.sh` from a clean build. | Tested commit, log, result and reusable install path. | ☐ |
+| Run `./scripts/test-sim.sh all` and the affected route modes on that install. Include the combined case and the repeated-visit fixture. | Qualification and Basic results, route-case verdicts, recording paths, and the combined trace. | ☐ |
+| Run isolated replay on the relevant closed recording. Run scorer compatibility if the archived scorer or schemas changed. | Replay command and verdict, plus archive verdict comparison when applicable. | ☐ |
+| Update the touched package READMEs and system contracts. Record the handoff and open items for the heat plans. | Links to updates and the next checkpoint. | ☐ |
+
+### Review-finding checklist
+
+Tick a finding with its accepted implementation and verification, or link
+the decision and owner for any part carried forward. If the T12 closeout
+already proves a finding, cite that evidence here.
+
+| Finding | Ticket and intended disposition | Done |
+| --- | --- | --- |
+| D-1 · Concurrent rules | AR5 extends grouped activation to a constraint that stays applicable across groups. Following later reuses it. | ☐ |
+| D-2 · Single signal and roundabout binding | AR2 proves separate visits and verdicts. | ☐ |
+| D-3 · Lane-based Basic and Qualification | AR0 checks T12's routed behaviors. AR3/AR4 cover remaining routed capability and preserve standalone tasks. | ☐ |
+| D-4 · Lane evidence and source handoff | AR7 sim and AR8 vehicle validation. | ☐ |
+| D-5 · Different crossing rules, readers and scorers | AR4 records policy and shares the behaviors with matching evidence and semantics. | ☐ |
+| D-6 · Two maneuver tracking paths | AR3 exercises both through one interface. | ☐ |
+| D-7 · Split task setup | AR1 verifies one resolved setup through launch and consumers. | ☐ |
+| D-8 · Bay completion proof | AR6 adds and tests independent authority verification. | ☐ |
+| D-9 · Task-state assembly | AR5 consolidates shared fields as needed and proves event identity and the authority join. | ☐ |
+| D-10 · Repeated bindings and scorer geometry | AR2/AR4/AR6 align relevant binding, rule settings and shared primitives while retaining independent verdicts. | ☐ |
+| D-11 · Route evidence and locality | AR4/AR7 move shared evidence as callers need it, verify any camera stop input, and record the standalone matcher driver's test role. | ☐ |
