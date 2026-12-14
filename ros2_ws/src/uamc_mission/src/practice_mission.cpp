@@ -28,6 +28,8 @@
 #include "uamc_interfaces/msg/signal_observation.hpp"
 #include "uamc_interfaces/msg/zone_observation.hpp"
 #include "uamc_course/course_route.hpp"
+#include "uamc_course/speed_spans.hpp"
+#include "uamc_mission/speed_zone_handler.hpp"
 #include "uamc_mission/crosswalk_route.hpp"
 #include "uamc_mission/maneuver_path.hpp"
 #include "uamc_mission/parking_handler.hpp"
@@ -160,7 +162,7 @@ public:
     tracking_config_.lookahead_m = declare_parameter("lookahead_m", 0.60);
     const auto tracker_class = declare_parameter("tracker", std::string("uamc_tracking/PurePursuitTracker"));
     tracking_config_.parameters_file = declare_parameter("tracker_parameters_file", std::string{});
-    const auto max_speed = declare_parameter("max_speed", 0.24);
+    max_speed_mps_ = declare_parameter("max_speed", 0.24);
     drive_limits_.cruise_speed_mps = declare_parameter("cruise_speed_mps", 0.16);
     tracking_config_.max_steering_rad = declare_parameter<double>("max_steering");
     timeout_ = declare_parameter("sensor_timeout_s", 0.35);
@@ -175,7 +177,7 @@ public:
     drive_limits_.standstill_speed_mps = declare_parameter("standstill_speed_mps", 0.015);
     drive_limits_.standstill_dwell_s = declare_parameter("standstill_dwell_s", 0.45);
     const double positive_limits[] = {
-      tracking_config_.wheelbase_m, tracking_config_.lookahead_m, max_speed,
+      tracking_config_.wheelbase_m, tracking_config_.lookahead_m, max_speed_mps_,
       drive_limits_.cruise_speed_mps, tracking_config_.max_steering_rad, timeout_,
       drive_limits_.stop_near_m, drive_limits_.stop_target_m,
       drive_limits_.stop_far_m, drive_limits_.standstill_speed_mps,
@@ -184,7 +186,7 @@ public:
     if (state_.identity.session_id.empty() ||
       !std::all_of(std::begin(positive_limits), std::end(positive_limits),
         [](double limit) {return std::isfinite(limit) && limit > 0.0;}) ||
-      drive_limits_.cruise_speed_mps > max_speed ||
+      drive_limits_.cruise_speed_mps > max_speed_mps_ ||
       tracking_config_.max_steering_rad >= 1.4 ||
       drive_limits_.stop_target_m <= drive_limits_.stop_near_m ||
       drive_limits_.stop_far_m <= drive_limits_.stop_target_m)
@@ -257,6 +259,7 @@ public:
       // B8: the lane camera steers inside the route's lane spans, for a task that declares it.
       if (task_->has_reference_source(uamc::task::Source::LaneTracker)) {
         lane_spans_ = uamc_course::lane_spans(*route_->course, *route_->path);
+        speed_spans_ = uamc_course::speed_spans(*route_->course, *route_->path);
       }
       if (parking_rules) {
         setup_parking();
@@ -738,6 +741,14 @@ private:
       route_runner_ = std::make_unique<TaskRunner<RouteEvidence>>(
         task_->title, std::move(script), factory, drive_limits_.cruise_speed_mps,
         drive_limits_.standstill_speed_mps, drive_limits_.standstill_dwell_s, std::move(with_previous));
+      // B9 (S-18, AR5): only a route with a limit below cruise gets a standing constraint.
+      if (std::any_of(speed_spans_.begin(), speed_spans_.end(), [&](const auto & span) {
+          return span.speed_mps < drive_limits_.cruise_speed_mps;}))
+      {
+        route_runner_->add_standing(std::make_unique<SpeedZoneHandler>(speed_spans_,
+          SpeedZoneHandler::Config{drive_limits_.cruise_speed_mps, max_speed_mps_,
+            footprint_front_m_, footprint_rear_m_, stop_target_limits_.route_margin_m}));
+      }
     } else {
       qualification_.emplace(drive_limits_, task_->handlers);
     }
@@ -1352,6 +1363,7 @@ private:
   std::vector<BypassStretch> bypass_stretches_;
   // B8: where the lane camera may steer on the route, and which source steers this tick.
   std::vector<uamc_course::LaneSpan> lane_spans_;
+  std::vector<uamc_course::SpeedSpan> speed_spans_;
   LaneSourceLimits lane_limits_;
   uamc::task::Source route_source_{uamc::task::Source::CourseReference};
   std::string route_source_reason_;
@@ -1365,6 +1377,7 @@ private:
   // The reference is padded past the plan's end by this much (the tracker's lookahead).
   double parking_lookahead_m_{0.0};
   std::string route_id_;
+  double max_speed_mps_{0.0};
   double footprint_front_m_{0.0};
   double footprint_rear_m_{0.0};
   double footprint_half_width_m_{0.0};

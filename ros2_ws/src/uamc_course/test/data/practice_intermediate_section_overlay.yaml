@@ -230,5 +230,16 @@ zones:
     rules:
       - {type: speed_limit, params: {speed_mps: "0.5"}}
 
+  # A practice speed zone (B9, Q-5): the bottom road from the T at node 245 past the bypass
+  # stretch, over the sl_bottom_road stop and the bypass, so one Intermediate run holds the cap
+  # through a hold and a maneuver (AR5). Provisional: the arena's zone replaces it (the user knows
+  # where it is; it has a sign). Only the Intermediate route drives these edges.
+  - id: z_bottom_road_speed
+    kind: speed
+    edges: [1279, 1278, 1277, 1276, 1275, 1274, 1273, 1272, 1271, 1270, 1269, 1268, 1267,
+            1266, 1265, 1264, 1263]
+    rules:
+      - {type: speed_limit, params: {speed_mps: "0.12"}}
+
 closures:
   - {id: closure_example, edges: [1257], active: false, reason: "surprise-rule example, off"}

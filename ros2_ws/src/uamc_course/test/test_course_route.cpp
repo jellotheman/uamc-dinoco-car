@@ -1,5 +1,6 @@
 // One route setup for every node (T8f-a, audit finding 3): the parameters, the build, and the
 // refusal to start without the car's minimum radius.
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -122,12 +123,32 @@ TEST(SpeedSpans, TheIntermediateRouteDrivesTheRingZoneOnce)
 {
   const auto route = build_course_route(intermediate_setup(data_path("practice_intermediate_section_overlay.yaml")));
   const auto spans = speed_spans(*route.course, *route.path);
-  ASSERT_EQ(spans.size(), 1U);
-  EXPECT_EQ(spans[0].zone_id, "z_ring_speed");
-  EXPECT_DOUBLE_EQ(spans[0].speed_mps, 0.5);
-  EXPECT_GT(spans[0].begin_s_m, 8.22);
-  EXPECT_LT(spans[0].end_s_m, 17.68);
-  EXPECT_LT(spans[0].begin_s_m, spans[0].end_s_m);
+  const auto ring = std::find_if(spans.begin(), spans.end(), [](const auto & span) {return span.zone_id == "z_ring_speed";});
+  ASSERT_NE(ring, spans.end());
+  EXPECT_DOUBLE_EQ(ring->speed_mps, 0.5);
+  EXPECT_GT(ring->begin_s_m, 8.22);
+  EXPECT_LT(ring->end_s_m, 17.68);
+  EXPECT_LT(ring->begin_s_m, ring->end_s_m);
+}
+
+TEST(SpeedSpans, TheIntermediateRouteHasThePracticeZoneOverTheStopLineAndTheBypass)
+{
+  const auto route = build_course_route(intermediate_setup(data_path("practice_intermediate_section_overlay.yaml")));
+  const auto spans = speed_spans(*route.course, *route.path);
+  ASSERT_EQ(spans.size(), 2U);
+  EXPECT_EQ(spans[1].zone_id, "z_bottom_road_speed");
+  EXPECT_DOUBLE_EQ(spans[1].speed_mps, 0.12);
+  EXPECT_NEAR(spans[1].begin_s_m, 21.06, 0.05);
+  EXPECT_NEAR(spans[1].end_s_m, 27.45, 0.05);
+  EXPECT_LT(spans[1].begin_s_m, 23.13);
+  EXPECT_GT(spans[1].end_s_m, 23.13);
+  for (const auto & span : route.path->spans()) {
+    const auto & edges = route.course->zone_edges("z_bypass_bottom_road");
+    if (std::find(edges.begin(), edges.end(), span.edge) != edges.end()) {
+      EXPECT_LE(spans[1].begin_s_m, span.s_begin);
+      EXPECT_GE(spans[1].end_s_m, span.s_end);
+    }
+  }
 }
 
 TEST(SpeedSpans, TheRoundaboutRouteDrivesOneRingEdge)
@@ -144,7 +165,7 @@ TEST(SpeedSpans, TheRoundaboutRouteDrivesOneRingEdge)
 TEST(SpeedSpans, TheSignalAndParkingRoutesHaveNone)
 {
   auto setup = intermediate_setup(data_path("practice_intermediate_section_overlay.yaml"));
-  setup.start_id = "start_bays"; setup.via = {}; setup.to = "226";
+  setup.start_id = "start_bays"; setup.via = {"230"}; setup.to = "226";
   auto route = build_course_route(setup);
   EXPECT_TRUE(speed_spans(*route.course, *route.path).empty());
   setup.start_id = "start_route"; setup.via = {"56"}; setup.to = "330";
@@ -164,7 +185,8 @@ TEST(SpeedSpans, AChangeOfLimitSplitsARun)
   std::ofstream(path) << yaml;
   const auto route = build_course_route(intermediate_setup(path.string()));
   const auto spans = speed_spans(*route.course, *route.path);
-  ASSERT_EQ(spans.size(), 3U);
+  ASSERT_EQ(spans.size(), 4U);
+  EXPECT_DOUBLE_EQ(spans[3].speed_mps, 0.12);
   EXPECT_DOUBLE_EQ(spans[0].speed_mps, 0.5);
   EXPECT_DOUBLE_EQ(spans[1].speed_mps, 0.3);
   EXPECT_DOUBLE_EQ(spans[2].speed_mps, 0.5);

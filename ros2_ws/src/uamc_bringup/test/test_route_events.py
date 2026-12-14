@@ -472,8 +472,9 @@ def speed_verdict(fn):
 def test_route_speed_spans_follow_the_planned_route():
     from route_fixtures import REAL_ROUTES, route_snapshot
     spans = events.route_speed_spans(route_snapshot(REAL_ROUTES['intermediate']))
-    assert len(spans) == 1 and spans[0][0] == 'z_ring_speed'
-    assert 8.22 < spans[0][1] < spans[0][2] < 17.68
+    assert len(spans) == 2
+    ring = next(span for span in spans if span[0] == 'z_ring_speed')
+    assert 8.22 < ring[1] < ring[2] < 17.68
 
 
 def test_a_car_within_the_speed_limit_passes():

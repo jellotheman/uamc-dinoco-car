@@ -410,7 +410,7 @@ TEST(Overlay, PracticeSectionLoadsAndResolves)
   EXPECT_EQ(overlay.roundabouts[0].entries[2].zone, "z_rb1_ring");   // rb1_entry_318
   EXPECT_EQ(overlay.parking_bays.size(), 3U);  // bay_s2 is the parking task's, between bay_s1 and bay_s3
   EXPECT_EQ(overlay.parking_bays[1].entry, "reverse");
-  ASSERT_EQ(overlay.zones.size(), 14U);  // one per crosswalk, two stop-line conflict areas, the bypass stretch, three lane spans (B8)
+  ASSERT_EQ(overlay.zones.size(), 15U);  // Includes the bottom-road practice speed zone (B9b).
   const auto find_zone = [&](const std::string & id) {
       return std::find_if(overlay.zones.begin(), overlay.zones.end(),
         [&](const auto & zone) {return zone.id == id;});

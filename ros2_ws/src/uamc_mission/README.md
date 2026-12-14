@@ -29,6 +29,11 @@ without action cancellation reports `ABORTED` with a `CANCELLED` result.
 
 ## Route tasks (sim only)
 
+Speed zones (B9, S-18): a route with a `speed` zone below cruise gets a standing `speed_zone` constraint
+that caps from when the front bumper reaches the zone until the rear bumper has left it, across holds
+and maneuvers; it never narrates and never raises the speed. The decision record names it as `cap_owner`
+when it wins.
+
 `signal_junction` and `roundabout` drive the course reference (route progress, not the lane). Both
 run one `TaskRunner<RouteEvidence>`: `SignalHandler` holds at the stop line unless a fresh green and a
 fully observed clear exit say go. The roundabout entry and every route crosswalk share one rule,
