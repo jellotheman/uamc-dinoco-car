@@ -47,6 +47,75 @@ def bus_lane_check(recording, ledger, begin, end):
         overlap(car_corners(recording, sample), polygon) for sample in truth for polygon in polygons))
 
 
+SPEED_TOLERANCE_MPS = 0.03  # provisional, until the Brief or the officials give one
+SPEED_WINDOW_S = 0.2
+
+
+def route_speed_spans(snapshot):
+    """Contiguous speed-limited planned-route runs, in route order, split when the limit changes."""
+    route = snapshot['planned_route']
+    path = route['path']
+    if not path:
+        return []
+    nodes = {str(node['id']): node for node in snapshot['nodes']}
+    edges = {edge['id']: edge for edge in snapshot['edges']}
+    limits = {row['edge']: row['speed_mps'] for row in snapshot.get('speed_limits', [])}
+    spans, at = [], 0
+    for edge_id in route.get('edges', []):
+        edge = edges[edge_id]
+        positions = []
+        for key in ('from', 'to'):
+            node = nodes[str(edge[key])]
+            at = min(range(at, len(path)), key=lambda i: (path[i][0] - node['x']) ** 2 +
+                     (path[i][1] - node['y']) ** 2)
+            positions.append(path[at][3])
+        if edge_id not in limits:
+            continue
+        limit = limits[edge_id]
+        if spans and spans[-1][3] == limit and positions[0] - spans[-1][2] <= 1e-6:
+            spans[-1] = (spans[-1][0], spans[-1][1], positions[1], limit)
+        else:
+            zone = next(z['id'] for z in snapshot['zones'] if z['kind'] == 'speed' and
+                        edge_id in z['edges'] and any(r['type'] == 'speed_limit' and
+                        float(r['params']['speed_mps']) == limit for r in z['rules']))
+            spans.append((zone, positions[0], positions[1], limit))
+    return spans
+
+
+def speed_zone_check(recording, ledger, begin, end):
+    """Judge truth speed over 0.2 s while any part of the footprint is in each speed span."""
+    snapshot = recording.scene['snapshot']
+    spans = route_speed_spans(snapshot)
+    if not spans:
+        return
+    path = snapshot['planned_route']['path']
+    truth = truth_samples(recording, begin, end)
+    profile = recording.settings['profile']
+    speeds = [[] for _ in spans]
+    at, previous = 0, 0
+    for i, sample in enumerate(truth):
+        window = range(max(0, at - 10), min(len(path), at + 40))
+        at = min(window, key=lambda j: (path[j][0] - sample[1]) ** 2 + (path[j][1] - sample[2]) ** 2)
+        while previous + 1 < i and truth[previous + 1][0] <= sample[0] - SPEED_WINDOW_S + 1e-9:
+            previous += 1
+        dt = sample[0] - truth[previous][0]
+        if dt < SPEED_WINDOW_S - 1e-6:
+            continue
+        speed = math.hypot(sample[1] - truth[previous][1], sample[2] - truth[previous][2]) / dt
+        s = path[at][3]
+        for index, (_, first, last, _) in enumerate(spans):
+            if s + profile['footprint_front'] >= first and s - profile['footprint_rear'] <= last:
+                speeds[index].append(speed)
+    visits = {}
+    for (zone, _, _, limit), values in zip(spans, speeds):
+        visits[zone] = visits.get(zone, 0) + 1
+        key = visit_key(zone, visits[zone])
+        maximum = max(values, default=0.0)
+        ledger.metric(key, 'max_speed_mps', maximum)
+        ledger.metric(key, 'speed_limit_mps', limit)
+        ledger.check(key, 'within_speed_limit', bool(values) and maximum <= limit + SPEED_TOLERANCE_MPS)
+
+
 def wheel_points(recording, sample):
     """The four wheel centres (rear axle at the pose, front axle a wheelbase ahead) at a truth sample."""
     profile = recording.settings['profile']

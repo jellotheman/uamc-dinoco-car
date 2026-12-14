@@ -37,6 +37,35 @@ Proposal path(const char * handler, double steering, HandlerKind kind = HandlerK
   return proposal;
 }
 
+TEST(Arbiter, ANonNarratingCapWinsTheCapButNotTheNarrative)
+{
+  Proposal lane; lane.handler = "lane"; lane.phase = "lane_follow";
+  lane.narrative = {"lane_follow", "Lane following"};
+  auto zone = cap("speed_zone", 0.12); zone.narrates = false;
+  const auto result = arbitrate({lane, zone}, 0.16, 0.0);
+  EXPECT_DOUBLE_EQ(result.speed_mps, 0.12);
+  EXPECT_EQ(result.cap_owner, "speed_zone");
+  EXPECT_EQ(result.narrator, "lane");
+  EXPECT_STREQ(result.narrative.reason, "Lane following");
+}
+
+TEST(Arbiter, ANarratingCapStillNarratesBesideALowerNonNarratingCap)
+{
+  auto zone = cap("speed_zone", 0.12); zone.narrates = false;
+  const auto result = arbitrate({cap("bypass", 0.14), zone}, 0.16, 0.0);
+  EXPECT_DOUBLE_EQ(result.speed_mps, 0.12);
+  EXPECT_EQ(result.cap_owner, "speed_zone");
+  EXPECT_EQ(result.narrator, "bypass");
+}
+
+TEST(Arbiter, AHoldOwnerStillNarratesOverANonNarratingCap)
+{
+  auto zone = cap("speed_zone", 0.12); zone.narrates = false;
+  const auto result = arbitrate({hold("stop", HoldDirective::Wait), zone}, 0.16, 0.0);
+  EXPECT_EQ(result.narrator, "stop");
+  EXPECT_EQ(result.cap_owner, "speed_zone");
+}
+
 TEST(Arbiter, NoProposalsIsUncappedLaneDriving)
 {
   const auto result = arbitrate({}, 0.16, 0.05);

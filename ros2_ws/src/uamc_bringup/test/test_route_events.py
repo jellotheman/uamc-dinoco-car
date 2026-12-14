@@ -451,3 +451,50 @@ def test_score_intermediate_lists_every_visit_in_route_order():
         (25.81, 'signal_junction', 'sl_junction_south@2', 2)]
     assert [row[2] for row in scorer.route_visit_events(snapshot, 20.0)] == [
         'cw_junction_south', 'sl_junction_south', 'sl_ring_318', 'sl_junction_north']
+
+# --- Speed zones -------------------------------------------------------------------------------
+def speed_snapshot():
+    return {'nodes': [{'id': 'a', 'x': 0, 'y': 1}, {'id': 'b', 'x': 0, 'y': 3}],
+            'edges': [{'id': 7, 'from': 'a', 'to': 'b'}],
+            'zones': [{'id': 'z_speed', 'kind': 'speed', 'edges': [7], 'rules': [{'type': 'speed_limit', 'params': {'speed_mps': '0.12'}}]}],
+            'speed_limits': [{'edge': 7, 'speed_mps': 0.12}],
+            'planned_route': {'path': ROUTE, 'edges': [7], 'landmarks': []}}
+
+
+def speed_verdict(fn):
+    truth = [pose(k * 0.02, 0, fn(k * 0.02)) for k in range(1501)]
+    rec = recording(truth, **speed_snapshot())
+    ledger = core.Ledger()
+    events.speed_zone_check(rec, ledger, 0, 30)
+    return ledger.verdict()['events']['z_speed']
+
+
+def test_route_speed_spans_follow_the_planned_route():
+    from route_fixtures import REAL_ROUTES, route_snapshot
+    spans = events.route_speed_spans(route_snapshot(REAL_ROUTES['intermediate']))
+    assert len(spans) == 2
+    ring = next(span for span in spans if span[0] == 'z_ring_speed')
+    assert 8.22 < ring[1] < ring[2] < 17.68
+
+
+def test_a_car_within_the_speed_limit_passes():
+    verdict = speed_verdict(lambda t: 0.1 * t)
+    assert verdict['checks']['within_speed_limit']
+    assert verdict['metrics']['max_speed_mps'] == pytest.approx(0.1, abs=0.002)
+
+
+def test_a_car_over_the_speed_limit_anywhere_in_the_zone_fails():
+    verdict = speed_verdict(lambda t: 0.16 * t)
+    assert not verdict['checks']['within_speed_limit']
+
+
+def test_speed_before_the_front_enters_is_not_judged():
+    verdict = speed_verdict(lambda t: 0.16 * t if t < 3.0 else 0.48 + 0.1 * (t - 3.0))
+    assert verdict['checks']['within_speed_limit']
+
+
+def test_a_route_without_speed_zones_records_nothing():
+    rec = recording(drive([(0, 0, 0), (1, 0, 1)]))
+    ledger = core.Ledger()
+    events.speed_zone_check(rec, ledger, 0, 1)
+    assert ledger.verdict()['events'] == {}

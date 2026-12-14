@@ -16,6 +16,7 @@ add_library(uamc_course SHARED
   src/reference.cpp
   src/course_route.cpp
   src/lane_spans.cpp
+  src/speed_spans.cpp
   src/snapshot_json.cpp)
 target_compile_features(uamc_course PUBLIC cxx_std_17)
 target_include_directories(uamc_course PUBLIC

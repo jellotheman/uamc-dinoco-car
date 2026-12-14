@@ -82,6 +82,43 @@ struct FakeRun
   TaskRunner<FakeEvidence> runner;
 };
 
+class StandingHandler : public RuleHandler<FakeEvidence>
+{
+public:
+  const char * id() const override {return "zone";}
+  HandlerKind kind() const override {return HandlerKind::Constraint;}
+  Proposal propose(const HandlerInput &, const FakeEvidence &) override
+  {
+    Proposal p; p.handler = id(); p.speed_cap_mps = 0.1; return p;
+  }
+  bool done() const override {return false;}
+};
+
+TEST(TaskRunner, AStandingHandlerProposesAcrossTheSequence)
+{
+  FakeRun run({"a", "b"});
+  run.runner.add_standing(std::make_unique<StandingHandler>());
+  Proposal adapter; adapter.handler = "adapter";
+  for (int i = 0; i < 3; ++i) {
+    run.now_ns += 100'000'000;
+    const auto tick = run.runner.tick(run.now_ns, std::nullopt, 0.0, FakeEvidence{i == 1},
+      MeasuredMotion{run.now_ns, 0.1}, 0.0, nullptr, adapter);
+    ASSERT_EQ(tick.arbiter.proposals.size(), 3U);
+    EXPECT_EQ(tick.arbiter.proposals[0].handler, i == 2 ? "b" : "a");
+    EXPECT_EQ(tick.arbiter.proposals[1].handler, "zone");
+    EXPECT_EQ(tick.arbiter.proposals[2].handler, "adapter");
+  }
+}
+
+TEST(TaskRunner, AStandingHandlerIsNotTheSequence)
+{
+  FakeRun run({"a"});
+  run.runner.add_standing(std::make_unique<StandingHandler>());
+  const auto end = run.tick(1.0, {true});
+  EXPECT_STREQ(end.fault_reason, "The Fake handler list ended before the finish");
+  EXPECT_STREQ(run.tick(1.1).fault_reason, "The Fake handler list ended before the finish");
+}
+
 TEST(TaskRunner, RefusesAnEmptyOrUnknownHandlerList)
 {
   EXPECT_THROW(FakeRun({}), std::invalid_argument);

@@ -34,6 +34,7 @@ def score(directory, trace):
     ledger = evaluate_events([event, *stops], recording, Ledger())
     route_events.bus_lane_check(recording, ledger, trace['start_s'], trace['result_s'])
     route_events.lane_departure_check(recording, ledger, trace['start_s'], trace['result_s'])
+    route_events.speed_zone_check(recording, ledger, trace['start_s'], trace['result_s'])
     ledger.check('run', 'no_hold_on_crosswalk', not crosswalk_events.holds_on_crosswalks(
         recording, trace['start_s'], trace['result_s'], recording.settings['limits']['standstill_speed_mps']))
     truth_times = sorted((stamp(m.header),) for m in recording.messages('/sim/truth'))

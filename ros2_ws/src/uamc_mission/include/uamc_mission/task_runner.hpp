@@ -85,6 +85,12 @@ public:
   TaskRunner(const TaskRunner &) = delete;
   TaskRunner & operator=(const TaskRunner &) = delete;
 
+  // A constraint proposing across the sequence, never pruned, counted as sequence or settled.
+  void add_standing(std::unique_ptr<RuleHandler<Evidence>> handler)
+  {
+    standing_.push_back(std::move(handler));
+  }
+
   // Pass each accepted motion measurement (see `TaskPolicy::observe_motion`).
   void observe_motion(std::optional<MeasuredMotion> motion, bool continuous)
   {
@@ -123,6 +129,9 @@ public:
     const bool handlers_live = fault_reason_ == nullptr;
     auto proposals = handlers_live ? stack_.propose(input, evidence) :
       std::vector<Proposal>{Proposal::faulted("run", HandlerKind::Constraint, fault_reason_)};
+    if (handlers_live) {
+      for (auto & handler : standing_) {proposals.push_back(handler->propose(input, evidence));}
+    }
     if (handlers_live && standing) {
       proposals.push_back(*standing);
     }
@@ -187,6 +196,7 @@ private:
   std::vector<bool> with_previous_;
   std::size_t next_handler_{0};
   HandlerStack<Evidence> stack_;
+  std::vector<std::unique_ptr<RuleHandler<Evidence>>> standing_;
   const char * fault_reason_{nullptr};
 };
 }  // namespace uamc

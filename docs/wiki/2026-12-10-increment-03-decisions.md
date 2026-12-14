@@ -1179,3 +1179,11 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
   the pose source remains the localisation shared with the mission, and an
   independent bay observation remains open for the car. This is not physical
   evidence.
+
+
+- **2026-12-14, B9b speed zones (sim only).** Commits `3e802de`, `19048a7`, `1b5826f`,
+  `a8cb20d`, `ade121c`. D-1 extends the runner with standing constraints that cap without
+  narrating across a task's sequence. The bottom-road 0.12 m/s practice zone is provisional;
+  the arena's zone and limit must replace it. The scorer uses a provisional 0.03 m/s tolerance;
+  the officials' tolerance and whether authority should independently enforce zones remain open.
+  No physical readiness is implied.
