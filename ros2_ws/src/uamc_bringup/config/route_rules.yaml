@@ -14,3 +14,9 @@ route_bypass_return_start_m: 1.52
 route_bypass_aligned_lateral_m: 0.06
 # Subtracted from a route-only stop distance (a few route-position sigmas of the matcher; sim, provisional).
 route_margin_m: 0.15
+# The lane source on route tasks (B8, sim, provisional). The lane camera steers inside a
+# lane_following span, this far after its start and before its end, while its newest valid
+# observation is no older than the age (below sensor_timeout_s by more than a control period).
+route_lane_max_age_s: 0.25
+route_lane_entry_margin_m: 0.20
+route_lane_exit_margin_m: 0.50
