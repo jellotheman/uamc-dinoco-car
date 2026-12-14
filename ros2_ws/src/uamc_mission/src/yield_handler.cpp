@@ -50,11 +50,21 @@ Proposal YieldHandler::propose(const HandlerInput & input, const RouteEvidence &
     stopping = !stopped_ && !(stop_hold_ns_ && fresh &&
       zone.coverage == uamc_assessment::Coverage::Clear && zone.stamp_ns >= *stop_hold_ns_);
   }
+  // After the engine releases an ordinary stop line, crossing the unmargined hold point
+  // commits the approach even if the zone goes out of view. Hand-off still waits for the line.
+  if (route_valid && stop_hold_ns_ && !input.hold_started_ns &&
+    line_.rule == uamc_course::StopRule::Stop && line_.hold_short_m == 0.0 &&
+    input.along_track_m > line_.hold_s_m() - stop_distance_m_)
+  {
+    committed_after_stop_ = true;
+  }
   Proposal proposal;
   proposal.handler = id();
   proposal.kind = kind();
   proposal.phase = wording_.phase;
-  if (!entered_ && (!route_valid || !target.distance_m || (at_hold_point && (!released_ || stopping)))) {
+  if (!entered_ && !committed_after_stop_ &&
+    (!route_valid || !target.distance_m || (at_hold_point && (!released_ || stopping))))
+  {
     proposal.hold = HoldDirective::Wait;
     proposal.narrative = route_valid ? wording_.waiting :
       Narrative{"waiting_route", "Waiting for route position"};

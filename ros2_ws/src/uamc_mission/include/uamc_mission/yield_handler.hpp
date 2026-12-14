@@ -43,7 +43,9 @@ struct YieldWording
 // With `full_stop` (a stop line, REQ-BASIC-01; T12 rules) the car first comes to a full stop at the
 // hold point whatever the zone shows: it holds until the hold engine's hold is in force, goes only on
 // a fresh clear view taken during that hold (the engine then releases after its measured standstill
-// dwell), and after that stop yields as above without a window.
+// dwell). An ordinary stop line commits after release past the unmargined hold point and hands on
+// when the front reaches the line. A stop line held short of a crosswalk still yields up to the
+// crosswalk's near edge.
 // It holds for a route position while the route is not localised. Pure logic, stepped with injected
 // time.
 class YieldHandler : public RuleHandler<RouteEvidence>
@@ -81,6 +83,7 @@ private:
   // The full stop: when the hold at the hold point began, and whether the engine has released it.
   std::optional<std::int64_t> stop_hold_ns_;
   bool stopped_{false};
+  bool committed_after_stop_{false};
 };
 }  // namespace uamc
 
