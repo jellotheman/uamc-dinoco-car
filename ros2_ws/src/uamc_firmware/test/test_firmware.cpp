@@ -371,7 +371,7 @@ void testDriveAndWatchdog() {
     plat.injectRx("S,0.5,-0.5\n");
     ctrl.step();
     plat.drainTx();
-    CHECK(mock_servo::registry().pins[18].last_us == 1750);
+    CHECK(mock_servo::registry().pins[18].last_us == 1875);
     CHECK(mock_servo::registry().pins[19].last_us == 1350);
 
     // Advance 150 ms via normal loop steps, then send malformed / overlong commands;
@@ -384,7 +384,7 @@ void testDriveAndWatchdog() {
     plat.injectRx(std::string(70, 'A') + "\n");
     ctrl.step();
     plat.drainTx();
-    CHECK(mock_servo::registry().pins[18].last_us == 1750);
+    CHECK(mock_servo::registry().pins[18].last_us == 1875);
     CHECK(mock_servo::registry().pins[19].last_us == 1350);
 
     // Advance another 160 ms (total > 300 ms since valid command) -> watchdog neutral!
@@ -396,8 +396,20 @@ void testDriveAndWatchdog() {
     plat.injectRx("S,-0.25,0.5\r\n");
     ctrl.step();
     plat.drainTx();
-    CHECK(mock_servo::registry().pins[18].last_us == 1375);
+    CHECK(mock_servo::registry().pins[18].last_us == 1313);
     CHECK(mock_servo::registry().pins[19].last_us == 1650);
+
+    // Full steering travel changes only the servo pulse; throttle stays neutral.
+    plat.injectRx("S,-1,0\n");
+    ctrl.step();
+    plat.drainTx();
+    CHECK(mock_servo::registry().pins[18].last_us == 750);
+    CHECK(mock_servo::registry().pins[19].last_us == 1500);
+    plat.injectRx("S,1,0\n");
+    ctrl.step();
+    plat.drainTx();
+    CHECK(mock_servo::registry().pins[18].last_us == 2250);
+    CHECK(mock_servo::registry().pins[19].last_us == 1500);
 
     // Check max interval between watchdog checks across the entire run (<< 300 ms).
     int64_t max_gap_us = 0;
@@ -470,7 +482,7 @@ void testHandshakeQuery() {
 
     plat.injectRx("S,0.5,0.5\n");
     runSteps(ctrl, plat, 20, 1000);
-    CHECK(pins[18].last_us == 1750);
+    CHECK(pins[18].last_us == 1875);
     CHECK(pins[19].last_us == 1650);
 
     plat.injectRx("Q\n");
@@ -498,7 +510,7 @@ void testHandshakeQuery() {
     plat.injectRx("S,-0.25,0.5\n");
     ctrl.step();
     plat.drainTx();
-    CHECK(pins[18].last_us == 1375);
+    CHECK(pins[18].last_us == 1313);
     CHECK(pins[19].last_us == 1650);
 
     // CRLF framing works. A later query is answered again.
@@ -515,7 +527,7 @@ void testHandshakeQuery() {
     // not answered twice: a second banner would read as a firmware reset.
     plat.injectRx("S,0.5,0.5\n");
     runSteps(ctrl, plat, 10, 1000);
-    CHECK(pins[18].last_us == 1750);
+    CHECK(pins[18].last_us == 1875);
     plat.injectRx("Q\n");
     runSteps(ctrl, plat, 5, 1000);
     CHECK(pins[18].last_us == 1500);
@@ -540,7 +552,7 @@ void testHandshakeQuery() {
     }
     plat.injectRx("S,0.5,0.5\n");
     runSteps(ctrl, plat, 10, 1000);
-    CHECK(pins[18].last_us == 1750);
+    CHECK(pins[18].last_us == 1875);
     const std::size_t banners = countOccurrences(plat.tx_transcript, kDriveBanner);
     plat.injectRx("QQ\n");
     plat.injectRx("q\n");
@@ -549,7 +561,7 @@ void testHandshakeQuery() {
     plat.injectRx("Q\rX\n");
     plat.injectRx(std::string(70, 'Q') + "\n");
     runSteps(ctrl, plat, 10, 1000);
-    CHECK(pins[18].last_us == 1750);
+    CHECK(pins[18].last_us == 1875);
     CHECK(pins[19].last_us == 1650);
     CHECK(countOccurrences(plat.tx_transcript, kDriveBanner) == banners);
     // Not refreshed: the watchdog still fires about 300 ms after the command.

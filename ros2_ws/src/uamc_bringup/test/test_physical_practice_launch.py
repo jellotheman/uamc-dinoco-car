@@ -67,9 +67,9 @@ def fit_calibration(directory, *, left_radius=0.30, right_radius=0.33):
 def calibrations(tmp_path_factory):
     root = tmp_path_factory.mktemp('actuator')
     return {
-        # Locks of 0.66 and 0.62 rad: beyond the profile's 0.374 rad.
+        # Locks of 0.66 and 0.62 rad: beyond the profile's 0.446 rad.
         'good': fit_calibration(root / 'good'),
-        # The right lock reaches only 0.343 rad (radius 0.65 m), under the profile's 0.374 rad.
+        # The right lock reaches only 0.343 rad (radius 0.65 m), under the profile's 0.446 rad.
         'short_lock': fit_calibration(root / 'short', right_radius=0.65),
     }
 
@@ -163,7 +163,7 @@ def test_vehicle_link_owns_the_esp32_with_the_drive_calibration(physical):
         'use_sim_time': False, 'session_id': settings['session_id'],
         'backend_session_id': settings['backend_session_id'],
         'calibration_file': str(record / 'actuator_calibration.yaml'),
-        'max_speed': 0.17, 'max_steering': 0.374, 'status_topic': '/physical/backend',
+        'max_speed': 0.17, 'max_steering': 0.446, 'status_topic': '/physical/backend',
         'motion_feedback_stale_report_period_ms': 50}
     assert parameters['serial_device'] == profile['serial']['esp32']
     assert 'reopen_interval_ms' not in parameters
@@ -177,7 +177,7 @@ def test_authority_reads_the_vehicle_links_backend_and_the_cars_limits(physical)
     authority = nodes['motion_authority']
     assert authority['remappings'] == [('/sim/backend', '/physical/backend')]
     parameters = authority['parameters'][0]
-    assert parameters['max_steering'] == 0.374 and parameters['max_speed'] == 0.17
+    assert parameters['max_steering'] == 0.446 and parameters['max_speed'] == 0.17
     assert parameters['control_period_ms'] == 50
     assert parameters['wheelbase'] == 0.232
     assert parameters['session_id'] == settings['session_id']
@@ -244,7 +244,7 @@ def test_rpp_runs_the_cars_entry_with_a_wall_clock_parameters_file(physical):
     assert yaml.safe_load((record / 'tracker_lane.yaml').read_text()) == parameters_file_content(
         entry, 'lane', use_sim_time=False)
     controller = entry['controller']
-    assert controller['regulated_linear_scaling_min_radius'] == 0.592
+    assert controller['regulated_linear_scaling_min_radius'] == 0.486
 
 
 def test_rpp_car_is_accepted_by_name_too(physical):
@@ -322,7 +322,7 @@ def test_session_json_records_the_physical_session(physical, calibrations):
         (config / 'physical_vehicle.yaml').read_bytes()).hexdigest()
     check = settings['calibration']['actuator']['check']
     assert check['valid'] is True and check['caps'] == {
-        'max_speed': 0.17, 'max_steering': 0.374, 'ok': True}
+        'max_speed': 0.17, 'max_steering': 0.446, 'ok': True}
     assert settings['calibration']['camera']['image_size'] == [640, 480]
     assert json.loads((record / 'session_end.json').read_text()) == {'state': 'open_or_interrupted'}
 

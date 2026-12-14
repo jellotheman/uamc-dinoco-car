@@ -87,10 +87,9 @@ class DrivePwm {
   static constexpr unsigned long kWatchdogMs = 300;
   static constexpr unsigned long kStartupNeutralMs = 3000;
   static constexpr int kNeutralUs = 1500;
-  // Steering command +-1 maps to 1500 +- 500 us, the standard 1000..2000 us servo range. It was
-  // +-400 us until T10 (2026-12-13), when the sweep showed +-1 fell short of the mechanical lock
-  // (full-lock radius 0.59 m). Widen only after listening for servo strain at both locks.
-  static constexpr int kSteeringSpanUs = 500;
+  // Experimental commissioning span: command +-1 maps to 750..2250 us. Verify the servo's
+  // pulse rating and check for binding with the wheels lifted before using this on the ground.
+  static constexpr int kSteeringSpanUs = 750;
 
   static bool normalized(float value) {
     return std::isfinite(value) && value >= -1.0f && value <= 1.0f;

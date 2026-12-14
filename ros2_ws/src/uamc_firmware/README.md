@@ -182,7 +182,9 @@ meant for a supervised, restrained bench check first. It accepts the team's
 `S,<steer>,<throttle>\n` format with finite fields in [-1, 1]. It starts
 with 3 seconds of neutral before accepting commands. GPIO18 is steering
 and GPIO19 is ESC at 50 Hz. The legacy-protocol centre and neutral are 1500 µs,
-with ±500 µs steering span (±400 µs before T10, 2026-12-13) (positive right) and ±300 µs ESC span. The
+with an experimental steering span of ±750 µs (750–2250 µs, positive right) and an unchanged
+±300 µs ESC span. Confirm the servo is rated for those pulses before using this build. Check for
+binding with the wheels lifted and remeasure steering before using this span in the physical launch. The
 watchdog returns both outputs to neutral after a 300 ms command gap,
 checked between bounded I2C operations. Only a valid command refreshes
 the watchdog.

@@ -3,24 +3,23 @@ provenance:
   board: "ESP32 drive board on /dev/serial/by-id/usb-1a86_USB_Single_Serial_5B15011164-if00"
   firmware: "READY,UAMC,2,DRIVE drive firmware (steering and throttle as PWM, S,steer,throttle frames)"
   esc: "ESC, tiles, battery full"
-  servo: "servo, tiles, battery full"
-  measured_on: "2026-12-13 (UTC)"
+  servo: "servo, tiles, battery full, steering span 750 us (firmware 1500 +/- 750)"
+  measured_on: "2026-12-13 throttle (UTC) and 2026-12-14 steering (UTC)"
   method: "Open-loop steps from actuator_sweep, settled window only. Throttle: mean wheel speed per step. Steering: curvature = mean gyro z (profile gyro scale 1.07, base_link) / mean wheel speed, angle = atan(0.232 * curvature), positive left; centre interpolated where the angle crosses zero"
-  conditions: "white tiles, battery full; vehicle profile physical-2026-12-10-10"
-  reference: "ros2_ws/src/uamc_bringup/README.md#actuator-sweep-and-calibration-fit; recordings throttle2.jsonl (sha256 096acf4da5e1617f) and steer1.jsonl (sha256 f921b578b24d341f)"
+  conditions: "throttle: white tiles, battery full; profile physical-2026-12-10-10 / steering: tiles, battery full, steering span 750 us; profile physical-2026-12-13-11"
+  reference: "ros2_ws/src/uamc_bringup/README.md#actuator-sweep-and-calibration-fit; recordings throttle2.jsonl (sha256 096acf4da5e1617f; original measured table kept) and steer3.jsonl (sha256 92785388bc6e2759; steering span 750 us, saturated left -1 dropped by the fitter). Full-lock validation 2026-12-14: tape-triangle and tape-chord-plus-gyro measurements on steer4-tape.jsonl (sha256 14b17c593ddff52f) bracket the lock radius at 0.43-0.50 m"
 steering:
-  deadband_rad: 0.007663
+  deadband_rad: 0.004352
   samples:
-    - [-0.374264, 1.000000]
-    - [-0.313295, 0.750000]
-    - [-0.211632, 0.500000]
-    - [-0.092813, 0.250000]
-    - [0.000000, 0.019068]
-    - [0.007663, 0.000000]
-    - [0.097217, -0.250000]
-    - [0.196613, -0.500000]
-    - [0.303599, -0.750000]
-    - [0.405417, -1.000000]
+    - [-0.458176, 1.000000]
+    - [-0.415444, 0.750000]
+    - [-0.333552, 0.500000]
+    - [-0.180660, 0.250000]
+    - [-0.004352, 0.000000]
+    - [0.000000, -0.006857]
+    - [0.154331, -0.250000]
+    - [0.352358, -0.500000]
+    - [0.446040, -0.750000]
 throttle:
   deadband_mps: 0.000000
   samples:

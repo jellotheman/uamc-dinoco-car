@@ -202,9 +202,10 @@ def test_rpp_car_is_the_sim_entry_with_the_cars_radius_and_footprint(rpp, rpp_ca
     assert rpp_car['class'] == rpp['class']
     assert rpp_car['host'] == rpp['host']
     controller = dict(rpp_car['controller'])
-    # A6-phys D9: the tightest circle the car can drive: the wider (right) lock's 0.591 m measured
-    # under drive (T10), taken through the rounded-down steering limit 0.374 rad and rounded up to 0.592 m.
-    assert controller.pop('regulated_linear_scaling_min_radius') == 0.592
+    # A6-phys D9: the tightest circle the car can drive: the wider (left) lock's 0.485 m measured
+    # under drive at the 750 us span (2026-12-14), taken through the rounded-down steering limit
+    # 0.446 rad and rounded up to 0.486 m.
+    assert controller.pop('regulated_linear_scaling_min_radius') == 0.486
     expected = dict(rpp['controller'])
     expected.pop('regulated_linear_scaling_min_radius')
     assert controller == expected
@@ -218,7 +219,7 @@ def test_rpp_car_is_the_sim_entry_with_the_cars_radius_and_footprint(rpp, rpp_ca
 def test_rpp_car_radius_is_the_physical_profiles_and_its_steering_limit(rpp_car, vehicle):
     limits = vehicle['vehicle']
     radius = rpp_car['controller']['regulated_linear_scaling_min_radius']
-    assert radius == limits['min_turn_radius_m'] == 0.592
+    assert radius == limits['min_turn_radius_m'] == 0.486
     # The radius is the steering limit seen through the wheelbase, rounded up: never shorter than
     # the limit allows.
     assert 0.0 <= radius - limits['wheelbase_m'] / math.tan(limits['max_steering_rad']) < 1e-3
@@ -249,4 +250,4 @@ def test_the_host_ends_up_with_the_cars_table(rpp_car, tmp_path):
     effective = {name[len('FollowPath.'):]: value for name, value in dumped.items()
                  if name.startswith('FollowPath.')}
     assert effective == pytest.approx(
-        {**NAV2_DEFAULTS, **PLAN_TABLE, 'regulated_linear_scaling_min_radius': 0.592})
+        {**NAV2_DEFAULTS, **PLAN_TABLE, 'regulated_linear_scaling_min_radius': 0.486})

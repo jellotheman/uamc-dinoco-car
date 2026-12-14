@@ -9,9 +9,9 @@ from uamc_bringup.steering_limits import (
 
 
 def test_the_cars_numbers():
-    # atan(0.232 / 0.591) = 0.37396 rounds DOWN, 0.232 / tan(0.374) = 0.59157 rounds UP.
-    assert steering_limit_for_radius(0.232, 0.591) == 0.374
-    assert radius_for_steering_limit(0.232, 0.374) == 0.592
+    # atan(0.232 / 0.485) = 0.44635 rounds DOWN, 0.232 / tan(0.446) = 0.48563 rounds UP.
+    assert steering_limit_for_radius(0.232, 0.485) == 0.446
+    assert radius_for_steering_limit(0.232, 0.446) == 0.486
 
 
 def test_limits_round_down_and_radii_round_up():

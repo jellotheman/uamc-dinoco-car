@@ -9,12 +9,14 @@ says what to do, in what order, what counts as a mistake and how to recover.
 
 Everything here happens **on the car**. Nothing on this page has been proven by the simulator.
 
-**Status (2026-12-13).** T8 bench checks passed. T10's actuator sweep and
-interim fit are recorded in commit `861eb64`: the speed cap is 0.17 m/s and
-the measured turning radii are 0.541 m left and 0.591 m right. That checkpoint
-calls for repeating the steering sweep after the firmware's wider steering span
-and refreshing the profile. Confirm that result before relying on the steering
-calibration. The camera uses a provisional pinhole model based on the simulator field of view;
+**Status (2026-12-14).** T8 bench checks passed. The steering calibration is
+measured at the widened firmware span (1500 +/- 750 us): the full-lock radii
+are 0.485 m left and 0.470 m right (steer3 sweep, validated by tape-chord and
+gyro measurements), the speed cap is 0.17 m/s, and the steering limit is
+0.446 rad with a 0.486 m minimum radius. The route reference radius stays at
+0.411 m by the user's decision (2026-12-14): the four tightest Intermediate
+turns draw 0.428-0.437 m radii and the car cannot follow them; the point loss
+there is accepted. The camera uses a provisional pinhole model based on the simulator field of view;
 the profile already contains the hand-measured mount. Neither is a T9 calibration. Work continues on
 `increment-3`. The current Pi build and installed calibration must be checked
 on the Pi before a run.
@@ -284,9 +286,10 @@ full" --out ~/a6phys/throttle1.jsonl`. Type `go`. After each step the car stops,
 how far it went and what comes next. Carry the car back to the start, point it straight, then type
 `n` and Enter for the next step. Press Enter at any time during a step to stop.
 
-**Steer run.** *(Pi)* `ros2 run uamc_bringup actuator_sweep steer --note "<surface>, battery full"
---out ~/a6phys/steer1.jsonl`. Each step drives a slow circle or arc. The tightest is about 0.8 m
-across. Put the car in the middle of the clear area before each `n`.
+**Steer run.** *(Pi)* `ros2 run uamc_bringup actuator_sweep steer --note "<surface>, battery full, steering span 750 us"
+--out ~/a6phys/steerN.jsonl`. Each step drives a slow circle or arc. The tightest is about 0.9 m
+across. Put the car in the middle of the clear area before each `n`. The output name must never
+be reused (the tool refuses to overwrite); steer1-4 are taken.
 
 Then I run `actuator_fit --throttle … --steer … --out ~/a6phys/actuator_calibration.yaml --report
 ~/a6phys/actuator_fit_report.json` and `calibration_check`. The fit reports the full-lock radii

@@ -41,32 +41,38 @@ vehicle:
   # wheelbase and max_steering (the simulator's values are untouched, in uamc_sim's profile).
   wheelbase_m: 0.232
   # Turning radius of the rear-axle centre at the COMMANDABLE full lock (steering command +-1,
-  # which the firmware maps to 1500 +/- 400 us), measured under motor drive (T10, 2026-12-13).
-  # This is less than the mechanical lock the A4 hand-taped radii describe.
-  turning_radius_left_m: 0.541
-  turning_radius_right_m: 0.591
+  # which the firmware maps to 1500 +/- 750 us), measured under motor drive (2026-12-14, steer3
+  # sweep; full-lock tape + gyro validation). This is less than the mechanical lock the A4
+  # hand-taped radii describe: at 0.08 m/s the tires scrub and the path is wider than the wheels point.
+  turning_radius_left_m: 0.485
+  turning_radius_right_m: 0.470
   # The limits every consumer shares, set by the wider lock so the car steers the same both ways.
   # One rounding rule (uamc_bringup.steering_limits), enforced by the profile loader: the steering
   # limit is atan(wheelbase_m / the wider lock radius) rounded DOWN to 3 decimals, and the minimum
   # radius is wheelbase_m / tan(max_steering_rad) rounded UP to 3 decimals. Rounding either the
   # other way would ask for more lock than was measured, and the adapter's calibration check has
   # no tolerance.
-  min_turn_radius_m: 0.592
-  max_steering_rad: 0.374
+  min_turn_radius_m: 0.486
+  max_steering_rad: 0.446
   provenance: >-
-    MEASURED 2026-12-13 (T10 steering sweep under motor drive, actuator_sweep steer and
-    actuator_fit; the committed config/actuator_calibration.yaml): the commandable full lock
-    (steering command +-1, firmware 1500 +/- 400 us) is 0.405 rad left and 0.374 rad right,
-    i.e. a rear-axle-middle radius of 0.541 m left and 0.591 m right. Steering command +-1 is
-    NOT the mechanical lock. HISTORY: the A4 hand-taped radii at the mechanical lock were 0.341 m
-    left (about 34 degrees virtual steer) and 0.410 m right (about 30 degrees), pushed by hand
-    (2026-12-09, docs/wiki/2026-12-09-a4-ekf-on-car.md); they are no longer the profile values
-    because the car cannot be commanded to them. wheelbase_m 0.232 is the hand-measured
-    wheelbase the simulator and every tracker already use. max_steering_rad =
-    atan(0.232 / 0.591) rounded down to 0.374, and min_turn_radius_m = 0.232 / tan(0.374)
-    rounded up to 0.592 m, so the limit is symmetric and set by the wider right lock
-    (A6-phys D9). The left lock could reach 0.405 rad but the trackers, the authority and the
-    stopping assessment all treat steering as symmetric.
+    MEASURED 2026-12-14 (steering sweep under motor drive at the 750 us firmware span,
+    actuator_sweep steer -> steer3.jsonl, actuator_fit; full-lock validated three ways: the
+    fitted v/omega locks, a tape-measured chord-plus-heading triangle, and tape chords with
+    gyro-integrated heading on steer4-tape.jsonl; all bracket the lock at 0.43-0.50 m): the
+    commandable full lock (steering command +-1, firmware 1500 +/- 750 us) is 0.446 rad left
+    and 0.458 rad right, i.e. a rear-axle-middle radius of 0.485 m left and 0.470 m right.
+    Steering command +-1 is NOT the mechanical lock, and the swept path is NOT the wheel angle:
+    at the 0.08 m/s circle throttle the front tires scrub, so the path (0.46 m class) is wider
+    than the hand-taped mechanical-lock radii (0.341 m left, 0.410 m right, 2026-12-09,
+    docs/wiki/2026-12-09-a4-ekf-on-car.md) even though the wheels point steeper. Widening the
+    span further gains no path: 500 -> 750 us moved the left lock barely (steer2 0.501 m ->
+    steer3 0.485 m fitted) and the tape check showed -1 and -0.75 turn the same circle.
+    HISTORY: the +-400 us span (T10, 2026-12-13) measured 0.541 m left and 0.591 m right.
+    wheelbase_m 0.232 is the hand-measured wheelbase the simulator and every tracker already
+    use. max_steering_rad = atan(0.232 / 0.485) rounded down to 0.446, and
+    min_turn_radius_m = 0.232 / tan(0.446) rounded up to 0.486 m, so the limit is symmetric and
+    set by the wider left lock (A6-phys D9). The right lock could reach 0.458 rad but the
+    trackers, the authority and the stopping assessment all treat steering as symmetric.
 
 actuator:
   # The A2 actuator calibration (throttle to speed, steering to angle) the physical launch hands to
