@@ -148,6 +148,24 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
         std::string("Unsupported reference source: ") + uamc::task::to_string(source));
     }
   }
+  if (finish_rule_.kind == uamc::task::FinishKind::BayPose) {
+    // D-8 (B9): a bay finish is proven here, from the bay the session names and the car's own pose.
+    const auto bay_id = declare_parameter<std::string>("parking_bay", "");
+    if (!route_) {
+      throw std::invalid_argument("A bay finish needs the session's parking bay on the course");
+    }
+    const auto & bays = route_->course->overlay().parking_bays;
+    const auto found = std::find_if(bays.begin(), bays.end(),
+      [&](const auto & bay) {return bay.id == bay_id;});
+    if (found == bays.end()) {
+      throw std::invalid_argument("A bay finish needs the session's parking bay on the course");
+    }
+    bay_ = BayArea{found->x, found->y, found->yaw_rad, found->length_m, found->width_m};
+    car_ = {declare_parameter<double>("footprint_front"), declare_parameter<double>("footprint_rear"),
+      declare_parameter<double>("footprint_half_width")};
+    transforms_ = std::make_unique<tf2_ros::Buffer>(get_clock());
+    listener_ = std::make_unique<tf2_ros::TransformListener>(*transforms_, this, false);
+  }
   if (references_.find(uamc::task::Source::LaneTracker)) {
     lane_sub_ = create_subscription<Lane>("/perception/lane", 5, [this](const Lane & message) {
       auto & lane = *references_.find(uamc::task::Source::LaneTracker);

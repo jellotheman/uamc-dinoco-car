@@ -12,6 +12,8 @@
 #include <variant>
 
 #include "rclcpp/rclcpp.hpp"
+#include "tf2_ros/buffer.h"
+#include "tf2_ros/transform_listener.h"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
 #include "uamc_interfaces/msg/authority_reply.hpp"
@@ -214,6 +216,7 @@ private:
   bool finish_awaited(const Active & active, int64_t ros_now) const;
   bool finish_marker(const Active & active, int64_t ros_now) const;
   bool finish_route(const Active & active, int64_t ros_now) const;
+  bool finish_bay(const Active & active, int64_t ros_now) const;
   void receive_motion(const Motion & message);
   void invalidate_finish_dwell();
   void recheck_finish_dwell(int64_t ros_now);
@@ -258,6 +261,10 @@ private:
   uamc::task::FinishRule finish_rule_;
   ReferenceSources references_;
   std::optional<uamc_course::CourseRoute> route_;
+  std::unique_ptr<tf2_ros::Buffer> transforms_;
+  std::unique_ptr<tf2_ros::TransformListener> listener_;
+  std::optional<BayArea> bay_;
+  CarFootprint car_{};
   std::string route_id_;
   Sample<bool> route_feed_;
   Sample<uamc_interfaces::msg::RouteProgress> route_progress_;
