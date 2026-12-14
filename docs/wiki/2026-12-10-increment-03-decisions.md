@@ -1211,3 +1211,26 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
   - The increment-03 physical fitness, fog rule and official time/intervention
     semantics remain unresolved. B11 detector-in-loop with truth off and B12
     physical commissioning remain required. See the [B10 plan](../development/plans/2026-12-14-b10-run-limits-and-readiness.md).
+
+
+- **2026-12-14, B11a route landmark ownership and bootstrap (sim-only evidence).**
+  At `05046d7` and `67db577` on `b11a-route-landmarks`, approved A1–A3 are built:
+  one opt-in `observation_node` owns camera route landmarks, ACQUIRING progress
+  is a post-Arm search prior rather than a range measurement, and bays require
+  fitted paint rather than a relabelled `parking` sign. Camera sign/bay snaps
+  use acquisition-time geometry and history; ambiguous, stale or replayed
+  measurements cannot bootstrap the matcher. Signs and bays correct longitudinal
+  progress only. Truth and Basic-white remain separate alternatives; no launch,
+  occupancy, readiness or finish policy changes here.
+  - The floor is `z = -rear_axle_height` in `base_link` (rear axle centre), not
+    body `z = 0`. B11b T4 must pass `effective.profile['rear_axle_height']` and
+    B12 must pass `perception['rear_axle_height']` (0.042 m); B11a tests sim's
+    0.052 m and the distinct 0.042 m height with synthetic paint.
+  - The static start projection puts `sign_crosswalk_junction_south` fully in
+    frame (about 30 × 28 px); the tightest projected continuity margin is 0.30 m
+    (12.70 m between latest sightings against a 13 m limit). This is not live
+    evidence: B11b must qualify ownership and continuity with detector input
+    and truth off. B12 still needs C3 real props/paint and camera calibration
+    and C5 camera/detector latency and CPU measurements. No physical readiness
+    is implied. See the [B11a plan](../development/plans/2026-12-14-b11a-route-landmarks.md)
+    for the targeted checks and incremental ROS gate.

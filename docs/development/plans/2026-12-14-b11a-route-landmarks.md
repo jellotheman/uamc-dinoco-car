@@ -14,8 +14,7 @@ merges**. A implements/test-proves the landmark adapter and ownership seam witho
 changing practice assembly; B switches on the complete graph, implements occupancy and
 qualifies B10 providers. This keeps launch, recorder, authority and sim churn in B
 alone. B can be reverted as a series leaving the inert A module; revert B before A,
-not through it. No implementation before the coordinator records the answers in both
-plans.
+not through it. A1–A3 were approved for B11a before implementation. B11b owns activation.
 
 **Simulation only.** The implementations are reusable; the worker runs no Gazebo or
 physical launch. C3/C5 (real props, intrinsics/mount and detector latency/CPU) feed
@@ -140,7 +139,20 @@ intact.
 
 ## T0. Pin base and commands (no commit)
 
-Status: `[ ]`. Record root, branch/status, B10 merge checkpoint and the exact versions
+Status: [x] — checkpoint `d212546`, branch `b11a-route-landmarks`, no T0 commit.
+Evidence: `~/.local/state/uamc/rewrite-delivery/increment-03-evidence/B11a/T0-notes.txt`.
+Logs under `~/.local/state/uamc/runs/`: `1208-B11a-T0-build.log`,
+`1223-B11a-T0-perception.log`, `1223-B11a-T0-matcher.log`, `1223-B11a-T0-base.log`
+(all passed). Static projection only: `sign_crosswalk_junction_south` about 30 × 28 px,
+fully in frame from `start_route`. Projected sign visibility (route metres): crosswalk
+south 0.00–0.40, roundabout 318 4.65–7.20, crosswalk east 16.40–19.90, parking bays
+22.05–25.05. The roundabout-to-crosswalk-east anchor gap is 12.65 m; projected
+latest-to-latest is 12.70 m against the 13 m limit (0.30 m margin). No bay counted.
+Occlusion, timing, confirmation and association can reduce the margin; B11b still
+needs a detector-in-loop check. T0 identified the verified local model but did not
+build the NCNN backend; its lack of pedestrian/car examples is not a B11a blocker.
+
+Record root, branch/status, B10 merge checkpoint and the exact versions
 of both plans. Check `git diff a664bff..0e5ac49 -- ros2_ws/src/uamc_task
 ros2_ws/src/uamc_authority ros2_ws/src/uamc_bringup/launch/practice.launch.py` against
 merged code. Identify the verified
@@ -183,7 +195,18 @@ image/projection evidence. Keep original truth rehearsal.
 
 ## T1. Measured sign landmark events after Arm (S-3, S-9)
 
-Status: `[ ]`. Files under `ros2_ws/src/`:
+Status: [x] — `05046d7`. Red: `1232-B11a-T1-red-build.log` (new measured sign query
+not declared yet), `1233-B11a-T1-red-matcher.log` (camera cutoff/replay assertions).
+The perception build red prevented a standalone red run of its new binder test.
+Green: `1248-B11a-T1-green-build.log`, `1248-B11a-T1-green-matcher.log`,
+`1248-B11a-T1-green-perception-final.log`. `1234-B11a-T1-green-build.log` was
+interrupted. `1248-B11a-T1-green-perception.log` caught a boundary-valued ambiguity
+fixture and a truncated executable; `1248-B11a-T1-green-perception-retest.log` caught
+an incomplete install copy. The fixture was moved away from the tolerance boundary
+and interrupted build artifacts recovered in `1248-B11a-T1-green-relink.log` and
+`1248-B11a-T1-green-reinstall.log`. Diff check passed. Simulation-only evidence.
+
+Files under `ros2_ws/src/`:
 `uamc_perception/src/{landmark_events,observation_node,route_binding}.{hpp,cpp}`,
 `uamc_perception/test/test_{landmark_events,observation_node}.cpp`,
 `uamc_localization/src/course_matcher_node.{hpp,cpp}`,
@@ -234,7 +257,16 @@ after Arm (B11a T1)`.
 
 ## T2. Measured bay landmarks (S-3)
 
-Status: `[ ]`. Files under `ros2_ws/src/`:
+Status: [x] — `67db577`. Red: `1250-B11a-T2-red-build.log` (new fitter header absent),
+`1251-B11a-T2-red-perception.log` (no bay event; fitter test not yet compiled).
+Green: `1253-B11a-T2-green-build.log`, `1254-B11a-T2-green-matcher.log`,
+`1254-B11a-T2-green-rebuild.log`, `1254-B11a-T2-green-perception-final.log`.
+`1254-B11a-T2-green-perception.log` caught the crop fixture painting over pixels
+rather than reducing the calibrated field of view; the rerun used an actual crop.
+Gate: `1255-B11a-T2-gate.log`, 2444 tests, 0 failures/errors, 5 skipped; no shard retry.
+Diff check passed. Simulation-only evidence; no Gazebo session was run for B11a.
+
+Files under `ros2_ws/src/`:
 `uamc_perception/src/bay_landmarks.{hpp,cpp}` (new),
 `uamc_perception/src/{landmark_events,observation_node}.{hpp,cpp}`,
 `uamc_perception/test/test_bay_landmarks.cpp` (new),
@@ -251,8 +283,11 @@ fabricated lateral correction.
 
 **Edit.** Hide image fitting behind one `measure_bay_landmarks` query with image,
 calibrated body camera, and eligible overlay bay ROIs projected from their course
-poses at acquisition. Reuse lens math to project/unproject ground (z=0); find bright
-finite line segments in the ROI (OpenCV threshold/line fit, then metric consistency
+poses at acquisition. Reuse lens math to project the floor into the image. The floor
+is `z = -rear_axle_height_m` in `base_link`, whose origin is the rear axle centre
+(`z = 0` refers to the world floor). The observation parameter `rear_axle_height`
+is finite and nonnegative, defaults to the sim profile's 0.052 m, and is also tested
+at 0.042 m. Find bright finite line segments in the ROI (OpenCV threshold/line fit, then metric consistency
 for parallel sides and an end near perpendicular). Infer centre from measured rails
 and measured end plus known length; do not accept a guessed unobserved end. Reject
 poor dimensional fit, wrong side, ambiguity or insufficient consecutive fits; derive
@@ -277,7 +312,11 @@ landmarks for the course matcher (B11a T2)`.
 
 ## T3. Document the seam
 
-Status: `[ ]`. Files: `ros2_ws/src/uamc_perception/README.md`,
+Status: [x] — `166f0b6`, diff check passed. B11b T4 must pass
+`effective.profile['rear_axle_height']`; B12 must pass `perception['rear_axle_height']`
+(0.042 m). No launch wiring or live evidence in B11a.
+
+Files: `ros2_ws/src/uamc_perception/README.md`,
 `ros2_ws/src/uamc_localization/README.md`,
 `docs/wiki/2026-12-10-increment-03-decisions.md`. Document measured vs associated
 geometry, Arm cutoff, ambiguity, single-owner seam, inactive status and where B12

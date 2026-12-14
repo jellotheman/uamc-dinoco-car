@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <stdexcept>
 #include <utility>
 
 #include "cv_bridge/cv_bridge.hpp"
@@ -76,7 +78,31 @@ ObservationNode::ObservationNode(const rclcpp::NodeOptions & options)
   bind_ahead_m_ = declare_parameter<double>("bind_ahead_m", bind_ahead_m_);
   bind_behind_m_ = declare_parameter<double>("bind_behind_m", bind_behind_m_);
   pipeline_ = std::make_unique<ObservationPipeline>(config_);
-  binding_ = std::make_unique<RouteBinding>(*this);
+  rear_axle_height_m_ = declare_parameter("rear_axle_height", rear_axle_height_m_);
+  if (!std::isfinite(rear_axle_height_m_) || rear_axle_height_m_ < 0.0) {
+    throw std::invalid_argument("rear_axle_height must be finite and nonnegative");
+  }
+  const bool route_observations = declare_parameter("route_observations", false);
+  binding_ = std::make_unique<RouteBinding>(*this, route_observations);
+  if (route_observations) {
+    using uamc_interfaces::msg::AuthorityStatusV2;
+    landmarks_pub_ = create_publisher<uamc_interfaces::msg::LandmarkEvent>("/perception/landmarks", 20);
+    landmark_sign_votes_ = std::make_unique<FrameVoter>(config_.sign_rule);
+    authority_sub_ = create_subscription<AuthorityStatusV2>("/authority/status", 10,
+      [this](AuthorityStatusV2::ConstSharedPtr m) {
+        if (!m->armed) {
+          arm_stamp_.reset();
+        } else if (!m->identity.arm_id.empty() && m->identity.arm_id != landmark_arm_id_ &&
+          m->header.stamp.sec >= 0 && (m->header.stamp.sec > 0 || m->header.stamp.nanosec > 0))
+        {
+          landmark_arm_id_ = m->identity.arm_id;
+          arm_stamp_ = rclcpp::Time(m->header.stamp);
+          last_landmark_stamp_.reset();
+          landmark_sign_votes_->reset();
+          previous_bay_fit_.clear();
+        }
+      });
+  }
 
   const auto topic = [this](const char * name, const char * fallback) {
       return declare_parameter<std::string>(name, fallback);
@@ -164,6 +190,7 @@ std::optional<std::vector<BodyPoint>> ObservationNode::scan_near(const rclcpp::T
 void ObservationNode::on_detections(vision_msgs::msg::Detection2DArray::ConstSharedPtr detections)
 {
   saw_detections_ = true;
+  if (detections->header.stamp.sec < 0) {return;}
   const rclcpp::Time stamp(detections->header.stamp);
   if (stamp.nanoseconds() <= 0) {
     return;
@@ -212,6 +239,11 @@ void ObservationNode::on_detections(vision_msgs::msg::Detection2DArray::ConstSha
   ++frames_processed_;
   ++frames_since_report_;
   unplaced_since_report_ += result.unplaced.size();
+
+  if (landmarks_pub_) {
+    publish_landmarks(detections->header, frame, result,
+      image && image->header.frame_id == detections->header.frame_id);
+  }
 
   const auto bound_s = binding_->route_s(stamp);
   const auto source_note = [&](ObservationMeta & meta) {
@@ -299,6 +331,63 @@ void ObservationNode::on_detections(vision_msgs::msg::Detection2DArray::ConstSha
     objects.meta.reason += "unplaced: " + result.unplaced.front();
   }
   objects_pub_->publish(objects);
+}
+
+void ObservationNode::publish_landmarks(
+  const std_msgs::msg::Header & header, const FrameInput & frame, const FrameResult & result,
+  bool matched_image_frame)
+{
+  const rclcpp::Time stamp(header.stamp);
+  const auto age = (now() - stamp).seconds();
+  if (last_landmark_stamp_ && stamp <= *last_landmark_stamp_) {return;}
+  if (!arm_stamp_ || stamp <= *arm_stamp_ || age < 0.0 || age > 0.50) {
+    previous_bay_fit_.clear();
+    return;
+  }
+  if (last_landmark_stamp_ && (stamp - *last_landmark_stamp_).seconds() > max_gap_s_) {
+    landmark_sign_votes_->reset();
+    previous_bay_fit_.clear();
+  }
+  last_landmark_stamp_ = stamp;
+  const auto route_s = binding_->landmark_route_s(stamp, *arm_stamp_);
+  std::optional<tf2::Transform> body_from_map;
+  if (route_s && matched_image_frame && frame.camera && !frame.image.empty()) {
+    try {
+      const auto pose = transforms_.lookupTransform(kFrame, "map", stamp);
+      body_from_map.emplace();
+      tf2::fromMsg(pose.transform, *body_from_map);
+    } catch (const tf2::TransformException &) {
+      // A later image may have its transform buffered; never look up the latest pose instead.
+    }
+  }
+  std::map<std::string, size_t> counts;
+  if (body_from_map) {
+    for (const auto & detection : frame.detections) {++counts[detection.class_name];}
+  }
+  std::vector<Hit> hits;
+  for (const auto & [name, count] : counts) {
+    if (count == 1) {hits.push_back({name, 1.0, 0});}
+  }
+  const auto votes = landmark_sign_votes_->push(hits);
+  if (!body_from_map) {
+    previous_bay_fit_.clear();
+    return;
+  }
+  auto body_header = header;
+  body_header.frame_id = kFrame;
+  for (const auto & sign : result.signs) {
+    const auto confirmed = std::find_if(votes.begin(), votes.end(), [&](const Vote & vote) {
+        return vote.key == sign.sign_class && vote.confirmed && vote.present;
+      });
+    if (confirmed != votes.end()) {
+      const auto event = binding_->binder()->measured_sign(sign, body_header, *body_from_map, *route_s);
+      if (event) {landmarks_pub_->publish(*event);}
+    }
+  }
+  const auto bay = binding_->binder()->measured_bay(
+    frame.image, frame.camera, body_header, *body_from_map, *route_s, rear_axle_height_m_);
+  if (bay && bay->landmark_id == previous_bay_fit_) {landmarks_pub_->publish(*bay);}
+  previous_bay_fit_ = bay ? bay->landmark_id : "";
 }
 
 void ObservationNode::report(const rclcpp::Time & now)

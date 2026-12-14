@@ -22,7 +22,7 @@ public:
   /// Declares the route parameters (`uamc_course::declare_route_setup`) and
   /// `route_progress_max_age_s` on `node`; with a graph and an overlay builds the binder and
   /// subscribes to /localization/route_progress.
-  explicit RouteBinding(rclcpp::Node & node);
+  explicit RouteBinding(rclcpp::Node & node, bool route_landmarks = false);
 
   /// Null without a course.
   const LandmarkBinder * binder() const {return binder_.get();}
@@ -31,7 +31,14 @@ public:
   /// dead reckoning) and close enough in time.
   std::optional<double> route_s(const rclcpp::Time & stamp) const;
 
+  /// Unlike display binding, ACQUIRING is a search prior for measured landmarks after Arm.
+  std::optional<double> landmark_route_s(
+    const rclcpp::Time & stamp, const rclcpp::Time & arm_stamp) const;
+
 private:
+  std::string route_id_;
+  std::string course_revision_;
+  double route_length_m_ = 0.0;
   std::unique_ptr<LandmarkBinder> binder_;
   rclcpp::Subscription<uamc_interfaces::msg::RouteProgress>::SharedPtr subscription_;
   uamc_interfaces::msg::RouteProgress::ConstSharedPtr progress_;

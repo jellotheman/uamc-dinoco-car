@@ -2,6 +2,7 @@
 // in; typed observations out, source camera, the image's own stamp (T8b, D5).
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <thread>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "tf2_ros/static_transform_broadcaster.h"
+#include "uamc_interfaces/msg/authority_status_v2.hpp"
 #include "uamc_interfaces/msg/object_instance.hpp"
 #include "uamc_interfaces/msg/object_observation.hpp"
 #include "uamc_interfaces/msg/observation_meta.hpp"
@@ -97,12 +99,25 @@ protected:
     return done();
   }
 
+  rclcpp::NodeOptions route_options() const
+  {
+    const auto data = std::filesystem::path(__FILE__).parent_path() / "../../uamc_course/test/data";
+    return rclcpp::NodeOptions().parameter_overrides({
+        {"route_observations", true},
+        {"graph_file", (data / "Competition_track_graph.graphml").string()},
+        {"overlay_file", (data / "practice_intermediate_section_overlay.yaml").string()},
+        {"route_start_id", "start_route"},
+        {"route_via", std::vector<std::string>{"318", "333"}},
+        {"route_to", "227"}, {"route_min_radius_m", 0.411}});
+  }
+
   // One camera frame at `stamp`: image, detections, info; a scan with a wall for the pedestrian.
-  void send_frame(int stamp_ms, const cv::Mat & image, std::vector<Detected> boxes, bool scan)
+  void send_frame(int stamp_ms, const cv::Mat & image, std::vector<Detected> boxes, bool scan, const rclcpp::Time * acquisition = nullptr)
   {
     std_msgs::msg::Header header;
     header.stamp.sec = 100 + stamp_ms / 1000;
     header.stamp.nanosec = static_cast<uint32_t>(stamp_ms % 1000) * 1000000U;
+    if (acquisition) {header.stamp = *acquisition;}
     header.frame_id = "camera_optical";
     sensor_msgs::msg::CameraInfo info;
     info.header = header;
@@ -214,6 +229,170 @@ TEST_F(ObservationNodeTest, SignsLightsAndPedestriansComeOutTypedWithSourceCamer
 
 // S4 (stage B review): the detection's image is found by time, so a slow detector (the Pi with the
 // whole stack) still finds it. Twelve camera frames, 0.37 s, pass before the detection arrives.
+TEST_F(ObservationNodeTest, RouteLandmarksAreOptIn)
+{
+  node_ = std::make_shared<ObservationNode>(options());
+  EXPECT_EQ(node_->count_publishers("/perception/landmarks"), 0u);
+}
+
+TEST_F(ObservationNodeTest, ConfirmedSignBootstrapsOnlyFromFreshPostArmFrames)
+{
+  using uamc_interfaces::msg::AuthorityStatusV2;
+  using uamc_interfaces::msg::LandmarkEvent;
+  using uamc_interfaces::msg::RouteProgress;
+  node_ = std::make_shared<ObservationNode>(route_options());
+  std::vector<LandmarkEvent> events;
+  auto sub = helper_->create_subscription<LandmarkEvent>("/perception/landmarks", 10,
+    [&](LandmarkEvent::ConstSharedPtr msg) {events.push_back(*msg);});
+  auto authority = helper_->create_publisher<AuthorityStatusV2>("/authority/status", 10);
+  auto progress = helper_->create_publisher<RouteProgress>("/localization/route_progress", 5);
+  const auto data = std::filesystem::path(__FILE__).parent_path() / "../../uamc_course/test/data";
+  const auto course = uamc_course::CourseSnapshot::build(
+    uamc_course::load_graphml_file((data / "Competition_track_graph.graphml").string()),
+    uamc_course::load_overlay_file((data / "practice_intermediate_section_overlay.yaml").string()));
+  const auto * sign = course->find_landmark("sign_crosswalk_junction_south");
+  ASSERT_NE(sign, nullptr);
+  geometry_msgs::msg::TransformStamped map;
+  map.header.frame_id = "map";
+  map.child_frame_id = "base_link";
+  map.transform.translation.x = sign->x - std::cos(sign->yaw_rad);
+  map.transform.translation.y = sign->y - std::sin(sign->yaw_rad);
+  map.transform.rotation.z = std::sin(sign->yaw_rad / 2);
+  map.transform.rotation.w = std::cos(sign->yaw_rad / 2);
+  // Append the map transform without replacing the camera's static transform.
+  auto map_broadcaster = std::make_shared<tf2_ros::StaticTransformBroadcaster>(helper_);
+  map_broadcaster->sendTransform(map);
+  ASSERT_TRUE(spin_until([&] {return sub->get_publisher_count() == 1 && authority->get_subscription_count() == 1;}));
+  RouteProgress prior;
+  prior.header.frame_id = "map";
+  prior.header.stamp = node_->now();
+  prior.route_id = "route";
+  prior.course_revision = course->revision();
+  prior.status = RouteProgress::ACQUIRING;
+  const auto path = uamc_course::plan_route_reference(
+    *course, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{});
+  prior.route_s_m = std::max(0.0, path->s_of_edge_offset(sign->edge, sign->offset_m).front() - 1.0);
+  const cv::Mat image(kHeight, kWidth, CV_8UC3, cv::Scalar(120, 120, 120));
+  const auto box = sign_box(sim_camera(), 1.0, 0.30, 0.20, 0.06);
+  const auto frame = [&](const rclcpp::Time & stamp) {
+      prior.header.stamp = node_->now();
+      progress->publish(prior);
+      const auto count = signs_.size();
+      send_frame(0, image, {{"crosswalk", 0.9, box}}, false, &stamp);
+      EXPECT_TRUE(spin_until([&] {return signs_.size() > count;}));
+    };
+  frame(node_->now());
+  EXPECT_TRUE(events.empty());
+  AuthorityStatusV2 arm;
+  arm.armed = true;
+  arm.identity.arm_id = "test-arm";
+  arm.header.stamp = node_->now();
+  authority->publish(arm);
+  spin_until([] {return false;}, 30ms);
+  frame(node_->now() - rclcpp::Duration::from_seconds(1.0));
+  const auto first = node_->now();
+  frame(first);
+  frame(first);  // replay cannot count as another view
+  frame(node_->now());
+  EXPECT_TRUE(events.empty());
+  const auto confirmed = node_->now();
+  frame(confirmed);
+  ASSERT_TRUE(spin_until([&] {return !events.empty();}));
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].kind, LandmarkEvent::KIND_SIGN);
+  EXPECT_EQ(events[0].landmark_id, sign->id);
+  EXPECT_EQ(events[0].header.stamp, static_cast<builtin_interfaces::msg::Time>(confirmed));
+  EXPECT_NEAR(events[0].ahead_m, 1.0, 0.08);
+  ASSERT_EQ(signs_.back().signs.size(), 1u);
+  EXPECT_TRUE(signs_.back().signs[0].landmark_id.empty()) << "display does not use ACQUIRING";
+  frame(confirmed);
+  EXPECT_EQ(events.size(), 1u);
+}
+
+TEST_F(ObservationNodeTest, PaintedBayNeedsTwoConsecutiveViewsOnTheLandmarkEndpoint)
+{
+  using uamc_interfaces::msg::AuthorityStatusV2;
+  using uamc_interfaces::msg::LandmarkEvent;
+  using uamc_interfaces::msg::RouteProgress;
+  for (const double height : {0.052, 0.042}) {
+    SCOPED_TRACE(height);
+    auto settings = route_options();
+    settings.append_parameter_override("rear_axle_height", height);
+    node_ = std::make_shared<ObservationNode>(settings);
+    std::vector<LandmarkEvent> events;
+    auto sub = helper_->create_subscription<LandmarkEvent>("/perception/landmarks", 10,
+      [&](LandmarkEvent::ConstSharedPtr msg) {events.push_back(*msg);});
+    auto authority = helper_->create_publisher<AuthorityStatusV2>("/authority/status", 10);
+    auto progress = helper_->create_publisher<RouteProgress>("/localization/route_progress", 5);
+    const auto data = std::filesystem::path(__FILE__).parent_path() / "../../uamc_course/test/data";
+    const auto course = uamc_course::CourseSnapshot::build(
+      uamc_course::load_graphml_file((data / "Competition_track_graph.graphml").string()),
+      uamc_course::load_overlay_file((data / "practice_intermediate_section_overlay.yaml").string()));
+    const auto * anchor = course->find_landmark("bay_s2");
+    ASSERT_NE(anchor, nullptr);
+    geometry_msgs::msg::TransformStamped map;
+    map.header.frame_id = "map";
+    map.child_frame_id = "base_link";
+    map.transform.translation.x = anchor->x - 1.25 * std::cos(anchor->yaw_rad) + 0.29 * std::sin(anchor->yaw_rad);
+    map.transform.translation.y = anchor->y - 1.25 * std::sin(anchor->yaw_rad) - 0.29 * std::cos(anchor->yaw_rad);
+    map.transform.rotation.z = std::sin(anchor->yaw_rad / 2);
+    map.transform.rotation.w = std::cos(anchor->yaw_rad / 2);
+    auto map_broadcaster = std::make_shared<tf2_ros::StaticTransformBroadcaster>(helper_);
+    map_broadcaster->sendTransform(map);
+    ASSERT_TRUE(spin_until([&] {return sub->get_publisher_count() == 1 && authority->get_subscription_count() == 1;}));
+    AuthorityStatusV2 arm;
+    arm.armed = true;
+    arm.identity.arm_id = "bay-arm";
+    arm.header.stamp = node_->now();
+    authority->publish(arm);
+    spin_until([] {return false;}, 30ms);
+    RouteProgress prior;
+    prior.header.frame_id = "map";
+    prior.route_id = "route";
+    prior.course_revision = course->revision();
+    prior.status = RouteProgress::LOCALISED;
+    const auto path = uamc_course::plan_route_reference(
+      *course, "start_route", {"318", "333"}, "227", uamc_course::ReferenceConfig{});
+    prior.route_s_m = path->s_of_edge_offset(anchor->edge, anchor->offset_m).front() - 1.25;
+    const CameraGeometry camera = sim_camera();
+    const cv::Mat blank(kHeight, kWidth, CV_8UC3, cv::Scalar(55, 55, 55));
+    cv::Mat paint = blank.clone();
+    const auto point = [&](double x, double y) {
+        const auto [u, v] = project(camera, x, y, -height);
+        return cv::Point(cvRound(u), cvRound(v));
+      };
+    const auto white = cv::Scalar(245, 245, 245);
+    cv::line(paint, point(0.88, 0.11), point(1.645, 0.11), white, 3);
+    cv::line(paint, point(0.88, 0.46), point(1.645, 0.46), white, 3);
+    cv::line(paint, point(0.88, 0.11), point(0.88, 0.46), white, 3);
+    const auto frame = [&](const cv::Mat & image, bool parking_sign = false) {
+        const auto stamp = node_->now();
+        prior.header.stamp = stamp;
+        progress->publish(prior);
+        const auto count = signs_.size();
+        std::vector<Detected> boxes;
+        if (parking_sign) {boxes.push_back({"parking", 0.95, sign_box(camera, 1.25, 0.29, 0.2, 0.06)});}
+        send_frame(0, image, boxes, false, &stamp);
+        EXPECT_TRUE(spin_until([&] {return signs_.size() > count;}));
+        return stamp;
+      };
+    frame(paint);
+    frame(blank, true);
+    frame(paint);
+    EXPECT_TRUE(events.empty());
+    const auto confirmed = frame(paint);
+    ASSERT_TRUE(spin_until([&] {return !events.empty();}));
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].kind, LandmarkEvent::KIND_BAY);
+    EXPECT_EQ(events[0].landmark_id, "bay_s2");
+    EXPECT_EQ(events[0].header.stamp, static_cast<builtin_interfaces::msg::Time>(confirmed));
+    EXPECT_NEAR(events[0].ahead_m, 1.26, 0.04);
+    EXPECT_NEAR(events[0].lateral_m, 0.285, 0.03);
+    EXPECT_EQ(node_->count_publishers("/perception/bays"), 0u);
+    node_.reset();
+  }
+}
+
 TEST_F(ObservationNodeTest, ALateDetectionStillFindsItsImageByTime)
 {
   node_ = std::make_shared<ObservationNode>(options());

@@ -99,6 +99,22 @@ At start the matcher refuses a route whose longest stretch without a landmark pa
 A start that cannot be resolved (no task start and no `start_id`, an unknown ID, off the route)
 leaves the matcher publishing status UNINITIALISED with the reason; it does not stop the node.
 
+### Detector bootstrap (B11a, inactive in practice launch)
+
+The opt-in [observation node](../uamc_perception/README.md#measured-route-landmarks-b11a-inactive-by-default)
+can use matching ACQUIRING progress after Arm to find a candidate, but only a confirmed,
+independently ranged sign or painted bay can supply a camera snap. The matcher rejects
+camera sign/bay events without a nonzero Arm acquisition stamp, strictly post-Arm image
+stamp, `base_link` measured geometry, and odometry history that covers the acquisition.
+The image may be at most 0.50 s old and not from the future. Camera stamps must advance
+per landmark ID; Arm clears that state. `start_on_arm:=false` retains standalone
+startup on the first odometry. Truth and Basic-white lane events keep their contracts.
+
+The estimator still uses the known overlay ID and measured `ahead_m`. Sign/bay events
+correct only longitudinal progress and include the existing beside-lane uncertainty;
+association does not become a lateral or heading measurement and does not relax the
+matcher gates. B11b owns publisher selection and detector-in-loop acceptance (sim only).
+
 ## Tests
 
 `route_localizer_test` (synthetic: straight and curved route, drifting and scaled odometry, noise,
