@@ -263,9 +263,21 @@ void testWheelEncoderWrapFaultsHalfTurnGapAndClockReset() {
       watchdog);
   CHECK(s5.state == 'B' && s5.angle == 2050 && s5.delta == 0);
 
-  // Gap > 30 ms -> must re-baseline ('B').
+  // A 45 ms loop gap still yields a valid delta.
+  auto jitter = wheel.poll(
+      55000, true,
+      [&](uint8_t, uint8_t* b, size_t) {
+        b[0] = 0x20;
+        b[1] = (2055 >> 8) & 0x0F;
+        b[2] = 2055 & 0xFF;
+        return true;
+      },
+      watchdog);
+  CHECK(jitter.state == 'V' && jitter.delta == 5);
+
+  // Gap > 100 ms -> must re-baseline ('B').
   auto s6 = wheel.poll(
-      40001, true,
+      160000, true,
       [&](uint8_t, uint8_t* b, size_t) {
         b[0] = 0x20;
         b[1] = (2060 >> 8) & 0x0F;
@@ -277,7 +289,7 @@ void testWheelEncoderWrapFaultsHalfTurnGapAndClockReset() {
 
   // Bad magnet status -> 'M', clears baseline.
   auto s7 = wheel.poll(
-      50001, true,
+      170000, true,
       [&](uint8_t, uint8_t* b, size_t) {
         b[0] = 0x10;
         b[1] = (2070 >> 8) & 0x0F;
@@ -289,7 +301,7 @@ void testWheelEncoderWrapFaultsHalfTurnGapAndClockReset() {
 
   // Read error -> 'E', status -1, angle -1.
   auto s8 = wheel.poll(
-      60001, true, [](uint8_t, uint8_t*, size_t) { return false; }, watchdog);
+      180000, true, [](uint8_t, uint8_t*, size_t) { return false; }, watchdog);
   CHECK(s8.state == 'E' && s8.status == -1 && s8.angle == -1 && s8.delta == 0);
   CHECK(read_calls == 1);
 }
