@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Drive one Intermediate simulation run (T12) through the normal mission and authority."""
 import json
+import os
+import signal
 
-from uamc_interfaces.msg import RouteProgress
+from uamc_interfaces.msg import DecisionRecord, RouteProgress
 
-from practice_smoke import stop_from_other_client
+from practice_smoke import child_pid, stop_from_other_client
 from signal_smoke import SignalProbe, run_smoke, seconds
 
-CASES = ('nominal', 'crosswalk', 'red_green', 'bypass_blocked')
+CASES = ('nominal', 'crosswalk', 'red_green', 'bypass_blocked', 'lane_dropout')
 # The hold each case shows, by the mission phase it holds in (none for nominal).
 HOLD_PHASE = {'crosswalk': 'waiting_crosswalk', 'red_green': 'waiting_signal', 'bypass_blocked': 'wait_bypass'}
 # How long the hold may take to begin: the obstruction lies about two thirds along the route.
@@ -16,6 +18,16 @@ HOLD_WAIT_S = {'bypass_blocked': 400}
 
 class IntermediateProbe(SignalProbe):
     task = 'intermediate'
+
+    def __init__(self):
+        super().__init__()
+        # (sim seconds, reference_source, reason) of every decision record (B8).
+        self.records = []
+        self.create_subscription(DecisionRecord, '/mission/decision_record', self.on_record, 50)
+
+    def on_record(self, message):
+        if self.clock is not None:
+            self.records.append((self.now_s(), message.reference_source, message.reason))
 
 
 def trial(probe, case, destination, trace):
@@ -37,6 +49,30 @@ def trial(probe, case, destination, trace):
     goal = probe.start(arm.arm_id)
     if not goal.accepted:
         raise RuntimeError('Intermediate Start rejected')
+    if case == 'lane_dropout':
+        # B8: freeze the lane camera's node on the road to the ring, then resume it.
+        log = destination / 'launch.log'
+        probe.await_condition(lambda: probe.progress.route_s_m >= 4.5, 120, 'route position 4.5 m')
+        before = [r for r in probe.records if r[1] == 'lane_tracker']
+        pid = child_pid(log, 'lane_perception')
+        os.kill(pid, signal.SIGSTOP)
+        stopped = probe.now_s()
+        try:
+            probe.wait_sim(3.0)
+        finally:
+            os.kill(pid, signal.SIGCONT)
+        resumed = probe.now_s()
+        probe.await_condition(
+            lambda: any(r[0] > resumed and r[1] == 'lane_tracker' for r in probe.records),
+            60, 'lane steering after the resume')
+        during = [r for r in probe.records if stopped < r[0] < resumed]
+        trace.update(lane_dropout_s=[stopped, resumed],
+                     lane_before=bool(before),
+                     fallback_reason=next((r[2] for r in during if r[1] == 'course_reference'), ''))
+        if not before:
+            raise RuntimeError('No lane steering before the dropout')
+        if 'Lane observation stale' not in trace['fallback_reason']:
+            raise RuntimeError(f"No stale-lane fallback during the dropout: {trace['fallback_reason']!r}")
     if case in HOLD_PHASE:
         probe.hold_phase = HOLD_PHASE[case]
         probe.await_condition(probe.held, HOLD_WAIT_S.get(case, 60), f'{probe.hold_phase} hold')

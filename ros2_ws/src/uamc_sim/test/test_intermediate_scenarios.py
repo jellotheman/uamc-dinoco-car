@@ -27,6 +27,16 @@ def test_every_case_drives_the_connected_route_from_its_start(snapshot):
     assert json.dumps(manifest, sort_keys=True) == before
 
 
+def test_the_lane_dropout_case_is_the_nominal_scene(snapshot):
+    manifest = load_manifest('intermediate')
+    assert 'lane_dropout' in intermediate_scenarios.CASES
+    assert (intermediate_scenarios.manifest_for_case(manifest, snapshot, 'lane_dropout')
+            == intermediate_scenarios.manifest_for_case(manifest, snapshot, 'nominal'))
+    parameters = {'seed': 1}
+    assert (intermediate_scenarios.observer_for_case(parameters, manifest, snapshot, 'lane_dropout')
+            == intermediate_scenarios.observer_for_case(parameters, manifest, snapshot, 'nominal'))
+
+
 def test_the_light_is_green_when_reached_except_in_the_red_to_green_case(snapshot):
     manifest = load_manifest('intermediate')
     for case in ('nominal', 'crosswalk'):
