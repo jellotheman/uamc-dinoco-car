@@ -259,7 +259,7 @@ The scorer needs no change: `score_intermediate` judges every case other than
 
 ## T0. Install, helper scripts and the identity baseline (no commit)
 
-Status: `[ ]`
+Status: `[x]` No commit. Install `/home/sreer/.cache/uamc-ros-ws/45a5658d5031` (log `0103-B8a-T0-build.log`); baseline rescore total 22, no DIFF (`0110-B8a-rescore-before.log`).
 
 1. Build the worktree's incremental install before any edit:
 
@@ -316,7 +316,7 @@ the rescore is a guard against a stray Python edit; it must still pass.
 
 ## T1. Lane-following spans: overlay data, one resolver and a paint check
 
-Status: `[ ]`
+Status: `[x]` Commit `d6abcc6`. Red `0111-B8a-T1-red.log`, `0111-B8a-T1-red-paint.log`; green `0112-B8a-T1-green.log`, `0114-B8a-T1-green-paint2.log`; rescore `0114-B8a-T1-rescore.log` total 22 same 22. Deviations (accepted by the coordinator): (1) each lane zone carries the marker rule `{type: painted_lane}`, because the overlay refuses a zone with no rules (`snapshot.cpp`); (2) `uamc_course/test/test_course.cpp` zone count 11U to 14U, included in this commit; (3) the paint test skips nodes `lane_centre_offsets` cannot measure (curves, ports) and nodes inside a crosswalk polygon, and requires at least min(4, half the nodes) measurable nodes per zone, since the plan's `len(nodes) - 2` count failed on the curved zones (ring 6 of 12, north road 7 of 12 measured) and a crosswalk node measured spacing 0.081 m.
 
 Kind: **new data, unread**. Nothing reads the spans until T5.
 
@@ -548,7 +548,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T2. Authority requires the course reference on route tasks
 
-Status: `[ ]`
+Status: `[x]` Commit `446e548`. Red `0115-B8a-T2-red.log`; green `0120`-ish gate `*-B8a-T2-green.log` (only the known red `route_reference_config_test`); rescore `0120-B8a-T2-rescore.log` 22 same.
 
 Kind: **neutral**. Today every route task declares only the course
 reference, so "required and current" equals "any current".
@@ -674,7 +674,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T3. One source choice, and its three route rules
 
-Status: `[ ]`
+Status: `[x]` Commit `59577a5`. Red `0121-B8a-T3-red.log`, `0121-B8a-T3-red-py.log`; green `0122-B8a-T3-green.log`, `*-B8a-T3-green-py.log` (231 passed); rescore `0126-B8a-T3-rescore.log` 22 same. Deviation: the test `ASpanShorterThanBothMarginsIsNeverUsed` uses a 0.64 m span, not 0.74 m: a 0.74 m span leaves a 0.04 m window after the 0.20 m and 0.50 m margins, so the plan's test could not pass.
 
 Kind: **neutral**. Nothing calls the function yet. A route session records
 three more route rules, which the mission does not yet declare.
@@ -883,7 +883,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T4. Signal, roundabout and Intermediate declare the lane
 
-Status: `[ ]`
+Status: `[x]` Commit `5fe385e`. Red `0127-B8a-T4-red.log`; green `0134-B8a-T4-green2.log` (task and terminal-continuity tests) after the gate `*-B8a-T4-green.log` (first gate: known red plus the new authority test); rescore `0135-B8a-T4-rescore.log` 22 same. Deviation: the authority test, once the lane is gone, switches the request to `course_reference` (as the mission does when the lane is stale) and asserts the run stays armed and moves. Keeping a lane request with a fresh stamp that is not in the lane history is refused by authority ("Assessment cannot be associated with current request, scan and lane") and disarms, so the plan's "a lane request moves nothing" step is not tested. Test renamed `TheLaneIsUsedWhileCurrentAndTheCourseReferenceCarriesTheRunWithout`.
 
 Kind: **neutral for driving**. Authority and the stopping assessment accept
 lane requests on these tasks, but the mission still names the course
@@ -1003,7 +1003,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T5. The mission steers by the lane inside a span and records the handoff
 
-Status: `[ ]`
+Status: `[x]` Commit `3a6342b`. Red `0135-B8a-T5-red.log`; green gate `*-B8a-T5-green.log` and `0141-B8a-T5-green2.log`; rescore `0142-B8a-T5-rescore.log` 22 same. Deviation: `test_practice_mission_run.cpp` (not in the file list) declares the three new required route-rule parameters (max age 0.10 s there, since its sensor timeout is 0.15 s); the first gate failed two `SignalMissionRun` tests on the missing parameter.
 
 Kind: **behaviour** on `signal_junction`, `roundabout` and `intermediate`.
 Inside a span, with a fresh lane, the lane camera steers. Everywhere else it
@@ -1206,7 +1206,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T6. A sim case where the lane observation drops out on a span
 
-Status: `[ ]`
+Status: `[x]` Commit `7f599e9`. Red `0142-B8a-T6-red-sim.log`, `0142-B8a-T6-red-py.log`; green `0146-B8a-T6-green-sim.log`, `0149`/`*-B8a-T6-green-py2.log` (92 passed; the first run needed an incremental build to install the new case); rescore `0152-B8a-T6-rescore.log` 22 same.
 
 Kind: **new data** (a new sim case; the scorer is unchanged).
 
@@ -1333,7 +1333,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T7. Interface and decisions
 
-Status: `[ ]`
+Status: `[x]` Commit `95b4eab`. `git diff --check` clean.
 
 Kind: **docs**.
 
