@@ -154,7 +154,13 @@ TEST(SnapshotJson, PlannedRouteIsTheReferenceThePlannerDraws)
   // A landmark of another movement is not on this route and is not listed.
   EXPECT_EQ(json.find("\"id\":\"sl_ring_342\",\"s\""), std::string::npos);
   // Thinned to the spacing, not every resampled point.
-  const std::size_t points = std::count(json.begin(), json.end(), '[');
+  // Count only the planned route's path points (each is one "["), not the whole snapshot's arrays.
+  const auto path_begin = json.find("\"path\":[", json.find("\"planned_route\":"));
+  const auto path_end = json.find("\"landmarks\":[", path_begin);
+  ASSERT_NE(path_begin, std::string::npos);
+  ASSERT_NE(path_end, std::string::npos);
+  const std::size_t points = std::count(json.begin() + path_begin, json.begin() + path_end, '[') - 1;
+  EXPECT_GT(points, 1U);
   EXPECT_LT(points, path->points().size());  // spacing thins the path
   EXPECT_THROW(
     snapshot_to_json(*course, PlannedRoute{"no_such_start", {}, "227"}, ReferenceConfig{}), std::runtime_error);
