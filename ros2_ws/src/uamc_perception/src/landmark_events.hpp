@@ -12,6 +12,7 @@
 #include "uamc_course/snapshot.hpp"
 #include "uamc_interfaces/msg/landmark_event.hpp"
 
+#include "bay_landmarks.hpp"
 #include "course_observations.hpp"
 
 namespace uamc
@@ -57,6 +58,11 @@ public:
   std::optional<uamc_interfaces::msg::LandmarkEvent> measured_sign(
     const observation::SignSeen & sign, const std_msgs::msg::Header & header,
     const tf2::Transform & body_from_map, double route_s) const;
+
+  std::optional<uamc_interfaces::msg::LandmarkEvent> measured_bay(
+    const cv::Mat & image, const std::optional<observation::CameraGeometry> & camera,
+    const std_msgs::msg::Header & header, const tf2::Transform & body_from_map,
+    double route_s, double rear_axle_height_m) const;
 
 private:
   std::shared_ptr<const uamc_course::CourseSnapshot> course_;

@@ -60,6 +60,28 @@ std::optional<double> next_pass(
   }
   return best;
 }
+LandmarkEvent camera_landmark(
+  const std_msgs::msg::Header & header, const std::string & id, std::uint8_t kind,
+  double ahead_m, double left_m, double variance_m2, double confidence)
+{
+  LandmarkEvent event;
+  event.header = header;
+  event.landmark_id = id;
+  event.kind = kind;
+  event.event = LandmarkEvent::EVENT_OBSERVED;
+  event.ahead_valid = true;
+  event.ahead_m = ahead_m;
+  event.lateral_m = left_m;
+  event.ahead_variance_m2 = variance_m2;
+  event.confidence = static_cast<float>(confidence);
+  event.meta.source = ObservationMeta::SOURCE_CAMERA;
+  event.meta.source_id = "observation_node";
+  event.meta.valid = true;
+  uamc_interfaces::msg::SourceRef input;
+  input.stamp = header.stamp;
+  event.meta.inputs.push_back(input);
+  return event;
+}
 }  // namespace
 
 std::string LandmarkBinder::bind_next_sign(
@@ -153,23 +175,48 @@ std::optional<LandmarkEvent> LandmarkBinder::measured_sign(
   }
   if (!match) {return std::nullopt;}
 
-  LandmarkEvent event;
-  event.header = header;
-  event.landmark_id = match->id;
-  event.kind = LandmarkEvent::KIND_SIGN;
-  event.event = LandmarkEvent::EVENT_OBSERVED;
-  event.ahead_valid = true;
-  event.ahead_m = seen.ahead_m;
-  event.lateral_m = seen.left_m;
-  event.ahead_variance_m2 = seen.variance_m2;
-  event.confidence = static_cast<float>(sign.confidence);
-  event.meta.source = ObservationMeta::SOURCE_CAMERA;
-  event.meta.source_id = "observation_node";
-  event.meta.valid = true;
-  uamc_interfaces::msg::SourceRef input;
-  input.stamp = header.stamp;
-  event.meta.inputs.push_back(input);
-  return event;
+  return camera_landmark(header, match->id, LandmarkEvent::KIND_SIGN,
+    seen.ahead_m, seen.left_m, seen.variance_m2, sign.confidence);
+}
+
+std::optional<LandmarkEvent> LandmarkBinder::measured_bay(
+  const cv::Mat & image, const std::optional<observation::CameraGeometry> & camera,
+  const std_msgs::msg::Header & header, const tf2::Transform & body_from_map,
+  double route_s, double rear_axle_height_m) const
+{
+  if (header.frame_id != "base_link" || !std::isfinite(route_s)) {return std::nullopt;}
+  std::vector<observation::BayLandmarkRoi> rois;
+  for (const auto & bay : course_->overlay().parking_bays) {
+    const auto * anchor = course_->find_landmark(bay.id);
+    if (!anchor || anchor->kind != uamc_course::LandmarkKind::ParkingBay) {continue;}
+    const auto point = body_from_map * tf2::Vector3(bay.x, bay.y, 0.0);
+    const auto forward = body_from_map.getBasis() *
+      tf2::Vector3(std::cos(bay.yaw_rad), std::sin(bay.yaw_rad), 0.0);
+    for (const double pass : route_->s_of_edge_offset(anchor->edge, anchor->offset_m)) {
+      if (pass >= route_s - 0.5 && pass <= route_s + 3.0 &&
+        std::abs(pass - route_s - point.x()) <= 0.45)
+      {
+        // Repeated eligible passes remain distinct candidates; fitting both is ambiguous.
+        rois.push_back({bay.id, point.x(), point.y(), std::atan2(forward.y(), forward.x()),
+          bay.length_m, bay.width_m});
+      }
+    }
+  }
+  const auto seen = observation::measure_bay_landmarks(image, camera, rois, rear_axle_height_m);
+  if (!seen) {return std::nullopt;}
+  const auto * anchor = course_->find_landmark(seen->id);
+  const auto point = body_from_map * tf2::Vector3(anchor->x, anchor->y, 0.0);
+  if (!(seen->left_m * point.y() > 0.0)) {return std::nullopt;}
+  const auto passes = route_->s_of_edge_offset(anchor->edge, anchor->offset_m);
+  if (std::count_if(passes.begin(), passes.end(), [&](double pass) {
+      return pass >= route_s - 0.5 && pass <= route_s + 3.0 &&
+             std::abs(pass - route_s - seen->ahead_m) <= 0.25;
+    }) != 1)
+  {
+    return std::nullopt;
+  }
+  return camera_landmark(header, seen->id, LandmarkEvent::KIND_BAY,
+    seen->ahead_m, seen->left_m, seen->variance_m2, 1.0);
 }
 
 std::vector<LandmarkEvent> landmark_events(

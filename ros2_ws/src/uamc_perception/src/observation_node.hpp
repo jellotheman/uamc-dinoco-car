@@ -43,7 +43,7 @@ public:
 private:
   void on_detections(vision_msgs::msg::Detection2DArray::ConstSharedPtr detections);
   void publish_landmarks(const std_msgs::msg::Header & header, const FrameInput & frame,
-    const FrameResult & result);
+    const FrameResult & result, bool matched_image_frame);
   std::optional<CameraGeometry> camera_for(const sensor_msgs::msg::Image & image) const;
   std::optional<std::vector<BodyPoint>> scan_near(const rclcpp::Time & stamp);
   void report(const rclcpp::Time & now);
@@ -67,6 +67,8 @@ private:
   double bind_ahead_m_ = 3.0;
   double bind_behind_m_ = 0.5;
 
+  double rear_axle_height_m_ = 0.052;
+  std::string previous_bay_fit_;
   std::string landmark_arm_id_;
   std::optional<rclcpp::Time> arm_stamp_;
   std::optional<rclcpp::Time> last_landmark_stamp_;

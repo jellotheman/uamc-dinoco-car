@@ -321,6 +321,34 @@ TEST_F(MatcherNode, CameraSignNeedsPostArmHistoryAndAnAdvancingAcquisitionStamp)
   EXPECT_EQ(rig.matcher->localizer().progress().status, uamc_localization::Status::Acquiring);
 }
 
+TEST_F(MatcherNode, SignThenBayCorrectTheirVisitsWithoutMeasuringLateralPose)
+{
+  Rig rig("start_route", false);
+  const std::string sign = "sign_crosswalk_junction_south";
+  const std::string bay = "bay_s2";
+  const double sign_s = rig.localizer_index->find(sign)->s_m.front();
+  const double bay_s = rig.localizer_index->find(bay)->s_m.front();
+  rig.arm("arm-1", rig.matcher->now().nanoseconds());
+  auto t = rig.matcher->now().nanoseconds();
+  rig.drive_to(0.0, t);
+  rig.camera_landmark(sign, LandmarkEvent::KIND_SIGN, sign_s, t);
+  ASSERT_EQ(rig.matcher->localizer().progress().correction_landmark_id, sign);
+  for (double s = 0.20; s < bay_s - 0.60; s += 0.20) {
+    rig.drive_to(s, rig.matcher->now().nanoseconds());
+  }
+  t = rig.matcher->now().nanoseconds();
+  rig.drive_to(bay_s - 0.55, t);
+  const auto before = rig.matcher->localizer().progress();
+  rig.camera_landmark(bay, LandmarkEvent::KIND_BAY, 0.50, t);
+  const auto after = rig.matcher->localizer().progress();
+  EXPECT_EQ(after.correction_landmark_id, bay);
+  EXPECT_EQ(after.snaps_accepted, 2u);
+  EXPECT_NEAR(after.route_s_m, bay_s - 0.50, 0.15);
+  EXPECT_FALSE(before.d_valid);
+  EXPECT_FALSE(after.d_valid);
+  EXPECT_FALSE(after.psi_valid);
+}
+
 TEST_F(MatcherNode, NoDeclaredStartMeansUninitialisedWithAReason)
 {
   rclcpp::NodeOptions options;
