@@ -166,7 +166,7 @@ widened further and not reverted without the coordinator saying so.
 
 ## T0. Install, helper scripts and the identity baseline (no commit)
 
-Status: `[ ]`
+Status: `[x]` — no commit; build `0915-B9b-T0-build.log`; baseline `0923-B9b-rescore-before.log`, 22/22 identical to B9a.
 
 As [B9a T0](2026-12-14-b9a-crosswalk-rule.md#t0-install-helper-scripts-and-the-identity-baseline-no-commit),
 with `uamc-b9b` in the `sed` and `B9b` in the log names. The baseline is
@@ -174,7 +174,7 @@ B9a's `$EVID/before` (B9a changes no B1 verdict). Pass: `total 22`, no `DIFF`.
 
 ## T1. Route speed spans (uamc_course)
 
-Status: `[ ]`
+Status: `[x]` — `3e802de`; red `0924-B9b-T1-red.log`; gate `0924-B9b-T1-green.log` (known `route_reference_config_test` and approved unrelated `physical_practice_launch_test` failures); unit `0934-B9b-T1-unit.log` passed; `0933-B9b-T1-rescore.log`, 22/22 same.
 
 Kind: **neutral** (nothing calls it yet).
 
@@ -268,7 +268,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T2. Non-narrating proposals and standing handlers
 
-Status: `[ ]`
+Status: `[x]` — `19048a7`; reds `0934-B9b-T2-red.log`, `0935-B9b-T2-red-runner.log`, `0935-B9b-T2-red-runner2.log`; green `0936-B9b-T2-green.log`; `0937-B9b-T2-rescore.log`, 22/22 same. Coordinator approved focused green check.
 
 Kind: **neutral** (no handler uses either yet).
 
@@ -386,7 +386,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T3. The speed zone handler
 
-Status: `[ ]`
+Status: `[x]` — `1b5826f`; red `0938-B9b-T3-red.log`; green `0938-B9b-T3-green.log`; `0938-B9b-T3-rescore.log`, 22/22 same. Coordinator approved focused green check.
 
 Kind: **neutral** (not yet created by the mission).
 
@@ -479,7 +479,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T4. A speed-zone verdict on every course scorer
 
-Status: `[ ]`
+Status: `[x]` — `a8cb20d`; red `0939-B9b-T4-red.log`; greens `0943-B9b-T4-green.log` (fixture failure), `0944-B9b-T4-green2.log` passed; `0944-B9b-T4-rescore.log`, 22/17 same, five expected passing events only. Max speeds: empty 0.16194, exit1 0.16193, exit2 0.16095, wait 0.16184, Intermediate 0.16230 m/s.
 
 Kind: **one new verdict**.
 
@@ -585,7 +585,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T5. The mission obeys speed zones; a practice zone on the bottom road
 
-Status: `[ ]`
+Status: `[x]` — `ade121c`; red `0947-B9b-T5-red.log`; `0947-B9b-T5-unit.log` caught old span count, `0948-B9b-T5-green.log` caught two fixture expectations plus two approved unrelated baseline reds. Coordinator approved updating both extra test files and focused retests: `0956-B9b-T5-focused.log` (failed before correcting assertion), `0956-B9b-T5-focused2.log` and `0956-B9b-T5-pytest.log` passed; `0956-B9b-T5-rescore.log`, 22/22 same as T4.
 
 Kind: **behaviour** (Intermediate only; the practice zone is on its route
 alone). **B8b T5 and B9a T4 edit `practice_mission.cpp`: rebase onto the
@@ -691,7 +691,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T6. Interface and decisions
 
-Status: `[ ]`
+Status: `[x]` — `abef201`; `git diff --check` passed; docs only, no red or rescore.
 
 Kind: **docs**.
 
