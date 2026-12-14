@@ -319,7 +319,9 @@ protected:
       zones_->publish(zones);
       uamc_interfaces::msg::BayObservation bays;
       bays.header.stamp = now;
-      bays.meta = zones.meta;
+      bays.meta.valid = bay_valid_;
+      bays.meta.source = bay_source_;
+      bays.meta.source_id = bay_source_id_;
       bays_->publish(bays);
     }
     if (route_task() && signal_refresh_) {
@@ -526,6 +528,11 @@ protected:
       r->session_id = "test_session"; r->expected_revision = revision;
       return invoke<uamc_interfaces::srv::ArmAuthority>("/authority/arm", r);
     }
+    if (operation == Control::Request::RESET) {
+      auto r = std::make_shared<uamc_interfaces::srv::ResetAuthority::Request>();
+      r->session_id = "test_session"; r->expected_revision = revision;
+      return invoke<uamc_interfaces::srv::ResetAuthority>("/authority/reset", r);
+    }
     if (operation == Control::Request::STOP) {
       auto r = std::make_shared<uamc_interfaces::srv::StopAuthority::Request>();
       r->session_id = "test_session";
@@ -560,6 +567,9 @@ protected:
   builtin_interfaces::msg::Time camera_stamp_;
   bool zone_valid_{true};
   std::string zone_source_id_{"truth_observer"};
+  bool bay_valid_{true};
+  uint8_t bay_source_{uamc_interfaces::msg::ObservationMeta::SOURCE_TRUTH};
+  std::string bay_source_id_{"truth_observer"};
   std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
   rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr clock_;
   rclcpp::Publisher<uamc_interfaces::msg::RouteProgress>::SharedPtr route_;
@@ -695,6 +705,15 @@ TEST_F(RouteSilentDetector, MatchingEndpointWithoutAnEnvelopeDoesNotQualify)
   EXPECT_FALSE(status_.ready);
   EXPECT_NE(status_.reason.find("signal_state"), std::string::npos);
   uamc_interfaces::msg::SignalObservation envelope;
+  for (int invalid = 0; invalid < 3; ++invalid) {
+    envelope.header.stamp = node_->now();
+    envelope.meta.valid = invalid != 0;
+    envelope.meta.source = invalid == 1 ? envelope.meta.SOURCE_TRUTH : envelope.meta.SOURCE_CAMERA;
+    envelope.meta.source_id = invalid == 2 ? "wrong" : "observation_node";
+    signals->publish(envelope);
+    refresh(); publish_route(uamc_interfaces::msg::RouteProgress::UNINITIALISED); pump_for(70ms);
+    EXPECT_FALSE(status_.ready);
+  }
   envelope.header.stamp = node_->now();
   envelope.meta.valid = true;
   envelope.meta.source = envelope.meta.SOURCE_CAMERA;
@@ -848,6 +867,28 @@ protected:
   }
 };
 
+class RouteBayReadiness : public ParkingAuthority {};
+
+TEST_F(RouteBayReadiness, BayEnvelopeRequiresMatchingValidTruthAndCanRecover)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  const auto edge = std::to_string(signal_route_->path->edge_offset_of_s(0.0)->first);
+  for (int invalid = 0; invalid < 3; ++invalid) {
+    bay_valid_ = invalid != 0;
+    bay_source_ = invalid == 1 ? uamc_interfaces::msg::ObservationMeta::SOURCE_CAMERA :
+      uamc_interfaces::msg::ObservationMeta::SOURCE_TRUTH;
+    bay_source_id_ = invalid == 2 ? "wrong" : "truth_observer";
+    refresh(); publish_route(Progress::UNINITIALISED, edge); pump_for(60ms);
+    EXPECT_FALSE(status_.ready);
+    EXPECT_NE(status_.reason.find("bay_occupancy"), std::string::npos);
+  }
+  bay_valid_ = true;
+  bay_source_ = uamc_interfaces::msg::ObservationMeta::SOURCE_TRUTH;
+  bay_source_id_ = "truth_observer";
+  refresh(); publish_route(Progress::UNINITIALISED, edge); pump_for(60ms);
+  EXPECT_TRUE(status_.ready) << status_.reason;
+}
+
 class RouteRunDeadline : public ParkingAuthority
 {
 protected:
@@ -862,6 +903,16 @@ TEST_F(RouteRunDeadline, InvalidDurationIsRejectedByConstruction)
     options.append_parameter_override("run_deadline_s", value);
     EXPECT_THROW(uamc::make_motion_authority(options), std::invalid_argument);
   }
+}
+
+TEST_F(RouteRunDeadline, CompletionBeforeDeadlineUsesTheNormalFinishGate)
+{
+  start_run();
+  hold_for(500ms);
+  const auto reply = call(Control::Request::COMPLETE, status_.revision);
+  ASSERT_TRUE(reply.accepted) << reply.reason;
+  pump_for(30ms);
+  EXPECT_EQ(status_.revoked_outcome, Outcome::COMPLETED);
 }
 
 TEST_F(RouteRunDeadline, OperatorStopBeforeDeadlineRemainsCancelled)
@@ -899,6 +950,52 @@ TEST_F(RouteRunDeadline, DeadlineFaultsEvenWhileHealthyRouteIsHeld)
   EXPECT_FALSE(status_.permitted);
   EXPECT_EQ(status_.revoked_run_id, "test_run");
   EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_EQ(status_.revoked_reason, "Run deadline expired");
+}
+
+TEST_F(RouteRunDeadline, ReservationTimeIsNotRenewedOnActivation)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  const auto edge = std::to_string(signal_route_->path->edge_offset_of_s(0.0)->first);
+  refresh(); publish_route(Progress::UNINITIALISED, edge); pump_for(70ms);
+  auto arm = call(Control::Request::ARM, status_.revision);
+  ASSERT_TRUE(arm.accepted) << arm.reason;
+  arm_ = arm.arm_id;
+  refresh(); publish_route(Progress::LOCALISED, edge);
+  ASSERT_TRUE(call(Control::Request::REGISTER).accepted);
+  const auto saved_arm = std::exchange(arm_, "");
+  signal_refresh_ = true;
+  const auto end = Clock::now() + 300ms;
+  do {refresh(); feedback(0.0); pump_for(8ms);} while (Clock::now() < end);
+  arm_ = saved_arm;
+  hold_for(800ms);
+  EXPECT_EQ(status_.revoked_run_id, "test_run");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_EQ(status_.revoked_reason, "Run deadline expired");
+  EXPECT_FALSE(status_.permitted);
+}
+
+TEST_F(RouteRunDeadline, LateCompleteCannotOverwriteExpiryAndResetGetsFreshBudget)
+{
+  start_run();
+  hold_for(1200ms);
+  ASSERT_EQ(status_.revoked_reason, "Run deadline expired");
+  EXPECT_FALSE(call(Control::Request::COMPLETE, status_.revision).accepted);
+  hold_for(60ms);
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_EQ(status_.revoked_reason, "Run deadline expired");
+  ASSERT_TRUE(call(Control::Request::RESET, status_.revision).accepted);
+  arm_.clear();
+  refresh(); pump_for(40ms);
+  auto arm = call(Control::Request::ARM, status_.revision);
+  ASSERT_TRUE(arm.accepted) << arm.reason;
+  arm_ = arm.arm_id;
+  refresh();
+  ASSERT_TRUE(call(Control::Request::REGISTER).accepted);
+  hold_for(400ms);
+  EXPECT_TRUE(status_.armed) << status_.reason;
+  hold_for(800ms);
+  EXPECT_FALSE(status_.armed);
   EXPECT_EQ(status_.revoked_reason, "Run deadline expired");
 }
 
@@ -966,6 +1063,13 @@ TEST_F(LaneSignalAuthority, TheLaneIsUsedWhileCurrentAndTheCourseReferenceCarrie
   EXPECT_TRUE(status_.armed) << status_.reason;
   EXPECT_TRUE(std::any_of(authorized_log_.begin(), authorized_log_.end(),
     [](const Authorized & drive) {return drive.command.drive.speed > 0.0;}));
+}
+
+TEST_F(ParkingAuthority, ZeroDeadlineLeavesAHealthyRunAlive)
+{
+  start_run();
+  hold_for(1200ms);
+  EXPECT_TRUE(status_.armed) << status_.reason;
 }
 
 TEST_F(ParkingAuthority, ARearRequestIsRefusedWhenTheStateDoesNotAllowReverse)

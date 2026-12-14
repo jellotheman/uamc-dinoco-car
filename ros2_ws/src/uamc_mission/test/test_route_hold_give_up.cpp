@@ -54,6 +54,26 @@ TEST(RouteHoldGiveUp, ReleaseOwnerChangeAndClockRegressionResetContinuity)
   EXPECT_FALSE(policy.update(81 * second, held, result));
 }
 
+TEST(RouteHoldGiveUp, LosingEligibleProposalCannotStartATimer)
+{
+  Proposal signal;
+  signal.handler = "signal";
+  signal.hold = HoldDirective::Wait;
+  signal.narrative = {"waiting_signal", "red"};
+  Proposal stronger;
+  stronger.handler = "safety";
+  stronger.hold = HoldDirective::RequiredEvidenceLost;
+  stronger.narrative = {"faulting", "input lost"};
+  RouteHoldGiveUp policy(75 * second);
+  auto losing = arbitrate({signal, stronger}, 0.2, 0.0);
+  EXPECT_EQ(losing.hold_owner, "safety");
+  EXPECT_FALSE(policy.update(0, held, losing));
+  EXPECT_FALSE(policy.update(75 * second, held, losing));
+  auto winning = arbitrate({signal}, 0.2, 0.0);
+  EXPECT_FALSE(policy.update(76 * second, held, winning));
+  EXPECT_EQ(policy.update(151 * second, held, winning), "red");
+}
+
 TEST(RouteHoldGiveUp, DisabledAndIneligibleSelectionsNeverExpire)
 {
   auto result = wait("parking", "refused_bay");
