@@ -38,6 +38,22 @@ bool MotionAuthority::finish_route(const Active & active, int64_t ros_now) const
       ros_now, sensor_timeout_, stamp_ns(active.task_state.value->epoch_since));
 }
 
+bool MotionAuthority::finish_bay(const Active & active, int64_t ros_now) const
+{
+  if (!bay_ || !transforms_ || !finish_awaited(active, ros_now)) {return false;}
+  try {
+    const auto tf = transforms_->lookupTransform("map", "base_link", tf2::TimePointZero);
+    const auto & q = tf.transform.rotation;
+    const double yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+    return current_stamp(tf.header.stamp, ros_now, sensor_timeout_) &&
+      stamp_ns(tf.header.stamp) >= stamp_ns(active.task_state.value->epoch_since) &&
+      bay_pose_proven(tf.transform.translation.x, tf.transform.translation.y, yaw, *bay_, car_,
+        finish_rule_.bay_min_clearance_m, finish_rule_.bay_max_heading_rad);
+  } catch (const tf2::TransformException &) {
+    return false;
+  }
+}
+
 void MotionAuthority::receive_motion(const Motion & message)
 {
   const auto ros_now = now().nanoseconds();
@@ -111,8 +127,8 @@ MotionAuthority::FinishEvidence MotionAuthority::finish_assessment(
     case uamc::task::FinishKind::RouteEnd:
     case uamc::task::FinishKind::BayPose:
     case uamc::task::FinishKind::MarkerBand:
-      // The marker or route end is judged independently (the bay pose is the mission's own
-      // check, no bay evidence reaches authority yet); the scan must leave room to stop.
+      // The marker, route end or bay pose is judged independently (finish_marker, finish_route,
+      // finish_bay); the scan must leave room to stop.
       if (assessment.coverage == Assessment::OCCUPIED && assessment.contact_travel_m <= needed) {
         return FinishEvidence::Invalid;
       }
@@ -160,7 +176,8 @@ MotionAuthority::FinishEvidence MotionAuthority::check_finish_evidence(int64_t r
     active->intent.value->hold && active->intent.value->speed_cap_mps == 0.0 && speed_ == 0.0 &&
     !active->requests.empty() && active->requests.back().value->command.drive.speed == 0.0 &&
     (finish_rule_.kind != uamc::task::FinishKind::MarkerBand || finish_marker(*active, ros_now)) &&
-    (finish_rule_.kind != uamc::task::FinishKind::RouteEnd || finish_route(*active, ros_now)))
+    (finish_rule_.kind != uamc::task::FinishKind::RouteEnd || finish_route(*active, ros_now)) &&
+    (finish_rule_.kind != uamc::task::FinishKind::BayPose || finish_bay(*active, ros_now)))
   {
     const auto latest = finish_assessment(*active, active->candidate, ros_now);
     if (latest == FinishEvidence::Qualified) {
@@ -199,7 +216,7 @@ void MotionAuthority::terminal_service(const uamc_interfaces::msg::RunIdentity &
         finish_rule_.kind == uamc::task::FinishKind::RouteEnd ?
         "Finish requires current route-end evidence and continuous measured standstill" :
         finish_rule_.kind == uamc::task::FinishKind::BayPose ?
-        "Finish requires the mission's bay-pose proof and continuous measured standstill" :
+        "Finish requires the bay pose measured in the bay and continuous measured standstill" :
         "Finish requires a current obstacle and continuous measured standstill";
     } else {
       revoke(complete ? Outcome::COMPLETED : Outcome::FAULTED, reason);

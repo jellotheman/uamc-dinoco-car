@@ -63,3 +63,5 @@ a negative-speed request is refused unless the definition and the live state all
 reverse (only the sim-only `parking` and `intermediate` tasks do: the request's magnitude is then judged exactly like forward travel against a stopping assessment of the rear arc, the direction changes only through measured standstill, and any other task still refuses a negative speed). The authority joins an intent to a task state: it keeps the last intent that matched the state, at the lower of the two speed caps (a newer hold applies at once), so an intent that arrives before its state no longer gives a one-tick neutral (T12; expected, not measured). The finish dwell was already continuous in authority
 (`finish_dwell_since`, reset by any motion, stale or lost evidence), which closes the
 Increment 2 "inherited Qualification gate" note.
+
+A bay finish (`parking`, `intermediate`) is proven by authority: the session's `parking_bay`, the car's `map → base_link` pose (current and after the task epoch) and the task's bay tolerances (B9, D-8). The pose is the localisation's; the check is authority's own.

@@ -14,6 +14,8 @@
 #include "uamc_course/course_route.hpp"
 #include "uamc_perception/sample.hpp"
 #include "rosgraph_msgs/msg/clock.hpp"
+#include "tf2_msgs/msg/tf_message.hpp"
+#include <cmath>
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
 #include "uamc_interfaces/msg/authority_status_v2.hpp"
@@ -142,7 +144,7 @@ protected:
       {"allow_unobserved_stopping_corridor", allow_unobserved_stopping_corridor()},
       {"task", signal_task() ? "signal_junction" : parking_task() ? "parking" :
         basic_task() ? "basic_heat" : "obstacle_stop"},
-      {"route_id", "route"},
+      {"route_id", "route"}, {"parking_bay", "bay_s2"},
       {"graph_file", std::string(UAMC_COURSE_DATA_DIR) + "/Competition_track_graph.graphml"},
       {"overlay_file", std::string(UAMC_COURSE_DATA_DIR) + "/practice_intermediate_section_overlay.yaml"},
       {"route_start_id", parking_task() ? "start_bays" : "start_route"},
@@ -150,6 +152,7 @@ protected:
       {"route_to", parking_task() ? "226" : "227"}, {"route_min_radius_m", 0.411}, {"route_spacing_m", 0.05}
     });
     options.use_clock_thread(false);
+    authority_options_ = options;
     authority_ = uamc::make_motion_authority(options);
     rclcpp::ExecutorOptions executor_options;
     executor_options.context = context_;
@@ -160,6 +163,7 @@ protected:
     if (use_sim_clock()) {
       clock_ = node_->create_publisher<rosgraph_msgs::msg::Clock>("/clock", rclcpp::ClockQoS());
     }
+    tf_ = node_->create_publisher<tf2_msgs::msg::TFMessage>("/tf", 10);
     route_ = node_->create_publisher<uamc_interfaces::msg::RouteProgress>("/localization/route_progress", 5);
     if (route_task()) {
       uamc_course::RouteSetup setup;
@@ -227,6 +231,25 @@ protected:
     } while (Clock::now() < end);
   }
 
+  void publish_pose(double x, double y, double yaw, const rclcpp::Time & stamp)
+  {
+    tf2_msgs::msg::TFMessage message;
+    geometry_msgs::msg::TransformStamped map_odom;
+    map_odom.header.stamp = stamp;
+    map_odom.header.frame_id = "map";
+    map_odom.child_frame_id = "odom";
+    map_odom.transform.rotation.w = 1.0;
+    auto odom_car = map_odom;
+    odom_car.header.frame_id = "odom";
+    odom_car.child_frame_id = "base_link";
+    odom_car.transform.translation.x = x;
+    odom_car.transform.translation.y = y;
+    odom_car.transform.rotation.z = std::sin(yaw / 2.0);
+    odom_car.transform.rotation.w = std::cos(yaw / 2.0);
+    message.transforms = {map_odom, odom_car};
+    tf_->publish(message);
+  }
+
   void feedback(double speed, rclcpp::Duration age = rclcpp::Duration(0, 0), bool valid = true)
   {
     Motion motion;
@@ -250,6 +273,7 @@ protected:
       clock_->publish(clock);
       executor_->spin_some();
     }
+    if (parking_task() && publish_tf_) {publish_pose(pose_x_, pose_y_, pose_yaw_, now);}
     last_readiness_stamp_ = now;
     if (route_task() && signal_refresh_) {
       uamc_interfaces::msg::RouteProgress progress;
@@ -471,6 +495,10 @@ protected:
     return invoke<uamc_interfaces::srv::CompleteRun>("/authority/complete_run", r);
   }
 
+  rclcpp::NodeOptions authority_options_;
+  rclcpp::Publisher<tf2_msgs::msg::TFMessage>::SharedPtr tf_;
+  bool publish_tf_{true};
+  double pose_x_{10.29}, pose_y_{0.546}, pose_yaw_{3.141592653589793};
   std::shared_ptr<rclcpp::Context> context_;
   rclcpp::Node::SharedPtr node_;
   rclcpp::Node::SharedPtr authority_;
@@ -682,6 +710,54 @@ TEST_F(ParkingAuthority, ReversesOnlyAtStandstillByMagnitudeAndStopsBeforeGoingF
     if (!saw_zero) {EXPECT_LE(drive.command.drive.speed, 0.0);}
   }
   EXPECT_TRUE(saw_zero);
+}
+
+
+TEST_F(ParkingAuthority, ABayFinishInTheRightBayCompletes)
+{
+  start_run();
+  hold_for(500ms);
+  const auto complete = call(Control::Request::COMPLETE, status_.revision);
+  EXPECT_TRUE(complete.accepted) << complete.reason;
+}
+TEST_F(ParkingAuthority, ABayFinishInAnotherBayIsRefused)
+{
+  start_run(); pose_x_ = 11.075; hold_for(500ms);
+  const auto complete = call(Control::Request::COMPLETE, status_.revision);
+  EXPECT_FALSE(complete.accepted);
+  EXPECT_NE(complete.reason.find("bay pose"), std::string::npos) << complete.reason;
+}
+TEST_F(ParkingAuthority, ABayFinishOutOfTheLinesIsRefused)
+{
+  start_run(); pose_y_ += 0.05; hold_for(500ms);
+  EXPECT_FALSE(call(Control::Request::COMPLETE, status_.revision).accepted);
+}
+TEST_F(ParkingAuthority, ABayFinishTurnedTooFarIsRefused)
+{
+  start_run(); pose_yaw_ += 0.15; hold_for(500ms);
+  EXPECT_FALSE(call(Control::Request::COMPLETE, status_.revision).accepted);
+}
+TEST_F(ParkingAuthority, ABayFinishOnAStalePoseIsRefused)
+{
+  start_run(); hold_for(500ms); publish_tf_ = false; hold_for(310ms);
+  EXPECT_FALSE(call(Control::Request::COMPLETE, status_.revision).accepted);
+}
+TEST_F(ParkingAuthority, ABayFinishWithABrokenDwellIsRefused)
+{
+  start_run(); hold_for(500ms); feedback(0.1); hold_for(70ms);
+  EXPECT_FALSE(call(Control::Request::COMPLETE, status_.revision).accepted);
+}
+TEST_F(ParkingAuthority, AParkingTaskWithoutItsBayDoesNotStart)
+{
+  for (const auto & id : {std::string(""), std::string("bay_xx")}) {
+    auto options = authority_options_;
+    auto params = options.parameter_overrides();
+    for (auto & param : params) {
+      if (param.get_name() == "parking_bay") {param = rclcpp::Parameter("parking_bay", id);}
+    }
+    options.parameter_overrides(params);
+    EXPECT_THROW(uamc::make_motion_authority(options), std::invalid_argument);
+  }
 }
 
 TEST_F(SignalAuthority, CurrentRouteRenewalsPreserveFinishDwell)

@@ -156,3 +156,12 @@ def test_with_rpp_only_a_route_task_mirrors_the_local_costmap_for_collisions(
     host = yaml.safe_load(lane_file.read_text())['/tracker/lane']['ros__parameters']
     assert ('costmap_mirror_topic' in host) == mirrored
     assert host['FollowPath']['use_collision_detection'] is mirrored
+
+
+@pytest.mark.parametrize('task,argument,case', ROWS, ids=[key_of(t, c) for t, _, c in ROWS])
+def test_authority_receives_the_mission_parking_bay(tmp_path, monkeypatch, task, argument, case):
+    built, _ = assemble(tmp_path, monkeypatch, task, argument, case)
+    def bay_for(executable):
+        return [p['parking_bay'] for p in built[executable]['parameters']
+                if isinstance(p, dict) and 'parking_bay' in p]
+    assert bay_for('motion_authority') == bay_for('practice_mission')

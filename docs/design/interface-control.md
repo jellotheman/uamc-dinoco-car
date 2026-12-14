@@ -311,7 +311,12 @@ requires the task's finish evidence, measured standstill where required,
 and confirmation of terminal revocation. Apply the declared obstacle
 or parking finish criteria through that path. Report measured motion or
 unknown separately for every result. A committed outcome survives late
-responses, Stops and viewer reconnects.
+responses, Stops and viewer reconnects. For a bay finish (`parking` or
+`intermediate`), authority independently checks the session's `parking_bay`
+against the current, post-task-epoch `map → base_link` pose and the task's bay
+clearance and heading tolerances. A refusal reports: "Finish requires the bay
+pose measured in the bay and continuous measured standstill". This pose is
+still the localisation estimate, not an independent observation of the bay.
 [Operator Stop](#if-auth) ·
 [v1 action reference](https://github.com/jellotheman/uamc-dinoco-car/blob/89ae81230bcb4816932c719d8505b7b6361460cc/ros2_ws/src/interfaces/action/DriveRound1.action)
 

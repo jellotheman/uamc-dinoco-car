@@ -2,6 +2,8 @@
 
 #include "gtest/gtest.h"
 
+#include <limits>
+
 namespace
 {
 using namespace uamc::authority;
@@ -252,5 +254,25 @@ TEST(JoinedIntent, OnlyAnIntentThatMatchedTheStateAndIsCurrentIsKept)
     kNow, kLimit));
   // No intent at all.
   EXPECT_FALSE(joined_intent(uamc::Sample<Intent>{}, uamc::Sample<Intent>{}, at(kNow), kNow, kLimit));
+}
+
+constexpr double pi = 3.14159265358979323846;
+const BayArea bay_s2{10.19, 0.546, 3.1416, 0.765, 0.35};
+const CarFootprint footprint{0.30, 0.10, 0.125};
+bool proven(double x, double y, double yaw)
+{
+  return bay_pose_proven(x, y, yaw, bay_s2, footprint, 0.01, 0.1396);
+}
+TEST(BayPose, ACentredCarInTheBayIsProven) {EXPECT_TRUE(proven(10.29, 0.546, pi));}
+TEST(BayPose, ACarTooCloseToASideLineIsNot) {EXPECT_FALSE(proven(10.29, 0.546 + 0.045, pi));}
+TEST(BayPose, ACarPastTheBackLineIsNot) {EXPECT_FALSE(proven(10.49, 0.546, pi));}
+TEST(BayPose, ACarTurnedPastTheHeadingLimitIsNot) {EXPECT_FALSE(proven(10.29, 0.546, pi + 0.15));}
+TEST(BayPose, TheHeadingWrapsAroundPi) {EXPECT_TRUE(proven(10.29, 0.546, -pi + 0.05));}
+TEST(BayPose, ACarInAnotherBayIsNot) {EXPECT_FALSE(proven(10.29, 0.546 + 0.77, pi));}
+TEST(BayPose, NonFiniteInputsAreNot)
+{
+  EXPECT_FALSE(proven(std::numeric_limits<double>::quiet_NaN(), 0.546, pi));
+  EXPECT_FALSE(bay_pose_proven(10.29, 0.546, pi, {10.19, 0.546, pi, 0.0, 0.35},
+    footprint, 0.01, 0.1396));
 }
 }  // namespace

@@ -613,7 +613,8 @@ def assemble(context):
             parameters=[standard_parameters] +
             ([binding] if binding and executable in ('practice_mission', 'motion_authority') else []) +
             ([mission_trackers] if executable == 'practice_mission' else []) +
-            ([{'parking_bay': parking_bay}] if executable == 'practice_mission' and parking_bay else []) +
+            ([{'parking_bay': parking_bay}] if executable in ('practice_mission', 'motion_authority')
+             and parking_bay else []) +
             ([route_rules] if executable == 'practice_mission' and route_rules else []),
         )
         for package, executable in (
