@@ -401,8 +401,9 @@ default); the other values are node parameters.
 places a static 0.05 x 0.05 x 0.25 m box (taller than the scan plane, `laser_z`
 0.215 m, with collision) on the lane centre of a named crosswalk through the
 manifest's `pedestrians` list, which the world writer draws like parked cars;
-`observer_with_pedestrian` marks the crosswalk's zone occupied. No existing case
-places one. It never moves; for a zone that fills from a time use
+`observer_with_pedestrian` marks the crosswalk's zone occupied. The Intermediate
+`kerb_pedestrian` case separately places a static doll at the kerb and schedules
+the zone occupancy; its B9 scan check is recorded in the [closeout](../../../docs/development/plans/2026-12-13-post-t12-task-architecture.md#b9-g7-rules-crosswalk-stop-first-speed-zones-authority-bay-finish-done-2026-12-14). The doll never moves; for a zone that fills from a time use
 `occupied_from_*` above.
 
 **Hard guard.** The node reads `session_file` before it does anything else and

@@ -1185,5 +1185,7 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
   `a8cb20d`, `ade121c`. D-1 extends the runner with standing constraints that cap without
   narrating across a task's sequence. The bottom-road 0.12 m/s practice zone is provisional;
   the arena's zone and limit must replace it. The scorer uses a provisional 0.03 m/s tolerance;
-  the officials' tolerance and whether authority should independently enforce zones remain open.
+  the officials' tolerance remains open. By user decision authority enforces only the global `max_speed`, not individual zones.
   No physical readiness is implied.
+
+- **2026-12-14, B9 merged simulation closeout.** B9a `e495a08`, B9c `460a6e0` and B9b `8609f05` passed their targeted after-merge simulations, including authority bay finishes and the speed cap across a hold and bypass. See the [B9 closeout](../development/plans/2026-12-13-post-t12-task-architecture.md#b9-g7-rules-crosswalk-stop-first-speed-zones-authority-bay-finish-done-2026-12-14) for evidence and open limits. No physical readiness is implied.

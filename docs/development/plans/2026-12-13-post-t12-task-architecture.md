@@ -206,34 +206,34 @@ The overhead map draws the real paint under the graph (operator display only).
 
 | Finding | Owner |
 | --- | --- |
-| D-1 | B9 (b) |
+| D-1 | B9 (b) (done in sim) |
 | D-2 | B6 |
 | D-3 | B4 |
 | D-4 | B8 (sim), B12 C4 (car) |
-| D-5 | B4 (reader), B9 (a) (rule) |
+| D-5 | B4 (reader), B9 (a) (rule, done in sim; separate handlers/scorers remain) |
 | D-6 | B4 (`live_as`), B7 |
 | D-7 | B3' |
-| D-8 | B9 (c) |
+| D-8 | B9 (c) (done in sim; shared localisation pose) |
 | D-9 | B4 |
 | D-10 | B3 |
 | D-11 | B4 |
 | AR0 · AR1 · AR2 · AR3 | B1 · B3' · B6 · B7 |
-| AR4 | B4, B7, B9 (a) |
-| AR5 · AR6 · AR7 · AR8 · AR9 | B9 (b) · B9 (c) · B8 · B12 · B14 |
+| AR4 | B4, B7, B9 (a) (stop-first verified in sim; car producer B11) |
+| AR5 · AR6 · AR7 · AR8 · AR9 | B9 (b) (sim hold and bypass verified) · B9 (c) (sim bay check verified) · B8 · B12 · B14 |
 | Review 7.2 | B2 |
-| S-1, S-2, S-7, S-34 | B12 (S-7 latency: A4 C5; S-34 also B9 (c), C2) |
+| S-1, S-2, S-7, S-34 | B12 (S-7 latency: A4 C5; S-34 also B9 (c), C2; B9c part closed in sim) |
 | S-3, S-4, S-5, S-6, S-9 | B11 |
-| S-8, S-21, S-22, S-23 | B8 (S-8 closed by the 2026-12-14 replay diagnosis, T4 stays reverted; S-21 fixed in `f7e1b9c`; S-22 wired, off) |
-| S-10, S-11 | B9 (a) |
-| S-12, S-13 | B5 |
+| S-8, S-21, S-22, S-23 | B8 (S-8 closed by the 2026-12-14 replay diagnosis, T4 stays reverted; S-21 fixed in `f7e1b9c`, sim verified in B9a; S-22 wired, off) |
+| S-10, S-11 | B9 (a) (done in sim; kerb strip provisional) |
+| S-12, S-13 | B5 (S-12 scan hits verified in B9a `kerb_pedestrian`) |
 | S-14 | B2 |
 | S-15, S-24, S-27, S-33, S-38 | B10 |
 | S-16, S-29 (guard), S-37 | B7 |
 | S-17, S-19, S-20 | B6 |
-| S-18 | B9 (b) |
+| S-18 | B9 (b) (practice zone verified in sim) |
 | S-25, S-26, S-31 | A2 |
 | S-28, S-30, S-29 (rest) | B15 |
-| S-32 | B3 (lane departure), B9 (b) (speed) |
+| S-32 | B3 (lane departure), B9 (b) (speed verdict verified in sim) |
 | S-35 | A3 |
 | S-36 | B13 |
 | Costmap decision, traffic side | B7; officials' answer then B8 |
@@ -1291,3 +1291,20 @@ odometry-error ticket (start unknown; bisect at `f24b6d3` and earlier).
 Checks: replay matched the recorded estimates exactly at all 6,560 stamps
 per bag (ON and OFF), and the recorded crosswalk fail/pass rescoring
 reproduced. All evidence is simulation-only.
+
+
+## B9 (G7) rules: crosswalk stop-first, speed zones, authority bay finish, done 2026-12-14
+
+All results below are **simulation-only**, not physical readiness. Task plans: [B9a](2026-12-14-b9a-crosswalk-rule.md), [B9b](2026-12-14-b9b-speed-zones.md), [B9c](2026-12-14-b9c-authority-bay-finish.md). Run logs named below are in `~/.local/state/uamc/runs/`.
+
+**B9a:** merge `e495a08`; T1–T6 `d9d2022`, `08bc271`, `cd66e21`, `4d502a0`, `ef4e916`, `bc5230b`; ticks `3ca0f06`; Amendment 1 `d44b8eb`. Basic uses the shared zone reader; route crossings stop first, with zones widened to the kerb. Red-first tests per ticket; ROS gates only known `route_reference_config_test` red (T4 EKF/authority flakes passed serial retry). Merged rescore `0832-B9a-merged-rescore.log` was 22/22 byte-identical. `0837-B9a-sim-intermediate.log`: nominal 249 s, crosswalk 292 s, red_green 263 s, bypass_blocked 190 s, lane_dropout 255 s, all PASS, including full-stop checks `stood_still_before_entry`, `front_short_of_crosswalk_at_stop`, `stopped_at_crosswalk`, `stop_duration_s` and no `no_standstill_before_entry`; this also verifies S-21 in sim. `1016-B9a-sim-basic-nominal.log`: Basic nominal PASS, 61 s, 5.48 m; the other five Basic cases were not rerun by user request for minimal targeted sims; T1 unit-pins identical LiDAR producer output.
+
+Combined `1001-B9-sim-intermediate.log`: kerb_pedestrian PASS, 300 s, `never_touched_pedestrian: True`, minimum separation 0.1098 m; `cw_junction_south` stop 42.62 s / clearance 0.3594 m, `cw_east_road` 0.60 s / 0.2756 m. **S-12 verified:** during `waiting_crosswalk`, `/scan` hit within 0.05 m of doll pose (15.040, 2.715) in 827/1,680 scans, minimum 0.0031 m. The doll is static. Approved deviations: T1 says partly seen *clear* is Unknown; partly seen occupied remains Occupied (existing test). T2 dropped the single `cw_east_road` 1.9 m-before-hold assertion after 0.8 coverage, consistent with the measurement table; hold and 1.6–1.8 m window poses all reached 1.0. Strict clear view *after* stopping deadlocks `cw_east_road` and was ruled out; 0.125 m kerb strip awaits officials on 16 December. No car crosswalk zone producer until B11; Basic and route retain separate handlers/scorers.
+
+**B9b:** merge `8609f05`; T1–T6 `3e802de`, `19048a7`, `1b5826f`, `a8cb20d`, `ade121c`, `abef201`; ticks `200651a`; coordinator fix `5d499f0` moves `speed_spans_` outside the `LaneTracker` guard for all route tasks. Amendment 1 `d44b8eb` sets provisional scorer tolerance 0.03 m/s and T4 report ceiling 0.19 m/s. T2/T3 used focused `arbiter_test`, `task_runner_test`, `speed_zone_handler_test` and rescore; full `--packages-above uamc_course` ran once at T5. T5 also updated the directly affected course zone count (14 to 15) and bringup Intermediate span count (2), with focused retests. T1/T5 full gates saw known `route_reference_config_test` and unrelated Track A `physical_practice_launch_test` baseline mismatch (0.374 expected vs profile `907a089` 0.446 rad; test update uncommitted in Track A).
+
+`0944-B9b-T4-rescore.log`: 17 unchanged; only roundabout-empty, roundabout-exit1, roundabout-exit2, roundabout-wait and intermediate-nominal gained passing `z_ring_speed` (limit 0.5, max 0.16095–0.16230 m/s, below 0.19). `0956-B9b-T5-rescore.log` and `1000-B9-merged-rescore.log`: 22/22 identical to after T4. `1001-B9-sim-intermediate.log`: nominal PASS 254 s, ring max 0.1628/0.5, bottom-road max 0.1237/0.12 m/s (`within_speed_limit: True`), crosswalk stops 0.60 s / 0.3357 m and 0.58 s / 0.2697 m, `bay_s2` clearance 0.0405 m / 1.83 degrees; bypass_blocked PASS 192 s and kerb_pedestrian PASS 300 s each bottom-road 0.1237/0.12 (within tolerance). `1015-B9b-sim-roundabout.log`: empty PASS 33 s, ring 0.1608/0.5, data gate confirmed.
+
+**AR5:** nominal bag had 2,183 `/mission/decision_record` messages with the 0.12 m/s `speed_zone` cap over [132.72, 198.18] s: 522 before, 40 during and 1,120 after `sl_bottom_road` holds; 1,045 before, 889 during `bypass`/`verify_lane_return`, 249 after the maneuver. `cap_owner` was `speed_zone` whenever lowest and `bypass` when lower; no mission phase became `speed_zone`. Bottom-road zone is practice data pending the real arena; tolerance is provisional; by user decision authority enforces only global `max_speed`; no speed-sign detector.
+
+**B9c:** merge `460a6e0`; T1–T3 `fd252d0`, `7a8dad9`, `cb87d4c`; ticks `b4cad76`. Approved parallel-execution deviation: targeted `colcon build --packages-up-to uamc_authority` and authority tests instead of `test-ros.sh` (74 authority and 83 launch-setup tests passed); `0958-B9-merged-build.log` built all 14 packages together. Rescore 22/22 identical at T0, T1, T2; merged rescore matched B9b after T4. `1014-B9c-sim-parking.log`: free PASS 50 s, `bay_s2` 0.0397 m / 1.95 degrees; occupied PASS 16 s; uncertain PASS 17 s. `1001-B9-sim-intermediate.log`: nominal and kerb_pedestrian bay finishes accepted, clearances 0.0405 m and 0.0384 m. T2 node tests pin refusal for wrong bay, out of lines, turned, stale TF, broken dwell and missing bay. Authority's own check still uses localisation `map → base_link` shared with mission; independent camera bay-line checking is deferred to B11+, and no physical-car validation was performed.
