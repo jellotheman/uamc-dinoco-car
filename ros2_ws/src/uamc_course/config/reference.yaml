@@ -4,9 +4,11 @@
 # `route_min_radius_m` and `route_spacing_m`; the nodes have no default for the radius and refuse
 # to start without it.
 #
-# min_radius_m is the car's minimum turning radius, the one measured value
-# (uamc_bringup/config/physical_vehicle.yaml `vehicle.min_turn_radius_m`, A4 on the car). A test in
-# uamc_bringup pins the two together; when C4 re-measures the car, change both.
+# min_radius_m is the course reference radius (0.411 m) used to draw planned routes.
+# Measured car steering lock under drive (2026-12-14, 750 us firmware span) gives a
+# symmetric physical min_turn_radius_m of 0.486 m in physical_vehicle.yaml; keeping the
+# reference at 0.411 m is intentional so the Intermediate route plans cleanly, accepting
+# full-lock tracking saturation on the four tightest turns (0.428-0.437 m).
 min_radius_m: 0.411
 # Resample spacing along the drawn path.
 spacing_m: 0.05

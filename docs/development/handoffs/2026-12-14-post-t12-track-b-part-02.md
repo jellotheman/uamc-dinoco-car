@@ -147,10 +147,11 @@ stopped this session there and asked for this handoff.
 
 ## 5. Open items and risks
 
-- **Turning-radius red (car side, accepted by the user for now).**
-  `route_reference_config_test` fails: the car's measured
-  `min_turn_radius_m` is 0.592 m, the course reference is drawn at 0.411 m.
-  Owner: Track A.
+- **Turning-radius mismatch (resolved 2026-12-14; no longer red).**
+  Re-measured at ±750 µs (`steer3` + `steer4-tape`): physical `min_turn_radius_m`
+  is 0.486 m (0.446 rad). By user decision, `reference.yaml` stays at 0.411 m
+  (accepting saturation on the four tightest Intermediate turns, 0.428–0.437 m),
+  and `route_reference_config_test` now passes ([wiki](../../wiki/2026-12-14-steering-recalibration-750us.md)).
 - **Car re-check before the car's tag moves past `20a6c48` (B7b):** Pi CPU
   with the 6 m costmap window (14,400 cells), bag size, and floor returns at
   2 to 3 m inside the new 3.0 m obstacle range.

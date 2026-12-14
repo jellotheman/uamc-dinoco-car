@@ -15,9 +15,9 @@ battery is flat; T9 has started; T10–T12 wait for T8. The plan stays open; see
 the pre-Increment 3 plan's
 [status note](2026-12-06-pre-increment-03-physical-navigation.md#status-on-2026-12-10-open-and-not-blocking-increment-3).
 
-**Update 2026-12-13:** T8 passed and T10's actuator sweep checkpoint is
-`861eb64` on `increment-3`. That checkpoint records a wider-span steering
-sweep follow-up; verify its outcome before T11. A provisional simulator-FOV
+**Update 2026-12-14:** T8 passed and T10 steering was re-measured at the ±750 µs
+firmware span (`907a089` and [wiki](../../wiki/2026-12-14-steering-recalibration-750us.md)):
+0.485 m left / 0.470 m right (0.446 rad / 0.486 m symmetric), speed cap 0.17 m/s. A provisional simulator-FOV
 camera model is supplied for T11 with the existing hand-measured mount. The current [T11 runbook](../../guides/car-commissioning.md#t11--qualification-on-the-track)
 contains the shell run-control and track procedure. T11 and T12 remain physical
 trials, not yet verified by this change.

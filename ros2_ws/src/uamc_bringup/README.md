@@ -393,7 +393,7 @@ motor drive at the commandable lock, steering command +-1 at the 750 us firmware
 | Steering limit | `vehicle.max_steering_rad` (symmetric, from the wider left lock) | 0.446 rad = atan(0.232 / 0.485) = 0.44635, rounded down |
 | Minimum turning radius | `vehicle.min_turn_radius_m` | 0.486 m = 0.232 / tan(0.446) = 0.48563, rounded up |
 | RPP regulation radius | `config/trackers.yaml` entry `rpp_car`, `regulated_linear_scaling_min_radius` | 0.486 m |
-| Route reference radius | `uamc_course/config/reference.yaml` `min_radius_m`, passed to every route node as `route_min_radius_m` (no node has a default; `test_route_reference_config.py` pins it to `vehicle.min_turn_radius_m`) | 0.592 m |
+| Route reference radius | `uamc_course/config/reference.yaml` `min_radius_m`, passed to every route node as `route_min_radius_m` (no node has a default; kept at 0.411 m for route planning even though the measured car radius is 0.486 m) | 0.411 m |
 
 The radii measured under drive (0.485 m, 0.470 m) are the profile values. Steering command +-1 is
 the commandable lock (firmware 1500 +/- 750 us), not the mechanical lock; and the swept path is

@@ -52,6 +52,7 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
 
 ## Vehicle inspection and rehearsals
 
+- [2026-12-14 steering recalibration at ±750 µs](2026-12-14-steering-recalibration-750us.md) records the ±500/±750 µs sweeps (`steer2`, `steer3`), tape+gyro validation (`steer4-tape`), symmetric 0.446 rad / 0.486 m profile caps, and the accepted 0.411 m route reference contract.
 - [2026-12-13 physical command cadence](2026-12-13-physical-command-cadence.md) records the T11 encoder slowdown, 20 Hz workaround, Pi probe and open LiDAR scan gate.
 
 - [2026-12-08 sensor commissioning](2026-12-08-sensor-commissioning.md)

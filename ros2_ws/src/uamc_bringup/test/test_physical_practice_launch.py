@@ -542,7 +542,7 @@ def test_a_steering_lock_below_the_profile_limit_says_to_lower_both_limits(physi
     _, _, _, config, _ = physical
     shutil.copyfile(calibrations['short_lock'], config / 'actuator_calibration.yaml')
     refuse(physical,
-           r'(?s)measured steering lock is 0\.3\d\d rad but vehicle\.max_steering_rad is 0\.374.*'
+           r'(?s)measured steering lock is 0\.3\d\d rad but vehicle\.max_steering_rad is 0\.446.*'
            r'lower vehicle\.max_steering_rad and vehicle\.min_turn_radius_m together.*'
            r'max_steering_rad to 0\.3\d\d rad and min_turn_radius_m to 0\.6\d\d m')
 

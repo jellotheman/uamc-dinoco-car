@@ -89,9 +89,10 @@ here with a date.
     - the authority join blip;
     - the recorder starting without the perception topics ("Recorder
       missing, stale or blocked"), which still needs an owner before B14.
-  - Known red, accepted by the user for now: `route_reference_config_test`.
-    The car's measured radius is 0.592 m, while the course reference is
-    drawn at 0.411 m.
+  - Resolved (2026-12-14): `route_reference_config_test` is green again.
+    The car's physical radius is re-measured at 0.486 m (±750 µs span);
+    `reference.yaml` stays at 0.411 m by user decision (accepting saturation
+    on the four tightest Intermediate turns) and the test checks that contract.
 - **Evidence and identity checks:**
   - Evidence goes in
     `~/.local/state/uamc/rewrite-delivery/increment-03-evidence/<step>/`.
@@ -821,13 +822,14 @@ machine (load average about 8); three never reached Ready. They were not
 rerun alone, so load against a real failure is **not established**. If one
 recurs in a later group's check, run it alone first.
 
-**Radius finding (car side, accepted by the user for now).** With
-`course_export`, the Intermediate route (`start_route` via 318, 333 to 227)
-is refused at any radius from 0.5 m up: the turn at node 334 (movement
-1364 to 1362) allows at most 0.4365 m. The signal and roundabout routes
-draw at 0.592 m. So at the measured steering lock the car cannot follow the
-Intermediate route as drawn; the re-sweep after the ±500 µs firmware span
-(`05dece1`) decides whether the lock reaches 0.436 m. Owner: Track A.
+**Radius finding (car side, resolved 2026-12-14).** Re-sweeping at ±500 µs
+(`steer2`, 0.545 m) and ±750 µs (`steer3`, validated by `steer4-tape`) improved
+the symmetric limit to 0.446 rad / 0.486 m (0.485 m left, 0.470 m right; 0.43–0.50 m
+bracketed by tape+gyro), where front-tire scrub saturates further travel. Since the
+Intermediate route plans up to 0.4282 m (nodes 59/54 and 334/333 need 0.428–0.437 m),
+the user kept `reference.yaml` at 0.411 m and accepted the saturation/point loss on
+those four turns (`907a089`, [wiki](../../wiki/2026-12-14-steering-recalibration-750us.md)).
+`route_reference_config_test` now passes and does not block Track B.
 
 Docs pass: `4d7e0fa`.
 

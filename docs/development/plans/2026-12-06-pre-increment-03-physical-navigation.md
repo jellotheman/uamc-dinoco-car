@@ -437,15 +437,14 @@ drivetrain when the car is pushed by hand.
 
 ### A6-phys and U4 · physical trial
 
-- ☐ **Turning radius on the car.** Hand-measured full lock gives a rear-axle
-  radius of 0.341 m left (about 34° virtual steer) and 0.410 m right (about
-  30°). The locks are asymmetric; set the physical `max_steering` and RPP's
-  minimum radius from the larger radius
-  ([A4 on car](../../wiki/2026-12-09-a4-ekf-on-car.md)).
-  Set in config on 2026-12-10 (A6-phys `cc1f38a`, rounding fixed in
-  `bfe58d7`): `vehicle.max_steering_rad` 0.514 (atan(0.232 / 0.410) rounded
-  down), `min_turn_radius_m` and `rpp_car` 0.411 (rounded up). Open until
-  T10's sweep confirms the real locks.
+- ☑ **Turning radius on the car.** Re-measured under drive at the ±750 µs
+  firmware span on 2026-12-14 (`steer3.jsonl`, corroborated by tape+gyro on
+  `steer4-tape.jsonl`, `907a089`,
+  [wiki](../../wiki/2026-12-14-steering-recalibration-750us.md)): 0.485 m left
+  and 0.470 m right, setting `vehicle.max_steering_rad` 0.446 and
+  `min_turn_radius_m` / `rpp_car` 0.486 (wider than A4 hand-taped wheel angles
+  due to front-tire scrub at 0.08 m/s). Course `reference.yaml` stays at
+  0.411 m by user decision.
 - ☐ **Tracker comparison on the car.** A6-sim found RPP and `lane_steering`
   equal on tracking, with RPP smoother on the arc. Repeat on the car before
   choosing a default; feed `TrackerState::odometry_trusted` from the bridge
