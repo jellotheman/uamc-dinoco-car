@@ -649,7 +649,6 @@ def assemble(context):
             package='uamc_localization', executable='course_matcher', exec_name='course_matcher',
             prefix=owner_prefix, output='screen',
             parameters=[{'use_sim_time': True, **binding, 'start_id': binding['route_start_id'],
-                         'task': task,
                          **({'dead_reckoning_after_m': dead_reckoning_after_m}
                             if dead_reckoning_after_m is not None else {})}],
         ))

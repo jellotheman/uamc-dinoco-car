@@ -10,7 +10,6 @@
 #include "uamc_course/snapshot.hpp"
 #include "uamc_interfaces/msg/authority_status_v2.hpp"
 #include "uamc_interfaces/msg/landmark_event.hpp"
-#include "uamc_interfaces/msg/lane_observation.hpp"
 #include "uamc_interfaces/msg/route_progress.hpp"
 #include "uamc_localization/route_localizer.hpp"
 
@@ -36,7 +35,6 @@ public:
 private:
   void on_odometry(const nav_msgs::msg::Odometry & message);
   void on_landmark(const uamc_interfaces::msg::LandmarkEvent & message);
-  void on_lane(const uamc_interfaces::msg::LaneObservation & message);
   void on_authority(const uamc_interfaces::msg::AuthorityStatusV2 & message);
   /// Initialise the estimate from the declared start (a new run).
   void begin_run();
@@ -54,7 +52,6 @@ private:
   std::string arm_id_;  ///< the arm the current run began at
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_sub_;
   rclcpp::Subscription<uamc_interfaces::msg::LandmarkEvent>::SharedPtr landmark_sub_;
-  rclcpp::Subscription<uamc_interfaces::msg::LaneObservation>::SharedPtr lane_sub_;
   rclcpp::Subscription<uamc_interfaces::msg::AuthorityStatusV2>::SharedPtr authority_sub_;
   rclcpp::Publisher<uamc_interfaces::msg::RouteProgress>::SharedPtr progress_pub_;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_;

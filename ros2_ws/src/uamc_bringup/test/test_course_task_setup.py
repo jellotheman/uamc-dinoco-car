@@ -156,12 +156,3 @@ def test_with_rpp_only_a_route_task_mirrors_the_local_costmap_for_collisions(
     host = yaml.safe_load(lane_file.read_text())['/tracker/lane']['ros__parameters']
     assert ('costmap_mirror_topic' in host) == mirrored
     assert host['FollowPath']['use_collision_detection'] is mirrored
-
-
-def test_the_course_matcher_is_told_the_task(tmp_path, monkeypatch):
-    """B8b: the matcher reads the task's declared sources from the registry (lane correction)."""
-    for task, argument, case in (('intermediate', 'intermediate_case', 'nominal'),
-                                 ('signal_junction', 'signal_case', 'green')):
-        (tmp_path / task).mkdir()
-        built, _ = assemble(tmp_path / task, monkeypatch, task, argument, case)
-        assert built['course_matcher']['parameters'][0]['task'] == task
