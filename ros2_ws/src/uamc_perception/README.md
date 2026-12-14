@@ -300,6 +300,47 @@ accuracy: that is T8c's table and C3's real props. The sim has parked-car props 
 (domain 80: typed output with source camera and the image's stamp, no detections no output, empty
 frame, no TF) and the binder cases in `landmark_events_test`.
 
+### Measured route landmarks (B11a, inactive by default)
+
+`route_observations` (default `false`) adds one `/perception/landmarks` publisher to
+`observation_node`. B11a does not change launch assembly: the truth observer and the
+Basic-white lane writer remain alternatives, not additional route landmark sources.
+[B11b](../../../docs/development/plans/2026-12-14-b11b-route-occupancy.md) owns
+activation and exclusivity for `/perception/landmarks`, `/perception/signals`,
+`/perception/zones` and `/perception/bays`. New sensors should provide private inputs
+to that owner, not publish competing partial snapshots. Hybrid diagnostics still use
+truth for zones, bay availability and landmarks.
+
+- **After Arm only.** A fresh, advancing detector stamp must match a buffered image
+  and be strictly after the Arm stamp and at most 0.50 s old. Both camera and
+  `base_link ← map` TF are queried at image acquisition, not at the latest pose.
+  The progress prior must match `route_id` (default `route`) and the course revision;
+  the prior's age limit is `route_progress_max_age_s` (1.0 s). ACQUIRING is usable
+  only as a landmark search prior after Arm, alongside LOCALISED and DEAD_RECKONING.
+  The display sign and signal associations above are unchanged.
+- **Signs.** The existing 3-of-5 rule confirms the class; replayed images are not
+  votes for route landmarks. The overlay class and side, route-pass window (3.0 m
+  ahead, 0.5 m behind) and geometric residuals (0.25 m longitudinal, 0.45 m to the
+  expected side) must leave one plausible pass. The event contains the camera's
+  measured `ahead_m`, `lateral_m` and variance, not an overlay point or polar range.
+- **Bays.** Project eligible bay regions through the calibrated camera onto the floor,
+  fit paint from two rails and a measured end, and require two consecutive fits of
+  the same ID. An ambiguous or missing fit breaks confirmation. `parking` sign detections
+  are not evidence of paint; paint is not bay availability, a rear-clearance check or
+  a finish decision. Both types publish acquisition-stamped OBSERVED events in `base_link`
+  with camera provenance and `along_route_valid=false`.
+- **Ground plane.** `base_link` is at the rear axle centre, so the floor is
+  `z = -rear_axle_height` in that frame. `rear_axle_height` is finite and nonnegative,
+  defaults to the sim profile value of 0.052 m, and is tested at 0.052 m and 0.042 m.
+  B11b T4 must pass `effective.profile['rear_axle_height']`; B12 must pass
+  `perception['rear_axle_height']` (currently 0.042 m).
+
+`landmark_events_test`, `bay_landmarks_test` and `observation_node_test` exercise the
+association, paint and ROS interfaces with synthetic images, calibration and TF. This
+is sim-only evidence. B11b still needs detector-in-loop evidence with truth off; B12
+needs C3 real paint/props and intrinsics/mount, and C5 camera/detector latency and CPU
+measurements. See the [B11a plan](../../../docs/development/plans/2026-12-14-b11a-route-landmarks.md).
+
 ## Offline evaluation (T8c, D5, sim and replay only until the car)
 
 `evaluate_detector` (installed beside `detect_image`; `evaluation_core` is the library) scores a detector on a
