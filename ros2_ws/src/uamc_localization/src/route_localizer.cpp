@@ -111,6 +111,7 @@ std::string RouteLocalizer::start(const uamc_course::StartPose & start)
   last_reason_.clear();
   travel_ = 0.0;
   travel_at_correction_ = 0.0;
+  lane_travel_at_.reset();
 
   // The first pass of the route through the start: a route may use the same spot twice, and the
   // run begins at its first pass.
@@ -341,6 +342,51 @@ SnapRecord RouteLocalizer::snap(const LandmarkObservation & observation)
   record.detail = format("snap to '%s' applied (%.3f m)", observation.landmark_id.c_str(), applied);
   records_.push_back(record);
   return record;
+}
+
+std::optional<LaneOffset> lane_offset_from_points(
+  const std::vector<std::pair<double, double>> & points, std::int64_t stamp_ns)
+{
+  double n = 0.0, sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+  for (const auto & [x, y] : points) {
+    if (x <= 0.0 || x > 0.8) {continue;}
+    n += 1.0;
+    sx += x;
+    sy += y;
+    sxx += x * x;
+    sxy += x * y;
+  }
+  if (n < 5.0) {return std::nullopt;}
+  const double denominator = n * sxx - sx * sx;
+  if (denominator < 1e-9) {return std::nullopt;}
+  const double b = (n * sxy - sx * sy) / denominator;
+  const double c = (sy - b * sx) / n;
+  const double theta = std::atan(b);
+  return LaneOffset{stamp_ns, -c * std::cos(theta), -theta};
+}
+
+bool RouteLocalizer::observe_lane(const LaneOffset & lane)
+{
+  if (!started_ || !last_ || frozen_ || lost_) {return false;}
+  const Status now = status();
+  if (now != Status::Acquiring && now != Status::Localised) {return false;}
+  const bool on_span = std::any_of(lane_spans_.begin(), lane_spans_.end(), [this](const auto & span) {
+        return s_ >= span.begin_s_m && s_ <= span.end_s_m;
+      });
+  if (!on_span || std::fabs(lane.d_m) > config_.lane_max_offset_m ||
+    std::fabs(lane.psi_rad) > config_.lane_max_heading_rad ||
+    static_cast<double>(last_->stamp_ns - lane.stamp_ns) > config_.lane_max_age_s * 1e9 ||
+    (lane_travel_at_ && travel_ - *lane_travel_at_ < config_.lane_every_m))
+  {
+    return false;
+  }
+  d_ = lane.d_m;
+  psi_ = lane.psi_rad;
+  lateral_valid_ = true;
+  lateral_travel_ = 0.0;
+  lane_travel_at_ = travel_;
+  anchor_map_from_odom();
+  return true;
 }
 
 Status RouteLocalizer::status() const
