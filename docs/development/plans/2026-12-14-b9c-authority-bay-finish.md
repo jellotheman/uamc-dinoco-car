@@ -132,7 +132,7 @@ For `FinishKind::BayPose` only, authority proves the bay pose itself:
 
 ## T0. Install, helper scripts and the identity baseline (no commit)
 
-Status: `[ ]`
+Status: `[x]` — targeted build `0827-B9c-T0-build.log`; baseline `0830-B9c-rescore-before.log`, total 22, no DIFF.
 
 As [B9a T0](2026-12-14-b9a-crosswalk-rule.md#t0-install-helper-scripts-and-the-identity-baseline-no-commit),
 with `uamc-b9c` in the `sed` and `B9c` in the log names. Baseline against B8a's
@@ -140,7 +140,7 @@ with `uamc-b9c` in the `sed` and `B9c` in the log names. Baseline against B8a's
 
 ## T1. The bay-pose rule
 
-Status: `[ ]`
+Status: `[x]` — `fd252d0`; red `0832-B9c-T1-red.log`, green `0833-B9c-T1-green.log`, rescore `0834-B9c-T1-rescore.log`: total 22 same 22.
 
 Kind: **neutral** (nothing calls it yet).
 
@@ -213,7 +213,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T2. Authority proves the bay pose before a bay finish
 
-Status: `[ ]`
+Status: `[x]` — `7a8dad9`; red `0840-B9c-T2-red.log` and `0844-B9c-T2-red-py-clean.log`, green `0846-B9c-T2-green.log` and `0848-B9c-T2-green-py.log`, rescore `0855-B9c-T2-rescore.log`: total 22 same 22. The first Python red (`0841-B9c-T2-red-py.log`) used a B9a-modified install and failed at setup; the clean red used an install matching this checkout's route rules.
 
 Kind: **behaviour** (authority, BayPose tasks only).
 
@@ -375,7 +375,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T3. Interface and decisions
 
-Status: `[ ]`
+Status: `[x]` — `cb87d4c`; `git diff --check` passed; no rescore (docs only).
 
 Kind: **docs**.
 
@@ -438,3 +438,10 @@ domain 50:
 
 The implementer ticks each ticket and records its commit ID, red and green log
 names and rescore result, then reports to the coordinator.
+
+**Execution note.** With coordinator approval, builds and tests were restricted to
+`uamc_authority` and its dependencies: `test-ros.sh` always builds all packages.
+T1 red was the expected missing-rule compile failure. The authority-only green
+runs covered 67 tests for T1 and 74 for T2; they did not run the planned
+packages-above inventory. Rescores used an existing install and this worktree's
+scorer source. No Gazebo or physical-car check was run.
