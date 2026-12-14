@@ -168,6 +168,7 @@ def score(directory, trace):
         for stop_s, crossed in stop_crossed:
             if stop_s < s and crossed is not None:
                 event['start_s'] = max(event.get('start_s', begin), crossed)
+        event['stop_from_s'] = event.get('start_s', begin)
         if case == 'crosswalk' and crosswalk_id == manifest['intermediate']['crosswalk'] and visit == 1:
             event.update(held)
         elif case == 'red_green' and crosswalk_id == signal_short_of and visit == 1:

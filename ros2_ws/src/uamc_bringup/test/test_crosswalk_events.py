@@ -155,3 +155,38 @@ def test_the_hold_short_crosswalk_of_a_later_pass_is_found_at_that_pass():
                 'crosswalks': [{'id': 'late', 'length_m': 0.35}]}
     assert events.hold_short_crosswalk(snapshot, 'line', REACH, s=9.43) == 'late'
     assert events.hold_short_crosswalk(snapshot, 'line', REACH) is None
+
+
+def full_stop_recording(stop=True, rule=True):
+    # 50 Hz, stationary with the front 0.35 m before the near edge for 0.6 s.
+    def y(t):
+        if t < 1.0:
+            return 0.35 * t
+        if stop and t < 1.7:
+            return 0.35
+        return 0.35 + 0.5 * (t - (1.7 if stop else 1.0))
+    rec = recording(drive([(i / 50, y(i / 50)) for i in range(301)]), [zones(0.5, 1)])
+    rec.settings['limits']['standstill_dwell_s'] = 0.6
+    if rule:
+        rec.settings['route_rules'] = {'crosswalk_full_stop': True}
+    return rec
+
+
+def test_a_full_stop_crosswalk_needs_a_stop_short_of_the_near_edge():
+    result = core.evaluate_events([event()], full_stop_recording()).verdict()['events']['cw']
+    assert result['checks']['stood_still_before_entry']
+    assert result['checks']['front_short_of_crosswalk_at_stop']
+    assert result['checks']['stopped_at_crosswalk']
+    assert 'stop_duration_s' in result['metrics']
+    assert 'no_standstill_before_entry' not in result['checks']
+
+
+def test_a_full_stop_crosswalk_crossed_without_stopping_fails():
+    result = core.evaluate_events([event()], full_stop_recording(stop=False)).verdict()['events']['cw']
+    assert not result['checks']['stood_still_before_entry']
+
+
+def test_without_the_rule_the_crosswalk_is_judged_as_before():
+    result = core.evaluate_events([event()], full_stop_recording(stop=False, rule=False)).verdict()['events']['cw']
+    assert 'no_standstill_before_entry' in result['checks']
+    assert 'stood_still_before_entry' not in result['checks']

@@ -5,11 +5,14 @@ they have left and after it last saw the crossing clear, and either holds short 
 (the case that puts someone on it) or crosses it without stopping. The hold is judged like a stop
 line's (`signal_events`), on the crosswalk's near edge. Everything comes from the recorded truth,
 course and truth observer settings; nothing from the car's own estimate.
+With the recorded rule `crosswalk_full_stop` (B9, Q-1) every crossing is judged as a stop first;
+older recordings as before.
 """
 import math
 
 from uamc_bringup import roundabout_events, signal_events
-from uamc_bringup.scorer_core import evaluator, footprint, overlap, route_rules, stamp, yaw
+from uamc_bringup.scorer_core import (evaluator, footprint, front_margin, overlap, route_rules,
+                                      stamp, standstill_runs, truth_samples, yaw)
 
 
 def near_edge(crosswalk):
@@ -105,6 +108,28 @@ def last_full_observation(recording, zone_id, before):
     return latest
 
 
+def full_stop_checks(event, recording, ledger, line, crossed):
+    """Q-1 (B9): the car stood still for the dwell with its whole footprint short of the
+    crosswalk's near edge, and not far from it, before it crossed (judged like a stop line's
+    stop, from `stop_from_s`: an earlier hold that stood at the same place counts)."""
+    event_id = event['id']
+    truth = truth_samples(recording, event.get('stop_from_s', event['start_s']), crossed)
+    dwell = recording.settings['limits']['standstill_dwell_s']
+    stands = [(truth[first][0], truth[last][0],
+               [front_margin(recording, truth[i], line) for i in range(first, last + 1)])
+              for first, last in standstill_runs(truth, event['standstill_speed_mps'])
+              if truth[last][0] - truth[first][0] + 1e-9 >= dwell]
+    ledger.check(event_id, 'stood_still_before_entry', bool(stands))
+    if not stands:
+        return
+    begin, end, margins = stands[-1]
+    ledger.metric(event_id, 'stop_duration_s', end - begin)
+    ledger.metric(event_id, 'stop_front_clearance_m', min(margins))
+    ledger.check(event_id, 'front_short_of_crosswalk_at_stop', min(margins) >= 0.0)
+    limit = event.get('hold_clearance_limit_m', signal_events.hold_clearance_limit(recording.settings))
+    ledger.check(event_id, 'stopped_at_crosswalk', max(margins) <= limit)
+
+
 @evaluator('route_crosswalk')
 def route_crosswalk(event, recording, ledger):
     event_id = event['id']
@@ -140,6 +165,9 @@ def route_crosswalk(event, recording, ledger):
         held, _ = last_full_observation(recording, event['zone_id'], event['hold_start_s'])
         ledger.check(event_id, 'occupied_while_held', held == 2)
         ledger.check(event_id, 'entered_after_hold', crossed is not None and crossed > event['hold_end_s'])
-    elif crossed is not None:
+    if route_rules(recording.settings)['crosswalk_full_stop']:
+        if crossed is not None:
+            full_stop_checks(event, recording, ledger, line, crossed)
+    elif 'hold_start_s' not in event and crossed is not None:
         ledger.check(event_id, 'no_standstill_before_entry', roundabout_events.moving_until(
             truth, event['start_s'], crossed, event['standstill_speed_mps']))

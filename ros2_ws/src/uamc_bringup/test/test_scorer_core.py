@@ -402,7 +402,7 @@ def test_score_basic_reads_the_task_from_the_registry():
 def test_a_recording_without_route_rules_scores_with_todays_values():
     assert core.route_rules({}) == core.LEGACY_ROUTE_RULES
     assert core.LEGACY_ROUTE_RULES == {
-        'crosswalk_release_window_m': 1.5, 'route_bypass_hold_distance_m': 0.5,
+        'crosswalk_full_stop': False, 'crosswalk_release_window_m': 1.5, 'route_bypass_hold_distance_m': 0.5,
         'route_bypass_offset_m': 0.10, 'route_bypass_length_m': 2.55,
         'route_bypass_shift_out_end_m': 0.83, 'route_bypass_return_start_m': 1.52,
         'route_bypass_aligned_lateral_m': 0.06, 'route_margin_m': 0.15}
@@ -422,3 +422,11 @@ def test_a_number_a_recording_lacks_is_todays():
 def test_the_first_visit_keeps_the_feature_id_and_later_ones_are_numbered():
     assert core.visit_key('sl', 1) == 'sl'
     assert core.visit_key('sl', 2) == 'sl@2'
+
+
+def test_crosswalk_legacy_rule_and_shared_stop_helpers():
+    from uamc_bringup.route_events import front_margin as route_front_margin, standstill_runs as route_standstill_runs
+    from uamc_bringup.scorer_core import front_margin, standstill_runs
+    assert core.LEGACY_ROUTE_RULES['crosswalk_full_stop'] is False
+    assert front_margin is route_front_margin
+    assert standstill_runs is route_standstill_runs
