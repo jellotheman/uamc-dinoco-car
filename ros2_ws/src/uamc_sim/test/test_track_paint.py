@@ -26,6 +26,10 @@ SVG = SIM / 'assets/organiser/Track.svg'
 # ring's corner (its edge 1366 is under review in T8f). The two `kind: stop` lines are the drawing's
 # keep-right approach bars mirrored to the keep-left route's own lane (T12 rules), so the drawing has no
 # bar where they are.
+# B9 (S-10): a crosswalk zone reaches this far past each kerb line, so a pedestrian waiting at
+# the kerb is in it (provisional: the officials are asked on 16 December).
+KERB_STRIP_M = 0.125
+
 UNPAINTED_STOP_LINES = {'sl_ring_318', 'sl_ring_342', 'sl_junction_north', 'sl_bottom_road'}
 
 
@@ -279,7 +283,7 @@ def test_overlay_crosswalks_are_the_painted_ones(snapshot, coverage):
 
 def test_crosswalk_zones_are_derived_from_their_crosswalks(snapshot):
     """T12: each crosswalk's zone is the crossing in the car's lane: from the near edge for the
-    crosswalk's length along travel, half the drawn lane width either side of the lane centre."""
+    crosswalk's length along travel, the crossing kerb to kerb plus a kerb strip either side."""
     zones = {zone['id']: zone for zone in snapshot['zones']}
     for cw in snapshot['crosswalks']:
         assert cw['zone'], cw['id']
@@ -288,7 +292,7 @@ def test_crosswalk_zones_are_derived_from_their_crosswalks(snapshot):
         mark = landmark(snapshot, cw['id'])
         d = (math.cos(mark['yaw_rad']), math.sin(mark['yaw_rad']))
         n = (-d[1], d[0])
-        half = course_world.CLEAR_LANE_M / 2
+        half = course_world.CLEAR_LANE_M / 2 + KERB_STRIP_M
         expected = {(round(mark['x'] + d[0] * along + n[0] * side, 3), round(mark['y'] + d[1] * along + n[1] * side, 3))
                     for along in (0.0, cw['length_m']) for side in (-half, half)}
         corners = {(round(x, 3), round(y, 3)) for x, y in zone['polygon']}

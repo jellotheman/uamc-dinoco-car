@@ -142,26 +142,23 @@ zones:
     polygon: [[15.5, 10.0], [16.2, 10.0], [16.2, 10.9], [15.5, 10.9]]
     rules:
       - {type: yield_to_circulating, params: {approach: entry}}
-  # Crosswalk zones (T12): the crossing in the car's own lane, derived from each crosswalk's
-  # geometry: from its near edge for its length_m along the travel direction, 0.175 m either side of
-  # the lane centre (the 0.35 m lane the sim world draws the crosswalk across). uamc_sim
-  # test_track_paint.py checks each polygon against its crosswalk. The oncoming half of the road is
-  # not included: the forward camera cannot see it whole from where the car holds (open, car work).
-  # The sim truth observer reports them clear, or occupied until a time (a pedestrian who crosses
-  # and leaves; T12 scenarios).
+  # Crosswalk zones: the crossing kerb to kerb (the lane, 0.35 m) plus a 0.125 m kerb strip
+  # either side, where a pedestrian waits (B9, S-10; provisional until the officials answer).
+  # The camera sees z_cw_junction_south whole from its hold point; z_cw_east_road only in its
+  # release window, out of the turn (uamc_sim test_truth_observer Route.TheCrosswalkZonesAreSeenWhole...).
   - id: z_cw_junction_south
     kind: crosswalk
-    polygon: [[15.475, 2.54], [15.475, 2.89], [15.125, 2.89], [15.125, 2.54]]
+    polygon: [[15.6, 2.54], [15.6, 2.89], [15.0, 2.89], [15.0, 2.54]]
     rules:
       - {type: yield_to_pedestrians}
   - id: z_cw_east_road
     kind: crosswalk
-    polygon: [[16.905, 2.76], [16.905, 2.41], [17.255, 2.41], [17.255, 2.76]]
+    polygon: [[16.78, 2.76], [16.78, 2.41], [17.38, 2.41], [17.38, 2.76]]
     rules:
       - {type: yield_to_pedestrians}
   - id: z_cw_bottom_road
     kind: crosswalk
-    polygon: [[8.6, 1.075], [8.25, 1.075], [8.25, 0.725], [8.6, 0.725]]
+    polygon: [[8.6, 1.2], [8.25, 1.2], [8.25, 0.6], [8.6, 0.6]]
     rules:
       - {type: yield_to_pedestrians}
   # Conflict areas of the stop lines (T12 rules): the junction the car enters after its full stop.
