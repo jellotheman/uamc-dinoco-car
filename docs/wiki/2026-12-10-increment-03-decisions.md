@@ -1161,3 +1161,10 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
   - A new sim case, `intermediate bypass_blocked`.
 
   Sim only; see the [B7b plan](../development/plans/2026-12-13-b7b-costmap.md).
+
+- **2026-12-14, B9c authority bay finish.** `fd252d0` adds authority's own
+  footprint rule; `7a8dad9` requires a current, post-epoch localisation pose
+  inside the session's named bay before a bay finish. D-8 is closed in sim;
+  the pose source remains the localisation shared with the mission, and an
+  independent bay observation remains open for the car. This is not physical
+  evidence.
