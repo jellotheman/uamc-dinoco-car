@@ -1,5 +1,6 @@
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -36,6 +37,31 @@ cv::Point2d opencv_pixel(
   std::vector<cv::Point2d> image;
   cv::projectPoints(camera, cv::Vec3d(0, 0, 0), cv::Vec3d(0, 0, 0), k, distortion, image);
   return image.front();
+}
+
+const CameraCalibration T9_CAMERA{464.1736, 462.2791, 324.2928, 221.4982,
+  {-0.0092263, -0.0992475, -0.0022595, 0.0025394, 0.0}};
+
+// The pre-guard expression, retained here to check the exact bits on the valid branch.
+void expect_original_pixel(const CameraCalibration & model, double x, double y, double z)
+{
+  const double nx = x / z;
+  const double ny = y / z;
+  double dx = nx;
+  double dy = ny;
+  if (!model.distortion.empty()) {
+    const auto & d = model.distortion;
+    const double s = nx * nx + ny * ny;
+    const double radial = 1.0 + d[0] * s + d[1] * (s * s);
+    dx = nx * radial + 2.0 * d[2] * nx * ny + d[3] * (s + 2.0 * nx * nx);
+    dy = ny * radial + d[2] * (s + 2.0 * ny * ny) + 2.0 * d[3] * nx * ny;
+  }
+  const double u = model.fx * dx + model.cx;
+  const double v = model.fy * dy + model.cy;
+  const auto pixel = project_to_pixel(model, x, y, z);
+  ASSERT_TRUE(pixel);
+  EXPECT_EQ(std::memcmp(&pixel->first, &u, sizeof(u)), 0);
+  EXPECT_EQ(std::memcmp(&pixel->second, &v, sizeof(v)), 0);
 }
 
 sensor_msgs::msg::CameraInfo info(
@@ -233,6 +259,91 @@ TEST(CameraModel, ProjectionAndTheRayOfAPixelAreInverses)
       EXPECT_NEAR(x, point[0] / point[2], 1e-5);
       EXPECT_NEAR(y, point[1] / point[2], 1e-5);
     }
+  }
+}
+
+TEST(CameraModel, T9FoldbackCannotAliasAVisibleGroundPixel)
+{
+  // base_link -> camera optical: 0.235 m ahead, 0.205 m above the floor, 0.30 rad down.
+  const double c = std::cos(0.30);
+  const double s = std::sin(0.30);
+  const tf2::Matrix3x3 rotation(0, -1, 0, -s, 0, -c, c, 0, -s);
+  const auto & model = T9_CAMERA;
+  const GroundProjection ground{
+    tf2::Transform(rotation, rotation * tf2::Vector3(-0.235, 0, -0.163)),
+    model.fx, model.fy, model.cx, model.cy, 0.042, model.distortion};
+  const cv::Mat image(480, 640, CV_8UC1);
+  for (const double left : {-0.245, 0.235}) {
+    const auto ray = ground.camera_from_body * tf2::Vector3(0.375, left, -0.042);
+    const cv::Matx33d k(model.fx, 0, model.cx, 0, model.fy, model.cy, 0, 0, 1);
+    std::vector<cv::Point2d> alias;
+    cv::projectPoints(std::vector<cv::Point3d>{{ray.x(), ray.y(), ray.z()}},
+      cv::Vec3d(), cv::Vec3d(), k, model.distortion, alias);
+    ASSERT_TRUE(cv::Rect2d(0, 0, 640, 480).contains(alias.front()));
+    double nx, ny;
+    ASSERT_TRUE(pixel_ray(model, alias.front().x, alias.front().y, nx, ny));
+    EXPECT_LT(nx * nx + ny * ny, 1.3919);  // OpenCV inverts to the inner branch, not this ray.
+    EXPECT_FALSE(project_to_pixel(model, ray.x(), ray.y(), ray.z()));
+    EXPECT_FALSE(ground.pixel(image, 0.375, left));
+  }
+}
+
+TEST(CameraModel, RejectsRadialBranchAfterTheDerivativeBecomesPositiveAgain)
+{
+  auto model = T9_CAMERA;
+  // At r=1.6, N>0 and dr_d/dr>0, but the derivative is negative at r^2=2.
+  model.distortion = {0.0, -0.35, 0.0, 0.0, 0.10};
+  EXPECT_FALSE(project_to_pixel(model, 1.6, 0.0, 1.0));
+  EXPECT_TRUE(project_to_pixel(model, 0.8, 0.0, 1.0));
+
+  // A shallow positive minimum must still pass. Q(s) = (1-s)^2 + 0.01*s^2.
+  model.distortion = {-2.0 / 3.0, 1.01 / 5.0, 0.0, 0.0};
+  EXPECT_TRUE(project_to_pixel(model, std::sqrt(2.0), 0.0, 1.0));
+}
+
+TEST(CameraModel, RejectsRationalFoldbackAndEarlierDenominatorPoles)
+{
+  auto model = T9_CAMERA;
+  // r_d = r/(1+0.5*r^2) is decreasing at r=2 and maps inside the image.
+  model.distortion = {0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0};
+  EXPECT_FALSE(project_to_pixel(model, 2.0, 0.0, 1.0));
+  EXPECT_TRUE(project_to_pixel(model, 0.5, 0.0, 1.0));
+
+  // N = D = (1-16*r^2)(1-8*r^2). At r=0.5 everything is locally positive
+  // but reaching it crosses two poles in the supplied rational model.
+  model.distortion = {-24.0, 128.0, 0.0, 0.0, 0.0, -24.0, 128.0, 0.0};
+  EXPECT_FALSE(project_to_pixel(model, 0.25, 0.0, 1.0));
+  EXPECT_FALSE(project_to_pixel(model, 0.5, 0.0, 1.0));
+  EXPECT_TRUE(project_to_pixel(model, 0.125, 0.0, 1.0));
+}
+
+TEST(CameraModel, T9CornersAndPinholeKeepOriginalPixels)
+{
+  const auto & model = T9_CAMERA;
+  const cv::Matx33d k(model.fx, 0, model.cx, 0, model.fy, model.cy, 0, 0, 1);
+  const std::vector<cv::Point2d> corners{{0, 0}, {639, 0}, {0, 479}, {639, 479}};
+  std::vector<cv::Point2d> rays;
+  cv::undistortPoints(corners, rays, k, model.distortion, cv::noArray(), cv::noArray(),
+    cv::TermCriteria(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 100, 1e-12));
+  const GroundProjection ground{
+    downward(), model.fx, model.fy, model.cx, model.cy, 0.0, model.distortion};
+  const cv::Mat image(480, 640, CV_8UC1);
+  for (size_t i = 0; i < corners.size(); ++i) {
+    expect_original_pixel(model, rays[i].x, rays[i].y, 1.0);
+    EXPECT_EQ(ground.pixel(image, -rays[i].y, -rays[i].x), cv::Point(corners[i]));
+    double x, y;
+    ASSERT_TRUE(pixel_ray(model, corners[i].x, corners[i].y, x, y));
+    const auto pixel = project_to_pixel(model, x, y, 1.0);
+    ASSERT_TRUE(pixel);
+    // pixel_ray uses OpenCV's default five inverse iterations, not the converged corner ray.
+    EXPECT_NEAR(pixel->first, corners[i].x, 1.0);
+    EXPECT_NEAR(pixel->second, corners[i].y, 1.0);
+  }
+
+  const auto pinhole = read_camera_calibration(info("plumb_bob", {0, 0, 0, 0, 0}));
+  ASSERT_TRUE(pinhole.calibration);
+  for (const auto & point : {std::array<double, 3>{0.3, -0.2, 0.7}, {-1.7, 2.8, 0.5}}) {
+    expect_original_pixel(*pinhole.calibration, point[0], point[1], point[2]);
   }
 }
 

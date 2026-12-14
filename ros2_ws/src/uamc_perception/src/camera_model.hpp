@@ -41,7 +41,8 @@ CameraCalibrationResult read_camera_calibration(const sensor_msgs::msg::CameraIn
 //
 // The pixel (column, row, unrounded) of a point `z` metres ahead of the lens, through the
 // intrinsics and the distortion (OpenCV's model: radial k1 k2 [k3] over rational k4 k5 k6,
-// tangential p1 p2). Empty when the point is not in front of the lens (z <= 0.01 m).
+// tangential p1 p2). Empty when z <= 0.01 m or the distorted ray is not on the pole-free,
+// positive-slope radial branch connected to the optical axis. The caller checks image bounds.
 std::optional<std::pair<double, double>> project_to_pixel(
   const CameraCalibration & model, double x, double y, double z);
 
