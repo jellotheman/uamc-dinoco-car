@@ -161,6 +161,27 @@ occupancy stands for "they waited, then walked off"; the doll is static).
 | Kerb strip width | 0.125 m each side (zone half-width 0.30 m). | The officials' answer (16 December) on whether a pedestrian waiting beside a crossing must be yielded to. |
 | Car producer for crosswalk zones | None (sim truth observer only). | B11 (S-4): its adapter must define coverage on the observable part of a widened zone. |
 
+## Amendment 1 (coordinator, 2026-12-14, before implementation)
+
+The user accepted the defaults and asked for small margins not to fail
+scores or tests. The strict "clear view stamped after the stop" reading
+stays ruled out (it deadlocks `cw_east_road`); the window's release stays.
+Two relaxations:
+
+- **Red-first is loosened for the verdict tests only (T3):** a new scorer
+  test may land green on the first run if the pre-change code already
+  satisfies the fixture chosen; the ticket still needs at least one
+  test that fails before the edit (choose a fixture that distinguishes,
+  or add a wrong-stop-position case).
+- **Near-miss stops:** `front_short_of_crosswalk_at_stop` keeps `>= 0.0`
+  (that is the rule the officials score), but the coordinator records a
+  measured near-miss (front a hair past the line) instead of treating a
+  small negative as a bug; `hold_clearance_limit_m` defaults are unchanged.
+  For the mission (T4), a crosswalk stop that lands within 0.03 m past the
+  hold point in a sim is a record-and-report, not a stop-and-report.
+
+Nothing else changes; every other rule in this plan stands.
+
 ## Rules
 
 - **Kind per ticket:**

@@ -104,6 +104,21 @@ says "stop and report", do exactly that.
   over 0.2 s stays at or below the limit plus 0.02 m/s. Event ID = the zone
   ID; check `within_speed_limit`; metrics `max_speed_mps`, `speed_limit_mps`.
 
+## Amendment 1 (coordinator, 2026-12-14): tolerances relaxed by the user
+
+The user accepted the defaults and asked for small margins not to fail
+scores or tests. Two numbers change from the text above; nothing else.
+
+- `SPEED_TOLERANCE_MPS` is **0.03** (was 0.02): the controller decelerates
+  from 0.16 cruise into a 0.12 cap and truth speed comes from differenced
+  poses, so a brief small overshoot at zone entry is physical, not a fault.
+- The stop-and-report ceiling on `max_speed_mps` (T4, the five rescored
+  files) is **0.19** and is a *report*, not a failure (was 0.18).
+
+At merge, a sim case failing a *new* verdict by a hair (≤ 0.01 m/s over the
+relaxed tolerance) is reported with the measurement; it is not silently
+widened further and not reverted without the coordinator saying so.
+
 ## Decisions needed
 
 | Item | Default built here | Needs |
