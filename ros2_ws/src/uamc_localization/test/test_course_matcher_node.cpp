@@ -291,4 +291,30 @@ TEST_F(MatcherNode, NoDeclaredStartMeansUninitialisedWithAReason)
   EXPECT_EQ(matcher->localizer().progress().status, uamc_localization::Status::Uninitialised);
 }
 
+TEST_F(MatcherNode, ARouteWithALandmarkGapLongerThanTheDeadReckoningLimitIsRefusedByName)
+{
+  // S-23: the Intermediate route's longest gap is sl_ring_318 (8.22 m) to sl_junction_north (17.68 m).
+  rclcpp::NodeOptions options;
+  options.parameter_overrides({
+      {"graph_file", kData + "/Competition_track_graph.graphml"},
+      {"overlay_file", kData + "/practice_intermediate_section_overlay.yaml"},
+      {"start_id", "start_route"},
+      {"route_start_id", "start_route"},
+      {"route_via", std::vector<std::string>{"318", "333"}},
+      {"route_to", "227"},
+      {"route_min_radius_m", 0.411},
+      {"dead_reckoning_after_m", 9.0},
+    });
+  try {
+    std::make_shared<uamc_localization::CourseMatcher>(options);
+    FAIL() << "a 9.46 m landmark gap was accepted with a 9.0 m limit";
+  } catch (const std::runtime_error & error) {
+    const std::string what = error.what();
+    EXPECT_NE(what.find("8.22 to 17.68"), std::string::npos) << what;
+    EXPECT_NE(what.find("dead_reckoning_after_m is 9.0"), std::string::npos) << what;
+  }
+  options.parameter_overrides().back() = rclcpp::Parameter("dead_reckoning_after_m", 13.0);
+  EXPECT_NO_THROW(std::make_shared<uamc_localization::CourseMatcher>(options));
+}
+
 }  // namespace

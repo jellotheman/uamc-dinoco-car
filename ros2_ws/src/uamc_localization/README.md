@@ -87,6 +87,8 @@ ros2 run uamc_localization course_matcher --ros-args -p use_sim_time:=true \
 | Estimator bounds | `start_sigma_m`, `odom_scale_sigma`, `gate_sigmas`, `min_gate_m`, `max_gate_m`, `default_ahead_sigma_m`, `beside_lane_sigma_m` (0.25 m added to a sign's or bay's range sigma), `max_sighting_turn_rad`, `lateral_valid_travel_m`, `dead_reckoning_after_m`, `lost_after_rejections` (defaults above, all provisional until C4). The `intermediate` launch sets `dead_reckoning_after_m` to 13 m, because the route's longest stretch without a landmark is 12.2 m; no other task changes it. |
 | `correction_blend_m` (0.4) | Odometry travel over which `map` to `odom` blends to an accepted snap (D3). 0 steps it. Provisional until C4. |
 
+At start the matcher refuses a route whose longest stretch without a landmark pass exceeds `dead_reckoning_after_m`, naming the stretch (S-23). In a run, DEAD_RECKONING still faults; the car does not continue on the lane alone.
+
 | Topic | Type | |
 | --- | --- | --- |
 | `/odometry/filtered` | `nav_msgs/Odometry` in | The EKF output (physical) or `sim_odom_relay` (simulation): pose in `odom`. The EKF keeps `odom` to `base_link`. |

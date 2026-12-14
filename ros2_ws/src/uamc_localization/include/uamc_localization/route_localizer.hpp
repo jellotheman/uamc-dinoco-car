@@ -71,10 +71,21 @@ public:
   /// Null if the ID is not an overlay stop line, crosswalk, sign or bay.
   const Entry * find(const std::string & id) const;
   std::size_t size() const {return entries_.size();}
+  const std::map<std::string, Entry> & entries() const {return entries_;}
 
 private:
   std::map<std::string, Entry> entries_;
 };
+
+/// The longest stretch of the route with no landmark pass in it, the route's start and end
+/// counting as its bounds (S-23).
+struct LandmarkGap
+{
+  double from_s_m = 0.0;
+  double to_s_m = 0.0;
+  double length_m() const {return to_s_m - from_s_m;}
+};
+LandmarkGap longest_landmark_gap(const LandmarkIndex & index, double route_length_m);
 
 /// One landmark report, whatever its source (lane image, detector, truth observer). Times are
 /// nanoseconds on the odometry clock.

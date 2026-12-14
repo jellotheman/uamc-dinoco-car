@@ -73,6 +73,22 @@ const LandmarkIndex::Entry * LandmarkIndex::find(const std::string & id) const
   return found == entries_.end() ? nullptr : &found->second;
 }
 
+LandmarkGap longest_landmark_gap(const LandmarkIndex & index, double route_length_m)
+{
+  std::vector<double> bounds{0.0, route_length_m};
+  for (const auto & [id, entry] : index.entries()) {
+    bounds.insert(bounds.end(), entry.s_m.begin(), entry.s_m.end());
+  }
+  std::sort(bounds.begin(), bounds.end());
+  LandmarkGap longest{0.0, 0.0};
+  for (std::size_t i = 1; i < bounds.size(); ++i) {
+    if (bounds[i] - bounds[i - 1] > longest.length_m()) {
+      longest = {bounds[i - 1], bounds[i]};
+    }
+  }
+  return longest;
+}
+
 RouteLocalizer::RouteLocalizer(
   std::shared_ptr<const uamc_course::CourseSnapshot> course,
   std::shared_ptr<const uamc_course::ArcLengthPath> path, LocalizerConfig config)

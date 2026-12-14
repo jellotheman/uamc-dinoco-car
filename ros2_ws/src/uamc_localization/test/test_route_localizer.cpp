@@ -233,6 +233,23 @@ TEST_F(LocalizerTest, LandmarkIndexPlacesEveryLandmarkOnEachPassOfItsEdge)
   EXPECT_EQ(index.find("nope"), nullptr);
 }
 
+TEST_F(LocalizerTest, TheLongestLandmarkGapIsBoundedByPassesOrTheRouteEnds)
+{
+  const LandmarkIndex index(*course, *one_lap);
+  const auto gap = longest_landmark_gap(index, one_lap->length());
+  std::vector<double> bounds{0.0, one_lap->length()};
+  for (const auto & [id, entry] : index.entries()) {
+    bounds.insert(bounds.end(), entry.s_m.begin(), entry.s_m.end());
+  }
+  std::sort(bounds.begin(), bounds.end());
+  double longest = 0.0;
+  for (std::size_t i = 1; i < bounds.size(); ++i) {longest = std::max(longest, bounds[i] - bounds[i - 1]);}
+  EXPECT_NEAR(gap.length_m(), longest, 1e-9);
+  for (const double s : bounds) {
+    EXPECT_FALSE(s > gap.from_s_m + 1e-9 && s < gap.to_s_m - 1e-9) << s;
+  }
+}
+
 TEST_F(LocalizerTest, AStartOffTheRouteOrFacingTheWrongWayIsRefused)
 {
   RouteLocalizer localizer(course, one_lap);

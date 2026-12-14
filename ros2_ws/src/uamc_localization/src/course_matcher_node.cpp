@@ -1,6 +1,8 @@
 #include "course_matcher_node.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <stdexcept>
 #include <vector>
 
@@ -83,6 +85,15 @@ CourseMatcher::CourseMatcher(const rclcpp::NodeOptions & options)
   course_revision_ = course_->revision();
   const auto path = route.path;
   localizer_ = std::make_unique<RouteLocalizer>(course_, path, config);
+  // S-23: a stretch with no landmark longer than the dead-reckoning limit would fault every run.
+  const auto gap = longest_landmark_gap(localizer_->landmarks(), path->length());
+  if (gap.length_m() > config.dead_reckoning_after_m) {
+    char text[200];
+    std::snprintf(text, sizeof(text),
+      "course matcher: route s %.2f to %.2f m (%.2f m) has no landmark; dead_reckoning_after_m is %.1f m",
+      gap.from_s_m, gap.to_s_m, gap.length_m(), config.dead_reckoning_after_m);
+    throw std::runtime_error(text);
+  }
   start_problem_ = start_on_arm_ ? "waiting for the run to be armed" : "waiting for odometry";
 
   progress_pub_ = create_publisher<RouteProgress>("/localization/route_progress", 10);
