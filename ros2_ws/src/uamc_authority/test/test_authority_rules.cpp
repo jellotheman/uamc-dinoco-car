@@ -129,6 +129,40 @@ TEST(ReferenceGate, NeedsOneCurrentSourceAndNamesEveryDeclaredOneWhenNoneIs)
   EXPECT_FALSE(sources.any_current(now, 0.35));
 }
 
+TEST(ReferenceGate, ARequiredSourceMustBeCurrentEvenWhenAnotherIs)
+{
+  ReferenceSources sources;
+  sources.declare(Source::CourseReference, "Course reference");
+  sources.declare(Source::LaneTracker, "Lane");
+  sources.require(Source::CourseReference);
+  const int64_t now = 1'000'000'000;
+  sources.find(Source::LaneTracker)->sample.update(true, at(now - 100'000'000));
+  EXPECT_TRUE(sources.any_current(now, 0.35));
+  EXPECT_FALSE(sources.usable(now, 0.35));
+  EXPECT_EQ(sources.blocking_reason(now, 0.35),
+    "Course reference observation missing, invalid or stale");
+
+  sources.find(Source::CourseReference)->sample.update(true, at(now - 50'000'000));
+  EXPECT_TRUE(sources.usable(now, 0.35));
+  // The lane may drop out: the course reference carries the run.
+  sources.find(Source::LaneTracker)->sample.update(false, at(now - 10'000'000));
+  EXPECT_TRUE(sources.usable(now, 0.35));
+  // A stale course reference blocks, however fresh the lane.
+  sources.find(Source::LaneTracker)->sample.update(true, at(now));
+  EXPECT_FALSE(sources.usable(now + 400'000'000, 0.35));
+}
+
+TEST(ReferenceGate, WithNothingRequiredUsableIsAnyCurrent)
+{
+  ReferenceSources sources;
+  sources.declare(Source::LaneTracker, "Lane");
+  const int64_t now = 1'000'000'000;
+  EXPECT_FALSE(sources.usable(now, 0.35));
+  EXPECT_EQ(sources.blocking_reason(now, 0.35), sources.missing_reason());
+  sources.find(Source::LaneTracker)->sample.update(true, at(now - 100'000'000));
+  EXPECT_TRUE(sources.usable(now, 0.35));
+}
+
 TEST(ReferenceGate, ARequestIsBoundToTheStampsOfTheSourceItNames)
 {
   ReferenceSources sources;

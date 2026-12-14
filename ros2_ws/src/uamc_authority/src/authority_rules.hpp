@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "uamc_interfaces/msg/drive_intent_v2.hpp"
 #include "uamc_interfaces/msg/task_state.hpp"
@@ -181,8 +182,34 @@ public:
     }
     return labels + " observation missing, invalid or stale";
   }
+  // A source the run needs current on its own (the course reference of a route task), whatever
+  // else is current. Must be declared first.
+  void require(uamc::task::Source source) {required_.push_back(source);}
+  // Every required source current, and at least one source current.
+  bool usable(int64_t ros_now, double limit) const
+  {
+    for (const auto source : required_) {
+      const auto * input = find(source);
+      if (!input || !input->current(ros_now, limit)) {return false;}
+    }
+    return any_current(ros_now, limit);
+  }
+  // Why the run is not usable: the first required source that is not current, by its label;
+  // otherwise `missing_reason()`.
+  std::string blocking_reason(int64_t ros_now, double limit) const
+  {
+    for (const auto source : required_) {
+      const auto * input = find(source);
+      if (!input || !input->current(ros_now, limit)) {
+        return (input ? input->label : std::string("Required reference")) +
+               " observation missing, invalid or stale";
+      }
+    }
+    return missing_reason();
+  }
 
 private:
+  std::vector<uamc::task::Source> required_;
   std::map<uamc::task::Source, ReferenceInput> inputs_;
 };
 }  // namespace uamc::authority

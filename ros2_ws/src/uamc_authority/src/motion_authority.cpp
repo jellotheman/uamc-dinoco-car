@@ -113,6 +113,7 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
       }
       if (route_id_.empty()) {throw std::invalid_argument("Course route ID is empty");}
       references_.declare(source, "Course reference");
+      references_.require(source);
       route_sub_ = create_subscription<uamc_interfaces::msg::RouteProgress>(
         "/localization/route_progress", 5,
         [this](const uamc_interfaces::msg::RouteProgress & message) {
@@ -430,7 +431,8 @@ void MotionAuthority::register_service(const uamc_interfaces::msg::RunIdentity &
     auto * armed = std::get_if<Armed>(&phase_);
     if (!armed || identity.arm_id != armed->arm_id || identity.run_id.empty()) {
       reply.reason = "Start requires a current unused arm";
-    } else if (route_ && !references_.any_current(ros_now, sensor_timeout_)) {
+    } else if (route_ && !references_.find(uamc::task::Source::CourseReference)->current(
+        ros_now, sensor_timeout_)) {
       reply.reason = "Course reference is not localised";
     } else if (!blocked.empty() || motion_.value->speed_mps > standstill_speed_) {
       reply.reason = blocked.empty() ? "Measured standstill required to Start" : blocked;
