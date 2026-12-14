@@ -40,6 +40,7 @@ struct RouteEvidence
   std::optional<AxlePose> car;
   std::optional<AxlePose> bay_centre;
   std::optional<double> speed_mps;
+  std::int64_t speed_stamp_ns{0};
   // The static obstruction on a bypass stretch (RouteBypassHandler). `scan_current`: a fresh range
   // scan and the car's place on the route are both in hand. `obstacle_contact_m`: how far ahead the
   // car's swept lane first meets something. `bypass`, `bypass_stamp_ns`, `bypass_length_m` and

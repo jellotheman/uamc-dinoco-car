@@ -25,6 +25,7 @@ struct ParkingConfig
   std::int64_t evidence_timeout_ns{350'000'000};
   std::int64_t standstill_dwell_ns{450'000'000};
   double standstill_speed_mps{0.015};
+  bool route_parking_recheck{false};
   double spacing_m{0.02};
   // Brake distance: the handler asks for the stop this far before the place it wants to stop at.
   double stop_ahead_m{0.08};
@@ -85,6 +86,9 @@ private:
   ParkingConfig config_;
   ParkingPhase phase_{ParkingPhase::Approach};
   bool verified_{false};
+  std::int64_t positioning_started_ns_{0};
+  std::int64_t stopped_since_ns_{0};
+  std::int64_t last_stopped_ns_{0};
   BayFrame bay_{};
   std::vector<AxlePose> plan_;
   std::size_t index_{0};

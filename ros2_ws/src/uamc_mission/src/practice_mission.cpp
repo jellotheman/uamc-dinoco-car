@@ -518,6 +518,7 @@ private:
   void setup_parking()
   {
     const auto bay_id = declare_parameter("parking_bay", std::string{});
+    parking_config_.route_parking_recheck = declare_parameter("route_parking_recheck", false);
     parking_config_.footprint = {footprint_front_m_, footprint_rear_m_,
       footprint_half_width_m_};
     // The finish criteria are the task definition's, the same ones the offline scorer reads.
@@ -980,7 +981,13 @@ private:
     RouteEvidence evidence;
     std::optional<AxlePose> car;
     if (parking_binding_) {
-      if (bays_.value && bays_.current(now_ns, timeout_)) {
+      if (bays_.value && bays_.current(now_ns, timeout_) &&
+        (!parking_config_.route_parking_recheck ||
+        (bays_.value->meta.source == uamc_interfaces::msg::ObservationMeta::SOURCE_LIDAR &&
+        bays_.value->meta.source_id == "observation_node" &&
+        bays_.value->header.frame_id == "base_link" && bays_.value->meta.inputs.size() == 1 &&
+        bays_.value->meta.inputs.front().stamp == bays_.value->header.stamp)))
+      {
         const auto bay = bay_observations(*bays_.value, parking_binding_->bay_id);
         evidence.bay = bay.bay;
         evidence.bay_stamp_ns = bay.bay_stamp_ns;
@@ -988,7 +995,10 @@ private:
       car = car_in_odom(now_ns);
       evidence.car = car;
       evidence.bay_centre = bay_in_odom();
-      if (const auto motion = fresh_motion(now_ns)) {evidence.speed_mps = motion->speed_mps;}
+      if (const auto motion = fresh_motion(now_ns)) {
+        evidence.speed_mps = motion->speed_mps;
+        evidence.speed_stamp_ns = motion->stamp_ns;
+      }
     }
     // Reversing into the bay is steered from the bay's own plan, not from the route.
     const auto * parking = parking_binding_ ? route_runner_->live_as<ParkingHandler>() : nullptr;

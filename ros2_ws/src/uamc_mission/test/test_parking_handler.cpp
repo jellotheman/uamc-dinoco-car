@@ -467,4 +467,42 @@ TEST(ParkingRoute, OnTheIntermediateRouteTheCarStopsToReverseShortOfTheCrosswalk
   ASSERT_EQ(crosswalk.size(), 1U);
   EXPECT_LT(route->start_s_m + footprint.front_m, crosswalk[0] - 0.15);
 }
+
+TEST(ParkingHandler, RearRecheckRequiresFreshAssignedBayAfterMeasuredDwell)
+{
+  auto tuning = config();
+  tuning.route_parking_recheck = true;
+  ParkingHandler handler(route(), tuning);
+  handler.propose(at(0.2), bay(Coverage::Clear));
+  handler.propose(at(2.0), bay(Coverage::Unknown));
+  auto evidence = stopped(on_road(0.75));
+  const auto hold = kNow + 1;
+  const auto tick = [&](std::int64_t offset) {
+      evidence.speed_stamp_ns = hold + offset;
+      return handler.propose(at(2.0, hold, evidence.speed_stamp_ns), evidence);
+    };
+  EXPECT_FALSE(tick(20'000'000).owns_path);
+  EXPECT_FALSE(tick(200'000'000).owns_path);
+  evidence.speed_mps = .05;
+  EXPECT_FALSE(tick(220'000'000).owns_path);
+  evidence.speed_mps = 0.0;
+  EXPECT_FALSE(tick(240'000'000).owns_path);
+  evidence.speed_mps.reset();
+  EXPECT_FALSE(tick(260'000'000).owns_path);
+  evidence.speed_mps = 0.0;
+  EXPECT_FALSE(tick(280'000'000).owns_path);
+  EXPECT_FALSE(tick(500'000'000).owns_path);
+  for (const auto state : {Coverage::Clear, Coverage::Unknown, Coverage::Occupied}) {
+    evidence.bay = state;
+    evidence.bay_stamp_ns = hold + 720'000'000;
+    const auto refused = tick(730'000'000);
+    EXPECT_FALSE(refused.owns_path);
+    EXPECT_STREQ(refused.narrative.activity, "refused_bay");
+  }
+  evidence.bay = Coverage::Clear;
+  evidence.bay_stamp_ns = hold + 740'000'000;
+  const auto reverse = tick(750'000'000);
+  EXPECT_TRUE(reverse.owns_path);
+  EXPECT_TRUE(reverse.reverse);
+}
 }  // namespace uamc

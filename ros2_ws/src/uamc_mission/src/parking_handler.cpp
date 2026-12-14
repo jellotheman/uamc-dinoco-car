@@ -53,6 +53,7 @@ Proposal ParkingHandler::approach(const HandlerInput & input, const RouteEvidenc
   }
   if (verified_ && along + config_.stop_ahead_m >= route_.start_s_m) {
     phase_ = ParkingPhase::Positioning;
+    positioning_started_ns_ = input.now_ns;
     return position(input, evidence);
   }
   proposal.speed_cap_mps = config_.cruise_mps;
@@ -68,16 +69,38 @@ Proposal ParkingHandler::position(const HandlerInput & input, const RouteEvidenc
   proposal.phase = "positioning";
   proposal.hold = HoldDirective::Wait;
   proposal.narrative = {"positioning", "Stopping to begin the parking maneuver"};
-  if (evidence.bay_stamp_ns > 0 && evidence.bay_stamp_ns <= input.now_ns &&
-    input.now_ns - evidence.bay_stamp_ns <= config_.evidence_timeout_ns &&
-    evidence.bay == uamc_assessment::Coverage::Occupied)
-  {
+  const bool bay_current = evidence.bay_stamp_ns > 0 && evidence.bay_stamp_ns <= input.now_ns &&
+    input.now_ns - evidence.bay_stamp_ns <= config_.evidence_timeout_ns;
+  const bool occupied = bay_current && evidence.bay == uamc_assessment::Coverage::Occupied;
+  const bool stopped = evidence.speed_mps && *evidence.speed_mps <= config_.standstill_speed_mps;
+  bool held = input.hold_started_ns &&
+    input.now_ns - *input.hold_started_ns >= config_.standstill_dwell_ns;
+  if (config_.route_parking_recheck) {
+    const auto stamp = evidence.speed_stamp_ns;
+    const auto hold = std::max(input.hold_started_ns.value_or(0), positioning_started_ns_);
+    if (!input.hold_started_ns || !stopped || stamp < hold || stamp < last_stopped_ns_ ||
+      stamp > input.now_ns || input.now_ns - stamp > config_.evidence_timeout_ns)
+    {
+      stopped_since_ns_ = last_stopped_ns_ = 0;
+    } else {
+      if (stopped_since_ns_ < hold || stamp - last_stopped_ns_ > config_.evidence_timeout_ns) {
+        stopped_since_ns_ = stamp;
+      }
+      last_stopped_ns_ = stamp;
+    }
+    const auto dwell_end = stopped_since_ns_ + config_.standstill_dwell_ns;
+    held = stopped_since_ns_ > 0 && last_stopped_ns_ >= dwell_end;
+    if (held && (!bay_current || evidence.bay != uamc_assessment::Coverage::Clear ||
+      evidence.bay_stamp_ns <= hold || evidence.bay_stamp_ns < dwell_end))
+    {
+      proposal.narrative = {"refused_bay", "Waiting for current rear clearance of the assigned bay"};
+      return proposal;
+    }
+  }
+  if (occupied) {
     proposal.narrative = {"refused_bay", "Bay occupied: not entering"};
     return proposal;
   }
-  const bool held = input.hold_started_ns &&
-    input.now_ns - *input.hold_started_ns >= config_.standstill_dwell_ns;
-  const bool stopped = evidence.speed_mps && *evidence.speed_mps <= config_.standstill_speed_mps;
   if (!held || !stopped || !evidence.car || !evidence.bay_centre) {
     return proposal;
   }
