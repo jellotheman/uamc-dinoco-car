@@ -167,6 +167,41 @@ TEST(YieldHandler, OnceTheFrontReachesTheCrosswalkItHandsOn)
   EXPECT_TRUE(handler.done());
 }
 
+TEST(YieldHandler, AForwardSnapWhileHeldDoesNotCommitEntry)
+{
+  // S-21: held at the hold point with the zone occupied, a route snap moves the estimate past the
+  // line. The car has not moved; it stays held until a fresh clear view releases it.
+  auto handler = crosswalk();
+  EXPECT_EQ(handler.propose(at(0.35), zone(Coverage::Occupied)).hold, HoldDirective::Wait);
+  const auto snapped_at = kNow + 50'000'000;
+  EXPECT_EQ(handler.propose(at(0.75, snapped_at), zone(Coverage::Occupied, snapped_at)).hold,
+    HoldDirective::Wait);
+  EXPECT_FALSE(handler.done());
+  const auto clear_at = kNow + 100'000'000;
+  EXPECT_EQ(handler.propose(at(0.75, clear_at), zone(Coverage::Clear, clear_at)).hold,
+    HoldDirective::ReleaseWhenStopped);
+  // Released: the next tick past the line commits entry, and nothing holds the car again.
+  const auto moving_at = kNow + 150'000'000;
+  EXPECT_EQ(handler.propose(at(0.76, moving_at), zone(Coverage::Occupied, moving_at)).hold,
+    HoldDirective::ReleaseWhenStopped);
+  EXPECT_TRUE(handler.done());
+}
+
+TEST(YieldHandler, AForwardSnapWhileHeldAtAStopLineKeepsTheFullStopRule)
+{
+  // The same for a full-stop line: the snap does not skip the stop or the clear view.
+  YieldHandler line(kCrosswalkYield, {uamc_course::StopRule::Stop, 1.0}, "z_cw", 0.52, 0.16, 0.30,
+    350'000'000, 0.0, true);
+  auto input = at(0.35);
+  input.hold_started_ns = kNow - 100'000'000;
+  EXPECT_EQ(line.propose(input, zone(Coverage::Occupied)).hold, HoldDirective::Wait);
+  auto snapped = at(0.75, kNow + 50'000'000);
+  snapped.hold_started_ns = kNow - 100'000'000;
+  EXPECT_EQ(line.propose(snapped, zone(Coverage::Occupied, kNow + 50'000'000)).hold,
+    HoldDirective::Wait);
+  EXPECT_FALSE(line.done());
+}
+
 TEST(YieldHandler, ACrosswalkClearedDuringTheHoldReleasesThroughTheRunner)
 {
   TaskRunner<RouteEvidence> runner("crosswalk", {"crosswalk"},
