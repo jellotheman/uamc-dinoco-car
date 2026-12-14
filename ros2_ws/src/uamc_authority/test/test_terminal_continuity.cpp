@@ -1,9 +1,11 @@
+#include <algorithm>
 #include <cstdlib>
 #include <chrono>
 #include <cstdint>
 #include <future>
 #include <optional>
 #include <memory>
+#include <limits>
 #include <string>
 #include <thread>
 
@@ -17,6 +19,11 @@
 #include "tf2_msgs/msg/tf_message.hpp"
 #include <cmath>
 #include "sensor_msgs/msg/laser_scan.hpp"
+#include "sensor_msgs/msg/image.hpp"
+#include "uamc_interfaces/msg/landmark_event.hpp"
+#include "uamc_interfaces/msg/signal_observation.hpp"
+#include "uamc_interfaces/msg/zone_observation.hpp"
+#include "uamc_interfaces/msg/bay_observation.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
 #include "uamc_interfaces/msg/authority_status_v2.hpp"
 #include "uamc_interfaces/msg/authorized_drive_v2.hpp"
@@ -126,6 +133,10 @@ protected:
   virtual bool activate_run() const {return true;}
   virtual bool auto_setup_phase() const {return true;}
   virtual bool allow_unobserved_stopping_corridor() const {return false;}
+  virtual double run_deadline_s() const {return 0.0;}
+  virtual bool qualified_providers() const {return true;}
+  virtual std::string signal_provider() const {return "truth_observer";}
+  virtual std::string session_environment() const {return "Simulation";}
 
   void SetUp() override
   {
@@ -142,6 +153,13 @@ protected:
       {"command_timeout_s", command_timeout()}, {"control_period_ms", control_period_ms()},
       {"sensor_timeout_s", sensor_timeout()}, {"use_sim_time", use_sim_clock()},
       {"allow_unobserved_stopping_corridor", allow_unobserved_stopping_corridor()},
+      {"run_deadline_s", run_deadline_s()},
+      {"session_environment", session_environment()},
+      {"capability_providers.camera_frames", qualified_providers() ? "camera" : "missing"},
+      {"capability_providers.route_landmarks", "truth_observer"},
+      {"capability_providers.signal_state", signal_provider()},
+      {"capability_providers.conflict_occupancy", "truth_observer"},
+      {"capability_providers.bay_occupancy", "truth_observer"},
       {"task", signal_task() ? "signal_junction" : parking_task() ? "parking" :
         basic_task() ? "basic_heat" : "obstacle_stop"},
       {"route_id", "route"}, {"parking_bay", "bay_s2"},
@@ -159,6 +177,15 @@ protected:
     executor_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>(executor_options);
     executor_->add_node(node_);
     executor_->add_node(authority_);
+    if (route_task()) {
+      truth_node_ = std::make_shared<rclcpp::Node>("truth_observer", rclcpp::NodeOptions().context(context_));
+      executor_->add_node(truth_node_);
+      landmarks_ = truth_node_->create_publisher<uamc_interfaces::msg::LandmarkEvent>("/perception/landmarks", 10);
+      signals_ = truth_node_->create_publisher<uamc_interfaces::msg::SignalObservation>("/perception/signals", 10);
+      zones_ = truth_node_->create_publisher<uamc_interfaces::msg::ZoneObservation>("/perception/zones", 10);
+      bays_ = truth_node_->create_publisher<uamc_interfaces::msg::BayObservation>("/perception/bays", 10);
+      camera_ = node_->create_publisher<sensor_msgs::msg::Image>("/camera/image_raw", rclcpp::SensorDataQoS());
+    }
 
     if (use_sim_clock()) {
       clock_ = node_->create_publisher<rosgraph_msgs::msg::Clock>("/clock", rclcpp::ClockQoS());
@@ -275,6 +302,28 @@ protected:
     }
     if (parking_task() && publish_tf_) {publish_pose(pose_x_, pose_y_, pose_yaw_, now);}
     last_readiness_stamp_ = now;
+    if (route_task()) {
+      if (publish_camera_) {
+        sensor_msgs::msg::Image image;
+        if (!repeat_camera_stamp_ || uamc::stamp_ns(camera_stamp_) == 0) {camera_stamp_ = now;}
+        image.header.stamp = camera_stamp_;
+        image.header.frame_id = "camera";
+        image.height = 1; image.width = 1; image.step = 1; image.encoding = "mono8"; image.data = {0};
+        camera_->publish(image);
+      }
+      uamc_interfaces::msg::ZoneObservation zones;
+      zones.header.stamp = now;
+      zones.meta.valid = zone_valid_;
+      zones.meta.source = zones.meta.SOURCE_TRUTH;
+      zones.meta.source_id = zone_source_id_;
+      zones_->publish(zones);
+      uamc_interfaces::msg::BayObservation bays;
+      bays.header.stamp = now;
+      bays.meta.valid = bay_valid_;
+      bays.meta.source = bay_source_;
+      bays.meta.source_id = bay_source_id_;
+      bays_->publish(bays);
+    }
     if (route_task() && signal_refresh_) {
       uamc_interfaces::msg::RouteProgress progress;
       progress.header.stamp = now;
@@ -479,6 +528,11 @@ protected:
       r->session_id = "test_session"; r->expected_revision = revision;
       return invoke<uamc_interfaces::srv::ArmAuthority>("/authority/arm", r);
     }
+    if (operation == Control::Request::RESET) {
+      auto r = std::make_shared<uamc_interfaces::srv::ResetAuthority::Request>();
+      r->session_id = "test_session"; r->expected_revision = revision;
+      return invoke<uamc_interfaces::srv::ResetAuthority>("/authority/reset", r);
+    }
     if (operation == Control::Request::STOP) {
       auto r = std::make_shared<uamc_interfaces::srv::StopAuthority::Request>();
       r->session_id = "test_session";
@@ -502,6 +556,20 @@ protected:
   std::shared_ptr<rclcpp::Context> context_;
   rclcpp::Node::SharedPtr node_;
   rclcpp::Node::SharedPtr authority_;
+  rclcpp::Node::SharedPtr truth_node_;
+  rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr camera_;
+  rclcpp::Publisher<uamc_interfaces::msg::LandmarkEvent>::SharedPtr landmarks_;
+  rclcpp::Publisher<uamc_interfaces::msg::SignalObservation>::SharedPtr signals_;
+  rclcpp::Publisher<uamc_interfaces::msg::ZoneObservation>::SharedPtr zones_;
+  rclcpp::Publisher<uamc_interfaces::msg::BayObservation>::SharedPtr bays_;
+  bool publish_camera_{true};
+  bool repeat_camera_stamp_{false};
+  builtin_interfaces::msg::Time camera_stamp_;
+  bool zone_valid_{true};
+  std::string zone_source_id_{"truth_observer"};
+  bool bay_valid_{true};
+  uint8_t bay_source_{uamc_interfaces::msg::ObservationMeta::SOURCE_TRUTH};
+  std::string bay_source_id_{"truth_observer"};
   std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> executor_;
   rclcpp::Publisher<rosgraph_msgs::msg::Clock>::SharedPtr clock_;
   rclcpp::Publisher<uamc_interfaces::msg::RouteProgress>::SharedPtr route_;
@@ -567,6 +635,158 @@ protected:
     executor_->spin_some();
   }
 };
+
+class RouteReadiness : public SignalAuthority {};
+class RouteOracleProvider : public SignalAuthority
+{
+protected:
+  std::string signal_provider() const override {return "oracle";}
+};
+class RoutePlaceholderProvider : public SignalAuthority
+{
+protected:
+  std::string signal_provider() const override {return "placeholder";}
+};
+class RoutePhysicalTruth : public SignalAuthority
+{
+protected:
+  std::string session_environment() const override {return "Physical";}
+};
+class RouteSilentDetector : public SignalAuthority
+{
+protected:
+  std::string signal_provider() const override {return "observation_node";}
+};
+class RouteMissingDescriptor : public SignalAuthority
+{
+protected:
+  bool qualified_providers() const override {return false;}
+};
+
+TEST_F(RouteMissingDescriptor, MissingProviderDescriptorRefusesReadyAndArm)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  refresh();
+  publish_route(Progress::UNINITIALISED);
+  pump_for(70ms);
+  EXPECT_FALSE(status_.ready);
+  EXPECT_NE(status_.reason.find("Required capability camera_frames"), std::string::npos);
+  EXPECT_FALSE(call(Control::Request::ARM, status_.revision).accepted);
+}
+
+TEST_F(RouteOracleProvider, OracleDoesNotQualify)
+{
+  refresh(); publish_route(uamc_interfaces::msg::RouteProgress::UNINITIALISED); pump_for(70ms);
+  EXPECT_FALSE(status_.ready);
+  EXPECT_NE(status_.reason.find("Required capability signal_state"), std::string::npos);
+}
+
+TEST_F(RoutePlaceholderProvider, PlaceholderDoesNotQualify)
+{
+  refresh(); publish_route(uamc_interfaces::msg::RouteProgress::UNINITIALISED); pump_for(70ms);
+  EXPECT_FALSE(status_.ready);
+  EXPECT_NE(status_.reason.find("Required capability signal_state"), std::string::npos);
+}
+
+TEST_F(RoutePhysicalTruth, TruthCannotQualifyInPhysicalEnvironment)
+{
+  refresh(); publish_route(uamc_interfaces::msg::RouteProgress::UNINITIALISED); pump_for(70ms);
+  EXPECT_FALSE(status_.ready);
+  EXPECT_NE(status_.reason.find("truth provider requires Simulation"), std::string::npos);
+}
+
+TEST_F(RouteSilentDetector, MatchingEndpointWithoutAnEnvelopeDoesNotQualify)
+{
+  signals_.reset();
+  auto detector = std::make_shared<rclcpp::Node>("observation_node", rclcpp::NodeOptions().context(context_));
+  executor_->add_node(detector);
+  auto signals = detector->create_publisher<uamc_interfaces::msg::SignalObservation>("/perception/signals", 10);
+  refresh(); publish_route(uamc_interfaces::msg::RouteProgress::UNINITIALISED); pump_for(70ms);
+  EXPECT_FALSE(status_.ready);
+  EXPECT_NE(status_.reason.find("signal_state"), std::string::npos);
+  uamc_interfaces::msg::SignalObservation envelope;
+  for (int invalid = 0; invalid < 3; ++invalid) {
+    envelope.header.stamp = node_->now();
+    envelope.meta.valid = invalid != 0;
+    envelope.meta.source = invalid == 1 ? envelope.meta.SOURCE_TRUTH : envelope.meta.SOURCE_CAMERA;
+    envelope.meta.source_id = invalid == 2 ? "wrong" : "observation_node";
+    signals->publish(envelope);
+    refresh(); publish_route(uamc_interfaces::msg::RouteProgress::UNINITIALISED); pump_for(70ms);
+    EXPECT_FALSE(status_.ready);
+  }
+  envelope.header.stamp = node_->now();
+  envelope.meta.valid = true;
+  envelope.meta.source = envelope.meta.SOURCE_CAMERA;
+  envelope.meta.source_id = "observation_node";
+  signals->publish(envelope);
+  refresh(); publish_route(uamc_interfaces::msg::RouteProgress::UNINITIALISED); pump_for(70ms);
+  EXPECT_TRUE(status_.ready) << status_.reason;
+}
+
+TEST_F(RouteReadiness, InvalidZoneEnvelopeRefusesThenValidEnvelopeRestoresReady)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  zone_valid_ = false;
+  refresh(); publish_route(Progress::UNINITIALISED); pump_for(70ms);
+  EXPECT_FALSE(status_.ready);
+  EXPECT_NE(status_.reason.find("conflict_occupancy"), std::string::npos);
+  zone_valid_ = true;
+  refresh(); publish_route(Progress::UNINITIALISED); pump_for(70ms);
+  EXPECT_TRUE(status_.ready) << status_.reason;
+  EXPECT_FALSE(status_.armed);
+}
+
+TEST_F(RouteReadiness, WrongEnvelopeSourceDoesNotQualify)
+{
+  zone_source_id_ = "another_observer";
+  refresh(); publish_route(uamc_interfaces::msg::RouteProgress::UNINITIALISED); pump_for(70ms);
+  EXPECT_FALSE(status_.ready);
+  EXPECT_NE(status_.reason.find("conflict_occupancy"), std::string::npos);
+  zone_source_id_ = "truth_observer";
+  refresh(); publish_route(uamc_interfaces::msg::RouteProgress::UNINITIALISED); pump_for(70ms);
+  EXPECT_TRUE(status_.ready) << status_.reason;
+}
+
+TEST_F(RouteReadiness, WrongOrDuplicateLandmarkPublisherRefusesReady)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  auto duplicate = node_->create_publisher<uamc_interfaces::msg::LandmarkEvent>("/perception/landmarks", 10);
+  refresh(); publish_route(Progress::UNINITIALISED); pump_for(70ms);
+  EXPECT_FALSE(status_.ready);
+  EXPECT_NE(status_.reason.find("route_landmarks"), std::string::npos);
+}
+
+TEST_F(RouteReadiness, MissingAndMalformedCameraRefuseThenFreshCameraQualifies)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  publish_camera_ = false;
+  sensor_msgs::msg::Image image;
+  image.header.stamp = node_->now(); image.header.frame_id = "camera";
+  image.height = 1; image.width = 1; image.step = 1; image.encoding = "mono8";
+  camera_->publish(image);
+  refresh(); publish_route(Progress::UNINITIALISED); pump_for(70ms);
+  EXPECT_FALSE(status_.ready);
+  EXPECT_NE(status_.reason.find("camera"), std::string::npos);
+  publish_camera_ = true;
+  publish_lane_ = false;
+  refresh(); publish_route(Progress::UNINITIALISED); pump_for(70ms);
+  EXPECT_TRUE(status_.ready) << status_.reason;
+}
+
+TEST_F(RouteReadiness, FutureImageCannotPoisonLaterHealthyFrames)
+{
+  publish_camera_ = false;
+  sensor_msgs::msg::Image image;
+  image.header.stamp = node_->now() + rclcpp::Duration::from_seconds(5.0);
+  image.header.frame_id = "camera"; image.height = 1; image.width = 1;
+  image.step = 1; image.encoding = "mono8"; image.data = {0};
+  camera_->publish(image);
+  refresh(); publish_route(uamc_interfaces::msg::RouteProgress::UNINITIALISED); pump_for(70ms);
+  EXPECT_FALSE(status_.ready);
+  publish_camera_ = true;
+  refresh(); publish_route(uamc_interfaces::msg::RouteProgress::UNINITIALISED); pump_for(70ms);
+  EXPECT_TRUE(status_.ready) << status_.reason;
+}
 
 TEST_F(SignalAuthority, UninitialisedFeedAllowsArmButNotStart)
 {
@@ -647,6 +867,174 @@ protected:
   }
 };
 
+class RouteBayReadiness : public ParkingAuthority {};
+
+TEST_F(RouteBayReadiness, BayEnvelopeRequiresMatchingValidTruthAndCanRecover)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  const auto edge = std::to_string(signal_route_->path->edge_offset_of_s(0.0)->first);
+  for (int invalid = 0; invalid < 3; ++invalid) {
+    bay_valid_ = invalid != 0;
+    bay_source_ = invalid == 1 ? uamc_interfaces::msg::ObservationMeta::SOURCE_CAMERA :
+      uamc_interfaces::msg::ObservationMeta::SOURCE_TRUTH;
+    bay_source_id_ = invalid == 2 ? "wrong" : "truth_observer";
+    refresh(); publish_route(Progress::UNINITIALISED, edge); pump_for(60ms);
+    EXPECT_FALSE(status_.ready);
+    EXPECT_NE(status_.reason.find("bay_occupancy"), std::string::npos);
+  }
+  bay_valid_ = true;
+  bay_source_ = uamc_interfaces::msg::ObservationMeta::SOURCE_TRUTH;
+  bay_source_id_ = "truth_observer";
+  refresh(); publish_route(Progress::UNINITIALISED, edge); pump_for(60ms);
+  EXPECT_TRUE(status_.ready) << status_.reason;
+}
+
+class RouteRunDeadline : public ParkingAuthority
+{
+protected:
+  double run_deadline_s() const override {return 1.0;}
+};
+
+TEST_F(RouteRunDeadline, InvalidDurationIsRejectedByConstruction)
+{
+  for (const double value : {-1.0, 3600.01, std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::quiet_NaN()}) {
+    auto options = authority_options_;
+    options.append_parameter_override("run_deadline_s", value);
+    EXPECT_THROW(uamc::make_motion_authority(options), std::invalid_argument);
+  }
+}
+
+TEST_F(RouteRunDeadline, CompletionBeforeDeadlineUsesTheNormalFinishGate)
+{
+  start_run();
+  hold_for(500ms);
+  const auto reply = call(Control::Request::COMPLETE, status_.revision);
+  ASSERT_TRUE(reply.accepted) << reply.reason;
+  pump_for(30ms);
+  EXPECT_EQ(status_.revoked_outcome, Outcome::COMPLETED);
+}
+
+TEST_F(RouteRunDeadline, OperatorStopBeforeDeadlineRemainsCancelled)
+{
+  start_run();
+  ASSERT_TRUE(call(Control::Request::STOP).accepted);
+  pump_for(50ms);
+  EXPECT_EQ(status_.revoked_outcome, Outcome::CANCELLED);
+  EXPECT_EQ(status_.revoked_reason, "Operator Stop");
+}
+
+TEST_F(RouteRunDeadline, WaitingArmedDoesNotSpendTheRunBudget)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  const auto edge = std::to_string(signal_route_->path->edge_offset_of_s(0.0)->first);
+  refresh(); publish_route(Progress::UNINITIALISED, edge); pump_for(70ms);
+  const auto arm = call(Control::Request::ARM, status_.revision);
+  ASSERT_TRUE(arm.accepted) << arm.reason;
+  arm_ = arm.arm_id;
+  const auto end = Clock::now() + 1200ms;
+  do {refresh(); feedback(0.0); publish_route(Progress::UNINITIALISED, edge); pump_for(8ms);} while (Clock::now() < end);
+  EXPECT_TRUE(status_.armed) << status_.reason << ": " << status_.revoked_reason;
+  refresh(); publish_route(Progress::LOCALISED, edge);
+  ASSERT_TRUE(call(Control::Request::REGISTER).accepted);
+  signal_refresh_ = true;
+  hold_for(300ms);
+  EXPECT_TRUE(status_.armed);
+}
+
+TEST_F(RouteRunDeadline, DeadlineFaultsEvenWhileHealthyRouteIsHeld)
+{
+  start_run();
+  hold_for(1300ms);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_EQ(status_.revoked_run_id, "test_run");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_EQ(status_.revoked_reason, "Run deadline expired");
+}
+
+TEST_F(RouteRunDeadline, ReservationTimeIsNotRenewedOnActivation)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  const auto edge = std::to_string(signal_route_->path->edge_offset_of_s(0.0)->first);
+  refresh(); publish_route(Progress::UNINITIALISED, edge); pump_for(70ms);
+  auto arm = call(Control::Request::ARM, status_.revision);
+  ASSERT_TRUE(arm.accepted) << arm.reason;
+  arm_ = arm.arm_id;
+  refresh(); publish_route(Progress::LOCALISED, edge);
+  ASSERT_TRUE(call(Control::Request::REGISTER).accepted);
+  const auto saved_arm = std::exchange(arm_, "");
+  signal_refresh_ = true;
+  const auto end = Clock::now() + 300ms;
+  do {refresh(); feedback(0.0); pump_for(8ms);} while (Clock::now() < end);
+  arm_ = saved_arm;
+  hold_for(800ms);
+  EXPECT_EQ(status_.revoked_run_id, "test_run");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_EQ(status_.revoked_reason, "Run deadline expired");
+  EXPECT_FALSE(status_.permitted);
+}
+
+TEST_F(RouteRunDeadline, LateCompleteCannotOverwriteExpiryAndResetGetsFreshBudget)
+{
+  start_run();
+  hold_for(1200ms);
+  ASSERT_EQ(status_.revoked_reason, "Run deadline expired");
+  EXPECT_FALSE(call(Control::Request::COMPLETE, status_.revision).accepted);
+  hold_for(60ms);
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_EQ(status_.revoked_reason, "Run deadline expired");
+  ASSERT_TRUE(call(Control::Request::RESET, status_.revision).accepted);
+  arm_.clear();
+  refresh(); pump_for(40ms);
+  auto arm = call(Control::Request::ARM, status_.revision);
+  ASSERT_TRUE(arm.accepted) << arm.reason;
+  arm_ = arm.arm_id;
+  refresh();
+  ASSERT_TRUE(call(Control::Request::REGISTER).accepted);
+  hold_for(400ms);
+  EXPECT_TRUE(status_.armed) << status_.reason;
+  hold_for(800ms);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_EQ(status_.revoked_reason, "Run deadline expired");
+}
+
+class RouteCameraContinuity : public ParkingAuthority {};
+
+TEST_F(RouteCameraContinuity, FrozenCameraFaultsTheRunAndFreshImagesDoNotResumeIt)
+{
+  start_run();
+  ASSERT_FALSE(arm_.empty());
+  drive_for(300ms);
+  ASSERT_TRUE(status_.armed);
+  ASSERT_TRUE(std::any_of(authorized_log_.begin(), authorized_log_.end(),
+    [](const auto & drive) {return std::abs(drive.command.drive.speed) > 0.001;}));
+  publish_camera_ = false;
+  drive_for(900ms);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_EQ(status_.revoked_run_id, "test_run");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_NE(status_.revoked_reason.find("camera"), std::string::npos);
+  publish_camera_ = true;
+  drive_for(200ms);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_FALSE(status_.permitted);
+}
+
+TEST_F(RouteCameraContinuity, RepeatedImageStampCannotRenewTheCamera)
+{
+  start_run();
+  drive_for(300ms);
+  repeat_camera_stamp_ = true;
+  drive_for(900ms);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_EQ(status_.revoked_run_id, "test_run");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_NE(status_.revoked_reason.find("camera"), std::string::npos);
+}
+
 // B8a: a route task that declares the lane. A lane request is used while the lane is current; with
 // the lane gone the course reference keeps the run armed.
 class LaneSignalAuthority : public ParkingAuthority
@@ -675,6 +1063,13 @@ TEST_F(LaneSignalAuthority, TheLaneIsUsedWhileCurrentAndTheCourseReferenceCarrie
   EXPECT_TRUE(status_.armed) << status_.reason;
   EXPECT_TRUE(std::any_of(authorized_log_.begin(), authorized_log_.end(),
     [](const Authorized & drive) {return drive.command.drive.speed > 0.0;}));
+}
+
+TEST_F(ParkingAuthority, ZeroDeadlineLeavesAHealthyRunAlive)
+{
+  start_run();
+  hold_for(1200ms);
+  EXPECT_TRUE(status_.armed) << status_.reason;
 }
 
 TEST_F(ParkingAuthority, ARearRequestIsRefusedWhenTheStateDoesNotAllowReverse)

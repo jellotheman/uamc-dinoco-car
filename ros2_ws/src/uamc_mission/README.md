@@ -419,3 +419,15 @@ while the stop-at-finish phase holds with the marker inside the declared window 
 during a run (phase from the arbiter's narrative, `epoch` counts hold changes);
 authority does not join it. Motion authority consumes the Basic state, the scorer reads
 it, and archived recordings keep their `BasicStateV2`.
+
+## Route wait give-up (B10)
+
+For simulation routes, `route_hold_give_up_s` is 75 ROS seconds in the practice
+launch, 0 off at the unwired node, bounded to 0–3600. One continuous selected
+Wait owned by signal, crosswalk, stop line, roundabout, bypass, lane obstacle or
+parking is timed; an owner change, release, ineligible tick or clock regression
+resets an unexpired interval. The last reason may change without resetting the
+same wait. Release wins at the boundary. Expiry latches `Hold give-up: <reason>`
+and requests a fault, never a different bay, permission to move or completion.
+It does not cover authority vetoes or general simulator stalls. The independent
+steady authority deadline, when enabled, covers all run phases.

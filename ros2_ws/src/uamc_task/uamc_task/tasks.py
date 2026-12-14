@@ -54,6 +54,12 @@ def physical(name):
     return bool(entry and entry['physical'])
 
 
+def capabilities(name):
+    """Required provider capabilities, in admission check order."""
+    entry = find(name)
+    return tuple(entry['capabilities']) if entry else ()
+
+
 def bay_pose(name):
     """The task's provisional bay-pose finish criteria (`min_clearance_m`, `max_heading_deg`), or
     None for a task that does not finish on a bay. The C++ definition is their only owner."""

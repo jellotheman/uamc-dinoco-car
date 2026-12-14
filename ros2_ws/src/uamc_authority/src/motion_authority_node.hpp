@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -15,6 +16,10 @@
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
 #include "sensor_msgs/msg/laser_scan.hpp"
+#include "sensor_msgs/msg/image.hpp"
+#include "uamc_interfaces/msg/signal_observation.hpp"
+#include "uamc_interfaces/msg/zone_observation.hpp"
+#include "uamc_interfaces/msg/bay_observation.hpp"
 #include "uamc_interfaces/action/drive_practice.hpp"
 #include "uamc_interfaces/msg/authority_reply.hpp"
 #include "uamc_interfaces/msg/authority_status_v2.hpp"
@@ -102,6 +107,7 @@ private:
     std::string backend_session_id;
     bool backend_session_changed{false};
     SteadyClock::time_point deadline{};
+    std::optional<SteadyClock::time_point> run_deadline;
     Sample<TaskState> task_state;
   };
 
@@ -112,6 +118,7 @@ private:
     std::string backend_session_id;
     bool backend_session_changed{false};
     SteadyClock::time_point activated_at{};
+    std::optional<SteadyClock::time_point> run_deadline;
     std::optional<SteadyClock::time_point> unmatched_since;
     std::optional<SteadyClock::time_point> state_unmatched_since;
     std::optional<int64_t> finish_hold_since;
@@ -181,6 +188,8 @@ private:
   bool has_motion(int64_t ros_now) const;
   bool valid_motion(const Motion & motion) const;
   std::string blocker(int64_t ros_now, bool check_starting) const;
+  std::string capability_blocker(int64_t ros_now, bool check_starting) const;
+  bool expire_run_deadline(SteadyClock::time_point wall);
   void tick();
   const ReferenceInput * request_reference(const Request & request) const;
   const PendingRequest * find_request(const Active & active, const Time & stamp) const;
@@ -249,6 +258,7 @@ private:
   double deceleration_{};
   double sensor_timeout_{};
   double command_timeout_{};
+  double run_deadline_s_{};
   double clock_timeout_{};
   double margin_{};
   double standstill_speed_{};
@@ -269,6 +279,12 @@ private:
   Sample<bool> route_feed_;
   Sample<uamc_interfaces::msg::RouteProgress> route_progress_;
   double route_finish_tolerance_m_{0.20};
+  std::string session_environment_;
+  std::map<uamc::task::Capability, std::string> capability_providers_;
+  Sample<bool> camera_frame_;
+  Sample<bool> signal_envelope_;
+  Sample<bool> zone_envelope_;
+  Sample<bool> bay_envelope_;
   Sample<bool> scan_;
   std::deque<int64_t> scan_history_;
   std::deque<int64_t> course_history_;
@@ -281,6 +297,10 @@ private:
   rclcpp::Subscription<uamc_interfaces::msg::RouteProgress>::SharedPtr route_sub_;
   rclcpp::Subscription<Lane>::SharedPtr lane_sub_;  // the `Source::LaneTracker` reference
   rclcpp::Subscription<Scan>::SharedPtr scan_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr camera_sub_;
+  rclcpp::Subscription<uamc_interfaces::msg::SignalObservation>::SharedPtr signal_envelope_sub_;
+  rclcpp::Subscription<uamc_interfaces::msg::ZoneObservation>::SharedPtr zone_envelope_sub_;
+  rclcpp::Subscription<uamc_interfaces::msg::BayObservation>::SharedPtr bay_envelope_sub_;
   rclcpp::Subscription<Backend>::SharedPtr backend_sub_;
   rclcpp::Subscription<Motion>::SharedPtr motion_sub_;
   rclcpp::Subscription<Recorder>::SharedPtr recorder_sub_;

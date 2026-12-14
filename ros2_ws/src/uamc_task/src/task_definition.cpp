@@ -18,6 +18,18 @@ const char * to_string(Source source)
   return "";
 }
 
+const char * to_string(Capability capability)
+{
+  switch (capability) {
+    case Capability::CameraFrames: return "camera_frames";
+    case Capability::RouteLandmarks: return "route_landmarks";
+    case Capability::SignalState: return "signal_state";
+    case Capability::ConflictOccupancy: return "conflict_occupancy";
+    case Capability::BayOccupancy: return "bay_occupancy";
+  }
+  return "";
+}
+
 std::optional<Source> parse_source(std::string_view name)
 {
   for (const auto source : {Source::LaneTracker, Source::CourseReference, Source::Camera, Source::Scan}) {
@@ -80,6 +92,8 @@ const std::vector<TaskDefinition> & task_definitions()
       junction.title = "Signal junction";
       junction.reference_sources = {Source::CourseReference, Source::LaneTracker};
       junction.state_sources = {Source::CourseReference};
+      junction.capabilities = {Capability::CameraFrames, Capability::RouteLandmarks,
+        Capability::SignalState, Capability::ConflictOccupancy};
       junction.handlers = {handler_kind::Signal, handler_kind::RouteFinish};
       junction.practice_title = "Signal junction practice";
       junction.setup_summary = "Signalized junction";
@@ -92,6 +106,8 @@ const std::vector<TaskDefinition> & task_definitions()
       roundabout.title = "Roundabout";
       roundabout.reference_sources = {Source::CourseReference, Source::LaneTracker};
       roundabout.state_sources = {Source::CourseReference};
+      roundabout.capabilities = {Capability::CameraFrames, Capability::RouteLandmarks,
+        Capability::ConflictOccupancy};
       roundabout.handlers = {handler_kind::Roundabout, handler_kind::RouteFinish};
       roundabout.practice_title = "Roundabout practice";
       roundabout.setup_summary = "Roundabout entry and exit";
@@ -105,6 +121,8 @@ const std::vector<TaskDefinition> & task_definitions()
       parking.title = "Parking";
       parking.reference_sources = {Source::CourseReference};
       parking.state_sources = {Source::CourseReference};
+      parking.capabilities = {Capability::CameraFrames, Capability::RouteLandmarks,
+        Capability::BayOccupancy};
       parking.handlers = {handler_kind::Parking};
       parking.practice_title = "Parking practice";
       parking.setup_summary = "Reverse parking in the assigned bay";
@@ -121,6 +139,8 @@ const std::vector<TaskDefinition> & task_definitions()
       intermediate.title = "Intermediate";
       intermediate.reference_sources = {Source::CourseReference, Source::LaneTracker};
       intermediate.state_sources = {Source::CourseReference};
+      intermediate.capabilities = {Capability::CameraFrames, Capability::RouteLandmarks,
+        Capability::SignalState, Capability::ConflictOccupancy, Capability::BayOccupancy};
       intermediate.handlers = {
         handler_kind::Crosswalk, handler_kind::Signal, handler_kind::Roundabout, handler_kind::Bypass,
         handler_kind::Parking};
@@ -186,8 +206,13 @@ std::string registry_json()
     out += std::string(", \"course_marks\": ") + (task.course_marks ? "true" : "false") +
       ", \"physical\": " + (task.physical ? "true" : "false") + ", \"route\": " +
       (task.start_id.empty() ? "false" : "true") + ", \"start_id\": \"" + task.start_id + "\"" +
-      bay_pose(task) + "}" +
-      (i + 1 < definitions.size() ? "," : "") + "\n";
+      bay_pose(task);
+    out += ", \"capabilities\": [";
+    for (std::size_t j = 0; j < task.capabilities.size(); ++j) {
+      out += (j ? ", \"" : "\"") + std::string(to_string(task.capabilities[j])) + '"';
+    }
+    out += "]}";
+    out += (i + 1 < definitions.size() ? ",\n" : "\n");
   }
   return out + "  ]\n}\n";
 }

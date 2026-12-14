@@ -39,6 +39,17 @@ def test_the_registry_file_names_the_handlers_of_each_task():
     assert entries['intermediate']['handlers'] == ['crosswalk', 'signal', 'roundabout', 'bypass', 'parking']
 
 
+def test_capabilities_match_the_registry_and_aliases():
+    assert tasks.capabilities('qualification') == ()
+    assert tasks.capabilities('basic_heat') == ()
+    assert tasks.capabilities('parking') == ('camera_frames', 'route_landmarks', 'bay_occupancy')
+    assert tasks.capabilities('roundabout') == ('camera_frames', 'route_landmarks', 'conflict_occupancy')
+    assert tasks.capabilities('signal_junction') == ('camera_frames', 'route_landmarks', 'signal_state',
+                                                     'conflict_occupancy')
+    assert tasks.capabilities('intermediate') == ('camera_frames', 'route_landmarks', 'signal_state',
+                                                  'conflict_occupancy', 'bay_occupancy')
+
+
 def test_the_bay_pose_criteria_come_from_the_parking_task_definition():
     criteria = tasks.bay_pose('parking')
     assert criteria['min_clearance_m'] == 0.01

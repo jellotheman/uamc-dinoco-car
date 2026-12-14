@@ -107,3 +107,13 @@ obstruction.
 ```bash
 ./scripts/test-ros.sh --incremental --packages-select uamc_course
 ```
+
+## Zone-rule validation (B10)
+
+Snapshot build refuses `overlay.unknown_rule` for any unknown zone rule, even
+outside the route. Accepted types are `conflict_area`, `require_clear`,
+`yield_to_circulating`, `yield_to_pedestrians`, `yield_to_cross_traffic`,
+`lane_use`, `pass_static_obstruction`, `painted_lane`, `speed_limit`, and
+`visibility`. The last is retained only as practice metadata: no fog behavior or
+speed cap is implemented. Closed roads use `closures`; `penalty: closed` is
+refused. Organiser fog and bus-lane rules remain unconfirmed.

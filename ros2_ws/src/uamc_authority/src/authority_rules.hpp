@@ -25,6 +25,15 @@ namespace uamc::authority
 {
 using TaskState = uamc_interfaces::msg::TaskState;
 
+inline std::optional<SteadyClock::time_point> run_deadline_at(
+  SteadyClock::time_point started_at, double duration_s)
+{
+  if (duration_s == 0.0) {return std::nullopt;}
+  auto duration = std::chrono::duration_cast<SteadyClock::duration>(std::chrono::duration<double>(duration_s));
+  duration = std::max(duration, SteadyClock::duration{1});
+  return started_at + duration;
+}
+
 // D-8 (B9): the bay finish, judged by authority from its own pose: every corner of the footprint
 // at least `min_clearance_m` inside the bay's lines, and the heading within `max_heading_rad` of the
 // bay's parked heading. The bay pose is its centre; the car pose is the rear axle.

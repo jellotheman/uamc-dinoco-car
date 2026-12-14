@@ -34,6 +34,17 @@ TaskState state(
   return message;
 }
 
+TEST(RunDeadline, ZeroDisablesAndPositiveUsesTheOriginalSteadyStart)
+{
+  const uamc::SteadyClock::time_point start{};
+  EXPECT_FALSE(run_deadline_at(start, 0.0));
+  const auto expiry = run_deadline_at(start, 2.0);
+  ASSERT_TRUE(expiry);
+  EXPECT_EQ(*expiry, start + std::chrono::seconds(2));
+  EXPECT_FALSE(start + std::chrono::seconds(2) < *expiry);
+  EXPECT_GT(*run_deadline_at(start, 1e-15), start);
+}
+
 TEST(EpochOrder, TheFirstValidStateIsAccepted)
 {
   EXPECT_EQ(order_task_state(nullptr, state(2000, 1, 1000, 3)), StateOrder::NewEpoch);

@@ -15,6 +15,7 @@ from uamc_interfaces.action import DrivePractice
 from uamc_interfaces.msg import RouteProgress, SignalObservation, ZoneObservation
 
 from practice_smoke import PracticeProbe, stop_from_other_client
+from uamc_bringup.observation_session import discard_oracle_recording
 
 CASES = ('green', 'red', 'yellow', 'unknown', 'stale', 'blocked', 'red_green')
 
@@ -31,6 +32,7 @@ class SignalProbe(PracticeProbe):
     def __init__(self):
         super().__init__()
         self.clock = self.progress = self.signals = self.zones = None
+        self.result_count = 0
         self.create_subscription(Clock, '/clock', lambda m: self.observe('clock', m.clock),
                                  QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
         self.create_subscription(RouteProgress, '/localization/route_progress',
@@ -39,6 +41,11 @@ class SignalProbe(PracticeProbe):
                                  lambda m: self.observe('signals', m), 10)
         self.create_subscription(ZoneObservation, '/perception/zones',
                                  lambda m: self.observe('zones', m), 10)
+
+    def observe(self, attribute, value):
+        if attribute == 'result':
+            self.result_count += 1
+        super().observe(attribute, value)
 
     def start_async(self, arm_id, session_id=None):
         return self.drive.send_goal_async(DrivePractice.Goal(
@@ -59,12 +66,31 @@ class SignalProbe(PracticeProbe):
         self.await_condition(lambda: self.now_s() >= target, max(10, 5 * duration), 'hold interval')
 
 
+def refuse_provider(probe, settings, trace, capability, provider):
+    if settings.get('capability_providers', {}).get(capability) != provider:
+        return False
+    expected = f'Required capability {capability}'
+    probe.await_condition(lambda: probe.authority and expected in probe.authority.reason, 60,
+                          f'{capability} admission refusal')
+    trace.update(session_id=settings['session_id'], blocker=probe.authority.reason)
+    reply = probe.apply('arm')
+    if reply.accepted or expected not in reply.reason:
+        raise RuntimeError(f'Unexpected Arm reply: {reply.reason}')
+    probe.await_condition(lambda: probe.command is not None, 10, 'neutral authorization')
+    if (probe.authority.armed or probe.authority.permitted or probe.authority.identity.run_id
+            or probe.command.command.drive.speed != 0 or probe.result is not None):
+        raise RuntimeError('Refused provider granted motion or created a run')
+    return True
+
+
 def trial(probe, case, destination, trace):
     probe.await_condition(lambda: probe.authority and probe.clock and probe.control.service_is_ready()
                           and probe.drive.server_is_ready(), 45, 'controls and clock')
-    probe.await_condition(lambda: probe.authority.ready, 60, 'signal junction Ready')
     settings_path, = destination.glob('*/session.json')
     settings = json.loads(settings_path.read_text())
+    if refuse_provider(probe, settings, trace, 'signal_state', 'oracle'):
+        return
+    probe.await_condition(lambda: probe.authority.ready, 60, 'signal junction Ready')
     if settings['task'] != 'signal_junction' or settings['signal_case'] != case:
         raise RuntimeError('Observed session does not match signal scenario')
     probe.standstill_speed = settings['limits']['standstill_speed_mps']
@@ -153,6 +179,9 @@ def run_smoke(description, cases, task, case_argument, trial_function, probe_cla
                 trace['shutdown_error'] = 'Owning launch did not shut down after SIGINT'
         if process is not None:
             trace['launch_returncode'] = process.returncode
+        if launch_args.get('oracle_detections') == 'true':
+            for settings_path in destination.glob('*/session.json'):
+                discard_oracle_recording(settings_path.parent)
         (destination / 'check.json').write_text(json.dumps(trace, indent=2) + '\n')
     print(json.dumps(trace, indent=2))
     return int(not trace['probe_pass'])

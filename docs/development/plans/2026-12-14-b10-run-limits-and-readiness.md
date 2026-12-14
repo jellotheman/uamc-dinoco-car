@@ -213,7 +213,7 @@ worker. Coordinator to confirm and record the user's answers before T1–T5.
 
 ## T0. Install, helpers and identity baseline (no commit)
 
-Status: `[ ]`. Verify the dedicated branch contains `8757f88` and the approved
+Status: `[x]`. Baseline build `1036-B10-T0-build.log`; rescore `1044-B10-before-rescore.log` 22/22 identical; named baseline checks `1044-B10-T0-radius.log` both passed. No commit. Verify the dedicated branch contains `8757f88` and the approved
 plan; record `git rev-parse --show-toplevel`, `git status --short --branch`
 and `git log -3 --oneline`. From repo root (the following helpers are shell
 functions for this worktree, not tracked files):
@@ -271,7 +271,7 @@ auth() {
 
 ## T1. Refuse unknown overlay rules (S-38)
 
-Status: `[ ]`. Files (`ros2_ws/src/`):
+Status: `[x]`. Commit `499c819`; red build/check `1044-B10-T1-red-build.log`, `1045-B10-T1-red.log`; green `1045-B10-T1-green-build.log`, `1045-B10-T1-green.log`; `1045-B10-T1-rescore.log` 22/22 identical. Files (`ros2_ws/src/`):
 - `uamc_course/src/snapshot.cpp`
 - `uamc_course/test/test_course.cpp`
 
@@ -321,7 +321,7 @@ Co-Authored-By: GPT 6.1 Terra <noreply@openai.com>
 
 ## T2. Declare providers and require a live camera on route tasks (§5, S-24)
 
-Status: `[ ]`. Files (`ros2_ws/src/`):
+Status: `[x]`. Commit `e45af38`; red `1048-B10-T2-red-build.log`, `1051-B10-T2-red-launch-focused.log`, `1052-B10-T2-red-auth.log`; green `1055-B10-T2-green-build-retry.log`, `1059-B10-T2-green-task.log`, `1059-B10-T2-green-launch.log`, `1107-B10-T2-auth-cases.log`; `1107-B10-T2-rescore.log` 22/22 identical. The first full launch attempt timed out at 180 s; the rerun passed in 302 s. Additional focused cases in `55ad05b`, `1139-B10-followup-auth-final.log`. Files (`ros2_ws/src/`):
 - `uamc_task/include/uamc_task/task_definition.hpp`, `uamc_task/src/task_definition.cpp`,
   `uamc_task/test/test_task_definition.cpp`, `uamc_task/uamc_task/tasks.py`
 - `uamc_authority/src/motion_authority_node.hpp`, `uamc_authority/src/motion_authority.cpp`,
@@ -461,7 +461,7 @@ Co-Authored-By: GPT 6.1 Terra <noreply@openai.com>
 EOF
 ## T3. Authority enforces the run deadline (S-27, REQ-RUN-08)
 
-Status: `[ ]`. Files (`ros2_ws/src/`):
+Status: `[x]`. Commit `4740314`; red `1108-B10-T3-red-build.log`, `1109-B10-T3-red-auth.log`; green `1109-B10-T3-green-build.log`, `1110-B10-T3-green-rule.log`, `1112-B10-T3-auth-final.log`. The armed-wait test initially failed from stale fixture motion (`1111-B10-T3-auth-extra.log`, retry `1111-B10-T3-armed-retry.log`); fixture now renews feedback. Extra tests `55ad05b`, `1139-B10-followup-auth-final.log`. No rescore by plan. Files (`ros2_ws/src/`):
 - `uamc_authority/src/authority_rules.hpp`, `uamc_authority/src/motion_authority_node.hpp`,
   `uamc_authority/src/motion_authority.cpp`, `uamc_authority/src/motion_authority_checks.cpp`,
   `uamc_authority/src/motion_authority_finish.cpp`
@@ -536,7 +536,7 @@ Co-Authored-By: GPT 6.1 Terra <noreply@openai.com>
 
 ## T4. Give up a continuous route-rule wait (S-15)
 
-Status: `[ ]`. Files (`ros2_ws/src/`):
+Status: `[x]`. Commit `9a73570`; red `1115-B10-T4-red-build.log` (missing new header); green `1116-B10-T4-green-build.log`, `1117-B10-T4-green.log`. Losing-proposal test `55ad05b`, `1138-B10-followup-mission.log`. No rescore by plan. Files (`ros2_ws/src/`):
 - `uamc_mission/include/uamc_mission/route_hold_give_up.hpp` (new)
 - `uamc_mission/src/practice_mission.cpp`
 - `uamc_mission/test/test_route_hold_give_up.cpp` (new), `uamc_mission/CMakeLists.txt`
@@ -619,7 +619,7 @@ Co-Authored-By: GPT 6.1 Terra <noreply@openai.com>
 
 ## T5. Record both practice limits and add focused smoke assertions
 
-Status: `[ ]`. Files (`ros2_ws/src/`):
+Status: `[x]`. Commit `0e5ac49`; red `1118-B10-T5-red.log`; green `1119-B10-T5-green-focused.log`, `1133-B10-T5-final-syntax.log`; integrated gate `1120-B10-T5-gate.log` passed 2544 tests, 0 failures, 5 skipped; `1131-B10-T5-rescore.log` 22/22 identical. Probes are unrun pending coordinator after-merge sims. Files (`ros2_ws/src/`):
 - `uamc_bringup/launch/practice.launch.py`, `uamc_bringup/test/test_course_task_setup.py`
 - `uamc_bringup/test/parking_smoke.py`, `uamc_bringup/test/signal_smoke.py`
 
@@ -706,7 +706,7 @@ Co-Authored-By: GPT 6.1 Terra <noreply@openai.com>
 
 ## T6. Interface and decisions
 
-Status: `[ ]`. Kind: **docs**. Files:
+Status: `[x]`. Commit `05e2554`; `git diff --check` passed. Kind: **docs**. Files:
 - `docs/design/interface-control.md`
 - `docs/wiki/2026-12-10-increment-03-decisions.md`
 - `ros2_ws/src/uamc_task/README.md`
@@ -799,3 +799,22 @@ condition. Do not tick unknown scope as proven: include which capabilities
 used truth, the narrow hold policy, runtime expiry traces, known reds/flakes,
 remaining organiser decisions, B11/B12 handoff and B14 checks. No car tag
 moves on this evidence.
+
+## Implementation evidence and remaining review (2026-12-14)
+
+Coordinator approved the extra test-only commit `55ad05b` after T6, a deviation
+from one commit per ticket, to add T2–T4 edge cases. Its focused authority and
+mission builds/tests are `1137-B10-followup-auth-build.log`,
+`1139-B10-followup-auth-final-build.log`, `1139-B10-followup-auth-final.log`,
+`1138-B10-followup-mission-build.log`, `1138-B10-followup-mission.log`. The
+integrated gate predates this test-only commit and the oracle smoke cleanup;
+the latter was syntax-checked, not exercised live. No Gazebo ran on the branch.
+
+The late Complete case checks an already observed expiry, not an injected exact
+service-vs-timer serialization boundary; the coordinator's probes still must
+check mission/action result agreement and actual measured stop. The camera
+checks use simulated inputs; truth supplies route landmarks, zones, bays and
+(default) signals. B11 must replace and qualify providers; B12 owns physical
+commissioning, and B14 the broader gate. S-33 awaits the 16 December officials;
+S-29 remains off until B11's qualified car-class writer and integration test.
+No physical readiness or official deadline is established.
