@@ -9,7 +9,7 @@ depend on it without a cycle. Decision: [Increment 3 D4](../../../docs/wiki/2026
 | Field | Meaning |
 | --- | --- |
 | `id`, `title` | The action goal's task string (`obstacle_stop` is Qualification, `basic_heat` is Basic) and the name authority puts in its status texts. |
-| `reference_sources` | The `Source`s a `DriveRequestV2.source` may name for this task (`LaneTracker` today). |
+| `reference_sources` | The `Source`s a `DriveRequestV2.source` may name for this task (`LaneTracker` for Qualification and Basic; `CourseReference` and `LaneTracker` for the signal, roundabout and Intermediate tasks (B8); `CourseReference` for parking). Authority requires the course reference itself on a route task. |
 | `state_sources` | The `Source`s (`Camera`, `Scan`) the `TaskState` must carry and authority joins to its own input history. Empty means authority does not gate on a task state (Qualification). |
 | `finish` | `FinishRule`: kind (`ObstacleBand`, `MarkerBand`), default band and the session parameters that override it. |
 | `handlers` | Rule-handler kind IDs the task runs, in activation order (`handler_kind::`: `obstacle_stop`, `stop_line`, `crosswalk`, `bypass`, `finish_marker`, and the sim-only route tasks' `signal`, `roundabout`, `parking`, `route_finish`). The sim-only `parking` and `intermediate` (T12: `crosswalk`, `signal`, `roundabout`, `parking` on the connected route; mission runs them in route order) tasks are the only ones with `reverse_allowed`, and finish on `FinishKind::BayPose`. Mission's factories map each ID to a class; the definition only names them. Arbiter ties go to the earlier one. |

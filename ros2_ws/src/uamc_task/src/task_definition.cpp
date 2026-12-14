@@ -78,7 +78,7 @@ const std::vector<TaskDefinition> & task_definitions()
       TaskDefinition junction;
       junction.id = "signal_junction";
       junction.title = "Signal junction";
-      junction.reference_sources = {Source::CourseReference};
+      junction.reference_sources = {Source::CourseReference, Source::LaneTracker};
       junction.state_sources = {Source::CourseReference};
       junction.handlers = {handler_kind::Signal, handler_kind::RouteFinish};
       junction.practice_title = "Signal junction practice";
@@ -90,7 +90,7 @@ const std::vector<TaskDefinition> & task_definitions()
       TaskDefinition roundabout;
       roundabout.id = "roundabout";
       roundabout.title = "Roundabout";
-      roundabout.reference_sources = {Source::CourseReference};
+      roundabout.reference_sources = {Source::CourseReference, Source::LaneTracker};
       roundabout.state_sources = {Source::CourseReference};
       roundabout.handlers = {handler_kind::Roundabout, handler_kind::RouteFinish};
       roundabout.practice_title = "Roundabout practice";
@@ -119,7 +119,7 @@ const std::vector<TaskDefinition> & task_definitions()
       TaskDefinition intermediate;
       intermediate.id = "intermediate";
       intermediate.title = "Intermediate";
-      intermediate.reference_sources = {Source::CourseReference};
+      intermediate.reference_sources = {Source::CourseReference, Source::LaneTracker};
       intermediate.state_sources = {Source::CourseReference};
       intermediate.handlers = {
         handler_kind::Crosswalk, handler_kind::Signal, handler_kind::Roundabout, handler_kind::Bypass,

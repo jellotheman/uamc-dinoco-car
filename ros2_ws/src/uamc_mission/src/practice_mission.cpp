@@ -32,6 +32,7 @@
 #include "uamc_mission/parking_handler.hpp"
 #include "uamc_mission/roundabout_handler.hpp"
 #include "uamc_mission/route_bypass.hpp"
+#include "uamc_mission/route_lane_source.hpp"
 #include "uamc_mission/route_steps.hpp"
 #include "uamc_mission/route_steering.hpp"
 #include "route_obstruction.hpp"
@@ -234,6 +235,16 @@ public:
       stop_target_limits_.route_margin_m = declare_parameter<double>("route_margin_m");
       if (!std::isfinite(stop_target_limits_.route_margin_m) || stop_target_limits_.route_margin_m < 0.0) {
         throw std::invalid_argument("Invalid route margin");
+      }
+      lane_limits_.max_age_s = declare_parameter<double>("route_lane_max_age_s");
+      lane_limits_.entry_margin_m = declare_parameter<double>("route_lane_entry_margin_m");
+      lane_limits_.exit_margin_m = declare_parameter<double>("route_lane_exit_margin_m");
+      if (!(lane_limits_.max_age_s > 0.0 && lane_limits_.max_age_s < timeout_)) {
+        throw std::invalid_argument("route_lane_max_age_s must be above 0 and below sensor_timeout_s");
+      }
+      // B8: the lane camera steers inside the route's lane spans, for a task that declares it.
+      if (task_->has_reference_source(uamc::task::Source::LaneTracker)) {
+        lane_spans_ = uamc_course::lane_spans(*route_->course, *route_->path);
       }
       if (parking_rules) {
         setup_parking();
@@ -930,6 +941,10 @@ private:
       route_cursor_from_progress(*progress) : std::nullopt;
     std::optional<double> steering;
     std::string track_reason = "Route position unavailable or not localised";
+    // B8: the course reference steers unless the lane is chosen below (reason only for lane tasks).
+    route_source_ = uamc::task::Source::CourseReference;
+    route_source_reason_ = lane_spans_.empty() ? "" :
+      "Route position unavailable: steering by the course reference";
     RouteEvidence evidence;
     std::optional<AxlePose> car;
     if (parking_binding_) {
@@ -949,6 +964,7 @@ private:
       parking->phase() == ParkingPhase::Correcting);
     if (maneuver) {
       track_reason = "Bay position unavailable";
+      route_source_reason_.clear();
       if (car) {
         const auto tracked = track_maneuver(*parking_tracker_, *parking_adapter_,
           maneuver_path(*parking, *car, parking_lookahead_m_, now_ns), "no bay path ahead", now_ns);
@@ -956,22 +972,42 @@ private:
         else if (tracked.failure) {track_reason = tracked.failure->reason;}
       }
     } else if (cursor && cursor->localised()) {
-      try {
-        const auto tf = transforms_->lookupTransform("odom", "map",
-          tf2::TimePoint(std::chrono::nanoseconds(stamp_ns(route_progress_.stamp))));
-        const OdomFromCourse from_course{tf.transform.translation.x, tf.transform.translation.y,
-          yaw_of(tf.transform.rotation)};
-        const auto reference = adapter_->adapt_course(*route_->path, cursor->route_s_m, 0.80,
-          from_course, stamp_ns(route_progress_.stamp), now_ns);
-        if (reference.path) {
-          const auto tracked = track_path(*tracker_, *reference.path, now_ns);
-          if (tracked.steering) {steering = tracked.steering->steering_rad;}
-          else if (tracked.failure) {track_reason = tracked.failure->reason;}
-        } else if (reference.failure) {
-          track_reason = reference.failure->reason;
+      route_source_reason_.clear();
+      if (!lane_spans_.empty()) {
+        const LaneFacts lane{lane_.value ? stamp_ns(lane_.stamp) : 0,
+          lane_.value && (*lane_.value)->valid};
+        auto choice = choose_route_source(lane_spans_, lane_limits_, cursor->route_s_m, lane, now_ns);
+        if (choice.source == uamc::task::Source::LaneTracker) {
+          const auto tracked = track_lane(**lane_.value, stamp_ns(lane_.stamp), now_ns);
+          if (tracked.steering) {
+            steering = tracked.steering->steering_rad;
+          } else {
+            choice = {uamc::task::Source::CourseReference, "Lane not tracked (" +
+              std::string(tracked.failure ? tracked.failure->reason : "no steering") +
+              "): steering by the course reference"};
+          }
         }
-      } catch (const tf2::TransformException & error) {
-        track_reason = error.what();
+        route_source_ = choice.source;
+        route_source_reason_ = choice.reason;
+      }
+      if (route_source_ == uamc::task::Source::CourseReference) {
+        try {
+          const auto tf = transforms_->lookupTransform("odom", "map",
+            tf2::TimePoint(std::chrono::nanoseconds(stamp_ns(route_progress_.stamp))));
+          const OdomFromCourse from_course{tf.transform.translation.x, tf.transform.translation.y,
+            yaw_of(tf.transform.rotation)};
+          const auto reference = adapter_->adapt_course(*route_->path, cursor->route_s_m, 0.80,
+            from_course, stamp_ns(route_progress_.stamp), now_ns);
+          if (reference.path) {
+            const auto tracked = track_path(*tracker_, *reference.path, now_ns);
+            if (tracked.steering) {steering = tracked.steering->steering_rad;}
+            else if (tracked.failure) {track_reason = tracked.failure->reason;}
+          } else if (reference.failure) {
+            track_reason = reference.failure->reason;
+          }
+        } catch (const tf2::TransformException & error) {
+          track_reason = error.what();
+        }
       }
     }
     // Each bound feature's evidence; a task fills only what its handlers bind.
@@ -1040,7 +1076,12 @@ private:
     task.sources.resize(1);
     task.sources[0].name = uamc::task::to_string(uamc::task::Source::CourseReference);
     task.sources[0].source.stamp = route_progress_.stamp;
-    task_states_->publish(time, std::move(task), tick.arbiter, uamc::task::Source::CourseReference);
+    if (route_source_ == uamc::task::Source::LaneTracker) {
+      task.sources.resize(2);
+      task.sources[1].name = uamc::task::to_string(uamc::task::Source::LaneTracker);
+      task.sources[1].source.stamp = lane_.stamp;
+    }
+    task_states_->publish(time, std::move(task), tick.arbiter, route_source_, route_source_reason_);
     if (decision.state == TaskState::Finish) {
       request_terminal(Terminal::Complete, parking_binding_ ?
         "Parked in the bay at measured standstill" : "Route end reached at measured standstill");
@@ -1133,11 +1174,13 @@ private:
     request.command.header.frame_id = "base_link";
     request.command.drive.speed = speed;
     request.command.drive.steering_angle = steering;
-    request.source = uamc::task::to_string(route_ ? uamc::task::Source::CourseReference : kLaneSource);
+    const auto source = route_ ? route_source_ : kLaneSource;
+    request.source = uamc::task::to_string(source);
     request.identity.session_id = state_.identity.session_id;
     request.identity.arm_id = state_.identity.arm_id;
     request.identity.run_id = state_.identity.run_id;
-    request.lane_source.stamp = route_ ? route_progress_.stamp : lane_.stamp;
+    request.lane_source.stamp = source == uamc::task::Source::CourseReference ?
+      route_progress_.stamp : lane_.stamp;
     requests_->publish(request);
   }
 
@@ -1286,6 +1329,11 @@ private:
   std::vector<RouteStep> route_sequence_;
   std::vector<std::string> yield_zone_ids_;
   std::vector<BypassStretch> bypass_stretches_;
+  // B8: where the lane camera may steer on the route, and which source steers this tick.
+  std::vector<uamc_course::LaneSpan> lane_spans_;
+  LaneSourceLimits lane_limits_;
+  uamc::task::Source route_source_{uamc::task::Source::CourseReference};
+  std::string route_source_reason_;
   RouteBypassConfig route_bypass_config_;
   std::unique_ptr<RouteObstruction> route_obstruction_;
   SteeringHold bypass_hold_;

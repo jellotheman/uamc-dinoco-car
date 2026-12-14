@@ -201,6 +201,25 @@ zones:
     edges: [1272, 1271, 1270, 1269, 1268, 1267, 1266, 1265, 1264, 1263]
     rules:
       - {type: pass_static_obstruction}
+  # Painted lines on both sides (B8): the lane camera may steer here. Measured on the B7b
+  # Intermediate nominal recording at 98 to 100 % valid lane observations; junctions, the ring,
+  # the bypass stretch and the bays are left out. A zone needs a rule, so each carries the marker
+  # rule painted_lane (nothing reads its type).
+  - id: z_lane_junction_south_approach
+    kind: lane_following
+    edges: [1288, 1287, 1286]
+    rules:
+      - {type: painted_lane}
+  - id: z_lane_ring_318_approach
+    kind: lane_following
+    edges: [1359, 1358, 1357, 1356, 1355, 1354, 1353, 1352, 1351, 1350, 1349]
+    rules:
+      - {type: painted_lane}
+  - id: z_lane_north_road
+    kind: lane_following
+    edges: [1345, 1344, 1343, 1342, 1341, 1340, 1339, 1338, 1337, 1336, 1335]
+    rules:
+      - {type: painted_lane}
   - id: z_fog_example
     kind: fog
     polygon: [[6.5, 0.2], [9.0, 0.2], [9.0, 1.5], [6.5, 1.5]]

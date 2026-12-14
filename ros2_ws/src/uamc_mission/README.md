@@ -86,6 +86,13 @@ the path owner's steering (the bypass), else the lane tracker's (the parking
 tracker's while parking reverses). With none usable in travel the car holds
 with "Cannot track course: <reason>".
 
+**Steering source (B8).** A task that declares the lane steers by the lane
+camera inside the route's `lane_following` spans (route rules
+`route_lane_entry_margin_m`, `route_lane_exit_margin_m`) while its newest valid
+lane is no older than `route_lane_max_age_s`, and by the course reference
+elsewhere. The choice and its reason are in each decision record;
+`/drive/request.source` names it.
+
 **Maneuver seam (B7a, Q-4).** Parking and the route bypass hand tracking
 one type, `ManeuverPath` (`maneuver_path.hpp`). That type is body-frame
 points from the rear axle, for a forward tracker; a reverse maneuver hands

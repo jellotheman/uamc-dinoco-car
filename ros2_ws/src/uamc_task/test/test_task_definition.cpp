@@ -35,7 +35,8 @@ TEST(TaskDefinition, RoundaboutTaskIsSimulationOnlyAndStartsBeforeTheRingEntry)
   EXPECT_EQ(task->start_id, "start_ring_318");
   EXPECT_EQ(task->handlers, (std::vector<std::string>{"roundabout", "route_finish"}));
   EXPECT_EQ(task->finish.kind, FinishKind::RouteEnd);
-  EXPECT_EQ(task->reference_sources, (std::vector<Source>{Source::CourseReference}));
+  EXPECT_EQ(task->reference_sources,
+    (std::vector<Source>{Source::CourseReference, Source::LaneTracker}));
   EXPECT_EQ(task->state_sources, (std::vector<Source>{Source::CourseReference}));
 }
 
@@ -73,7 +74,8 @@ TEST(TaskDefinition, TheIntermediateRunYieldsAtCrosswalksPassesTheSignalAndRingA
   EXPECT_DOUBLE_EQ(task->finish.bay_max_heading_rad, find_task("parking")->finish.bay_max_heading_rad);
   EXPECT_TRUE(task->reverse_allowed);
   EXPECT_FALSE(task->course_marks);
-  EXPECT_EQ(task->reference_sources, (std::vector<Source>{Source::CourseReference}));
+  EXPECT_EQ(task->reference_sources,
+    (std::vector<Source>{Source::CourseReference, Source::LaneTracker}));
   EXPECT_EQ(task->state_sources, (std::vector<Source>{Source::CourseReference}));
 }
 
@@ -84,6 +86,8 @@ TEST(TaskDefinition, JunctionTaskIsSimulationOnlyAndNamesItsRouteStart)
   EXPECT_FALSE(task->physical);
   EXPECT_EQ(task->start_id, "start_route");
   EXPECT_TRUE(task->has_handler("signal"));
+  EXPECT_EQ(task->reference_sources,
+    (std::vector<Source>{Source::CourseReference, Source::LaneTracker}));
   EXPECT_EQ(task->state_sources, (std::vector<Source>{Source::CourseReference}));
 }
 

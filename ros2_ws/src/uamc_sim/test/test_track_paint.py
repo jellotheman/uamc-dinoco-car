@@ -156,6 +156,38 @@ def test_graph_lane_centres_lie_between_the_painted_lines(snapshot, coverage):
     assert math.hypot(tx, ty) < 0.02 and abs(scale) < 1e-3 and abs(rotation) < 1e-3
 
 
+def _inside(polygon, x, y):
+    """Even-odd point in polygon; polygon is a list of [x, y] or {x, y} vertices."""
+    pts = [(p['x'], p['y']) if isinstance(p, dict) else tuple(p) for p in polygon]
+    inside = False
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def test_lane_following_zones_have_painted_lines_on_both_sides(snapshot, coverage):
+    """Every measurable node of a lane_following zone's edges has painted lines on both sides at the
+    lane spacing, centred on the graph within the measured bound."""
+    zones = [z for z in snapshot['zones'] if z['kind'] == 'lane_following']
+    assert {z['id'] for z in zones} == {
+        'z_lane_junction_south_approach', 'z_lane_ring_318_approach', 'z_lane_north_road'}
+    edges = {e['id']: e for e in snapshot['edges']}
+    positions = {n['id']: (n['x'], n['y']) for n in snapshot['nodes']}
+    crosswalks = [z['polygon'] for z in snapshot['zones'] if z['kind'] == 'crosswalk']
+    rows = {node: (offset, spacing) for node, _, _, offset, spacing in lane_centre_offsets(snapshot, coverage)}
+    for zone in zones:
+        nodes = {n for edge in zone['edges'] for n in (edges[edge]['from'], edges[edge]['to'])}
+        # lane_centre_offsets cannot measure curve (sharp-turn) or port nodes, and crosswalk bars
+        # corrupt the line measurement, so those nodes are skipped.
+        measured = [rows[n] for n in nodes if n in rows
+                    and not any(_inside(c, *positions[n]) for c in crosswalks)]
+        assert len(measured) >= min(4, len(nodes) / 2), zone['id']
+        for offset, spacing in measured:
+            assert abs(offset) < 0.08, zone['id']
+            assert spacing == pytest.approx(0.37, abs=0.03), zone['id']
+
+
 def test_the_painted_island_is_inside_the_graph_ring(snapshot, asset):
     ring = snapshot['roundabouts'][0]
     image, (ox, oy) = asset.coverage(ring['centre_x'] - 0.7, ring['centre_y'] - 0.7,

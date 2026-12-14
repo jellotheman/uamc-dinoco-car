@@ -34,6 +34,7 @@ add_library(practice_driving STATIC
   src/route_binding.cpp
   src/route_bypass.cpp
   src/route_driver.cpp
+  src/route_lane_source.cpp
   src/route_steering.cpp
   src/route_steps.cpp
   src/signal_handler.cpp
@@ -88,6 +89,8 @@ if(BUILD_TESTING)
   ament_add_gtest(yield_handler_test test/test_yield_handler.cpp)
   target_link_libraries(yield_handler_test practice_driving)
   target_compile_definitions(yield_handler_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
+  ament_add_gtest(route_lane_source_test test/test_route_lane_source.cpp)
+  target_link_libraries(route_lane_source_test practice_driving)
   ament_add_gtest(route_steps_test test/test_route_steps.cpp)
   target_link_libraries(route_steps_test practice_driving)
   target_compile_definitions(route_steps_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")

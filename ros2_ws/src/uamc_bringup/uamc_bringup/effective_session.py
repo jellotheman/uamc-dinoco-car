@@ -22,7 +22,8 @@ _LIMIT_DOUBLES = {
 _ROUTE_RULE_DOUBLES = {
     'crosswalk_release_window_m', 'route_bypass_hold_distance_m', 'route_bypass_offset_m',
     'route_bypass_length_m', 'route_bypass_shift_out_end_m', 'route_bypass_return_start_m',
-    'route_bypass_aligned_lateral_m', 'route_margin_m',
+    'route_bypass_aligned_lateral_m', 'route_margin_m', 'route_lane_max_age_s',
+    'route_lane_entry_margin_m', 'route_lane_exit_margin_m',
 }
 # These profile fields are consumed by the simulator's vehicle Xacro.
 _PROFILE_DIMENSIONS = {

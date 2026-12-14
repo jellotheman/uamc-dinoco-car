@@ -1384,6 +1384,17 @@ def test_route_rules_yaml_validates():
     assert validate_route_rules(rules) == rules
 
 
+def test_the_lane_source_route_rules_are_positive_numbers():
+    rules = route_rules()
+    assert rules['route_lane_max_age_s'] == 0.25
+    assert rules['route_lane_entry_margin_m'] == 0.20
+    assert rules['route_lane_exit_margin_m'] == 0.50
+    for name in ('route_lane_max_age_s', 'route_lane_entry_margin_m', 'route_lane_exit_margin_m'):
+        broken = dict(rules, **{name: 0.0})
+        with pytest.raises(ValueError, match=name):
+            validate_route_rules(broken)
+
+
 def _without(key):
     rules = route_rules()
     del rules[key]

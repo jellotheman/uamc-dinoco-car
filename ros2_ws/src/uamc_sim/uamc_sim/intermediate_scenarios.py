@@ -12,13 +12,15 @@ roundabout and the parking bay, each set by the case through the owners of its o
   pedestrian who crosses and leaves), so the car holds outside it and then goes;
 - `red_green`: as nominal, but the light is red when reached and turns green;
 - `bypass_blocked`: as nominal, but a box stands on the lane where the bypass returns (manifest
-  `intermediate.return_blocker`). The bypass is refused with its reason, and the probe stops the run (B7).
+  `intermediate.return_blocker`). The bypass is refused with its reason, and the probe stops the run (B7);
+- `lane_dropout`: as nominal; the probe freezes the lane camera's node for 3 s on the road to the
+  ring, so the course reference steers with its reason, and the lane steers again after (B8).
 """
 from copy import deepcopy
 
 from uamc_sim import parking_scenarios, signal_scenarios
 
-CASES = ('nominal', 'crosswalk', 'red_green', 'bypass_blocked')
+CASES = ('nominal', 'crosswalk', 'red_green', 'bypass_blocked', 'lane_dropout')
 
 
 def _check(case):

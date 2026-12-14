@@ -287,8 +287,8 @@ std::string MotionAuthority::blocker(int64_t ros_now, bool check_starting) const
   }
   const bool route_bootstrap = route_ && !is_active() && !is_reserved() &&
     route_feed_.current(ros_now, sensor_timeout_) && route_feed_.value.value_or(false);
-  if (!references_.any_current(ros_now, sensor_timeout_) && !route_bootstrap) {
-    return references_.missing_reason();
+  if (!references_.usable(ros_now, sensor_timeout_) && !route_bootstrap) {
+    return references_.blocking_reason(ros_now, sensor_timeout_);
   }
   if (!scan_.current(ros_now, sensor_timeout_) || !scan_.value.value_or(false)) {
     return "Scan missing, invalid or stale";

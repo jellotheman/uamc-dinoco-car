@@ -24,7 +24,7 @@ void TaskStatePublisher::start()
 
 void TaskStatePublisher::publish(
   const rclcpp::Time & time, State state, const ArbiterResult & arbiter,
-  uamc::task::Source reference_source)
+  uamc::task::Source reference_source, const std::string & reference_reason)
 {
   if (!last_ || last_->handler != state.handler || last_->phase_id != state.phase_id ||
     last_->hold != state.hold)
@@ -42,7 +42,8 @@ void TaskStatePublisher::publish(
   states_->publish(state);
   records_->publish(make_decision_record(
       state.header.stamp, state.identity, task_id_, course_revision_, epoch_, arbiter, state.hold,
-      reference_source, state.reason));
+      reference_source,
+      reference_reason.empty() ? state.reason : state.reason + " (" + reference_reason + ")"));
 }
 
 void TaskStatePublisher::publish_run_record(
