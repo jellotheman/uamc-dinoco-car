@@ -18,7 +18,8 @@ from pathlib import Path
 from uamc_bringup import (  # noqa: F401
     crosswalk_events, parking_events, roundabout_events, route_events, signal_events)
 from uamc_bringup.scorer_core import (
-    Ledger, bracket, evaluate_events, open_recording, route_rules, stamp, visit_key)
+    Ledger, bracket, car_corners, evaluate_events, min_separation, open_recording, rectangle,
+    route_rules, stamp, truth_samples, visit_key)
 
 MAX_TRUTH_GAP_S = 0.2
 # The obstacle is about 0.80 m past the bypass departure (front 0.30 plus hold 0.5), and the car must be back
@@ -169,7 +170,7 @@ def score(directory, trace):
             if stop_s < s and crossed is not None:
                 event['start_s'] = max(event.get('start_s', begin), crossed)
         event['stop_from_s'] = event.get('start_s', begin)
-        if case == 'crosswalk' and crosswalk_id == manifest['intermediate']['crosswalk'] and visit == 1:
+        if case in ('crosswalk', 'kerb_pedestrian') and crosswalk_id == manifest['intermediate']['crosswalk'] and visit == 1:
             event.update(held)
         elif case == 'red_green' and crosswalk_id == signal_short_of and visit == 1:
             # Held short of it by the red light: crossed without stopping once the hold ended.
@@ -191,6 +192,13 @@ def score(directory, trace):
                        'stretch_s': stretch_s, **obstruction_numbers(rules)}
         last = [obstruction, {**common, 'id': bay_id, 'kind': 'parking', 'case': 'free'}]
     ledger = evaluate_events([*crosswalks, *stops, signal, ring, *later, *last], recording, Ledger())
+    if case == 'kerb_pedestrian':
+        doll = scene['scene_manifest']['pedestrians'][0]
+        box = rectangle(*doll['pose'], doll['size_m'][0], doll['size_m'][1])
+        clearance = min(min_separation(car_corners(recording, sample), box)
+                        for sample in truth_samples(recording, begin, end))
+        ledger.metric(manifest['intermediate']['crosswalk'], 'min_pedestrian_separation_m', clearance)
+        ledger.check(manifest['intermediate']['crosswalk'], 'never_touched_pedestrian', clearance > 0.0)
     route_events.bus_lane_check(recording, ledger, begin, end)
     route_events.lane_departure_check(recording, ledger, begin, end)
     signal_events.junction_checks(signal, trace, recording, ledger)

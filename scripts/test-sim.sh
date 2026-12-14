@@ -32,13 +32,14 @@ Modes (default: quick):
   parking  Three sim-only parking cases (free: reverse into the bay between two parked
            cars and finish within the practice criteria; occupied and uncertain: refuse
            with a reason and never enter). Judged from sim truth. Not part of quick/all.
-  intermediate  Five sim-only Intermediate runs on the connected route (T12): yield
+  intermediate  Six sim-only Intermediate runs on the connected route (T12): yield
            at each crosswalk, the signal, the roundabout, then park in the bay between
            two parked cars. nominal: all clear and green; crosswalk: someone on the
            first crosswalk until they leave; red_green: red when reached, then green;
            bypass_blocked: a box where the bypass returns, so the bypass is refused and the run
            stopped (B7); lane_dropout: the lane camera's node frozen for 3 s on the road to the
-           ring; the course reference steers with its reason (B8).
+           ring; the course reference steers with its reason (B8); kerb_pedestrian: a pedestrian
+           waits at the first crosswalk's kerb until they leave (B9).
            Perception is the sim truth observer unless --detector is given (unverified
            for this mode). Judged from sim truth. Not part of quick/all.
   observe  Camera observation node check (T8b, sim only): the Intermediate scene with
@@ -227,7 +228,7 @@ if [[ -n "$case_filter" ]]; then
     signal) known=' green red yellow unknown stale blocked red_green ' ;;
     roundabout) known=' empty wait exit1 exit2 exit3 ' ;;
     parking) known=' free occupied uncertain ' ;;
-    intermediate) known=' nominal crosswalk red_green bypass_blocked lane_dropout ' ;;
+    intermediate) known=' nominal crosswalk red_green bypass_blocked lane_dropout kerb_pedestrian ' ;;
     *) echo "--cases applies to the quick, basic, qual, all, signal, roundabout, parking and intermediate modes, not '${mode:-quick}'." >&2; exit 2 ;;
   esac
   IFS=',' read -r -a wanted_names <<<"$case_filter"
@@ -447,7 +448,7 @@ case "$mode" in
     cases=('parking:free' 'parking:occupied' 'parking:uncertain')
     ;;
   intermediate)
-    cases=('intermediate:nominal' 'intermediate:crosswalk' 'intermediate:red_green' 'intermediate:bypass_blocked' 'intermediate:lane_dropout')
+    cases=('intermediate:nominal' 'intermediate:crosswalk' 'intermediate:red_green' 'intermediate:bypass_blocked' 'intermediate:lane_dropout' 'intermediate:kerb_pedestrian')
     ;;
   all)
     cases=(
