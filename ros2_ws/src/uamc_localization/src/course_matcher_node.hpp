@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "nav_msgs/msg/odometry.hpp"
@@ -50,6 +51,10 @@ private:
   bool start_on_arm_ = true;
   bool run_started_ = false;
   std::string arm_id_;  ///< the arm the current run began at
+  std::int64_t camera_arm_stamp_ns_ = 0;
+  std::int64_t first_odom_stamp_ns_ = 0;
+  std::int64_t last_odom_stamp_ns_ = 0;
+  std::unordered_map<std::string, std::int64_t> camera_landmark_stamps_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_sub_;
   rclcpp::Subscription<uamc_interfaces::msg::LandmarkEvent>::SharedPtr landmark_sub_;
   rclcpp::Subscription<uamc_interfaces::msg::AuthorityStatusV2>::SharedPtr authority_sub_;

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "std_msgs/msg/header.hpp"
+#include "tf2/LinearMath/Transform.hpp"
 #include "uamc_course/reference.hpp"
 #include "uamc_course/snapshot.hpp"
 #include "uamc_interfaces/msg/landmark_event.hpp"
@@ -15,6 +16,10 @@
 
 namespace uamc
 {
+namespace observation
+{
+struct SignSeen;
+}
 // Names the overlay landmark a seen mark is, from the course snapshot and the route (T1 and T2's
 // types; there is no hand-written ID table). The mark is `ahead_m` in front of a car whose route
 // position is `route_s`: the landmark of that kind whose position on the route is nearest to
@@ -47,6 +52,11 @@ public:
   // movement it controls: one head shows one state to all its movements.
   std::optional<SignalBinding> bind_next_signal(
     double route_s, double max_ahead_m, double behind_m = 0.5) const;
+
+  // The map transform and route cursor only identify the pass; the event retains measured x/y.
+  std::optional<uamc_interfaces::msg::LandmarkEvent> measured_sign(
+    const observation::SignSeen & sign, const std_msgs::msg::Header & header,
+    const tf2::Transform & body_from_map, double route_s) const;
 
 private:
   std::shared_ptr<const uamc_course::CourseSnapshot> course_;

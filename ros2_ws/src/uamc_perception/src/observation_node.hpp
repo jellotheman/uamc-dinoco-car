@@ -16,6 +16,7 @@
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
+#include "uamc_interfaces/msg/authority_status_v2.hpp"
 #include "uamc_interfaces/msg/object_observation.hpp"
 #include "uamc_interfaces/msg/route_progress.hpp"
 #include "uamc_interfaces/msg/signal_observation.hpp"
@@ -41,6 +42,8 @@ public:
 
 private:
   void on_detections(vision_msgs::msg::Detection2DArray::ConstSharedPtr detections);
+  void publish_landmarks(const std_msgs::msg::Header & header, const FrameInput & frame,
+    const FrameResult & result);
   std::optional<CameraGeometry> camera_for(const sensor_msgs::msg::Image & image) const;
   std::optional<std::vector<BodyPoint>> scan_near(const rclcpp::Time & stamp);
   void report(const rclcpp::Time & now);
@@ -63,6 +66,13 @@ private:
   std::unique_ptr<RouteBinding> binding_;
   double bind_ahead_m_ = 3.0;
   double bind_behind_m_ = 0.5;
+
+  std::string landmark_arm_id_;
+  std::optional<rclcpp::Time> arm_stamp_;
+  std::optional<rclcpp::Time> last_landmark_stamp_;
+  std::unique_ptr<FrameVoter> landmark_sign_votes_;
+  rclcpp::Subscription<uamc_interfaces::msg::AuthorityStatusV2>::SharedPtr authority_sub_;
+  rclcpp::Publisher<uamc_interfaces::msg::LandmarkEvent>::SharedPtr landmarks_pub_;
 
   rclcpp::Subscription<vision_msgs::msg::Detection2DArray>::SharedPtr detections_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;

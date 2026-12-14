@@ -13,6 +13,7 @@
 #include "uamc_course/snapshot.hpp"
 
 #include "landmark_events.hpp"
+#include "observation_pipeline.hpp"
 
 namespace uamc
 {
@@ -28,7 +29,7 @@ struct Rectangle
   std::shared_ptr<const uamc_course::CourseSnapshot> course;
   std::shared_ptr<const uamc_course::ArcLengthPath> route;
 
-  Rectangle()
+  explicit Rectangle(bool ambiguous_sign = false)
   {
     std::ostringstream xml;
     xml << "<?xml version='1.0'?>\n<graphml xmlns=\"http://graphml.graphdrawing.org/xmlns\">\n"
@@ -57,6 +58,9 @@ struct Rectangle
     overlay.stop_lines.push_back({"sl_1", 1, 4.0, "stop"});
     overlay.crosswalks.push_back({"cw_3", 3, 4.0, 0.3});
     overlay.signs.push_back({"sign_2", "stop", 2, 3.0, "sl_1"});
+    if (ambiguous_sign) {
+      overlay.signs.push_back({"sign_2b", "stop", 2, 3.10, "sl_1"});
+    }
     overlay.signs.push_back({"sign_3", "roundabout", 3, 5.0});
     overlay.stop_lines.push_back({"sl_sig", 3, 2.0, "signal"});
     overlay.signals.push_back({"tl_3", "sl_sig", {{"tl_3_to_4", 3, 4}}});
@@ -198,6 +202,43 @@ TEST(LandmarkEvents, ABinderAndARoutePositionFillTheLandmarkIdOfStopLineAndCross
   // With a binder but no route position the events stay unassociated.
   events = landmark_events(seen, header(), LandmarkContext{&binder, std::nullopt});
   EXPECT_TRUE(events[0].landmark_id.empty());
+}
+TEST(LandmarkEvents, MeasuredSignUsesBodyGeometryNotThePerturbedMapPrior)
+{
+  const Rectangle rectangle;
+  const LandmarkBinder binder(rectangle.course, rectangle.route);
+  const auto * anchor = rectangle.course->find_landmark("sign_2");
+  const auto s = rectangle.route->s_of_edge_offset(2, 3.0).front();
+  const tf2::Transform map_from_body(
+    tf2::Quaternion(tf2::Vector3(0, 0, 1), anchor->yaw_rad), {anchor->x, anchor->y - 1.1, 0});
+  observation::SignSeen sign{"stop", 0.9, 3, 5, {true, 1.0, -0.30, 1.044, -0.29, 0.007}};
+  const auto event = binder.measured_sign(sign, header(), map_from_body.inverse(), s - 1.1);
+  ASSERT_TRUE(event);
+  EXPECT_EQ(event->landmark_id, "sign_2");
+  EXPECT_EQ(event->kind, LandmarkEvent::KIND_SIGN);
+  EXPECT_EQ(event->header, header());
+  ASSERT_EQ(event->meta.inputs.size(), 1u);
+  EXPECT_EQ(event->meta.inputs[0].stamp, header().stamp);
+  EXPECT_DOUBLE_EQ(event->ahead_m, 1.0);
+  EXPECT_DOUBLE_EQ(event->lateral_m, -0.30);
+  EXPECT_DOUBLE_EQ(event->ahead_variance_m2, 0.007);
+  EXPECT_TRUE(event->ahead_valid);
+  EXPECT_FALSE(event->along_route_valid);
+
+  EXPECT_FALSE(binder.measured_sign(sign, header(), map_from_body.inverse(), s - 4.0));
+  auto wrong_frame = header();
+  wrong_frame.frame_id = "map";
+  EXPECT_FALSE(binder.measured_sign(sign, wrong_frame, map_from_body.inverse(), s - 1.1));
+  sign.placement.left_m = 0.30;
+  EXPECT_FALSE(binder.measured_sign(sign, header(), map_from_body.inverse(), s - 1.1));
+  sign.placement.left_m = -0.30;
+  sign.sign_class = "parking";
+  EXPECT_FALSE(binder.measured_sign(sign, header(), map_from_body.inverse(), s - 1.1));
+
+  const Rectangle ambiguous(true);
+  const LandmarkBinder ambiguous_binder(ambiguous.course, ambiguous.route);
+  sign.sign_class = "stop";
+  EXPECT_FALSE(ambiguous_binder.measured_sign(sign, header(), map_from_body.inverse(), s - 1.1));
 }
 }  // namespace
 }  // namespace uamc

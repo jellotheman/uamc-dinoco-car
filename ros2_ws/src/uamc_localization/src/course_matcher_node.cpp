@@ -119,6 +119,8 @@ CourseMatcher::CourseMatcher(const rclcpp::NodeOptions & options)
 void CourseMatcher::begin_run()
 {
   run_started_ = true;
+  first_odom_stamp_ns_ = last_odom_stamp_ns_ = 0;
+  camera_landmark_stamps_.clear();
   if (start_id_.empty()) {
     start_problem_ = "the task declares no start and none was given";
   } else if (const auto * start = course_->find_start(start_id_)) {
@@ -136,10 +138,13 @@ void CourseMatcher::begin_run()
 void CourseMatcher::on_authority(const uamc_interfaces::msg::AuthorityStatusV2 & message)
 {
   // A new arm identity is a new run. Status is repeated while armed, so the same one is ignored.
+  if (!message.armed) {camera_arm_stamp_ns_ = 0;}
   if (!message.armed || message.identity.arm_id.empty() || message.identity.arm_id == arm_id_) {
     return;
   }
   arm_id_ = message.identity.arm_id;
+  camera_arm_stamp_ns_ = message.header.stamp.sec >= 0 ?
+    rclcpp::Time(message.header.stamp).nanoseconds() : 0;
   begin_run();
 }
 
@@ -187,6 +192,12 @@ void CourseMatcher::on_odometry(const nav_msgs::msg::Odometry & message)
   if (!run_started_ && !start_on_arm_) {
     begin_run();
   }
+  if (run_started_ && sample.stamp_ns > last_odom_stamp_ns_ &&
+    sample.stamp_ns > camera_arm_stamp_ns_)
+  {
+    if (!first_odom_stamp_ns_) {first_odom_stamp_ns_ = sample.stamp_ns;}
+    last_odom_stamp_ns_ = sample.stamp_ns;
+  }
   localizer_->update_odometry(sample);
   Progress progress = localizer_->progress();
   progress.stamp_ns = sample.stamp_ns;
@@ -206,8 +217,32 @@ void CourseMatcher::on_odometry(const nav_msgs::msg::Odometry & message)
 
 void CourseMatcher::on_landmark(const LandmarkEvent & message)
 {
+  if (message.header.stamp.sec < 0) {return;}
   LandmarkObservation observation;
   observation.stamp_ns = rclcpp::Time(message.header.stamp).nanoseconds();
+  // Guard the new measured sign/bay path without changing the lane and truth contracts.
+  if (message.meta.source == message.meta.SOURCE_CAMERA &&
+    (message.kind == LandmarkEvent::KIND_SIGN || message.kind == LandmarkEvent::KIND_BAY))
+  {
+    const auto stamp = observation.stamp_ns;
+    const auto age = now().nanoseconds() - stamp;
+    const auto * landmark = course_->find_landmark(message.landmark_id);
+    const auto kind = message.kind == LandmarkEvent::KIND_SIGN ? uamc_course::LandmarkKind::Sign :
+      uamc_course::LandmarkKind::ParkingBay;
+    if (!run_started_ || (start_on_arm_ && (!camera_arm_stamp_ns_ || stamp <= camera_arm_stamp_ns_)) ||
+      !first_odom_stamp_ns_ || stamp < first_odom_stamp_ns_ || stamp > last_odom_stamp_ns_ ||
+      age < 0 || age > 500'000'000 || !landmark || landmark->kind != kind ||
+      message.header.frame_id != "base_link" || message.event != LandmarkEvent::EVENT_OBSERVED ||
+      !message.meta.valid || !message.ahead_valid || !std::isfinite(message.ahead_m) ||
+      message.ahead_m <= 0.0 || !std::isfinite(message.lateral_m) ||
+      !std::isfinite(message.ahead_variance_m2) || message.ahead_variance_m2 <= 0.0)
+    {
+      return;
+    }
+    auto & previous = camera_landmark_stamps_[message.landmark_id];
+    if (stamp <= previous) {return;}
+    previous = stamp;
+  }
   observation.landmark_id = message.landmark_id;
   observation.valid = message.meta.valid;
   observation.crossed = message.event == LandmarkEvent::EVENT_CROSSED;

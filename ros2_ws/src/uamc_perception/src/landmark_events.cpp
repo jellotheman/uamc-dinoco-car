@@ -7,6 +7,8 @@
 
 #include "uamc_interfaces/msg/observation_meta.hpp"
 
+#include "observation_pipeline.hpp"
+
 namespace uamc
 {
 using uamc_interfaces::msg::LandmarkEvent;
@@ -106,6 +108,68 @@ std::optional<SignalBinding> LandmarkBinder::bind_next_signal(
     }
   }
   return best;
+}
+
+std::optional<LandmarkEvent> LandmarkBinder::measured_sign(
+  const observation::SignSeen & sign, const std_msgs::msg::Header & header,
+  const tf2::Transform & body_from_map, double route_s) const
+{
+  const auto & seen = sign.placement;
+  if (header.frame_id != "base_link" || !std::isfinite(route_s) || !seen.valid ||
+    !std::isfinite(seen.ahead_m) || seen.ahead_m <= 0.0 || !std::isfinite(seen.left_m) ||
+    !std::isfinite(seen.variance_m2) || seen.variance_m2 <= 0.0 || !std::isfinite(sign.confidence))
+  {
+    return std::nullopt;
+  }
+  const double side = course_->overlay().traffic_side == uamc_course::TrafficSide::KeepLeft ? 1.0 : -1.0;
+  const uamc_course::Landmark * match = nullptr;
+  for (const auto & candidate : course_->overlay().signs) {
+    if (candidate.type != sign.sign_class) {
+      continue;
+    }
+    const auto * anchor = course_->find_landmark(candidate.id);
+    if (!anchor || anchor->kind != uamc_course::LandmarkKind::Sign) {
+      continue;
+    }
+    const auto prior = body_from_map * tf2::Vector3(anchor->x, anchor->y, 0.0);
+    const auto forward = body_from_map.getBasis() *
+      tf2::Vector3(std::cos(anchor->yaw_rad), std::sin(anchor->yaw_rad), 0.0);
+    const double dx = seen.ahead_m - prior.x();
+    const double dy = seen.left_m - prior.y();
+    const double along = dx * forward.x() + dy * forward.y();
+    const double lateral = side * (-dx * forward.y() + dy * forward.x());
+    if (!(std::abs(along) <= 0.25 && lateral > 0.0 && lateral <= 0.45)) {
+      continue;
+    }
+    for (const double pass : route_->s_of_edge_offset(anchor->edge, anchor->offset_m)) {
+      if (pass < route_s - 0.5 || pass > route_s + 3.0 ||
+        std::abs(pass - route_s - seen.ahead_m) > 0.25)
+      {
+        continue;
+      }
+      if (match) {return std::nullopt;}
+      match = anchor;
+    }
+  }
+  if (!match) {return std::nullopt;}
+
+  LandmarkEvent event;
+  event.header = header;
+  event.landmark_id = match->id;
+  event.kind = LandmarkEvent::KIND_SIGN;
+  event.event = LandmarkEvent::EVENT_OBSERVED;
+  event.ahead_valid = true;
+  event.ahead_m = seen.ahead_m;
+  event.lateral_m = seen.left_m;
+  event.ahead_variance_m2 = seen.variance_m2;
+  event.confidence = static_cast<float>(sign.confidence);
+  event.meta.source = ObservationMeta::SOURCE_CAMERA;
+  event.meta.source_id = "observation_node";
+  event.meta.valid = true;
+  uamc_interfaces::msg::SourceRef input;
+  input.stamp = header.stamp;
+  event.meta.inputs.push_back(input);
+  return event;
 }
 
 std::vector<LandmarkEvent> landmark_events(
