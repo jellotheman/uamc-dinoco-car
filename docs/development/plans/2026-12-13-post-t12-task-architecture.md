@@ -1094,3 +1094,59 @@ an owner (T12 open item).
 
 Evidence: `increment-03-evidence/B7a/`, `B7b/` (`sim/`, `sim-rpp/`,
 `sim-quick/`). Logs: `~/.local/state/uamc/runs/*B7a*`, `*B7b*`.
+
+## B8a (GL, first half) lane source on route tasks, done 2026-12-14
+
+Merged as `710a844`; task plans
+[2026-12-14-b8a-lane-source.md](2026-12-14-b8a-lane-source.md) and, for the
+second half, [2026-12-14-b8b-route-estimate-and-latches.md](2026-12-14-b8b-route-estimate-and-latches.md)
+(B8 was split by the planner: B8b changes the route estimate and needs B8a's
+spans). Each ticket its own commit:
+
+- T1 (`d6abcc6`): overlay zones of kind `lane_following` mark three painted
+  runs on the Intermediate route (s 0 to 1.13, 3.11 to 7.33, 12.70 to 16.83 m);
+  `uamc_course::lane_spans` resolves them to route runs and refuses one that
+  overlaps a bypass stretch.
+- T2 (`446e548`): authority requires the course reference itself on route
+  tasks, so a fresh lane cannot hide a stale course reference.
+- T3 (`59577a5`): `choose_route_source` picks the lane inside a span (0.20 m
+  entry, 0.50 m exit margin) when it is valid and at most 0.25 s old, else the
+  course reference with one of six reasons; the three numbers are in
+  `route_rules.yaml` and recorded in `session.json`.
+- T4 (`5fe385e`): `signal_junction`, `roundabout` and `intermediate` declare
+  the lane; parking does not.
+- T5 (`3a6342b`, behaviour): the mission steers by the lane camera inside
+  spans; `/drive/request.source` names the source, and the decision record
+  carries the source and its reason. No message changes.
+- T6 (`7f599e9`): new sim case `intermediate lane_dropout` (the lane camera's
+  node frozen for 3 s at s 4.5 m).
+- T7 (`95b4eab`): interface and authority docs. Plan ticks `3752078`.
+
+Coordinator decision during T1 (the user away): the planned paint test failed
+on curved and crosswalk nodes it cannot measure, while the recorded camera saw
+these runs 98 to 100 % valid, so the spans were kept and the test skips curve,
+port and crosswalk nodes, needing at least min(4, half) measurable nodes per
+zone. Other implementer deviations (test data only) are listed in the task
+plan's status lines. After the merge, `snapshot_json_test` failed: it counted
+every `[` in the snapshot as path points, and the new zones add arrays; fixed
+in the test (`fcbef62`). Speed, Qualification and Basic unchanged. Sim only.
+
+| Check | Result |
+| --- | --- |
+| Tests written first (T1 to T6) | Failed before each edit. |
+| Rescore of the 22 B1 recordings (branch after T1 to T6; merged) | 22/22 byte-identical every time. |
+| `test-ros.sh --incremental --packages-above uamc_course uamc_task` (merged) | 2377 tests; the known `route_reference_config_test` red and `snapshot_json_test` (fixed in `fcbef62`; `uamc_course` 188 tests then only the known red). |
+| `intermediate --cases nominal,lane_dropout` | Both pass. `lane_dropout`'s probe saw the lane steer, the fallback reason "Lane observation stale" during the freeze, and the lane steer again after it. |
+| `intermediate --cases nominal --tracker rpp` | Pass. |
+| `signal --cases green,red_green` | Both pass. |
+| `roundabout --cases empty,wait,exit1` | All pass. |
+| `quick` (`qual nominal`, `basic nominal`) | Both pass. |
+
+**Unverified.** The signal route uses the lane only from 0.20 to 0.63 m, and
+the roundabout route may not use it at all; Intermediate is the real check.
+Steering may jump at a handoff on a curve, where the lane and the course line
+differ by up to 0.16 m (B8b's S-8 narrows this). On the car: nothing changes
+until B12.
+
+Evidence: `increment-03-evidence/B8a/` (`before/`, `after-T1/` to `after-T6/`,
+`after-merged/`, `sim-*/`). Logs: `~/.local/state/uamc/runs/*B8a*`.
