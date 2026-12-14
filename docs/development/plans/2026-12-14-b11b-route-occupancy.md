@@ -151,6 +151,58 @@ release prerequisite, not assumed from the existing model.
 | B3 model and guard | Coordinator supplies a real NCNN artifact with disjoint pedestrian/car positives and static negatives plus sign/light regression and measured p95 acquisition-to-observation inside existing age limits. Provisional per-class reference ≥90% recall 0.5–1.5 m, plus explicit hold/guard positives and static-post negative on the actual sim scenes; record sample counts, range and placement failures. Approve separate artifact work if unavailable (do not silently train/retune in GP). Sim guard explicit opt-in after integration evidence; B12 physical guard and positive static policy or no routed bypass. |
 | B4 activation and evidence | Opt-in `truth_observer:=false` route sim graph with real detector, scan and observation; default legacy truth and `observe` unchanged. Retain scoring-only route projection and real lamp scheduler, neither may feed driving. One scored nominal, one bounded kerb hold and one bounded car refusal (no scorer changes or sweep). |
 
+## Amendment 1 (coordinator, 2026-12-14, per user decision)
+
+The user approved a pragmatic quick-fix policy for the lack of pedestrian and car
+training examples in the checked-in detector model, preserving B11's modular
+single-owner seam inside `observation_node`:
+
+1. **Zones (S-4 crosswalks, S-5 ring/junction/conflict) and bays (S-6) use LiDAR
+   (`uamc_assessment::assess_conflict_region` on `/scan`)** inside the one
+   `observation_node` owner — matching Basic's existing LiDAR crosswalk/intersection
+   logic (and B9a's verified S-12 proof that `/scan` hits the kerb pedestrian doll
+   within 3.1 mm). Specifically:
+   - Full polygon `assess_conflict_region` Clear proves `CLEAR` (`coverage = 1.0`)
+     without requiring a pedestrian/car-trained camera detector; partial/occluded
+     or missing scan stays `UNKNOWN`.
+   - Any LiDAR contact inside the zone polygon marks `OCCUPIED` (even on partial
+     visibility).
+   - Keep the existing camera-object hook in `observation_node`: if a future model
+     emits `pedestrian` or `obstacle_car` detections overlapping a zone, they still
+     veto Clear / mark `OCCUPIED` (additive fusion, zero throwaway seam), but
+     absence of pedestrian/car classes in the detector model does **not** block T0,
+     T1, T4, or After Merge.
+   - Because zones in this mode are LiDAR-primary (with optional camera-object veto),
+     zones may publish `SOURCE_FUSED` (when camera + scan inputs are aligned) or
+     `SOURCE_LIDAR` consistently with the T4 authority envelope check; pick one
+     consistent enum (`SOURCE_FUSED` with `source_id="observation_node"` and scan
+     reference included is preferred so B10/T4 tokens stay unchanged).
+2. **Existing verified sign+signal NCNN model qualifies T0/T4/After Merge:** use the
+   checked-in verified sign/light detector YAML and NCNN artifact for signs (S-3)
+   and traffic lights (`SignalState`); do **not** block B11b waiting for a retrained
+   pedestrian/car model.
+3. **Moving cars / S-29 (`route_bypass_refuse_cars`) deferred by user decision
+   ("ignore moving cars for now"):**
+   - Do **not** build the `detector_car` probe case or enable
+     `route_bypass_refuse_cars` in B11b After Merge.
+   - Keep T2 focused on **S-6 fresh rear bay re-check** (`route_parking_recheck`,
+     100% LiDAR-based); keep existing `route_bypass_refuse_cars` unit behavior
+     intact and off by default, carrying S-29 car-class activation to B15 / after
+     car-class model training.
+4. **After Merge probes updated accordingly:**
+   - `kerb_pedestrian` (`truth_observer=false`, real sign+signal detector +
+     `observation_node`): verify **LiDAR** detects the static doll inside widened
+     `z_cw_junction_south` → `OCCUPIED` → measured standstill short of the line →
+     operator Stop (do not require a camera `pedestrian` detection).
+   - `intermediate nominal` (`truth_observer=false`, real sign+signal detector +
+     `observation_node`, `route_bypass_refuse_cars=false`): full scored Intermediate
+     run end-to-end with no truth observer.
+   - Omit `detector_car` probe.
+
+Everything else in B11b (single writer per topic S-9, S-6 rear bay LiDAR re-check,
+T3 independent `/sim/route_truth`, B10 provider qualification, check-sizing and
+relaxation rules, sim-only disclaimer) stands unchanged.
+
 ## Rules
 
 | Ticket | Kind | Check |
