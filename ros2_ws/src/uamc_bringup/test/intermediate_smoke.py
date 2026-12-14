@@ -96,7 +96,8 @@ def trial(probe, case, destination, trace):
         trace['hold_end_s'] = probe.now_s()
         stop_from_other_client(probe)
         expected = 2
-    probe.await_condition(lambda: probe.result is not None, 600, 'terminal intermediate result')
+    probe.await_condition(lambda: probe.result is not None, 600, 'terminal intermediate result',
+                          stall_s=90)
     result = probe.result
     trace.update(run_id=result.identity.run_id, outcome=result.outcome,
                  result_s=seconds(result.header.stamp), reason=result.reason)

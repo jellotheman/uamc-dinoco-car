@@ -73,12 +73,25 @@ class PracticeProbe(Node):
         self.costmap_frame = grid.header.frame_id
         self.costmap_lethal = max(self.costmap_lethal, sum(1 for cell in grid.data if cell == 100))
 
-    def await_condition(self, predicate, seconds, description):
+    def await_condition(self, predicate, seconds, description, stall_s=None):
+        # stall_s: give up early once the car has stood still with the same mission reason for
+        # that long, so a run stuck in a hold reports in seconds rather than at the full timeout.
         end = time.monotonic() + seconds
+        still_since, still_reason = None, None
         while time.monotonic() < end:
             if predicate():
                 return
             rclpy.spin_once(self, timeout_sec=0.05)
+            if stall_s is None:
+                continue
+            moving = self.motion is not None and abs(self.motion.speed_mps) > 0.01
+            reason = self.mission.reason if self.mission is not None else None
+            if moving or reason != still_reason:
+                still_since, still_reason = time.monotonic(), reason
+            elif time.monotonic() - still_since > stall_s:
+                authority = self.authority.reason if self.authority is not None else 'no status'
+                raise RuntimeError(f'{description} stalled: standing still for {stall_s:.0f} s. '
+                                   f'Authority {authority}. Mission {reason}.')
         reason = self.authority.reason if self.authority is not None else 'no status'
         mission = self.mission.reason if self.mission is not None else 'no status'
         raise RuntimeError(f'{description} timed out. Authority {reason}. Mission {mission}.')
