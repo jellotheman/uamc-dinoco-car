@@ -402,6 +402,39 @@ TEST(StopLineYield, ItStopsWithAMeasuredStandstillThenCrossesWithoutStoppingAgai
   }
 }
 
+TEST(StopLineYield, PassingTheHoldPointAfterReleaseCommitsEntry)
+{
+  auto handler = stop_line();
+  ASSERT_EQ(handler.propose(at(0.35), zone(Coverage::Clear)).hold, HoldDirective::Wait);
+  const auto hold = kNow + 100'000'000;
+  const auto ready = hold + 500'000'000;
+  ASSERT_EQ(handler.propose(held_at(0.35, ready, hold), zone(Coverage::Clear, ready)).hold,
+    HoldDirective::ReleaseWhenStopped);
+  EXPECT_FALSE(handler.done());  // the engine is still holding on the proposal tick
+
+  // The engine has released after the dwell. Still short of the unmargined hold point
+  // (1.0 - 0.52 = 0.48 m), the car can yield to a new occupied observation.
+  const auto moving = ready + 200'000'000;
+  EXPECT_EQ(handler.propose(at(0.38, moving), zone(Coverage::Clear, moving)).hold,
+    HoldDirective::ReleaseWhenStopped);
+  EXPECT_FALSE(handler.done());
+
+  // Past the hold point with only a partial view, it commits but does not hand off yet.
+  const auto past_hold_point = moving + 700'000'000;
+  EXPECT_EQ(handler.propose(at(0.49, past_hold_point), zone(Coverage::Unknown, past_hold_point)).hold,
+    HoldDirective::ReleaseWhenStopped);
+  EXPECT_FALSE(handler.done());
+  const auto later = past_hold_point + 300'000'000;
+  EXPECT_EQ(handler.propose(at(0.54, later), zone(Coverage::Occupied, later)).hold,
+    HoldDirective::ReleaseWhenStopped);
+  EXPECT_FALSE(handler.done());
+
+  const auto crossed = later + 1'100'000'000;
+  EXPECT_EQ(handler.propose(at(0.71, crossed), zone(Coverage::Occupied, crossed)).hold,
+    HoldDirective::ReleaseWhenStopped);
+  EXPECT_TRUE(handler.done());
+}
+
 TEST(StopLineYield, AfterTheStopAnOccupiedJunctionHoldsUntilItClears)
 {
   auto handler = stop_line();
