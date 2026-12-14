@@ -26,7 +26,12 @@ def car():
     from geometry_msgs.msg import TwistWithCovarianceStamped
     from nav_msgs.msg import Odometry
     from sensor_msgs.msg import CameraInfo, Image, Imu, LaserScan
-    from uamc_interfaces.msg import BackendStatus, LaneObservation, MissionStatusV2, MotionFeedback
+    from std_msgs.msg import Header
+    from uamc_interfaces.msg import (AuthorityReply, AuthorityStatusV2, BackendStatus,
+                                     LaneObservation, MissionStatusV2, MotionFeedback,
+                                     RecorderStatus, RunIdentity, SessionSetup, StoppingAssessmentV2)
+    from uamc_interfaces.srv import (RegisterRun_Event, RegisterRun_Request,
+                                     RegisterRun_Response)
 
     rclpy.init()
     node = rclpy.create_node('fake_car')
@@ -50,8 +55,14 @@ def car():
         'lane': node.create_publisher(LaneObservation, '/perception/lane', 5),
         'mission': node.create_publisher(MissionStatusV2, '/mission/status', 10),
         'backend': node.create_publisher(BackendStatus, '/physical/backend', 5),
+        'authority': node.create_publisher(AuthorityStatusV2, '/authority/status', 10),
+        'recorder': node.create_publisher(RecorderStatus, '/session/recorder', 5),
+        'setup': node.create_publisher(SessionSetup, '/session/setup', 5),
+        'stopping': node.create_publisher(StoppingAssessmentV2, '/perception/stopping', 10),
+        'register': node.create_publisher(RegisterRun_Event,
+                                          '/authority/register_run/_service_event', 5),
     }
-    count = {'motion': 0, 'diagnostics': 0}
+    count = {'motion': 0, 'diagnostics': 0, 'register': 0}
 
     def every(period_s, name, build):
         def tick():
@@ -130,11 +141,60 @@ def car():
         message.header.stamp = stamp(0.0)
         return message
 
+    def authority():
+        count['authority'] = count.get('authority', 0) + 1
+        blocked = 'blocked' in silent or ('brief_drop' in silent and count['authority'] % 10 == 0)
+        return AuthorityStatusV2(
+            header=Header(stamp=stamp(0.0)),
+            identity=RunIdentity(session_id='probe-session', arm_id='probe-arm', run_id='probe-run'),
+            revision=4 if blocked else 3, backend_session_id='backend-1',
+            ready=not blocked, armed=False, permitted=False,
+            reason=('Lane observation missing, invalid or stale' if blocked
+                    else 'Ready, disarmed'),
+            revoked_run_id='run-1' if blocked else '',
+            revoked_outcome=3 if blocked else 0,
+            revoked_reason='Scan corridor unknown' if blocked else '')
+
+    def recorder():
+        return RecorderStatus(header=Header(stamp=stamp(0.0)), ready=True, reason='Recording')
+
+    def setup():
+        return SessionSetup(header=Header(stamp=stamp(0.0)), environment='Physical',
+                            mode='Supervised practice', task='obstacle_stop',
+                            profile='physical-test', revision='test-revision')
+
+    def stopping():
+        if 'blocked' in silent:
+            return StoppingAssessmentV2(
+                header=Header(stamp=stamp(100.0)), coverage=StoppingAssessmentV2.UNKNOWN,
+                reason='Invalid beam inside swept footprint')
+        return StoppingAssessmentV2(
+            header=Header(stamp=stamp(100.0)), coverage=StoppingAssessmentV2.CLEAR,
+            horizon_m=0.85, contact_travel_m=float('inf'), nearest_separation_m=float('inf'),
+            reason='Swept footprint clear')
+
+    def register_event():
+        count['register'] += 1
+        event = RegisterRun_Event()
+        event.info.event_type = 2  # response
+        event.info.client_gid = list(range(16))
+        event.info.sequence_number = count['register']
+        request = RegisterRun_Request()
+        request.identity = RunIdentity(session_id='probe-session', arm_id='probe-arm',
+                                        run_id='probe-run')
+        event.request.append(request)
+        response = RegisterRun_Response()
+        response.reply = AuthorityReply(accepted=False, reason='Authority revision is obsolete',
+                                       session_id='probe-session', revision=2, arm_id='probe-arm')
+        event.response.append(response)
+        return event
+
     for period, name, build in (
             (0.02, 'imu', imu), (0.01, 'wheel', wheel), (0.1, 'scan', scan), (0.07, 'image', image),
             (0.07, 'info', info), (0.02, 'odom', odom), (0.01, 'motion', motion),
             (1.0, 'diagnostics', diagnostics), (0.05, 'lane', lane), (0.1, 'mission', mission),
-            (0.02, 'backend', backend)):
+            (0.02, 'backend', backend), (0.05, 'authority', authority), (0.25, 'recorder', recorder),
+            (0.25, 'setup', setup), (0.1, 'stopping', stopping), (1.0, 'register', register_event)):
         every(period, name, build)
 
     stop = threading.Event()
@@ -177,6 +237,10 @@ def test_the_probe_reports_rates_lags_and_what_the_car_says(car, tmp_path):
         assert stream['seconds_since_last'] < 1.0
     assert streams['imu']['type'] == 'sensor_msgs/msg/Imu'
     assert streams['imu']['stamp_gap_ms']['p50'] == pytest.approx(20.0, abs=6.0)
+    # Peak source age: how old the stream's previous stamp was just before the next receipt
+    # (and at the window's end). Scan: 100 ms period + 100 ms stamp lead.
+    assert streams['scan']['peak_source_age_ms'] > 100
+    assert streams['imu']['peak_source_age_ms'] > 20
 
     motion = report['feedback_motion']
     assert motion['valid'] > 0 and motion['invalid'] > 0
@@ -210,6 +274,56 @@ def test_the_probe_reports_rates_lags_and_what_the_car_says(car, tmp_path):
     assert 'car_probe: wrote' in done.stderr and 'imu' in done.stderr
 
 
+def test_preflight_names_authority_blocker_and_preserves_coverage_evidence(car, tmp_path):
+    car.add('blocked')
+    try:
+        done, report = run_probe(tmp_path, '--preflight')
+    finally:
+        car.discard('blocked')
+    assert done.returncode == 3, done.stderr
+    assert report['session']['revision'] == 'test-revision'
+    assert report['session']['profile'] == 'physical-test'
+    assert report['recorder']['last']['ready']
+    assert report['stopping']['last']['coverage'] == 'UNKNOWN'
+    assert report['stopping']['last']['reason'] == 'Invalid beam inside swept footprint'
+    assert report['authority']['last']['ready'] is False
+    assert report['authority']['last']['identity']['run_id'] == 'probe-run'
+    assert report['authority']['last']['revoked_outcome'] == 'FAULTED'
+    assert report['authority']['last']['revoked_reason'] == 'Scan corridor unknown'
+    assert report['timeline'][0]['at_ns'] > 0
+    assert 'Lane observation missing, invalid or stale' in done.stderr
+    assert report['streams']['lane']['peak_source_age_ms'] > 40
+
+
+def test_preflight_requires_the_full_running_graph(car, tmp_path):
+    done, report = run_probe(tmp_path, '--preflight')
+    assert done.returncode == 0, done.stderr
+    assert report['authority']['last']['ready']
+    assert report['stopping']['last']['coverage'] == 'CLEAR'
+    assert report['stopping']['last']['contact_travel_m'] is None
+    assert report['stopping']['last']['nearest_separation_m'] is None
+    car.add('recorder')
+    try:
+        done, report = run_probe(tmp_path, '--preflight')
+    finally:
+        car.discard('recorder')
+    assert done.returncode == 3
+    assert 'recorder: no messages' in report['preflight_problems']
+
+
+def test_preflight_does_not_hide_brief_authority_dropouts(car, tmp_path):
+    car.add('brief_drop')
+    try:
+        done, report = run_probe(tmp_path, '--preflight')
+    finally:
+        car.discard('brief_drop')
+    assert done.returncode == 3, done.stderr
+    assert report['authority']['ready'] > 0
+    assert report['authority']['not_ready'] > 0
+    assert any('Lane observation missing, invalid or stale' in reason
+               for reason in report['preflight_problems'])
+
+
 def test_strict_fails_on_a_silent_required_stream(car, tmp_path):
     car.add('image')
     try:
@@ -219,8 +333,22 @@ def test_strict_fails_on_a_silent_required_stream(car, tmp_path):
     assert done.returncode == 3
     assert report['streams']['camera_image']['count'] == 0
     assert report['streams']['camera_image']['seconds_since_last'] is None
+    assert report['streams']['camera_image']['peak_source_age_ms'] is None
     assert report['problems'] == ['camera_image: no messages']
     assert 'PROBLEM: camera_image: no messages' in done.stderr
+
+
+def test_the_report_captures_register_run_rejections(car, tmp_path):
+    done, report = run_probe(tmp_path)
+    assert done.returncode == 0, done.stderr
+    register = report['register_run']
+    assert register['events'] >= 1 and register['rejected'] >= 1 and register['accepted'] == 0
+    last = register['attempts'][-1]
+    assert last['requested']['run_id'] == 'probe-run'
+    assert last['accepted'] is False
+    assert 'Authority revision is obsolete' in last['reason']
+    assert any(entry['source'] == 'register_run' and not entry['accepted']
+               for entry in report['timeline'])
 
 
 def test_without_strict_a_silent_stream_is_only_reported(car, tmp_path):

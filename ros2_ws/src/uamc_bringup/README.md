@@ -1265,13 +1265,15 @@ the car is ready to drive: see the [A6-phys decisions](../../../docs/wiki/2026-1
 launch (or the sensors launch) is up, in the same container and ROS domain:
 
 ```bash
-ros2 run uamc_bringup car_probe --seconds 20 --out probe.json [--strict] [--process TEXT]
+ros2 run uamc_bringup car_probe --seconds 20 --out probe.json [--strict] [--preflight] [--process TEXT]
 ./scripts/car-probe.sh [--seconds N] [--domain ID] [--out FILE] [--strict] [--dry-run]   # on the Pi host
 ```
 
 For the window it reports, as JSON (schema `uamc-car-probe/1`), per stream (`/imu/data_raw`,
 `/wheel/twist`, `/scan`, `/camera/image_raw`, `/camera/camera_info`, `/feedback/motion`,
-`/diagnostics`, `/perception/lane`, `/mission/status`, `/physical/backend`, `/odometry/filtered`) the message count and rate,
+`/diagnostics`, `/perception/lane`, `/mission/status`, `/physical/backend`, `/odometry/filtered`,
+`/authority/status`, `/session/recorder`, `/session/setup`, `/perception/stopping`,
+`/authority/register_run/_service_event`) the message count and rate,
 the lag from header stamp to receipt (min, p50, p95, max in ms), stamp and receipt gaps, stamp regressions
 and time since the last message; the `/feedback/motion` valid and invalid counts with reasons;
 every `vehicle_link` diagnostic's levels seen and last values; the lane observation's validity and
@@ -1281,6 +1283,49 @@ effort, so it never disturbs a publisher. Lags use the Pi's clock for receipt, s
 offset of the stamp source. `--strict` exits 3 if a required stream (IMU, wheel, scan, camera, motion
 feedback) was silent or a diagnostic was ERROR or STALE. `test_car_probe.py` checks it against
 synthetic publishers in ROS domain 91.
+
+**Peak source age.** Each stream also reports `peak_source_age_ms`: how old the stream's previous
+header stamp was just before the probe received a later message, and how old the last stamp was
+at the final window boundary. It is the exact maximum of those receipt-minus-previous-stamp
+differences, not the sum of the lag and gap maxima (those peaks need not coincide), so a stream
+that stalls mid-window shows the true age a consumer faced at its staled instant. It is
+probe-side: the probe's own receipt times on the Pi's clock stand in for every consumer's, so it
+is what a consumer drawing from the stream could have seen, not what any one consumer saw.
+
+**Full-graph context.** The probe also listens passively to `/authority/status`,
+`/session/recorder`, `/session/setup` and `/perception/stopping`, and reports the last of each:
+the authority's ready/armed/permission/fault flags with its revision, identity (session, arm and
+run ids) and revocation record (`revoked_run_id`, `revoked_outcome`, `revoked_reason`, enough to
+correlate manual Arm/Start/Stop attempts); the recorder's readiness and reason; the stopping
+assessment's coverage (reported exactly as UNKNOWN, CLEAR or OCCUPIED; UNKNOWN stays UNKNOWN and
+is never relaxed); and the session's environment, task, profile and revision -- as the session
+monitor advertises them, not a verification of the installed SHA. `session` is `null` when no
+setup was seen. A bounded `timeline` (at most 200 entries, oldest dropped) records each state
+transition with the probe's receipt time: authority changes (identity, reason, revocations),
+mission phase and outcome, recorder readiness, backend readiness, stopping coverage, the first
+session setup and every register reply. Register events come from
+`/authority/register_run/_service_event` (the service introspection the launch also records), so
+the report shows the authority's exact reply to each registration the probe saw, including its
+rejection reason. A rejection that happens *before* registration -- a `run_control` CLI-local
+refusal, or the mission refusing to submit the task -- never reaches the service, so the probe
+cannot see it; read the tool's own output, the bag's other service events (`/authority/arm`,
+`/mission/drive_practice/_action/...`) and the logs for those.
+
+**`--preflight` (opt-in).** For the supervised pre-arm check of T11, `--preflight` exits 3 for
+everything `--strict` checks *plus*: one of the full graph's status topics not publishing (the
+authority, recorder, session setup and stopping assessment exist only in the full physical
+practice graph, so against `physical_sensors.launch.py` -- which runs none of them -- it stays a
+sensors check: use `--strict` there), any sampled authority status not Ready, faulted, or armed,
+or any sampled recorder status not ready. Start the probe once the launch has settled; a good
+last sample does not erase a readiness drop. `CLEAR` stopping distances of positive infinity
+are recorded as JSON `null`. All
+observations are passive: the probe never publishes, calls a service, arms or clears anything,
+and it adds no clearance overrides. Run it in a second Pi shell while the launch is up and the
+car is disarmed, with drive power isolated or the cutoff pressed; see the
+[commissioning runbook](../../../docs/guides/car-commissioning.md#t11--qualification-on-the-track)
+for the supervised procedure. `scripts/car-probe.sh` has not gained a `--preflight` flag yet, so
+on the Pi host run the probe through `docker exec` (or add the flag when convenient); the
+command is the `ros2 run uamc_bringup car_probe --preflight` line above, in the container shell.
 
 ### Pi scripts
 

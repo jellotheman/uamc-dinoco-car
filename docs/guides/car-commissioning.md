@@ -366,6 +366,30 @@ bumper and compare the forward `/scan` returns with and without the box. This
 checks that the LiDAR can see the box at that position. Confirm `ready: true`
 in `/authority/status` with the course set up before arming.
 
+### Preflight probe: two shells, disarmed, drive isolated
+
+With the launch up and the car disarmed (cutoff pressed or drive power isolated), run the
+probe with `--preflight` in a
+second Pi shell, in the same container and ROS domain as the launch:
+
+```bash
+ros2 run uamc_bringup car_probe --preflight --seconds 20 --out ~/a6phys/preflight.json
+```
+
+It exits 3 and names the blocker if a required sensor stream was silent, a diagnostic was ERROR
+or STALE, one of the full graph's status topics (`/authority/status`, `/session/recorder`,
+`/session/setup`, `/perception/stopping`) was missing, any sampled authority status was not
+Ready, faulted, or armed, or any sampled recorder status was not ready. Start the probe once the
+launch has settled; a good last sample does not erase an earlier readiness drop. It reports the stopping assessment's coverage exactly as it is -- an
+UNKNOWN coverage stays UNKNOWN in the report and is not a preflight failure; the commissioning
+override (`allow_unobserved_stopping_corridor:=true`) is the only clearance change, and the probe
+adds none. The probe is passive: it never publishes or calls a service, so it cannot arm, clear
+or move anything. `scripts/car-probe.sh` has not gained a `--preflight` flag yet, so run the
+command above directly in the container shell (`docker exec -it uamc-jazzy bash`, then source
+`/opt/ros/jazzy/setup.bash` and the workspace install, as the launch shell does). Use
+`--strict` instead, in the same way, against the sensors-only launch, which publishes none of
+the full graph's status topics.
+
 For supervised T11/T12 commissioning on this track, add
 `allow_unobserved_stopping_corridor:=true` to the physical launch. The scan
 assessment still reports unknown coverage, and a detected obstacle still
@@ -375,13 +399,25 @@ Missing or stale scans and invalid scan geometry still block driving.
 
 1. **Static lane check.** Car in the lane at the start, cutoff pressed. *(Pi)*
    `ros2 launch uamc_bringup practice.launch.py environment:=physical task:=qualification
-   headless:=true`. In a second Pi shell I run `car_probe --strict`. With the car centred, the lane
+   headless:=true`. In a second Pi shell I run the [preflight probe](#preflight-probe-two-shells-disarmed-drive-isolated)
+   (`car_probe --preflight`, same container and domain) before anything else, then `car_probe --strict`
+   for the sensor detail. With the car centred, the lane
    observation should be valid. Slide the car 5 cm left, then right, by hand: the lane offset
    should change by about 5 cm.
 2. **Slow runs.** Release the cutoff. Run `run_control arm`, then `run_control start` in the second shell. The car drives at the
    practice cruise speed (0.16 m/s). Walk beside it with your hand near the cutoff.
 3. **Measure.** After each run, record the distance from the car's front bumper to the box (stopping
    clearance), whether any wheel touched a line, and whether the car stayed stopped.
+
+**Passive attempt capture.** While a supervised run is under way (only under this procedure, with
+the cutoff within reach), you may run the probe without `--strict`/`--preflight` in the second
+shell to capture the attempts and their context: it records the authority's identity, reason and
+revocation data, the mission's phase transitions, the recorder's readiness, the backend and
+stopping coverage, and the exact `/authority/register_run` replies (including rejection reasons)
+with timestamps, in one bounded `timeline` you can line up with the bag and the logs. It cannot
+see a `run_control` or mission refusal that happens before registration -- for those, read the
+tool's own output, the bag's other service events and the logs. The probe changes nothing and
+commands nothing; the bag and the tape remain the result.
 
 | Measure | How | Record |
 | --- | --- | --- |
