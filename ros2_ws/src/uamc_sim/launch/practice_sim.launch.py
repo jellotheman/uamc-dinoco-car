@@ -169,41 +169,52 @@ def _start(context):
                    additional_env=gazebo_env, output='screen')
     lights = []
     observer = None
+    scoring_truth = None
     if course_scene:
-        # Sim-only: the truth observer (D11) reads this simulation's own session file and refuses to
-        # start unless it says "Simulation". The combined session records the observer's parameters
-        # in its session.json; the standalone simulator writes a small session file of its own.
-        if settings is not None:
-            observer_parameters = settings['truth_observer']['parameters']
+        if settings is not None and not settings['truth_observer']['enabled']:
             session_file = Path(settings_path)
+            scoring_truth = Node(
+                package='uamc_sim', executable='route_truth', name='route_truth',
+                prefix=owner_prefix, output='screen',
+                parameters=[{'use_sim_time': True, 'session_file': str(session_file),
+                             **route_parameters(manifest)}],
+                additional_env=gazebo_env)
+            lights.append(scoring_truth)
         else:
-            observer_parameters = truth_config.from_arguments({
-                name: LaunchConfiguration(name).perform(context) for name in truth_config.ARGUMENTS})
-            session_file = work / 'simulator_session.json'
-            session_file.write_text(json.dumps({
-                'environment': 'Simulation', 'mode': 'Standalone simulator component',
-                'scene': manifest['scene_revision'], 'gz_partition': partition,
-                'truth_observer': truth_config.session_record(observer_parameters),
-            }, indent=2) + '\n')
-        # The camera observation node (T8b) publishes /perception/signs and /perception/signals; the
-        # truth observer's copies then go to the reference topics.
-        camera_observes = (settings.get('observation', {}).get('enabled', False) if settings is not None
-                           else LaunchConfiguration('camera_observations').perform(context) == 'true')
-        reference = truth_config.TRUTH_REFERENCE_PARAMETERS if camera_observes else {}
-        # The lane node's camera landmarks (T7) and the truth observer's never share a topic.
-        camera_landmarks = (settings.get('camera_landmarks', False) if settings is not None
-                            else LaunchConfiguration('camera_landmarks').perform(context) == 'true')
-        reference = {**reference, **truth_config.truth_landmark_parameters(camera_landmarks)}
-        observer = Node(
-            package='uamc_sim', executable='truth_observer', name='truth_observer',
-            prefix=owner_prefix, output='screen',
-            parameters=[{
-                **observer_parameters, **reference, 'use_sim_time': True, 'session_file': str(session_file),
-                **route_parameters(manifest),
-                'world_index': str(work / 'course_world_index.json'),
-                'profile_file': str(profile)}],
-            additional_env=gazebo_env)
-        lights.append(observer)
+            # Sim-only: the truth observer (D11) reads this simulation's own session file and refuses to
+            # start unless it says "Simulation". The combined session records the observer's parameters
+            # in its session.json; the standalone simulator writes a small session file of its own.
+            if settings is not None:
+                observer_parameters = settings['truth_observer']['parameters']
+                session_file = Path(settings_path)
+            else:
+                observer_parameters = truth_config.from_arguments({
+                    name: LaunchConfiguration(name).perform(context) for name in truth_config.ARGUMENTS})
+                session_file = work / 'simulator_session.json'
+                session_file.write_text(json.dumps({
+                    'environment': 'Simulation', 'mode': 'Standalone simulator component',
+                    'scene': manifest['scene_revision'], 'gz_partition': partition,
+                    'truth_observer': truth_config.session_record(observer_parameters),
+                }, indent=2) + '\n')
+            # The camera observation node (T8b) publishes /perception/signs and /perception/signals; the
+            # truth observer's copies then go to the reference topics.
+            camera_observes = (settings.get('observation', {}).get('enabled', False) if settings is not None
+                               else LaunchConfiguration('camera_observations').perform(context) == 'true')
+            reference = truth_config.TRUTH_REFERENCE_PARAMETERS if camera_observes else {}
+            # The lane node's camera landmarks (T7) and the truth observer's never share a topic.
+            camera_landmarks = (settings.get('camera_landmarks', False) if settings is not None
+                                else LaunchConfiguration('camera_landmarks').perform(context) == 'true')
+            reference = {**reference, **truth_config.truth_landmark_parameters(camera_landmarks)}
+            observer = Node(
+                package='uamc_sim', executable='truth_observer', name='truth_observer',
+                prefix=owner_prefix, output='screen',
+                parameters=[{
+                    **observer_parameters, **reference, 'use_sim_time': True, 'session_file': str(session_file),
+                    **route_parameters(manifest),
+                    'world_index': str(work / 'course_world_index.json'),
+                    'profile_file': str(profile)}],
+                additional_env=gazebo_env)
+            lights.append(observer)
         # Sim-only: switches the lamps on the schedule and publishes /sim/signal_truth. The dataset
         # generator (T8c) sets the lamps itself (`light_scheduler:=false`) so each state is shown
         # equally often and its label is the state it applied.
@@ -225,6 +236,7 @@ def _start(context):
     return [
         SetEnvironmentVariable('ROS_DOMAIN_ID', domain),
         *([_shutdown_if_exited(observer, 'Truth observer')] if observer is not None else []),
+        *([_shutdown_if_exited(scoring_truth, 'Route scoring truth')] if scoring_truth is not None else []),
         _shutdown_if_exited(gazebo, 'Gazebo'),
         _shutdown_if_exited(command, 'Gazebo command bridge'),
         RegisterEventHandler(OnProcessExit(target_action=spawn,

@@ -286,7 +286,7 @@ std::string MotionAuthority::capability_blocker(int64_t ros_now, bool check_star
     const auto & provider = capability_providers_.at(capability);
     const std::string prefix = std::string("Required capability ") + uamc::task::to_string(capability) + ": ";
     const bool camera = capability == C::CameraFrames;
-    const bool observation = capability == C::SignalState && provider == "observation_node";
+    const bool observation = !camera && provider == "observation_node";
     if ((camera && provider != "camera") || (!camera && provider != "truth_observer" && !observation)) {
       return prefix + "unqualified provider " + provider;
     }

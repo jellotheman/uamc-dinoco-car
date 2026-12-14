@@ -135,6 +135,7 @@ protected:
   virtual bool allow_unobserved_stopping_corridor() const {return false;}
   virtual double run_deadline_s() const {return 0.0;}
   virtual bool qualified_providers() const {return true;}
+  virtual std::string area_provider() const {return "truth_observer";}
   virtual std::string signal_provider() const {return "truth_observer";}
   virtual std::string session_environment() const {return "Simulation";}
 
@@ -156,10 +157,10 @@ protected:
       {"run_deadline_s", run_deadline_s()},
       {"session_environment", session_environment()},
       {"capability_providers.camera_frames", qualified_providers() ? "camera" : "missing"},
-      {"capability_providers.route_landmarks", "truth_observer"},
+      {"capability_providers.route_landmarks", area_provider()},
       {"capability_providers.signal_state", signal_provider()},
-      {"capability_providers.conflict_occupancy", "truth_observer"},
-      {"capability_providers.bay_occupancy", "truth_observer"},
+      {"capability_providers.conflict_occupancy", area_provider()},
+      {"capability_providers.bay_occupancy", area_provider()},
       {"task", signal_task() ? "signal_junction" : parking_task() ? "parking" :
         basic_task() ? "basic_heat" : "obstacle_stop"},
       {"route_id", "route"}, {"parking_bay", "bay_s2"},
@@ -178,7 +179,7 @@ protected:
     executor_->add_node(node_);
     executor_->add_node(authority_);
     if (route_task()) {
-      truth_node_ = std::make_shared<rclcpp::Node>("truth_observer", rclcpp::NodeOptions().context(context_));
+      truth_node_ = std::make_shared<rclcpp::Node>(area_provider(), rclcpp::NodeOptions().context(context_));
       executor_->add_node(truth_node_);
       landmarks_ = truth_node_->create_publisher<uamc_interfaces::msg::LandmarkEvent>("/perception/landmarks", 10);
       signals_ = truth_node_->create_publisher<uamc_interfaces::msg::SignalObservation>("/perception/signals", 10);
@@ -314,7 +315,7 @@ protected:
       uamc_interfaces::msg::ZoneObservation zones;
       zones.header.stamp = now;
       zones.meta.valid = zone_valid_;
-      zones.meta.source = zones.meta.SOURCE_TRUTH;
+      zones.meta.source = area_provider() == "observation_node" ? zones.meta.SOURCE_FUSED : zones.meta.SOURCE_TRUTH;
       zones.meta.source_id = zone_source_id_;
       zones_->publish(zones);
       uamc_interfaces::msg::BayObservation bays;
@@ -887,6 +888,59 @@ TEST_F(RouteBayReadiness, BayEnvelopeRequiresMatchingValidTruthAndCanRecover)
   bay_source_id_ = "truth_observer";
   refresh(); publish_route(Progress::UNINITIALISED, edge); pump_for(60ms);
   EXPECT_TRUE(status_.ready) << status_.reason;
+}
+
+class RouteLidarBayReadiness : public ParkingAuthority
+{
+protected:
+  std::string area_provider() const override {return "observation_node";}
+};
+
+TEST_F(RouteLidarBayReadiness, ReadyAndArmNeedLidarEnvelopeButNotAFreeBay)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  const auto edge = std::to_string(signal_route_->path->edge_offset_of_s(0.0)->first);
+  bay_source_id_ = "observation_node";
+  refresh(); publish_route(Progress::UNINITIALISED, edge); pump_for(60ms);
+  EXPECT_FALSE(status_.ready);
+  bay_source_ = uamc_interfaces::msg::ObservationMeta::SOURCE_LIDAR;
+  refresh(); publish_route(Progress::UNINITIALISED, edge); pump_for(60ms);
+  ASSERT_TRUE(status_.ready) << status_.reason;
+  const auto arm = call(Control::Request::ARM, status_.revision);
+  ASSERT_TRUE(arm.accepted) << arm.reason;
+  arm_ = arm.arm_id;
+  refresh(); feedback(0.0); publish_route(Progress::ACQUIRING, edge);
+  const auto refused = call(Control::Request::REGISTER);
+  EXPECT_FALSE(refused.accepted);
+  EXPECT_NE(refused.reason.find("local"), std::string::npos) << refused.reason;
+  refresh(); feedback(0.0); publish_route(Progress::LOCALISED, edge);
+  const auto accepted = call(Control::Request::REGISTER);
+  EXPECT_TRUE(accepted.accepted) << accepted.reason;
+}
+
+class RouteFusedZoneReadiness : public SignalAuthority
+{
+protected:
+  std::string area_provider() const override {return "observation_node";}
+  std::string signal_provider() const override {return "observation_node";}
+};
+
+TEST_F(RouteFusedZoneReadiness, EmptyCameraAndFusedEnvelopesQualifyButDuplicateDoesNot)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  zone_source_id_ = "observation_node";
+  uamc_interfaces::msg::SignalObservation signal;
+  signal.meta.valid = true;
+  signal.meta.source = signal.meta.SOURCE_CAMERA;
+  signal.meta.source_id = "observation_node";
+  signal.header.stamp = node_->now();
+  signals_->publish(signal);
+  refresh(); publish_route(Progress::UNINITIALISED); pump_for(70ms);
+  ASSERT_TRUE(status_.ready) << status_.reason;
+  auto duplicate = node_->create_publisher<uamc_interfaces::msg::ZoneObservation>("/perception/zones", 10);
+  refresh(); publish_route(Progress::UNINITIALISED); pump_for(70ms);
+  EXPECT_FALSE(status_.ready);
+  EXPECT_NE(status_.reason.find("conflict_occupancy"), std::string::npos);
 }
 
 class RouteRunDeadline : public ParkingAuthority

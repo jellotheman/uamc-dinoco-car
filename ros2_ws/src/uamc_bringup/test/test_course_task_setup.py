@@ -258,3 +258,83 @@ def test_authority_receives_the_mission_parking_bay(tmp_path, monkeypatch, task,
         return [p['parking_bay'] for p in built[executable]['parameters']
                 if isinstance(p, dict) and 'parking_bay' in p]
     assert bay_for('motion_authority') == bay_for('practice_mission')
+
+@pytest.fixture
+def truth_off_args(tmp_path):
+    paths = {}
+    for key in ('model_param', 'model_bin', 'class_names_file'):
+        artifact = tmp_path / key
+        artifact.write_text('assembly fixture only')
+        paths[key] = str(artifact)
+    detector = tmp_path / 'detector.yaml'
+    detector.write_text(yaml.safe_dump({'object_detector': {'ros__parameters': paths}}))
+    return dict(truth_observer='false', detector='true', observation='true', detector_params=str(detector))
+
+
+def test_truth_off_has_exclusive_providers_and_sim_profile_ground(tmp_path, monkeypatch, truth_off_args):
+    built, settings = assemble(tmp_path, monkeypatch, 'intermediate', None, 'normal', **truth_off_args)
+    assert settings['truth_observer'] == {'enabled': False}
+    assert settings['intermediate_case'] == 'nominal'
+    expected = {key: 'camera' if key == 'camera_frames' else 'observation_node'
+                for key in tasks.capabilities('intermediate')}
+    assert settings['capability_providers'] == expected
+    assert {k.removeprefix('capability_providers.'): v
+            for p in built['motion_authority']['parameters'] if isinstance(p, dict)
+            for k, v in p.items() if k.startswith('capability_providers.')} == expected
+    assert settings['observation']['truth_reference_topics'] == []
+    assert set(settings['observation']['topics']) == {
+        '/perception/signs', '/perception/signals', '/perception/objects',
+        '/perception/landmarks', '/perception/zones', '/perception/bays'}
+    assert built['observation_node']['parameters'][-1]['route_observations'] is True
+    assert built['observation_node']['parameters'][-1]['rear_axle_height'] == settings['profile']['rear_axle_height']
+    assert any(p.get('route_parking_recheck') for p in built['practice_mission']['parameters'])
+    required = built['session_monitor']['parameters'][0]['required_topics']
+    assert '/sim/truth' in required
+    assert not any(t.startswith('/sim/truth_') for t in required)
+    assert '/perception/landmarks' not in required  # event, not an admission heartbeat
+
+
+@pytest.mark.parametrize('overrides', [
+    {'detector': 'false'}, {'observation': 'false'}, {'camera': 'false'}, {'lidar': 'false'},
+    {'oracle_detections': 'true'}, {'intermediate_case': 'crosswalk'}, {'course': ''},
+    {'environment': 'physical'}, {'truth_dropout': '0.1'}, {'detector_params': ''},
+])
+def test_truth_off_rejects_inconsistent_graph_before_writing(
+        tmp_path, monkeypatch, truth_off_args, overrides):
+    with pytest.raises(ValueError, match='truth_observer'):
+        assemble(tmp_path, monkeypatch, 'intermediate', None, 'normal', **(truth_off_args | overrides))
+    assert not (tmp_path / 'recordings').exists()
+
+
+@pytest.mark.parametrize('parameter', ['signals_topic', 'route_observations', 'route_id', 'rear_axle_height'])
+def test_truth_off_rejects_yaml_overrides_of_launch_owned_parameters(
+        tmp_path, monkeypatch, truth_off_args, parameter):
+    observation = tmp_path / 'observation.yaml'
+    observation.write_text(yaml.safe_dump({'/**': {'ros__parameters': {parameter: 'wrong'}}}))
+    with pytest.raises(ValueError, match=parameter):
+        assemble(tmp_path, monkeypatch, 'intermediate', None, 'normal', **truth_off_args,
+                 observation_params=str(observation))
+    assert not (tmp_path / 'recordings').exists()
+
+
+def test_truth_off_simulator_constructs_scoring_and_lamps_but_no_truth_observer(
+        tmp_path, monkeypatch, truth_off_args):
+    built, _ = assemble(tmp_path, monkeypatch, 'intermediate', None, 'normal', **truth_off_args)
+    settings_path, = (tmp_path / 'recordings').glob('*/session.json')
+    simulator = BRINGUP.parent / 'uamc_sim/launch/practice_sim.launch.py'
+    spec = importlib.util.spec_from_file_location('practice_sim', simulator)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    context = LaunchContext()
+    context.launch_configurations.update(_practice_session_settings=str(settings_path),
+                                         ground=module.backdrop.DEFAULT_GROUND, sky='',
+                                         headless_rendering='true', light_scheduler='true')
+    with patch.object(module, 'Node', wraps=module.Node) as nodes:
+        module._start(context)
+    children = {call.kwargs['executable']: call.kwargs for call in nodes.call_args_list}
+    assert 'truth_observer' not in children
+    for name in ('route_truth', 'light_scheduler'):
+        assert children[name]['parameters'][0]['session_file'] == str(settings_path)
+    scoring = children['route_truth']['parameters'][0]
+    matcher = built['course_matcher']['parameters'][0]
+    assert all(scoring[key] == matcher[key] for key in scoring if key.startswith('route_'))

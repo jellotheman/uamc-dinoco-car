@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe|signal|roundabout|parking|intermediate] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
+Usage: ./scripts/test-sim.sh [quick|basic|qual|all|course|localize|observe|signal|roundabout|parking|intermediate] [--tracker lane_steering|rpp] [--bypass-tracker lane_steering|rpp] [--odom-error none|car_like] [--marks colour|white] [--cases NAME[,NAME...]] [--detector PARAMS [--observation [--no-truth-observer]]] [--install-base DIR | --incremental [DIR]] [--domain ID] [--evidence-dir DIR] [--help]
 
 Run live Gazebo simulation smoke scenarios sequentially and immediately score
 each fresh recording against ground truth.
@@ -81,7 +81,9 @@ Options:
                        detector:=true detector_params:=PARAMS (an object_detector parameter
                        file). Off by default. With observe: the model run's parameters.
   --observation        With --detector: also run the camera observation node (T8b), passed as
-                       observation:=true. Off by default; the truth observer stays the source.
+                       observation:=true. Off by default; truth remains the default.
+  --no-truth-observer  Score only Intermediate nominal with --detector PARAMS --observation.
+                       The truth-off kerb hold is a separate, deliberately unscored probe.
   --install-base DIR   Prebuilt colcon install directory (default: clean temp build)
   --incremental [DIR]  Development shortcut: bring the persistent test-ros.sh
                        --incremental workspace up to date (default
@@ -104,6 +106,7 @@ evidence_dir=''
 declare -a launch_options=()
 detector_params=''
 observation=0
+no_truth_observer=0
 case_filter=''
 
 while (( $# > 0 )); do
@@ -175,6 +178,10 @@ while (( $# > 0 )); do
       observation=1
       shift
       ;;
+    --no-truth-observer)
+      no_truth_observer=1
+      shift
+      ;;
     --domain)
       [[ $# -ge 2 ]] || { echo '--domain requires a domain ID.' >&2; exit 2; }
       domain=$2
@@ -201,6 +208,15 @@ mode=${mode:-quick}
 if (( observation )) && [[ -z "$detector_params" && "$mode" != observe ]]; then
   echo '--observation reads the detector: give --detector PARAMS too.' >&2
   exit 2
+fi
+if (( no_truth_observer )); then
+  if [[ "$mode" != intermediate || -z "$detector_params" || "$observation" != 1 ||
+        ( -n "$case_filter" && "$case_filter" != nominal ) ]]; then
+    echo '--no-truth-observer requires intermediate --detector PARAMS --observation and scores nominal only.' >&2
+    exit 2
+  fi
+  case_filter=nominal
+  launch_options+=("truth_observer=false")
 fi
 if [[ -n "$detector_params" && "$mode" != observe ]]; then
   launch_options+=("detector=true" "detector_params=$detector_params")

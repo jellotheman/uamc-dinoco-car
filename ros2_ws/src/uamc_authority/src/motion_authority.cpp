@@ -85,9 +85,11 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
       zone_envelope_sub_ = create_subscription<uamc_interfaces::msg::ZoneObservation>(
         "/perception/zones", 10, [this](const uamc_interfaces::msg::ZoneObservation & message) {
           if (current_stamp(message.header.stamp, now().nanoseconds(), 0.50)) {
-            zone_envelope_.update(message.meta.valid && message.meta.source ==
-              uamc_interfaces::msg::ObservationMeta::SOURCE_TRUTH &&
-              message.meta.source_id == "truth_observer", message.header.stamp);
+            using Meta = uamc_interfaces::msg::ObservationMeta;
+            const auto & provider = capability_providers_.at(C::ConflictOccupancy);
+            const auto source = provider == "observation_node" ? Meta::SOURCE_FUSED : Meta::SOURCE_TRUTH;
+            zone_envelope_.update(message.meta.valid && message.meta.source == source &&
+              message.meta.source_id == provider, message.header.stamp);
           }
         });
     }
@@ -95,9 +97,11 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
       bay_envelope_sub_ = create_subscription<uamc_interfaces::msg::BayObservation>(
         "/perception/bays", 10, [this](const uamc_interfaces::msg::BayObservation & message) {
           if (current_stamp(message.header.stamp, now().nanoseconds(), 0.50)) {
-            bay_envelope_.update(message.meta.valid && message.meta.source ==
-              uamc_interfaces::msg::ObservationMeta::SOURCE_TRUTH &&
-              message.meta.source_id == "truth_observer", message.header.stamp);
+            using Meta = uamc_interfaces::msg::ObservationMeta;
+            const auto & provider = capability_providers_.at(C::BayOccupancy);
+            const auto source = provider == "observation_node" ? Meta::SOURCE_LIDAR : Meta::SOURCE_TRUTH;
+            bay_envelope_.update(message.meta.valid && message.meta.source == source &&
+              message.meta.source_id == provider, message.header.stamp);
           }
         });
     }

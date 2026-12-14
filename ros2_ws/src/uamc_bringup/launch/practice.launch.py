@@ -63,6 +63,8 @@ DETECTOR_TOPICS = truth_config.DETECTOR_TOPICS
 # observations, and in a course session the truth observer's signs and signals move to reference
 # topics. Recorded only then, so optional.
 CAMERA_OBSERVATION_TOPICS = truth_config.CAMERA_OBSERVATION_TOPICS
+ROUTE_OBSERVATION_TOPICS = (*CAMERA_OBSERVATION_TOPICS,
+                            '/perception/landmarks', '/perception/zones', '/perception/bays')
 BASIC_DIAGNOSTICS = topic_groups.BASIC_DIAGNOSTICS
 # The local costmap (A5) is recorded for a route task with the LiDAR on (B7): its bypass and its RPP
 # lane tracker read it. Optional: the session monitor does not require it.
@@ -318,6 +320,33 @@ def course_binding(effective, sim_share):
         route=(declared['start']['start'], declared['route']['via'], declared['route']['to']))
 
 
+def truth_off_parameters(path):
+    """Reject YAML overrides that could change the graph or route declared by this launch."""
+    document = read_config(Path(path), yaml.safe_load)
+    if not isinstance(document, dict):
+        raise ValueError(f'truth_observer:=false: expected a ROS parameter mapping in {path}')
+    launch_owned = {'graph_file', 'overlay_file', 'route_id', 'route_observations',
+                    'rear_axle_height', 'use_sim_time'}
+    canonical_topics = {
+        'detections_topic': '/perception/detections', 'image_topic': '/camera/image_raw',
+        'camera_info_topic': '/camera/camera_info', 'scan_topic': '/scan',
+        'signs_topic': '/perception/signs', 'signals_topic': '/perception/signals',
+        'objects_topic': '/perception/objects',
+    }
+
+    def inspect(block):
+        for key, value in block.items():
+            if (key in launch_owned or (key.startswith('route_') and key != 'route_progress_max_age_s') or
+                    (key.endswith('_topic') and canonical_topics.get(key) != value) or
+                    (key == 'scan_max_skew_s' and value != 0.2)):
+                raise ValueError(f'truth_observer:=false disallows {key} overrides in {path}')
+            if isinstance(value, dict):
+                inspect(value)
+
+    inspect(document)
+    return document
+
+
 def assemble(context):
     def value(name, default=None):
         return LaunchConfiguration(name, default=default).perform(context)
@@ -343,6 +372,18 @@ def assemble(context):
 
     detector = value('detector', 'false') == 'true'
     observation = value('observation', 'false') == 'true'
+    truth_off = value('truth_observer', 'true') == 'false'
+    oracle = value('oracle_detections', 'false') == 'true'
+    if truth_off and (value('environment', 'simulation') != 'simulation' or
+                      selected_task != 'intermediate' or value('course', '') != 'intermediate' or
+                      not detector or not observation or oracle or value('camera') != 'true' or
+                      value('lidar') != 'true' or value('obstacle') != 'absent' or
+                      value('intermediate_case', 'normal') == 'crosswalk' or
+                      any(value(name, '') for name in truth_config.ARGUMENTS
+                          if name not in ('truth_latency_s', 'truth_dropout')) or
+                      any(value(name, '') not in ('', '0') for name in ('truth_latency_s', 'truth_dropout'))):
+        raise ValueError('truth_observer:=false requires simulation Intermediate with camera, lidar, '
+                         'detector and observation, no oracle or synthetic truth schedule')
     allow_unobserved = value('allow_unobserved_stopping_corridor', 'false') == 'true'
     if value('environment', 'simulation') == 'physical':
         if detector or observation:
@@ -452,16 +493,43 @@ def assemble(context):
     # The lane node's camera landmarks (white Basic marks) and the truth observer's (a course
     # session) must not share a topic: the truth observer's go to the reference topic when both run.
     camera_landmarks = effective.camera_landmarks
-    if course and camera_landmarks:
+    if course and camera_landmarks and not truth_off:
         record_topics = (*record_topics, truth_config.TRUTH_LANDMARKS_TOPIC)
     if observation:
         if not detector:
             raise ValueError('observation:=true reads the detector: it needs detector:=true')
         record_topics = (*record_topics, *(t for t in CAMERA_OBSERVATION_TOPICS if t not in record_topics))
-        if course:
+        if course and not truth_off:
             record_topics = (*record_topics, *truth_config.TRUTH_REFERENCE_TOPICS)
     if tasks.route(task) and effective.lidar:
         record_topics = (*record_topics, LOCAL_COSTMAP_TOPIC)
+
+    detector_params = ''
+    if detector:
+        detector_params = value('detector_params', '') or str(
+            get_package_share_path('uamc_perception') / 'config/detector.yaml')
+        if not Path(detector_params).is_file():
+            raise ValueError(f'detector_params: {detector_params} is not a file')
+    observation_params = ''
+    if observation:
+        observation_params = value('observation_params', '') or str(
+            get_package_share_path('uamc_perception') / 'config/observation.yaml')
+        if not Path(observation_params).is_file():
+            raise ValueError(f'observation_params: {observation_params} is not a file')
+        if truth_off:
+            model_path = Path(value('detector_params', ''))
+            if not model_path.is_absolute():
+                raise ValueError('truth_observer:=false requires an absolute detector_params file')
+            model_document = truth_off_parameters(model_path)
+            root_detector = model_document.get('object_detector', model_document.get('/object_detector', {}))
+            model = root_detector.get('ros__parameters', {}) if isinstance(root_detector, dict) else {}
+            for key in ('model_param', 'model_bin', 'class_names_file'):
+                artifact = Path(str(model.get(key, '')))
+                if not artifact.is_absolute() or not artifact.is_file():
+                    raise ValueError(f'truth_observer:=false requires an existing absolute {key} file')
+            truth_off_parameters(observation_params)
+        if course:
+            require_detector_model(detector_params, oracle)
 
     # One practice graph per domain, with a separate Gazebo partition per launch.
     lock = claim_domain(domain)
@@ -504,8 +572,15 @@ def assemble(context):
             'conflict_occupancy': 'truth_observer' if course else 'missing',
             'bay_occupancy': 'truth_observer' if course else 'missing',
         }
+        if truth_off:
+            selected.update({key: 'observation_node' for key in selected if key != 'camera_frames'})
         settings['capability_providers'] = {key: selected[key] for key in tasks.capabilities(task)}
-    if course:
+    if truth_off:
+        settings['intermediate_case'] = cases['intermediate_case']
+        settings['truth_observer'] = {'enabled': False}
+        settings['route_parking_recheck'] = True
+        settings['route_bypass_refuse_cars'] = False  # Amendment 1: moving-car evidence deferred.
+    elif course:
         # D11: the run says it has a truth observer, with its stated noise, so nobody can mistake
         # its observations for perception evidence.
         observer_args = {name: value(name, '') for name in truth_config.ARGUMENTS}
@@ -523,35 +598,23 @@ def assemble(context):
     # recording draws it too (a course session's holds the planned route as well).
     (record_dir / COURSE_VIEW_FILE).write_text(json.dumps(course_view))
     settings['course_view'] = COURSE_VIEW_FILE
-    detector_params = ''
     if detector:
-        # Recorded in the session so a recording says which detector configuration ran.
-        detector_params = value('detector_params', '') or str(
-            get_package_share_path('uamc_perception') / 'config/detector.yaml')
-        if not Path(detector_params).is_file():
-            raise ValueError(f'detector_params: {detector_params} is not a file')
         settings['detector'] = {
             'enabled': True, 'params_file': detector_params,
             'topic': DETECTOR_TOPICS[0],
-            'note': 'The 2-D detector ran alongside the session. It publishes only when its '
+            'note': 'The 2-D detector feeds the route observation node.' if truth_off else
+                    'The 2-D detector ran alongside the session. It publishes only when its '
                     'model loads, and no driving node reads it.',
         }
-    observation_params = ''
     if observation:
-        observation_params = value('observation_params', '') or str(
-            get_package_share_path('uamc_perception') / 'config/observation.yaml')
-        if not Path(observation_params).is_file():
-            raise ValueError(f'observation_params: {observation_params} is not a file')
-        oracle = value('oracle_detections', 'false') == 'true'
-        if course:
-            require_detector_model(detector_params, oracle)
         if oracle:
             settings['oracle'] = True  # replay refuses it as camera evidence (D11)
         settings['observation'] = {
             'enabled': True, 'params_file': observation_params, 'source': 'oracle' if oracle else 'camera',
-            'topics': list(CAMERA_OBSERVATION_TOPICS),
-            'truth_reference_topics': list(truth_config.TRUTH_REFERENCE_TOPICS) if course else [],
-            'note': 'The camera observation node publishes /perception/signs, /perception/signals '
+            'topics': list(ROUTE_OBSERVATION_TOPICS if truth_off else CAMERA_OBSERVATION_TOPICS),
+            'truth_reference_topics': list(truth_config.TRUTH_REFERENCE_TOPICS) if course and not truth_off else [],
+            'note': 'Camera landmarks/signals and LiDAR-primary occupancy; no truth observations.' if truth_off else
+                    'The camera observation node publishes /perception/signs, /perception/signals '
                     'and /perception/objects from the 2-D detector. In a course session the truth '
                     "observer's signs and signals are on the reference topics instead.",
         }
@@ -652,6 +715,7 @@ def assemble(context):
              executable == 'motion_authority' and run_limits is not None else []) +
             ([{'route_hold_give_up_s': run_limits['route_hold_give_up_s']}] if
              executable == 'practice_mission' and run_limits is not None else []) +
+            ([{'route_parking_recheck': True}] if truth_off and executable == 'practice_mission' else []) +
             ([mission_trackers] if executable == 'practice_mission' else []) +
             ([{'parking_bay': parking_bay}] if executable in ('practice_mission', 'motion_authority')
              and parking_bay else []) +
@@ -703,7 +767,10 @@ def assemble(context):
     if observation:
         # Opt-in camera observation node (T8b). A course session also gives it the course and the
         # route, so a confirmed sign or light is bound to the next overlay landmark on it.
-        bind = course_binding(effective, sim_share) if course else {}
+        bind = {**(binding or {}), 'route_observations': truth_off}
+        if truth_off:
+            bind.update(route_id='route',
+                        rear_axle_height=effective.profile['rear_axle_height'])
         children.append(Node(
             package='uamc_perception', executable='observation_node', exec_name='observation_node',
             prefix=owner_prefix, output='screen',
@@ -795,6 +862,8 @@ def generate_launch_description():
                               description='Override Basic intersection permission'),
         DeclareLaunchArgument('basic_bypass_allowed', default_value='', choices=['', 'true', 'false'],
                               description='Override Basic bypass permission'),
+        DeclareLaunchArgument('truth_observer', default_value='true', choices=['true', 'false'],
+                              description='Opt out of truth observations in detector-backed Intermediate'),
         DeclareLaunchArgument('detector', default_value='false', choices=['true', 'false'],
                               description='Sim only: also run the 2-D detector (uamc_perception '
                                           'object_detector, T8a), recording /perception/detections. '
