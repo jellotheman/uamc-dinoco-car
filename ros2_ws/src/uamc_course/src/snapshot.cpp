@@ -341,7 +341,18 @@ std::shared_ptr<const CourseSnapshot> CourseSnapshot::build(GraphData graph, Ove
     }
     if (z.rules.empty()) {problem("overlay.value", what + " has no rules");}
     for (const auto & rule : z.rules) {
-      if (rule.type.empty()) {problem("overlay.value", what + " has a rule with an empty type");}
+      if (rule.type.empty()) {
+        problem("overlay.value", what + " has a rule with an empty type");
+      } else {
+        static const std::set<std::string> known_rules{
+          "conflict_area", "require_clear", "yield_to_circulating", "yield_to_pedestrians",
+          "yield_to_cross_traffic", "lane_use", "pass_static_obstruction", "painted_lane",
+          "speed_limit"};
+        // Organiser fog rules are unconfirmed; visibility is practice metadata with no runtime effect.
+        if (rule.type != "visibility" && known_rules.count(rule.type) == 0) {
+          problem("overlay.unknown_rule", what + " has unknown rule type '" + rule.type + "'");
+        }
+      }
       // A closure has one encoding: `closures`, which the planner reads. A zone rule that says
       // "closed" would be ignored, so it is refused.
       const auto penalty = rule.params.find("penalty");

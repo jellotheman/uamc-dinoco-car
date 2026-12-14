@@ -546,6 +546,21 @@ std::shared_ptr<const CourseSnapshot> square_course(const std::string & zones)
   return CourseSnapshot::build(parse_graphml(xml, "d"), overlay_from(zones));
 }
 
+TEST(OverlayValidation, UnknownRulesAreRejectedEvenAlongsideValidRulesAndOffRoute)
+{
+  for (const auto & rules : {"[{type: speed_limt}]",
+      "[{type: conflict_area}, {type: speed_limt}]"}) {
+    try {
+      square_course(std::string("zones:\n  - {id: unused, kind: k, edges: [3], rules: ") + rules + "}\n");
+      FAIL() << "unknown rule accepted";
+    } catch (const CourseError & error) {
+      EXPECT_TRUE(error.has_code("overlay.unknown_rule"));
+      EXPECT_NE(std::string(error.what()).find("unused"), std::string::npos);
+      EXPECT_NE(std::string(error.what()).find("speed_limt"), std::string::npos);
+    }
+  }
+}
+
 TEST(OverlayValidation, APolygonOnlySpeedZoneLimitsTheEdgesInsideIt)
 {
   // Edge 1's midpoint (0.5, 0) and edge 2's (1, 0.5) are inside; edge 3's (3, 3) is not.
@@ -827,6 +842,7 @@ TEST(OverlayValidation, UnresolvedReferencesAreAllListed)
   EXPECT_TRUE(has_code(issues, "overlay.offset_range"));
   EXPECT_TRUE(has_code(issues, "overlay.unknown_ref"));
   EXPECT_TRUE(has_code(issues, "overlay.discontinuous_movement"));
+  EXPECT_TRUE(has_code(issues, "overlay.unknown_rule"));
   EXPECT_GE(issues.size(), 8U);
 }
 
