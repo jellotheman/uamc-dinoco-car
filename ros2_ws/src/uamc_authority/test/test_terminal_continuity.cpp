@@ -5,6 +5,7 @@
 #include <future>
 #include <optional>
 #include <memory>
+#include <limits>
 #include <string>
 #include <thread>
 
@@ -132,6 +133,7 @@ protected:
   virtual bool activate_run() const {return true;}
   virtual bool auto_setup_phase() const {return true;}
   virtual bool allow_unobserved_stopping_corridor() const {return false;}
+  virtual double run_deadline_s() const {return 0.0;}
   virtual bool qualified_providers() const {return true;}
   virtual std::string signal_provider() const {return "truth_observer";}
   virtual std::string session_environment() const {return "Simulation";}
@@ -151,6 +153,7 @@ protected:
       {"command_timeout_s", command_timeout()}, {"control_period_ms", control_period_ms()},
       {"sensor_timeout_s", sensor_timeout()}, {"use_sim_time", use_sim_clock()},
       {"allow_unobserved_stopping_corridor", allow_unobserved_stopping_corridor()},
+      {"run_deadline_s", run_deadline_s()},
       {"session_environment", session_environment()},
       {"capability_providers.camera_frames", qualified_providers() ? "camera" : "missing"},
       {"capability_providers.route_landmarks", "truth_observer"},
@@ -844,6 +847,60 @@ protected:
     return lowest;
   }
 };
+
+class RouteRunDeadline : public ParkingAuthority
+{
+protected:
+  double run_deadline_s() const override {return 1.0;}
+};
+
+TEST_F(RouteRunDeadline, InvalidDurationIsRejectedByConstruction)
+{
+  for (const double value : {-1.0, 3600.01, std::numeric_limits<double>::infinity(),
+      std::numeric_limits<double>::quiet_NaN()}) {
+    auto options = authority_options_;
+    options.append_parameter_override("run_deadline_s", value);
+    EXPECT_THROW(uamc::make_motion_authority(options), std::invalid_argument);
+  }
+}
+
+TEST_F(RouteRunDeadline, OperatorStopBeforeDeadlineRemainsCancelled)
+{
+  start_run();
+  ASSERT_TRUE(call(Control::Request::STOP).accepted);
+  pump_for(50ms);
+  EXPECT_EQ(status_.revoked_outcome, Outcome::CANCELLED);
+  EXPECT_EQ(status_.revoked_reason, "Operator Stop");
+}
+
+TEST_F(RouteRunDeadline, WaitingArmedDoesNotSpendTheRunBudget)
+{
+  using Progress = uamc_interfaces::msg::RouteProgress;
+  const auto edge = std::to_string(signal_route_->path->edge_offset_of_s(0.0)->first);
+  refresh(); publish_route(Progress::UNINITIALISED, edge); pump_for(70ms);
+  const auto arm = call(Control::Request::ARM, status_.revision);
+  ASSERT_TRUE(arm.accepted) << arm.reason;
+  arm_ = arm.arm_id;
+  const auto end = Clock::now() + 1200ms;
+  do {refresh(); feedback(0.0); publish_route(Progress::UNINITIALISED, edge); pump_for(8ms);} while (Clock::now() < end);
+  EXPECT_TRUE(status_.armed) << status_.reason << ": " << status_.revoked_reason;
+  refresh(); publish_route(Progress::LOCALISED, edge);
+  ASSERT_TRUE(call(Control::Request::REGISTER).accepted);
+  signal_refresh_ = true;
+  hold_for(300ms);
+  EXPECT_TRUE(status_.armed);
+}
+
+TEST_F(RouteRunDeadline, DeadlineFaultsEvenWhileHealthyRouteIsHeld)
+{
+  start_run();
+  hold_for(1300ms);
+  EXPECT_FALSE(status_.armed);
+  EXPECT_FALSE(status_.permitted);
+  EXPECT_EQ(status_.revoked_run_id, "test_run");
+  EXPECT_EQ(status_.revoked_outcome, Outcome::FAULTED);
+  EXPECT_EQ(status_.revoked_reason, "Run deadline expired");
+}
 
 class RouteCameraContinuity : public ParkingAuthority {};
 

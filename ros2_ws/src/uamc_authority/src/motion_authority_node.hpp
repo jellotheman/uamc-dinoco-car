@@ -107,6 +107,7 @@ private:
     std::string backend_session_id;
     bool backend_session_changed{false};
     SteadyClock::time_point deadline{};
+    std::optional<SteadyClock::time_point> run_deadline;
     Sample<TaskState> task_state;
   };
 
@@ -117,6 +118,7 @@ private:
     std::string backend_session_id;
     bool backend_session_changed{false};
     SteadyClock::time_point activated_at{};
+    std::optional<SteadyClock::time_point> run_deadline;
     std::optional<SteadyClock::time_point> unmatched_since;
     std::optional<SteadyClock::time_point> state_unmatched_since;
     std::optional<int64_t> finish_hold_since;
@@ -187,6 +189,7 @@ private:
   bool valid_motion(const Motion & motion) const;
   std::string blocker(int64_t ros_now, bool check_starting) const;
   std::string capability_blocker(int64_t ros_now, bool check_starting) const;
+  bool expire_run_deadline(SteadyClock::time_point wall);
   void tick();
   const ReferenceInput * request_reference(const Request & request) const;
   const PendingRequest * find_request(const Active & active, const Time & stamp) const;
@@ -255,6 +258,7 @@ private:
   double deceleration_{};
   double sensor_timeout_{};
   double command_timeout_{};
+  double run_deadline_s_{};
   double clock_timeout_{};
   double margin_{};
   double standstill_speed_{};

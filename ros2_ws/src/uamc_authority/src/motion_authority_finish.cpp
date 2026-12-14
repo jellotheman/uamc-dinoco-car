@@ -204,6 +204,11 @@ void MotionAuthority::terminal_service(const uamc_interfaces::msg::RunIdentity &
   const std::string & reason, bool complete, Reply & reply)
 {
   if (current_session(identity.session_id, reply)) {
+    if (complete && matches_run_identity(identity) && expire_run_deadline(SteadyClock::now())) {
+      reply.reason = revoked_reason_;
+      finish_reply(reply);
+      return;
+    }
     const auto evidence = complete ? check_finish_evidence(now().nanoseconds()) : FinishEvidence::Invalid;
     const auto * active = std::get_if<Active>(&phase_);
     if (!active || !matches_run_identity(identity)) {

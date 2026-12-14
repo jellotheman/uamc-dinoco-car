@@ -71,6 +71,7 @@ void MotionAuthority::receive_intent(const Intent & message)
     return;
   }
   const auto wall = SteadyClock::now();
+  if (matches_reservation_identity(message.identity) && expire_run_deadline(wall)) {return;}
   if (auto * reserved = std::get_if<Reserved>(&phase_);
     reserved && matches_reservation_identity(message.identity) && wall < reserved->deadline)
   {
@@ -80,6 +81,7 @@ void MotionAuthority::receive_intent(const Intent & message)
     active.backend_session_id = std::move(reserved->backend_session_id);
     active.backend_session_changed = reserved->backend_session_changed;
     active.activated_at = wall;
+    active.run_deadline = reserved->run_deadline;
     active.task_state = std::move(reserved->task_state);
     phase_ = std::move(active);
     ++revision_;
@@ -383,6 +385,17 @@ std::string MotionAuthority::blocker(int64_t ros_now, bool check_starting) const
   return {};
 }
 
+bool MotionAuthority::expire_run_deadline(SteadyClock::time_point wall)
+{
+  const auto * reserved = std::get_if<Reserved>(&phase_);
+  const auto * active = std::get_if<Active>(&phase_);
+  const auto deadline = reserved ? reserved->run_deadline : active ? active->run_deadline : std::nullopt;
+  if (!deadline || wall < *deadline) {return false;}
+  revoke(Outcome::FAULTED, "Run deadline expired");
+  output(0.0, 0.0, revoked_reason_);
+  return true;
+}
+
 void MotionAuthority::tick()
 {
   const auto wall = SteadyClock::now();
@@ -403,6 +416,7 @@ void MotionAuthority::tick()
   {
     revoke(Outcome::FAULTED, blocked.empty() ? "Simulator backend session changed" : blocked);
   }
+  if (expire_run_deadline(wall)) {return;}
   if (const auto * reserved = std::get_if<Reserved>(&phase_);
     reserved && wall >= reserved->deadline)
   {

@@ -26,6 +26,10 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
   deceleration_ = declare_parameter("max_deceleration", 1.0);
   sensor_timeout_ = declare_parameter("sensor_timeout_s", 0.35);
   command_timeout_ = declare_parameter("command_timeout_s", 0.2);
+  run_deadline_s_ = declare_parameter("run_deadline_s", 0.0);
+  if (!std::isfinite(run_deadline_s_) || run_deadline_s_ < 0.0 || run_deadline_s_ > 3600.0) {
+    throw std::invalid_argument("Invalid run_deadline_s");
+  }
   clock_timeout_ = declare_parameter("clock_timeout_s", 0.2);
   margin_ = declare_parameter("stop_margin_m", 0.12);
   standstill_speed_ = declare_parameter("standstill_speed_mps", 0.015);
@@ -508,8 +512,10 @@ void MotionAuthority::register_service(const uamc_interfaces::msg::RunIdentity &
       reserved.run_id = identity.run_id;
       reserved.backend_session_id = std::move(armed->backend_session_id);
       reserved.backend_session_changed = armed->backend_session_changed;
-      reserved.deadline = SteadyClock::now() + std::chrono::duration_cast<SteadyClock::duration>(
+      const auto wall = SteadyClock::now();
+      reserved.deadline = wall + std::chrono::duration_cast<SteadyClock::duration>(
         std::chrono::duration<double>(2.0 * command_timeout_));
+      reserved.run_deadline = run_deadline_at(wall, run_deadline_s_);
       phase_ = std::move(reserved);
       ++revision_;
       reply.accepted = true;
