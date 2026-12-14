@@ -273,11 +273,13 @@ protected:
       camera.finish_distance_m = 0.54;
       course_->publish(camera);
     }
-    Lane lane;
-    lane.path.header.stamp = now;
-    lane.path.header.frame_id = "base_link";
-    lane.valid = true;
-    lane_->publish(lane);
+    if (publish_lane_) {
+      Lane lane;
+      lane.path.header.stamp = now;
+      lane.path.header.frame_id = "base_link";
+      lane.valid = true;
+      lane_->publish(lane);
+    }
     Scan scan;
     scan.header.stamp = now;
     scan.ranges = {1.0};
@@ -506,6 +508,7 @@ protected:
   // Test knobs: the reference source a request names, the epoch number the task state claims
   // whatever the phase did, and whether requests ask for reverse.
   std::string request_source_{"lane_tracker"};
+  bool publish_lane_{true};
   std::optional<std::uint32_t> fixed_epoch_;
   bool reverse_request_{false};
   bool state_allows_reverse_{false};
@@ -615,6 +618,36 @@ protected:
     return lowest;
   }
 };
+
+// B8a: a route task that declares the lane. A lane request is used while the lane is current; with
+// the lane gone the course reference keeps the run armed.
+class LaneSignalAuthority : public ParkingAuthority
+{
+protected:
+  bool signal_task() const override {return true;}
+  bool parking_task() const override {return false;}
+};
+
+TEST_F(LaneSignalAuthority, TheLaneIsUsedWhileCurrentAndTheCourseReferenceCarriesTheRunWithout)
+{
+  start_run();
+  request_source_ = "lane_tracker";
+  authorized_log_.clear();
+  drive_for(150ms, 0.05);
+  EXPECT_TRUE(std::any_of(authorized_log_.begin(), authorized_log_.end(),
+    [](const Authorized & drive) {return drive.command.drive.speed > 0.0;}));
+
+  // The lane goes (longer than the fixture's 0.15 s sensor timeout) and the mission falls back to
+  // the course reference, as it does when the lane is stale: the run stays armed and moves.
+  publish_lane_ = false;
+  request_source_ = "course_reference";
+  drive_for(250ms, 0.05);
+  authorized_log_.clear();
+  drive_for(150ms, 0.05);
+  EXPECT_TRUE(status_.armed) << status_.reason;
+  EXPECT_TRUE(std::any_of(authorized_log_.begin(), authorized_log_.end(),
+    [](const Authorized & drive) {return drive.command.drive.speed > 0.0;}));
+}
 
 TEST_F(ParkingAuthority, ARearRequestIsRefusedWhenTheStateDoesNotAllowReverse)
 {
