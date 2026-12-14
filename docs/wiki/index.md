@@ -116,6 +116,7 @@ prepared on request, use the [handoffs](../development/handoffs/README.md).
   ([montage](assets/s2-montage-red-green-0.5-2.0m.png)) and the
   [operator course view](assets/o1-operator-course-view.png).
 - [2026-12-13 Verified detector training and hold-out](2026-12-13-verified-detector-training.md) records the full-dataset Kaggle run, dataset verification, per-class results and remaining closed-loop checks.
+- [2026-12-14 S-8 estimator replay](2026-12-14-s8-estimator-replay.md) separates camera-path bias from the stop-line re-hold using recorded simulation inputs.
 - [2026-12-13 Sim feedback speed](2026-12-13-sim-feedback-speed.md): where a 4-minute Intermediate run spends its time and the cheaper checks (offline re-score of a recording, matcher replay) that find failures first.
 - [2026-12-13 BFMC reference comparison](2026-12-13-bfmc-reference-comparison.md): how the open-source `simonli357/AD` stack handles the same tasks, and where ours differs.
 - [2026-12-11 T8c offline accuracy on a generated sample hold-out](2026-12-11-t8c-offline-accuracy-sample.md)
