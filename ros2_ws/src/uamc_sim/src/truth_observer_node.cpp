@@ -29,6 +29,7 @@
 #include "uamc_interfaces/msg/sign_observation.hpp"
 #include "uamc_interfaces/msg/zone_observation.hpp"
 #include "uamc_sim/truth_observer.hpp"
+#include "uamc_sim/route_truth.hpp"
 #include "uamc_sim_guard/session_guard.hpp"
 
 namespace
@@ -200,31 +201,6 @@ private:
     }
   }
 
-  // The car's true place on the route (sim only, for scoring a localizer): the observer's own
-  // projection of the true pose onto the route path.
-  void publish_route_truth(const builtin_interfaces::msg::Time & stamp)
-  {
-    const auto & projection = observer_->route_position();
-    if (!projection) {
-      return;
-    }
-    uamc_interfaces::msg::RouteProgress out;
-    out.header.stamp = stamp;
-    out.header.frame_id = "map";
-    out.route_id = "route";
-    out.route_s_m = projection->s;
-    if (const auto edge = route_->edge_offset_of_s(projection->s)) {
-      out.edge_id = std::to_string(edge->first);
-      out.s_m = edge->second;
-    }
-    out.d_valid = out.psi_valid = true;
-    out.d_m = projection->d;
-    out.psi_rad = uamc_assessment::wrap_angle(car_yaw_ - projection->psi);
-    out.status = uamc_interfaces::msg::RouteProgress::LOCALISED;
-    out.reason = "simulator truth";
-    route_truth_->publish(out);
-  }
-
   void tick()
   {
     if (!pose_ || (last_stamp_ && rclcpp::Time(pose_->header.stamp) <= *last_stamp_)) {
@@ -235,9 +211,10 @@ private:
     const uamc_sim::Pose2 car{pose_->pose.position.x, pose_->pose.position.y,
       uamc_assessment::yaw_from_quaternion(q.x, q.y, q.z, q.w)};
     const auto seen = observer_->observe(car, rclcpp::Time(pose_->header.stamp).seconds());
-    car_yaw_ = car.yaw;
-    publish_route_truth(pose_->header.stamp);
     const auto stamp = pose_->header.stamp;
+    if (const auto & projection = observer_->route_position()) {
+      route_truth_->publish(uamc_sim::route_truth_message(*route_, *projection, stamp, car.yaw));
+    }
     const auto & config = observer_->config();
 
     SignObservation signs;
@@ -365,7 +342,6 @@ private:
   rclcpp::Publisher<LandmarkEvent>::SharedPtr landmarks_;
   rclcpp::Publisher<uamc_interfaces::msg::RouteProgress>::SharedPtr route_truth_;
   std::shared_ptr<const uamc_course::ArcLengthPath> route_;
-  double car_yaw_ = 0.0;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
   rclcpp::Subscription<SignalObservation>::SharedPtr truth_sub_;
   rclcpp::TimerBase::SharedPtr tick_timer_;

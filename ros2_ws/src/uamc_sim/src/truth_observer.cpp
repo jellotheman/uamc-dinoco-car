@@ -1,4 +1,5 @@
 #include "uamc_sim/truth_observer.hpp"
+#include "uamc_sim/route_truth.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -321,14 +322,7 @@ void TruthObserver::begin_visibility_epoch()
 Observations TruthObserver::observe(const Pose2 & car, double time_s)
 {
   Observations out;
-  if (scene_.route) {
-    auto projection = scene_.route->project(
-      car.x, car.y, position_ ? position_->s - 0.5 : 0.0, position_ ? position_->s + 1.0 : 3.0);
-    if (projection.distance > 1.0) {
-      projection = scene_.route->project(car.x, car.y);
-    }
-    position_ = projection;
-  }
+  if (scene_.route) {track_route_truth(*scene_.route, car.x, car.y, position_);}
   const CameraModel & camera = scene_.camera;
 
   for (const auto & sign : scene_.signs) {
