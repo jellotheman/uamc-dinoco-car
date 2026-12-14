@@ -240,7 +240,9 @@ std::vector<rclcpp::Parameter> mission_overrides(bool signal)
     {"overlay_file", std::string(UAMC_COURSE_DATA_DIR) + "/practice_intermediate_section_overlay.yaml"},
     {"route_start_id", "start_route"}, {"route_via", std::vector<std::string>{"318", "333"}},
     {"route_to", "227"}, {"route_min_radius_m", 0.411}, {"route_spacing_m", 0.05},
-    {"crosswalk_release_window_m", 1.5}, {"route_margin_m", 0.15}};
+    {"crosswalk_release_window_m", 1.5}, {"route_margin_m", 0.15},
+    {"route_lane_max_age_s", 0.10}, {"route_lane_entry_margin_m", 0.20},
+    {"route_lane_exit_margin_m", 0.50}};
 }
 
 class PracticeMissionRun : public testing::Test

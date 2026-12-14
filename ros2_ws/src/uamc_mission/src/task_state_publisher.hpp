@@ -56,9 +56,11 @@ public:
   // A run was admitted: the epoch count starts over.
   void start();
   // One tick's state and its decision record. Sets the header, task, course revision and epoch.
+  // `reference_reason`: why this source steers (a route task with lane spans, B8); appended to the
+  // decision record's reason in parentheses. Empty: the record's reason is the state's, as before.
   void publish(
     const rclcpp::Time & time, State state, const ArbiterResult & arbiter,
-    uamc::task::Source reference_source);
+    uamc::task::Source reference_source, const std::string & reference_reason = "");
   // An active tick that decided nothing yet (the tracker is not ready): the record only, from a
   // `run` proposal carrying `reason`, so every active tick is recorded. `fault` marks the one
   // that ends the run. The epoch is the current one; the state is not published, as before.
