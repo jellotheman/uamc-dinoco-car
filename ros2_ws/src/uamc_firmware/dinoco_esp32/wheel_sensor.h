@@ -10,7 +10,9 @@ namespace dinoco {
 class WheelSensor {
  public:
   static constexpr int64_t kPeriodUs = 10000;
-  static constexpr int64_t kMaxGapUs = 3 * kPeriodUs;
+  // Dinoco saw 30–42 ms loop gaps on 2026-12-14. Half a turn is
+  // 2048 / 18432 = 0.111 m: 653 ms at 0.17 m/s, 111 ms at 1 m/s.
+  static constexpr int64_t kMaxGapUs = 10 * kPeriodUs;
   static constexpr uint8_t kStatusAngleReg = 0x0B;
 
   enum class State { uninitialized, fault, tracking };

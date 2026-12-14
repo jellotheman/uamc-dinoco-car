@@ -163,7 +163,7 @@ W1,seq,sample_us,state,magnet_status,raw_counts,delta_counts,crc
   Status holds the AS5600 magnet bits `MD/ML/MH` (bits 5/4/3). States are
   `E` for a failed transaction (status and angle are -1), `M` for missing,
   weak or strong magnet, `B` for a new baseline, and `V` for a usable delta.
-  Only `V` supplies a delta. A gap over 30 ms, an ambiguous half-turn, an
+  Only `V` supplies a delta. A gap over 100 ms, an ambiguous half-turn, an
   invalid magnetic field, or I2C failure breaks continuity. Accurate
   unwrapping requires less than half a shaft rotation between usable
   samples. Check the maximum installed shaft speed against this limit.
