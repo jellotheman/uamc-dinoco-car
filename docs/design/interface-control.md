@@ -108,8 +108,12 @@ standstill check, which this filter cannot supply. As of 2026-12-11 (Increment
 publishes `RouteProgress` and the `map` to `odom` transform from
 `/odometry/filtered` and landmark events, holds the transform between landmark
 snaps, and starts a run at the task's declared start pose on Arm. Its lateral
-offset and heading error need a lane measurement on the car and are not valid
-otherwise; the bounds are provisional until the car loop (C4).
+offset and heading error (`d`, `psi`) come from the start, a line-like snap or,
+for a task that declares the lane, the lane camera on the route's lane spans
+(B8b, S-8); `s` is corrected by landmarks only. The matcher refuses a route
+whose longest stretch without a landmark pass exceeds `dead_reckoning_after_m`
+(S-23); in a run, dead reckoning still faults. The bounds are provisional until
+the car loop (C4).
 `TaskState` starts a new epoch whenever its handler changes as well as its phase or hold
 (T12: a route task hands over between handlers in phase 0). The matcher reads a landmark line's
 yaw against the route, not against the line, so a line drawn off square to the route does not tilt
@@ -128,6 +132,10 @@ its identity, relative geometry and availability. A healthy source may
 report uncertainty, such as an occluded crossing. Mission can hold for
 that condition. Loss of a source required for motion invokes the authority
 fault path.
+
+Route handlers may use the camera's stop-line distance only with the mission
+parameter `route_camera_stop_lines` (B8b, S-22), which is off pending the
+stop-bar answer (D10) and a perception producer for the course bars.
 
 For moving traffic, supply relative position, observed motion or its
 availability, uncertainty, and the time basis and usable horizon of any

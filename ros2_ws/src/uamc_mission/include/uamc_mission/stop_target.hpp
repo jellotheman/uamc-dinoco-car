@@ -9,6 +9,7 @@
 #include "uamc_course/overlay.hpp"
 #include "uamc_course/reference.hpp"
 #include "uamc_course/snapshot.hpp"
+#include "uamc_mission/route_evidence.hpp"
 #include "uamc_mission/rule_handler.hpp"
 
 namespace uamc
@@ -87,11 +88,20 @@ struct StopTargetLimits
   double camera_agreement_m{0.30};
   // Subtracted from a route-only distance (provisional: a few route-position sigmas of the matcher).
   double route_margin_m{0.15};
+  // Route handlers use the camera's stop-line distance (S-22). Off until the stop-bar answer (D10)
+  // and a perception producer for the course bars; Basic's handlers do not read it.
+  bool route_camera_lines{false};
 };
 
 StopTarget decide_stop_target(
   std::optional<double> camera_distance_m, const std::optional<ExpectedStop> & expected,
   const HandlerInput & input, const StopTargetLimits & limits);
+
+// The camera stop-line distance a route handler may use: the evidence's, when the switch is on
+// and it is no older than `timeout_ns`; otherwise none.
+std::optional<double> route_camera_line(
+  const RouteEvidence & evidence, const HandlerInput & input, const StopTargetLimits & limits,
+  std::int64_t timeout_ns);
 
 // Whether a sign the camera confirmed says the same as the overlay's rule for the approach.
 enum class SignCheck {Agrees, Mismatch, NotARuleSign};

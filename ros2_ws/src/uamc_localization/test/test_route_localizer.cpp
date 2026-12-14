@@ -233,6 +233,80 @@ TEST_F(LocalizerTest, LandmarkIndexPlacesEveryLandmarkOnEachPassOfItsEdge)
   EXPECT_EQ(index.find("nope"), nullptr);
 }
 
+TEST_F(LocalizerTest, TheLongestLandmarkGapIsBoundedByPassesOrTheRouteEnds)
+{
+  const LandmarkIndex index(*course, *one_lap);
+  const auto gap = longest_landmark_gap(index, one_lap->length());
+  std::vector<double> bounds{0.0, one_lap->length()};
+  for (const auto & [id, entry] : index.entries()) {
+    bounds.insert(bounds.end(), entry.s_m.begin(), entry.s_m.end());
+  }
+  std::sort(bounds.begin(), bounds.end());
+  double longest = 0.0;
+  for (std::size_t i = 1; i < bounds.size(); ++i) {longest = std::max(longest, bounds[i] - bounds[i - 1]);}
+  EXPECT_NEAR(gap.length_m(), longest, 1e-9);
+  for (const double s : bounds) {
+    EXPECT_FALSE(s > gap.from_s_m + 1e-9 && s < gap.to_s_m - 1e-9) << s;
+  }
+}
+
+TEST(LaneOffsetFromPoints, AStraightLaneGivesTheCarsOffsetAndHeading)
+{
+  // The lane centre passes 0.05 m to the car's right at the axle and turns 0.1 rad left.
+  const double b = std::tan(0.1);
+  std::vector<std::pair<double, double>> points;
+  for (double x = 0.25; x <= 0.75 + 1e-9; x += 0.05) {points.push_back({x, -0.05 + b * x});}
+  const auto lane = lane_offset_from_points(points, 7);
+  ASSERT_TRUE(lane);
+  EXPECT_EQ(lane->stamp_ns, 7);
+  EXPECT_NEAR(lane->d_m, 0.05 * std::cos(0.1), 1e-9);
+  EXPECT_NEAR(lane->psi_rad, -0.1, 1e-9);
+  EXPECT_FALSE(lane_offset_from_points({{0.3, 0.0}, {0.4, 0.0}, {0.5, 0.0}, {0.6, 0.0}}, 7));
+}
+
+TEST_F(LocalizerTest, ALaneOffsetOnASpanSetsTheOffsetAndMovesMapToOdomSideways)
+{
+  RouteLocalizer localizer(course, one_lap);
+  localizer.set_lane_spans({{"z_lane", 0.0, 6.0}});
+  ASSERT_EQ(localizer.start(*course->find_start("start")), "");
+  const std::int64_t t = 1'000'000'000;
+  localizer.update_odometry({t, 0.0, 0.0, 0.0});
+  localizer.update_odometry({t + 1'000'000'000, 2.0, 0.0, 0.0});
+  ASSERT_FALSE(localizer.progress().d_valid);  // lapsed after 1 m of travel
+  ASSERT_TRUE(localizer.observe_lane({t + 1'000'000'000, 0.05, 0.0}));
+  const auto progress = localizer.progress();
+  EXPECT_TRUE(progress.d_valid);
+  EXPECT_NEAR(progress.d_m, 0.05, 1e-9);
+  EXPECT_NEAR(progress.route_s_m, 2.0, 1e-6);
+  // The car is 0.05 m left of the route while odometry says it is on it: map <- odom moves left.
+  ASSERT_TRUE(localizer.target_map_from_odom());
+  EXPECT_NEAR(localizer.target_map_from_odom()->y, 0.05, 1e-6);
+  EXPECT_NEAR(localizer.target_map_from_odom()->x, 0.0, 1e-6);
+}
+
+TEST_F(LocalizerTest, ALaneOffsetOffASpanOutOfBoundsStaleOrTooSoonIsNotUsed)
+{
+  RouteLocalizer localizer(course, one_lap);
+  localizer.set_lane_spans({{"z_lane", 0.0, 1.5}});
+  ASSERT_EQ(localizer.start(*course->find_start("start")), "");
+  const std::int64_t t = 1'000'000'000;
+  localizer.update_odometry({t, 0.0, 0.0, 0.0});
+  localizer.update_odometry({t + 100'000'000, 1.0, 0.0, 0.0});
+  EXPECT_FALSE(localizer.observe_lane({t + 100'000'000, 0.20, 0.0}));   // beyond 0.15 m
+  EXPECT_FALSE(localizer.observe_lane({t + 100'000'000, 0.0, 0.40}));   // beyond 0.35 rad
+  EXPECT_FALSE(localizer.observe_lane({t - 200'000'000, 0.05, 0.0}));   // 0.3 s old
+  EXPECT_TRUE(localizer.observe_lane({t + 100'000'000, 0.05, 0.0}));
+  localizer.update_odometry({t + 200'000'000, 1.05, 0.0, 0.0});
+  EXPECT_FALSE(localizer.observe_lane({t + 200'000'000, 0.04, 0.0}));   // 0.05 m since the last
+  localizer.update_odometry({t + 300'000'000, 1.12, 0.0, 0.0});
+  EXPECT_TRUE(localizer.observe_lane({t + 300'000'000, 0.04, 0.0}));
+  localizer.update_odometry({t + 400'000'000, 2.0, 0.0, 0.0});
+  EXPECT_FALSE(localizer.observe_lane({t + 400'000'000, 0.04, 0.0}));   // past the span
+  localizer.set_frozen(true);
+  localizer.set_lane_spans({{"z_lane", 0.0, 6.0}});
+  EXPECT_FALSE(localizer.observe_lane({t + 400'000'000, 0.04, 0.0}));   // frozen
+}
+
 TEST_F(LocalizerTest, AStartOffTheRouteOrFacingTheWrongWayIsRefused)
 {
   RouteLocalizer localizer(course, one_lap);

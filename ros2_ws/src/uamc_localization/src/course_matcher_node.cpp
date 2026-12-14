@@ -1,11 +1,15 @@
 #include "course_matcher_node.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include "uamc_assessment/angle.hpp"
 #include "uamc_course/course_route.hpp"
+#include "uamc_course/lane_spans.hpp"
 #include "uamc_task/task_definition.hpp"
 
 namespace uamc_localization
@@ -83,6 +87,26 @@ CourseMatcher::CourseMatcher(const rclcpp::NodeOptions & options)
   course_revision_ = course_->revision();
   const auto path = route.path;
   localizer_ = std::make_unique<RouteLocalizer>(course_, path, config);
+  // S-23: a stretch with no landmark longer than the dead-reckoning limit would fault every run.
+  const auto gap = longest_landmark_gap(localizer_->landmarks(), path->length());
+  if (gap.length_m() > config.dead_reckoning_after_m) {
+    char text[200];
+    std::snprintf(text, sizeof(text),
+      "course matcher: route s %.2f to %.2f m (%.2f m) has no landmark; dead_reckoning_after_m is %.1f m",
+      gap.from_s_m, gap.to_s_m, gap.length_m(), config.dead_reckoning_after_m);
+    throw std::runtime_error(text);
+  }
+  // B8, S-8: a task that declares the lane corrects d and psi from it on the route's lane spans.
+  const auto * definition = task.empty() ? nullptr : uamc::task::find_task_named(task);
+  if (definition && definition->has_reference_source(uamc::task::Source::LaneTracker)) {
+    auto spans = uamc_course::lane_spans(*course_, *path);
+    if (!spans.empty()) {
+      localizer_->set_lane_spans(std::move(spans));
+      lane_sub_ = create_subscription<uamc_interfaces::msg::LaneObservation>(
+        "/perception/lane", 5,
+        [this](uamc_interfaces::msg::LaneObservation::ConstSharedPtr m) {on_lane(*m);});
+    }
+  }
   start_problem_ = start_on_arm_ ? "waiting for the run to be armed" : "waiting for odometry";
 
   progress_pub_ = create_publisher<RouteProgress>("/localization/route_progress", 10);
@@ -190,6 +214,21 @@ void CourseMatcher::on_odometry(const nav_msgs::msg::Odometry & message)
     out.transform.rotation.z = std::sin(transform->yaw / 2.0);
     out.transform.rotation.w = std::cos(transform->yaw / 2.0);
     tf_->sendTransform(out);
+  }
+}
+
+void CourseMatcher::on_lane(const uamc_interfaces::msg::LaneObservation & message)
+{
+  if (!message.valid || message.path.header.frame_id != "base_link") {return;}
+  std::vector<std::pair<double, double>> points;
+  for (const auto & pose : message.path.poses) {
+    points.emplace_back(pose.pose.position.x, pose.pose.position.y);
+  }
+  // No publish here: the next odometry publishes the progress and the transform.
+  if (const auto lane = lane_offset_from_points(
+      points, rclcpp::Time(message.path.header.stamp).nanoseconds()))
+  {
+    localizer_->observe_lane(*lane);
   }
 }
 

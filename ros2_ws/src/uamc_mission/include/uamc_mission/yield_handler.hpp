@@ -39,7 +39,7 @@ struct YieldWording
 //     and the stop distance at cruise. Without a window (the roundabout) nothing is kept: every
 //     tick it goes only on a fresh clear view;
 //   - once the front reaches the stop point (the line, or the near edge of a crosswalk it holds
-//     short of) it never holds again, and hands on.
+//     short of) while the handler is not holding, it never holds again, and hands on.
 // With `full_stop` (a stop line, REQ-BASIC-01; T12 rules) the car first comes to a full stop at the
 // hold point whatever the zone shows: it holds until the hold engine's hold is in force, goes only on
 // a fresh clear view taken during that hold (the engine then releases after its measured standstill
@@ -76,6 +76,8 @@ private:
   bool released_{false};
   std::int64_t release_stamp_ns_{0};
   bool entered_{false};
+  // The previous proposal held (S-21: a snap while held does not commit entry).
+  bool held_{false};
   bool full_stop_;
   StopTargetLimits limits_;
   // The full stop: when the hold at the hold point began, and whether the engine has released it.

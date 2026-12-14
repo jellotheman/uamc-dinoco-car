@@ -67,7 +67,8 @@ the interface messages.
   through this transform, the car's drawn pose slides over about 0.4 m instead of jumping. This
   was checked in the simulation (`test-sim.sh localize`, odometry error injected); the 0.4 m is a
   simulation-chosen starting value, not measured on the car.
-- **Not done (open).** No lane-tracker input for `d` and `psi` yet; no random-start search
+- **Lane correction (B8, S-8).** A task that declares the lane (B8) corrects `d` and `psi` from the lane camera on the route's lane spans (`observe_lane`); `s` is corrected by landmarks only.
+- **Not done (open).** No random-start search
   (D12's later increment); no second `robot_localization` instance.
 
 ## Node
@@ -86,6 +87,8 @@ ros2 run uamc_localization course_matcher --ros-args -p use_sim_time:=true \
 | `odometry_topic` (`/odometry/filtered`), `publish_tf`, `route_id` | |
 | Estimator bounds | `start_sigma_m`, `odom_scale_sigma`, `gate_sigmas`, `min_gate_m`, `max_gate_m`, `default_ahead_sigma_m`, `beside_lane_sigma_m` (0.25 m added to a sign's or bay's range sigma), `max_sighting_turn_rad`, `lateral_valid_travel_m`, `dead_reckoning_after_m`, `lost_after_rejections` (defaults above, all provisional until C4). The `intermediate` launch sets `dead_reckoning_after_m` to 13 m, because the route's longest stretch without a landmark is 12.2 m; no other task changes it. |
 | `correction_blend_m` (0.4) | Odometry travel over which `map` to `odom` blends to an accepted snap (D3). 0 steps it. Provisional until C4. |
+
+At start the matcher refuses a route whose longest stretch without a landmark pass exceeds `dead_reckoning_after_m`, naming the stretch (S-23). In a run, DEAD_RECKONING still faults; the car does not continue on the lane alone.
 
 | Topic | Type | |
 | --- | --- | --- |

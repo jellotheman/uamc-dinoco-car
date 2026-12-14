@@ -13,6 +13,16 @@ constexpr double BEHIND_TOLERANCE_M = 0.05;
 constexpr double CROSSWALK_TOLERANCE_M = 1e-6;
 }  // namespace
 
+std::optional<double> route_camera_line(
+  const RouteEvidence & evidence, const HandlerInput & input, const StopTargetLimits & limits,
+  std::int64_t timeout_ns)
+{
+  if (!limits.route_camera_lines || !evidence.stop_line_m) {return std::nullopt;}
+  const auto stamp = evidence.stop_line_stamp_ns;
+  if (stamp <= 0 || stamp > input.now_ns || input.now_ns - stamp > timeout_ns) {return std::nullopt;}
+  return evidence.stop_line_m;
+}
+
 std::optional<ExpectedStop> expected_stop_ahead(
   const uamc_course::CourseSnapshot & course, const uamc_course::ArcLengthPath & path,
   const std::string & line_id, double from_s_m)

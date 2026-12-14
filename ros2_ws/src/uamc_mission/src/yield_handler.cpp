@@ -10,10 +10,11 @@ Proposal YieldHandler::propose(const HandlerInput & input, const RouteEvidence &
     std::isfinite(input.along_track_m);
   // Entered once the front passes the stop point (Q-2, review 7.2): a stop line held short of a
   // crosswalk does not stop the car on that crosswalk. Without one the stop point is the line.
-  if (route_valid && input.along_track_m + footprint_front_m_ >= line_.hold_s_m()) {
+  if (route_valid && !held_ && input.along_track_m + footprint_front_m_ >= line_.hold_s_m()) {
     entered_ = true;
   }
-  const auto target = decide_stop_target(std::nullopt, line_, input, limits_);
+  const auto target = decide_stop_target(
+    route_camera_line(evidence, input, limits_, evidence_timeout_ns_), line_, input, limits_);
   const auto zone = evidence.zone(zone_id_);
   const bool fresh = zone.stamp_ns > 0 && zone.stamp_ns <= input.now_ns &&
     input.now_ns - zone.stamp_ns <= evidence_timeout_ns_;
@@ -61,6 +62,7 @@ Proposal YieldHandler::propose(const HandlerInput & input, const RouteEvidence &
     proposal.speed_cap_mps = cruise_mps_;
     proposal.narrative = wording_.going;
   }
+  held_ = proposal.hold == HoldDirective::Wait;
   return proposal;
 }
 }  // namespace uamc

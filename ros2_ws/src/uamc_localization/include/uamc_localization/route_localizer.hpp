@@ -6,8 +6,10 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "uamc_course/lane_spans.hpp"
 #include "uamc_course/reference.hpp"
 #include "uamc_course/snapshot.hpp"
 
@@ -51,7 +53,27 @@ struct LocalizerConfig
   /// travel (D3: 0.3 to 0.5 m). 0 steps it at the snap. Only the transform is smoothed: the route
   /// estimate (`s`, `d`, `psi`) changes at once.
   double correction_blend_m = 0.4;
+  /// A lane offset is used only up to these bounds, this old against the newest odometry, and at
+  /// most once per `lane_every_m` of travel (B8, sim, provisional).
+  double lane_max_offset_m = 0.15;
+  double lane_max_heading_rad = 0.35;
+  double lane_max_age_s = 0.25;
+  double lane_every_m = 0.10;
 };
+
+/// The car's sideways offset (left positive) and heading error from the lane centre, measured by
+/// the lane camera, at `stamp_ns` (B8, S-8).
+struct LaneOffset
+{
+  std::int64_t stamp_ns = 0;
+  double d_m = 0.0;
+  double psi_rad = 0.0;
+};
+
+/// The lane centre in `base_link` (x forward, y left) as a lane offset: a least-squares straight
+/// line through the points with 0 < x <= 0.8 m; empty with fewer than 5 such points.
+std::optional<LaneOffset> lane_offset_from_points(
+  const std::vector<std::pair<double, double>> & points, std::int64_t stamp_ns);
 
 /// Where an overlay landmark lies on the route: every route position where its edge is driven
 /// (a route may use an edge twice), from the path's one landmark-to-`s` mapping. Built once from
@@ -71,10 +93,21 @@ public:
   /// Null if the ID is not an overlay stop line, crosswalk, sign or bay.
   const Entry * find(const std::string & id) const;
   std::size_t size() const {return entries_.size();}
+  const std::map<std::string, Entry> & entries() const {return entries_;}
 
 private:
   std::map<std::string, Entry> entries_;
 };
+
+/// The longest stretch of the route with no landmark pass in it, the route's start and end
+/// counting as its bounds (S-23).
+struct LandmarkGap
+{
+  double from_s_m = 0.0;
+  double to_s_m = 0.0;
+  double length_m() const {return to_s_m - from_s_m;}
+};
+LandmarkGap longest_landmark_gap(const LandmarkIndex & index, double route_length_m);
 
 /// One landmark report, whatever its source (lane image, detector, truth observer). Times are
 /// nanoseconds on the odometry clock.
@@ -185,6 +218,13 @@ public:
   /// Corrections are ignored while frozen (a maneuver such as parking runs bay-relative, T11).
   void set_frozen(bool frozen) {frozen_ = frozen;}
 
+  /// The route runs where a lane offset may be used (B8a `lane_spans`). Empty: never.
+  void set_lane_spans(std::vector<uamc_course::LaneSpan> spans) {lane_spans_ = std::move(spans);}
+  /// Use a lane offset for `d` and `psi` (never `s`): inside a lane span, while Acquiring or
+  /// Localised and not frozen, within the bounds and age, at most once per `lane_every_m`. Sets
+  /// them valid for `lateral_valid_travel_m` and re-anchors `map <- odom` (blended). True when used.
+  bool observe_lane(const LaneOffset & lane);
+
   /// Current state at the latest odometry sample.
   Progress progress() const;
   /// `map` <- `odom`: the slow correction frame (REP-105), the one to publish. Its target is set
@@ -258,6 +298,8 @@ private:
   int rejected_ = 0;
   int consecutive_rejections_ = 0;
   std::string last_reason_;
+  std::vector<uamc_course::LaneSpan> lane_spans_;
+  std::optional<double> lane_travel_at_;  ///< travel at the last used lane offset
   std::deque<HistoryEntry> history_;
   std::vector<SnapRecord> records_;
 };
