@@ -222,7 +222,7 @@ The overhead map draws the real paint under the graph (operator display only).
 | Review 7.2 | B2 |
 | S-1, S-2, S-7, S-34 | B12 (S-7 latency: A4 C5; S-34 also B9 (c), C2) |
 | S-3, S-4, S-5, S-6, S-9 | B11 |
-| S-8, S-21, S-22, S-23 | B8 |
+| S-8, S-21, S-22, S-23 | B8 (S-8 closed by the 2026-12-14 replay diagnosis, T4 stays reverted; S-21 fixed in `f7e1b9c`; S-22 wired, off) |
 | S-10, S-11 | B9 (a) |
 | S-12, S-13 | B5 |
 | S-14 | B2 |
@@ -1213,10 +1213,17 @@ localization code only, not the scorers, and the merged rescore was 22/22.
 `cw_east_road`; T4's lane correction is the B8b change that moves the route
 estimate there, and B8a passed `nominal` without it. With T4 reverted too,
 `nominal`, `crosswalk` and `lane_dropout` pass. Under rule 4 T4 was
-reverted (`e1aed54`). **S-8 is open again** for the next session: rerun the
-two cases with T4 on a branch, compare the estimate against `/sim/route_truth`
-near `cw_east_road` and `sl_ring_318`, and find why a sideways and heading
-correction changes the stop and the ring snap.
+reverted (`e1aed54`). **S-8 closed 2026-12-14 by the offline estimator replay**
+(see the S-21 and S-8 record below, the
+[wiki](../../wiki/2026-12-14-s8-estimator-replay.md) and merge `276dc80`):
+the lane observations themselves are biased (0.045-0.048 m, 0.118-0.133 rad
+RMS on the two spans feeding the failure) and T4 propagated that bias into
+the estimate; with truth substituted at the same stamps the correction math
+is fine. No small fix exists; T4 stays reverted, and how much lane
+observations may be trusted is a user policy decision, to revisit only after
+lane observation quality improves (C4 measures it on the car). The recorded
+`nominal` stop was a `sl_junction_north` re-hold at 0.8 coverage — the
+S-21 fix covers that class.
 
 **New finding (not B8b):** Intermediate `nominal` with `--odom-error
 car_like` is held for good at the roundabout ("Yielding to the ring") even
@@ -1230,10 +1237,12 @@ standing still with an unchanged mission reason, instead of waiting 600 s.
 Two Intermediate sims ran side by side on domains 50 and 51 without trouble
 (7 GB WSL, about 4 GB free).
 
-**Unverified.** The S-8 lane correction's effect on the car (C4); S-22 with the
-switch on; the mission's camera stop-line subscription (no test; the switch is
-off). The `uamc_localization` README says the longest landmark gap is 12.2 m,
-while T2 measures 9.46 m; not reconciled.
+**Unverified.** S-22 with the switch on; the mission's camera stop-line
+subscription (no test; the switch is off). The `uamc_localization` README
+says the longest landmark gap is 12.2 m, while T2 measures 9.46 m; not
+reconciled. (The S-8 lane correction's effect on the car is closed as
+"stays reverted"; the lane *steering* source of B8a still carries the
+observation bias and stays a known limitation on curves.)
 
 Evidence: `increment-03-evidence/B8b/` (`before/`, `after-T1/` to `after-T5/`,
 `after-merged/`, `sim-*/`). Logs: `~/.local/state/uamc/runs/*B8b*`.
