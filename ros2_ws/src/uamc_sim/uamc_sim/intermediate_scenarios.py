@@ -10,6 +10,7 @@ roundabout and the parking bay, each set by the case through the owners of its o
   stretch (manifest `intermediate.obstruction`), which the car holds short of and passes;
 - `crosswalk`: as nominal, but someone is on the manifest's crosswalk until a sim time (a
   pedestrian who crosses and leaves), so the car holds outside it and then goes;
+- `kerb_pedestrian`: a static doll waits at the kerb; the zone clears on the crosswalk schedule.
 - `red_green`: as nominal, but the light is red when reached and turns green;
 - `bypass_blocked`: as nominal, but a box stands on the lane where the bypass returns (manifest
   `intermediate.return_blocker`). The bypass is refused with its reason, and the probe stops the run (B7);
@@ -18,9 +19,9 @@ roundabout and the parking bay, each set by the case through the owners of its o
 """
 from copy import deepcopy
 
-from uamc_sim import parking_scenarios, signal_scenarios
+from uamc_sim import parking_scenarios, pedestrian_scenarios, signal_scenarios
 
-CASES = ('nominal', 'crosswalk', 'red_green', 'bypass_blocked', 'lane_dropout')
+CASES = ('nominal', 'crosswalk', 'red_green', 'bypass_blocked', 'lane_dropout', 'kerb_pedestrian')
 
 
 def _check(case):
@@ -40,6 +41,10 @@ def manifest_for_case(manifest, snapshot, case):
     if case == 'bypass_blocked':
         blocker = manifest['intermediate']['return_blocker']
         result['route_obstacles'].append({key: deepcopy(blocker[key]) for key in ('name', 'pose', 'size_m')})
+    if case == 'kerb_pedestrian':
+        result = pedestrian_scenarios.manifest_with_pedestrian(
+            result, snapshot, manifest['intermediate']['crosswalk'],
+            left_m=manifest['intermediate']['kerb_pedestrian']['left_m'])
     return result
 
 
@@ -48,7 +53,7 @@ def observer_for_case(parameters, manifest, snapshot, case):
     `crosswalk` case the crosswalk's zone occupied until `crosswalk_clear_s` of sim time."""
     _check(case)
     result = parking_scenarios.observer_for_case(parameters, manifest, 'free')
-    if case == 'crosswalk':
+    if case in ('crosswalk', 'kerb_pedestrian'):
         config = manifest['intermediate']
         zone = next(cw['zone'] for cw in snapshot['crosswalks'] if cw['id'] == config['crosswalk'])
         result['occupied_until_zones'] = [zone]

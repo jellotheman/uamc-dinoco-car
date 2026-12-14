@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,18 @@ inline ZoneEvidence zone_observation(
     }
   }
   return result;
+}
+
+// Basic's reading of one zone (B9, D-5): nothing when the region check did not report it (Basic
+// then leaves its evidence as it is), otherwise the shared reader's coverage. Basic keeps its own
+// stamp (the observation's, also for Unknown), which its task-state join reads.
+inline std::optional<uamc_assessment::Coverage> basic_zone_coverage(
+  const uamc_interfaces::msg::ZoneObservation & zones, const std::string & zone_id)
+{
+  for (const auto & item : zones.zones) {
+    if (item.zone_id == zone_id) {return zone_observation(zones, zone_id).coverage;}
+  }
+  return std::nullopt;
 }
 
 // Resolve exactly one matching movement and one fully observed exit. A missing,

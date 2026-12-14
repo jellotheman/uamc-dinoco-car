@@ -43,4 +43,15 @@ def test_the_truth_zone_of_the_crosswalk_is_occupied_with_the_body(snapshot):
 def test_no_existing_case_places_a_pedestrian(snapshot):
     manifest = load_manifest('intermediate')
     for case in intermediate_scenarios.CASES:
+        if case == 'kerb_pedestrian':
+            continue
         assert 'pedestrians' not in intermediate_scenarios.manifest_for_case(manifest, snapshot, case)
+
+
+def test_a_pedestrian_can_stand_beside_the_lane_centre(snapshot):
+    manifest = load_manifest('intermediate')
+    doll, = pedestrian_scenarios.manifest_with_pedestrian(manifest, snapshot, 'cw_junction_south', left_m=0.26)['pedestrians']
+    assert doll['pose'][0] == pytest.approx(15.04, abs=0.002)
+    assert doll['pose'][1] == pytest.approx(2.715, abs=0.002)
+    with pytest.raises(ValueError):
+        pedestrian_scenarios.manifest_with_pedestrian(manifest, snapshot, 'cw_junction_south', left_m=0.40)

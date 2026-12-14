@@ -133,6 +133,9 @@ report uncertainty, such as an occluded crossing. Mission can hold for
 that condition. Loss of a source required for motion invokes the authority
 fault path.
 
+Route crosswalks stop first under session rule `crosswalk_full_stop`, then go on the release
+window's whole clear view taken in the window or during the stop, with none occupied since (B9, Q-1).
+
 Route handlers may use the camera's stop-line distance only with the mission
 parameter `route_camera_stop_lines` (B8b, S-22), which is off pending the
 stop-bar answer (D10) and a perception producer for the course bars.
@@ -544,7 +547,9 @@ the other topics later, one source at a time, and consumers must not branch on
 the source.
 
 Zone semantics (T12): a zone with someone seen in any covered part is Occupied; Clear needs
-full coverage; the practice overlay's crosswalk zones cover the car's own lane only. Bay
+full coverage; the practice overlay's crosswalk zones cover the crossing kerb to kerb plus a
+provisional 0.125 m kerb strip on each side (B9, S-10). Basic and route tasks use
+`zone_observation` to read zones; Basic keeps its own stamp. Bay
 observations come from the truth observer today (`/perception/bays`, the stand-in for the LiDAR).
 
 One "is the conflict area clear?" message (T8f-c, audit finding 6): `ZoneObservation` on

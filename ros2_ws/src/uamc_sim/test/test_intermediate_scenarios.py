@@ -135,3 +135,16 @@ def test_the_signal_head_is_in_lamp_range_from_the_hold_short_of_the_crosswalk(s
     back = 0.15 + 0.22 + 0.07
     camera = (near['x'] - back * math.cos(line['yaw_rad']), near['y'] - back * math.sin(line['yaw_rad']))
     assert math.hypot(head['x'] - camera[0], head['y'] - camera[1]) <= truth_config.parameters()['signal_range_m'] - 0.1
+
+
+def test_kerb_pedestrian_has_a_doll_and_the_crosswalk_occupancy(snapshot):
+    manifest = load_manifest('intermediate')
+    assert 'kerb_pedestrian' in intermediate_scenarios.CASES
+    routed = intermediate_scenarios.manifest_for_case(manifest, snapshot, 'kerb_pedestrian')
+    doll, = routed['pedestrians']
+    assert doll['pose'][0] == pytest.approx(15.04, abs=0.002)
+    assert doll['pose'][1] == pytest.approx(2.715, abs=0.002)
+    nominal = intermediate_scenarios.manifest_for_case(manifest, snapshot, 'nominal')
+    assert routed['parked_cars'] == nominal['parked_cars']
+    assert routed['route_obstacles'] == nominal['route_obstacles']
+    assert intermediate_scenarios.observer_for_case({}, manifest, snapshot, 'kerb_pedestrian') == intermediate_scenarios.observer_for_case({}, manifest, snapshot, 'crosswalk')

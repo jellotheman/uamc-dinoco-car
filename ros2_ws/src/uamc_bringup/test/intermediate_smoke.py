@@ -9,9 +9,9 @@ from uamc_interfaces.msg import DecisionRecord, RouteProgress
 from practice_smoke import child_pid, stop_from_other_client
 from signal_smoke import SignalProbe, run_smoke, seconds
 
-CASES = ('nominal', 'crosswalk', 'red_green', 'bypass_blocked', 'lane_dropout')
+CASES = ('nominal', 'crosswalk', 'red_green', 'bypass_blocked', 'lane_dropout', 'kerb_pedestrian')
 # The hold each case shows, by the mission phase it holds in (none for nominal).
-HOLD_PHASE = {'crosswalk': 'waiting_crosswalk', 'red_green': 'waiting_signal', 'bypass_blocked': 'wait_bypass'}
+HOLD_PHASE = {'kerb_pedestrian': 'waiting_crosswalk', 'crosswalk': 'waiting_crosswalk', 'red_green': 'waiting_signal', 'bypass_blocked': 'wait_bypass'}
 # How long the hold may take to begin: the obstruction lies about two thirds along the route.
 HOLD_WAIT_S = {'bypass_blocked': 400}
 
@@ -78,7 +78,7 @@ def trial(probe, case, destination, trace):
         probe.await_condition(probe.held, HOLD_WAIT_S.get(case, 60), f'{probe.hold_phase} hold')
         trace['hold_start_s'] = probe.now_s()
         trace['run_id'] = probe.mission.identity.run_id
-        if case == 'crosswalk':
+        if case in ('crosswalk', 'kerb_pedestrian'):
             clear = settings['truth_observer']['parameters']['occupied_until_s']
             if trace['hold_start_s'] > clear - 2.0:
                 raise RuntimeError('Crosswalk hold began too late for the scheduled crossing')

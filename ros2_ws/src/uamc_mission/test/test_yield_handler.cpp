@@ -89,6 +89,39 @@ RouteEvidence zone(Coverage state, std::int64_t stamp = kNow)
 }
 }  // namespace
 
+TEST(YieldHandler, AStoppingCrosswalkStopsAtAClearCrossingThenGoes)
+{
+  YieldHandler h(kCrosswalkYield, {uamc_course::StopRule::Yield, 1.0}, "z_cw", 0.52, 0.16, 0.30, 350'000'000, 1.5, true);
+  EXPECT_EQ(h.propose(at(0.35), zone(Coverage::Clear)).hold, HoldDirective::Wait);
+  auto held = at(0.35, kNow + 50'000'000); held.hold_started_ns = kNow + 20'000'000;
+  EXPECT_EQ(h.propose(held, zone(Coverage::Clear, held.now_ns)).hold, HoldDirective::ReleaseWhenStopped);
+  EXPECT_EQ(h.propose(at(0.36, kNow + 600'000'000), zone(Coverage::Clear, kNow + 600'000'000)).hold, HoldDirective::ReleaseWhenStopped);
+  EXPECT_EQ(h.propose(at(0.71, kNow + 900'000'000), zone(Coverage::Unknown, kNow + 900'000'000)).hold, HoldDirective::ReleaseWhenStopped);
+  EXPECT_TRUE(h.done());
+}
+
+TEST(YieldHandler, AStoppingCrosswalkGoesOnAWholeClearViewFromItsWindow)
+{
+  YieldHandler h(kCrosswalkYield, {uamc_course::StopRule::Yield, 1.0}, "z_cw", 0.52, 0.16, 0.30, 350'000'000, 1.5, true);
+  EXPECT_NE(h.propose(at(-0.5), zone(Coverage::Clear)).hold, HoldDirective::Wait);
+  const auto t = kNow + 5'000'000'000;
+  EXPECT_EQ(h.propose(at(0.35, t), zone(Coverage::Unknown, t)).hold, HoldDirective::Wait);
+  auto held = at(0.35, t + 100'000'000); held.hold_started_ns = t + 50'000'000;
+  EXPECT_EQ(h.propose(held, zone(Coverage::Unknown, held.now_ns)).hold, HoldDirective::ReleaseWhenStopped);
+}
+
+TEST(YieldHandler, AStoppingCrosswalkSeenOccupiedDuringItsStopWaitsForAClearView)
+{
+  YieldHandler h(kCrosswalkYield, {uamc_course::StopRule::Yield, 1.0}, "z_cw", 0.52, 0.16, 0.30, 350'000'000, 1.5, true);
+  EXPECT_NE(h.propose(at(-0.5), zone(Coverage::Clear)).hold, HoldDirective::Wait);
+  auto held = at(0.35, kNow + 1'000'000'000); held.hold_started_ns = kNow + 900'000'000;
+  EXPECT_EQ(h.propose(held, zone(Coverage::Occupied, held.now_ns)).hold, HoldDirective::Wait);
+  held.now_ns = kNow + 2'000'000'000;
+  EXPECT_EQ(h.propose(held, zone(Coverage::Unknown, held.now_ns)).hold, HoldDirective::Wait);
+  held.now_ns = kNow + 3'000'000'000;
+  EXPECT_EQ(h.propose(held, zone(Coverage::Clear, held.now_ns)).hold, HoldDirective::ReleaseWhenStopped);
+}
+
 TEST(YieldHandler, AnOccupiedCrosswalkHoldsTheCarOutsideIt)
 {
   auto handler = crosswalk();

@@ -1421,3 +1421,14 @@ def _with(**changes):
 def test_malformed_route_rules_are_refused(rules):
     with pytest.raises(ValueError):
         validate_route_rules(rules)
+
+
+def test_route_rules_require_a_boolean_crosswalk_full_stop():
+    rules = route_rules()
+    assert validate_route_rules(rules)['crosswalk_full_stop'] is True
+    for value in (1, 'true'):
+        with pytest.raises(ValueError):
+            validate_route_rules({**rules, 'crosswalk_full_stop': value})
+    rules.pop('crosswalk_full_stop')
+    with pytest.raises(ValueError):
+        validate_route_rules(rules)

@@ -764,3 +764,57 @@ TEST(Visibility, RecordedGreenHoldAndEntryKeepTheConfiguredHeadVisible)
   EXPECT_EQ(observer.observe({15.35030, 2.53837, 1.44862}).signal_heads.size(), 1u);
   EXPECT_EQ(observer.observe({15.35030, 2.64000, 1.44862}).signal_heads.size(), 1u);
 }
+
+TEST(Route, TheCrosswalkZonesAreSeenWholeWhereTheCarDecides)
+{
+  // B9 (S-10, Q-1): the widened zones stay whole in view where the car takes its release. The
+  // hold pose is 0.67 m before the near edge; east road also needs views in its release window.
+  const auto course = real_course();
+  const YAML::Node m = manifest();
+  const auto path = uamc_course::plan_route_reference(
+    *course, m["start"].as<std::string>(), m["route"]["via"].as<std::vector<std::string>>(),
+    m["route"]["to"].as<std::string>(), uamc_course::ReferenceConfig{});
+  const auto & overlay = course->overlay();
+  YAML::Node index;
+  for (const auto & s : overlay.signs) {index["signs"][s.id] = YAML::Load("{x: 0, y: 0, yaw: 0}");}
+  for (const auto & s : overlay.signals) {index["signals"][s.id] = YAML::Load("{x: 0, y: 0, yaw: 0}");}
+  for (const auto & s : overlay.stop_lines) {index["stop_lines"][s.id] = YAML::Load("{x: 0, y: 0, yaw: 0}");}
+  for (const auto & s : overlay.crosswalks) {index["crosswalks"][s.id] = YAML::Load("{x: 0, y: 0, yaw: 0}");}
+  for (const auto & s : overlay.parking_bays) {index["parking_bays"][s.id] = YAML::Load("{x: 9.45, y: 0.54, yaw: 3.1416}");}
+  auto config = quiet();
+  config.area_range_m = 2.5;
+  TruthObserver observer(build_scene(*course, index, default_camera(), path, config), config);
+  const auto near_s = [&](const std::string & id) {
+      const auto it = std::find_if(overlay.crosswalks.begin(), overlay.crosswalks.end(),
+        [&](const auto & crosswalk) {return crosswalk.id == id;});
+      return path->s_of_edge_offset(it->edge, it->offset_m).at(0);
+    };
+  const auto coverage_at = [&](const std::string & zone, double axle_s) {
+      const auto p = path->at(axle_s);
+      for (const auto & z : observer.observe({p.x, p.y, p.yaw}).zones) {
+        if (z.zone_id == zone) {return z.coverage;}
+      }
+      return 0.0;
+    };
+  const double junction = near_s("cw_junction_south") - 0.67;
+  for (const double ds : {-0.1, 0.0, 0.1}) {
+    EXPECT_DOUBLE_EQ(coverage_at("z_cw_junction_south", junction + ds), 1.0) << ds;
+  }
+  const double east = near_s("cw_east_road") - 0.67;
+  EXPECT_DOUBLE_EQ(coverage_at("z_cw_east_road", east), 1.0);
+  // At 1.9 m back the widened east zone's coverage is 0.8 (whole before widening).
+  for (const double back : {1.6, 1.7, 1.8}) {
+    EXPECT_DOUBLE_EQ(coverage_at("z_cw_east_road", east - back), 1.0) << back;
+  }
+  const auto zone = std::find_if(overlay.zones.begin(), overlay.zones.end(),
+    [](const auto & z) {return z.id == "z_cw_junction_south";});
+  ASSERT_NE(zone, overlay.zones.end());
+  bool inside = false;
+  const auto & poly = zone->polygon;
+  for (size_t i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
+    if ((poly[i].y > 2.715) != (poly[j].y > 2.715) &&
+      15.04 < (poly[j].x - poly[i].x) * (2.715 - poly[i].y) /
+      (poly[j].y - poly[i].y) + poly[i].x) {inside = !inside;}
+  }
+  EXPECT_TRUE(inside);
+}

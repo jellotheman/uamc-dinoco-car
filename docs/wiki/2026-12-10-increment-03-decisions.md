@@ -544,6 +544,17 @@ Asked on 2026-12-10. Answers go here with their date.
 
 ## Implementation log
 
+- **2026-12-14, B9a crosswalk rule (sim only).** D-5 has one rule: stop at every crosswalk.
+  Basic reads zones through the shared reader (`d9d2022`); crosswalk zones reach a provisional
+  0.125 m past each kerb (`08bc271`); recorded-rule scoring (`cd66e21`) and route full stops
+  (`4d502a0`) follow, with a kerb pedestrian case (`ef4e916`). The route release after the stop
+  uses the window's whole clear view because `cw_east_road` has 0.40 coverage at its truth hold
+  pose (B8a recording; logs `0210-B9-plan-crosswalk-view.log`, `0211-B9-plan-crosswalk-obs.log`,
+  `0211-B9-plan-crosswalk-window2.log`). The strict clear-after-stop reading remains a user
+  question; kerb width remains an officials' question. The doll remains static after clearance;
+  there is no physical crosswalk-zone producer. No physical readiness is established.
+
+
 Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
 
 - **2026-12-10, go-ahead.** The user approved stages S and A ("go wild") while

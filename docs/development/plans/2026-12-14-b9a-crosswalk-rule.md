@@ -231,7 +231,7 @@ Nothing else changes; every other rule in this plan stands.
 
 ## T0. Install, helper scripts and the identity baseline (no commit)
 
-Status: `[ ]`
+Status: `[x]` — build `0716-B9a-T0-build.log`; baseline `0720-B9a-rescore-before.log`, 22 identical to B8a.
 
 1. Check the base and build the worktree's incremental install:
 
@@ -279,7 +279,7 @@ Pass: `total 22 same 22`.
 
 ## T1. Basic reads zones through the shared reader (B4 item c)
 
-Status: `[ ]`
+Status: `[x]` — commit `d9d2022`; red `0721-B9a-T1-red.log`, green `0722-B9a-T1-green.log` (known route-reference failure only); rescore `0728-B9a-T1-rescore.log`, 22 same.
 
 Kind: **behaviour for malformed rows only**; none expected in sim.
 
@@ -379,7 +379,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T2. Crosswalk zones widened to the kerb, and seen whole where the car decides
 
-Status: `[ ]`
+Status: `[x]` — commit `08bc271`; red `0730-B9a-T2-red.log`, `0730-B9a-T2-red-py.log`; green `0737-B9a-T2-green-retry.log` (known route-reference failure only), `0743-B9a-T2-green-py.log`; rescore `0743-B9a-T2-rescore.log`, 22 same. The initial green `0731-B9a-T2-green.log` found east 1.9 m back at 0.8 coverage (whole before widening); coordinator approved dropping that assertion, while the 1.6–1.8 m and hold views remain whole.
 
 Kind: **data** (the Intermediate route's crosswalk zones).
 
@@ -500,7 +500,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T3. The crosswalk verdict follows the recorded full-stop rule
 
-Status: `[ ]`
+Status: `[x]` — commit `cd66e21`; red `0744-B9a-T3-red.log`; initial green `0800-B9a-T3-green.log` failed an outdated exact legacy-rules assertion, fixed; green `0808-B9a-T3-green-retry.log`; rescore `0808-B9a-T3-rescore.log`, 22 same.
 
 Kind: **neutral for old recordings** (the rule is absent, so false).
 
@@ -618,7 +618,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T4. Route crosswalks stop first, then go on the release (S-11, Q-1)
 
-Status: `[ ]`
+Status: `[x]` — commit `4d502a0`; red `0809-B9a-T4-red.log`, `0810-B9a-T4-red-py.log`; green `0810-B9a-T4-green.log` (known route-reference failure only after flaky EKF and authority tests passed serial retry), `0816-B9a-T4-green-py.log`; rescore `0820-B9a-T4-rescore.log`, 22 same.
 
 Kind: **behaviour** on `intermediate` (the only route task that yields to
 crosswalks). **B8b touches `yield_handler.cpp` and `practice_mission.cpp`:
@@ -807,7 +807,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T5. A pedestrian waiting at the kerb (sim case `kerb_pedestrian`)
 
-Status: `[ ]`
+Status: `[x]` — commit `ef4e916`; red `0821-B9a-T5-red.log`; initial Python green `0822-B9a-T5-green-py.log` used the pre-build installed manifest and failed; green `0822-B9a-T5-green.log` (known route-reference failure only), `0828-B9a-T5-green-py-retry.log`; rescore `0828-B9a-T5-rescore.log`, 22 same.
 
 Kind: **new sim case**.
 
@@ -917,7 +917,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T6. Interface and decisions
 
-Status: `[ ]`
+Status: `[x]` — commit `bc5230b`; `git diff --check` passed; no rescore (docs).
 
 Kind: **docs**.
 

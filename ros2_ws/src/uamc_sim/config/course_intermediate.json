@@ -47,6 +47,7 @@
     "dead_reckoning_after_m": 13.0,
     "crosswalk": "cw_junction_south",
     "crosswalk_clear_s": 45.0,
+    "kerb_pedestrian": {"comment": "B9 (S-10): the kerb_pedestrian case's doll, on the own-side pavement beside the manifest's crosswalk, inside its widened zone; the observer keeps the zone occupied until crosswalk_clear_s.", "left_m": 0.26},
     "obstruction": {
       "comment": "The static obstruction of REQ-ROUTE-05 (T12): a thin post like Basic's on the bottom road's straight stretch (overlay zone z_bypass_bottom_road, edges 1272 to 1263), 0.112 m to the left of the lane centre like Basic's in-path post, so the car holds short of it and passes it on the oncoming (right) side. The pose is (x, y, yaw) in course metres; the lane centre there is y 0.93. Every case of the run has it.",
       "stretch": "z_bypass_bottom_road",

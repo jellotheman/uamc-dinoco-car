@@ -12,6 +12,8 @@ opts in by calling both helpers:
 from copy import deepcopy
 import math
 
+KERB_ZONE_HALF_WIDTH_M = 0.30
+
 DOLL_SIZE_M = (0.05, 0.05, 0.25)  # taller than the scan plane (laser_z 0.215 m)
 
 
@@ -23,20 +25,22 @@ def _crosswalk(snapshot, crosswalk_id):
 
 
 def manifest_with_pedestrian(manifest, snapshot, crosswalk_id, name='pedestrian', along_m=None,
-                             size_m=DOLL_SIZE_M):
+                             left_m=0.0, size_m=DOLL_SIZE_M):
     """A copy of the manifest with one more entry in `pedestrians`: a box standing on the lane
-    centre of the crosswalk, `along_m` from its near edge (default: its middle). The world writer
+    centre of the crosswalk, `along_m` from its near edge (default: its middle), `left_m` to the left. The world writer
     draws each entry as a static box with collision."""
     crosswalk = _crosswalk(snapshot, crosswalk_id)
     landmark = next(m for m in snapshot['landmarks'] if m['id'] == crosswalk_id)
     along = crosswalk['length_m'] / 2 if along_m is None else float(along_m)
     if not 0.0 < along < crosswalk['length_m']:
         raise ValueError(f'{along} m is outside crosswalk {crosswalk_id!r}')
+    if abs(left_m) > KERB_ZONE_HALF_WIDTH_M:
+        raise ValueError("outside the crosswalk's zone")
     yaw = landmark['yaw_rad']
     result = deepcopy(manifest)
     result['pedestrians'] = [*result.get('pedestrians', []), {
         'name': name, 'size_m': list(size_m),
-        'pose': [landmark['x'] + along * math.cos(yaw), landmark['y'] + along * math.sin(yaw), yaw]}]
+        'pose': [landmark['x'] + along * math.cos(yaw) - left_m * math.sin(yaw), landmark['y'] + along * math.sin(yaw) + left_m * math.cos(yaw), yaw]}]
     return result
 
 

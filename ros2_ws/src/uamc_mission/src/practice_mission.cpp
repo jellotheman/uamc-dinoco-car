@@ -221,6 +221,8 @@ public:
       route_finish_tolerance_m_ = declare_parameter("route_finish_tolerance_m", 0.20);
       // The route rules come from the session (uamc_bringup/config/route_rules.yaml), no code default.
       crosswalk_release_window_m_ = declare_parameter<double>("crosswalk_release_window_m");
+      // Q-1 (B9): every route crosswalk stops first, from the session rules.
+      crosswalk_full_stop_ = declare_parameter<bool>("crosswalk_full_stop");
       footprint_front_m_ = declare_parameter<double>("footprint_front");
       footprint_rear_m_ = declare_parameter<double>("footprint_rear");
       footprint_half_width_m_ = declare_parameter<double>("footprint_half_width");
@@ -711,7 +713,7 @@ private:
           if (kind == kinds::Crosswalk) {
             const auto & crossing = crosswalk_bindings_.at(route_sequence_[step].binding);
             return std::make_unique<YieldHandler>(kCrosswalkYield, crossing.line, crossing.zone_id,
-              stop_distance_m, cruise, footprint_front_m_, timeout_ns, crosswalk_release_window_m_, false,
+              stop_distance_m, cruise, footprint_front_m_, timeout_ns, crosswalk_release_window_m_, crosswalk_full_stop_,
               stop_target_limits_);
           }
           if (kind == kinds::StopLine) {
@@ -1368,6 +1370,7 @@ private:
   double footprint_half_width_m_{0.0};
   double route_finish_tolerance_m_{0.20};
   double crosswalk_release_window_m_{0.0};
+  bool crosswalk_full_stop_{false};
   StopTargetLimits stop_target_limits_;
   Sample<uamc_interfaces::msg::RouteProgress> route_progress_;
   Sample<uamc_interfaces::msg::SignalObservation> signals_;

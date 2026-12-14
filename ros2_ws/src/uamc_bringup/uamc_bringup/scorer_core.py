@@ -206,7 +206,34 @@ class NotScorable(ValueError):
 
 # The mission's route rules for a recording made before B3b, which does not hold them (the values the
 # mission ran with then; config/route_rules.yaml is their source since).
-LEGACY_ROUTE_RULES = {'crosswalk_release_window_m': 1.5, 'route_bypass_hold_distance_m': 0.5,
+def standstill_runs(truth, speed_limit):
+    """[(first, last)] sample indexes of each stretch where the truth speed, from each sample to the
+    next, stays at or below `speed_limit`: the run starts at the first sample of a still step and ends
+    at the last sample of the last one, so its duration is the true standstill (a window-averaged
+    speed would shorten it, or stretch it over the braking and pulling away)."""
+    runs, begin = [], None
+    for index in range(len(truth) - 1):
+        sample, following = truth[index], truth[index + 1]
+        still = math.dist(sample[1:3], following[1:3]) <= speed_limit * (following[0] - sample[0])
+        if still and begin is None:
+            begin = index
+        elif not still and begin is not None:
+            runs.append((begin, index))
+            begin = None
+    if begin is not None:
+        runs.append((begin, len(truth) - 1))
+    return runs
+
+
+def front_margin(recording, sample, line):
+    """How far the footprint's front is short of the line pose (negative once any corner is past)."""
+    direction = math.cos(line['yaw']), math.sin(line['yaw'])
+    return min((line['x'] - x) * direction[0] + (line['y'] - y) * direction[1]
+               for x, y in car_corners(recording, sample))
+
+
+# B9: crosswalks stop first; older recordings did not.
+LEGACY_ROUTE_RULES = {'crosswalk_full_stop': False, 'crosswalk_release_window_m': 1.5, 'route_bypass_hold_distance_m': 0.5,
                       'route_bypass_offset_m': 0.10, 'route_bypass_length_m': 2.55,
                       'route_bypass_shift_out_end_m': 0.83, 'route_bypass_return_start_m': 1.52,
                       'route_bypass_aligned_lateral_m': 0.06, 'route_margin_m': 0.15}

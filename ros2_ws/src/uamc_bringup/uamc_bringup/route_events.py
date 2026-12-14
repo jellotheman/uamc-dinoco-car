@@ -21,34 +21,9 @@ import math
 
 from uamc_bringup import crosswalk_events, signal_events
 from uamc_bringup.scorer_core import (
-    car_corners, evaluator, min_separation, overlap, point, projection_distance, rectangle, stamp,
+    car_corners, evaluator, front_margin, min_separation, overlap, point, projection_distance, rectangle, stamp,
+    standstill_runs,
     truth_samples, visit_key)
-
-
-def standstill_runs(truth, speed_limit):
-    """[(first, last)] sample indexes of each stretch where the truth speed, from each sample to the
-    next, stays at or below `speed_limit`: the run starts at the first sample of a still step and ends
-    at the last sample of the last one, so its duration is the true standstill (a window-averaged
-    speed would shorten it, or stretch it over the braking and pulling away)."""
-    runs, begin = [], None
-    for index in range(len(truth) - 1):
-        sample, following = truth[index], truth[index + 1]
-        still = math.dist(sample[1:3], following[1:3]) <= speed_limit * (following[0] - sample[0])
-        if still and begin is None:
-            begin = index
-        elif not still and begin is not None:
-            runs.append((begin, index))
-            begin = None
-    if begin is not None:
-        runs.append((begin, len(truth) - 1))
-    return runs
-
-
-def front_margin(recording, sample, line):
-    """How far the footprint's front is short of the line pose (negative once any corner is past)."""
-    direction = math.cos(line['yaw']), math.sin(line['yaw'])
-    return min((line['x'] - x) * direction[0] + (line['y'] - y) * direction[1]
-               for x, y in car_corners(recording, sample))
 
 
 def bus_lane_polygons(snapshot):
