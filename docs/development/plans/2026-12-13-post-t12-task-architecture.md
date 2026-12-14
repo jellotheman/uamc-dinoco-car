@@ -227,7 +227,7 @@ The overhead map draws the real paint under the graph (operator display only).
 | S-10, S-11 | B9 (a) (done in sim; kerb strip provisional) |
 | S-12, S-13 | B5 (S-12 scan hits verified in B9a `kerb_pedestrian`) |
 | S-14 | B2 |
-| S-15, S-24, S-27, S-33, S-38 | B10 |
+| S-15, S-24, S-27, S-33, S-38 | B10: S-15, S-24, S-27 and S-38 closed in sim (`185500d`); S-33 awaits 16 December officials. |
 | S-16, S-29 (guard), S-37 | B7 |
 | S-17, S-19, S-20 | B6 |
 | S-18 | B9 (b) (practice zone verified in sim) |
@@ -1308,3 +1308,29 @@ Combined `1001-B9-sim-intermediate.log`: kerb_pedestrian PASS, 300 s, `never_tou
 **AR5:** nominal bag had 2,183 `/mission/decision_record` messages with the 0.12 m/s `speed_zone` cap over [132.72, 198.18] s: 522 before, 40 during and 1,120 after `sl_bottom_road` holds; 1,045 before, 889 during `bypass`/`verify_lane_return`, 249 after the maneuver. `cap_owner` was `speed_zone` whenever lowest and `bypass` when lower; no mission phase became `speed_zone`. Bottom-road zone is practice data pending the real arena; tolerance is provisional; by user decision authority enforces only global `max_speed`; no speed-sign detector.
 
 **B9c:** merge `460a6e0`; T1–T3 `fd252d0`, `7a8dad9`, `cb87d4c`; ticks `b4cad76`. Approved parallel-execution deviation: targeted `colcon build --packages-up-to uamc_authority` and authority tests instead of `test-ros.sh` (74 authority and 83 launch-setup tests passed); `0958-B9-merged-build.log` built all 14 packages together. Rescore 22/22 identical at T0, T1, T2; merged rescore matched B9b after T4. `1014-B9c-sim-parking.log`: free PASS 50 s, `bay_s2` 0.0397 m / 1.95 degrees; occupied PASS 16 s; uncertain PASS 17 s. `1001-B9-sim-intermediate.log`: nominal and kerb_pedestrian bay finishes accepted, clearances 0.0405 m and 0.0384 m. T2 node tests pin refusal for wrong bay, out of lines, turned, stale TF, broken dwell and missing bay. Authority's own check still uses localisation `map → base_link` shared with mission; independent camera bay-line checking is deferred to B11+, and no physical-car validation was performed.
+
+
+## B10 (GR) run limits and readiness, done 2026-12-14
+
+All results below are **simulation-only**; nothing validates physical readiness and no car tag moves. [B10 plan](2026-12-14-b10-run-limits-and-readiness.md). Run logs are in `~/.local/state/uamc/runs/`.
+
+**Commits.** Plan merge `a664bff` (plan `d1c8744`); implementation merge `185500d`. T1 `499c819` refuses S-38 unknown overlay rules, keeping `visibility` informational-only. T2 `e45af38` adds §5 declared capability providers and S-24 live `/camera/image_raw` freshness of 0.50 s on all route tasks. T3 `4740314` adds S-27 authority's steady-clock run deadline, default 0 (off), cap 3600 s, reason `Run deadline expired`. T4 `9a73570` adds S-15 mission's continuous route-rule hold give-up, default 75 ROS s, cap 3600 s, reason `Hold give-up: <last hold reason>`. T5 `0e5ac49` binds and records `run_limits` and `capability_providers` in launch, with focused smoke assertions. T6 `05e2554` updates interface, decisions and package READMEs. Coordinator-approved test-only follow-up `55ad05b` adds remaining T2–T4 edge cases; focused authority and mission tests passed. Plan ticks `ff9a369`.
+
+**Six user-approved defaults.** B10-C: 0.50 s camera freshness on all route tasks. B10-P: truth allowed only in Simulation; oracle, missing and placeholder providers refuse. B10-F: unknown zone rules refuse; `visibility` is informational-only. B10-D: deadline defaults to 0 (off), steady clock from accepted registration. B10-H: give-up defaults to 75 ROS s on the seven named route-rule waits, with release winning at the boundary. B10-S: S-33 start light stays out pending 16 December officials; S-29 car-bypass guard stays off, subsequently deferred until after car-model training by user decision in B11b Amendment 1 `ab87bc8`.
+
+**Checks.** T5's single integrated `--packages-above` gate `1120-B10-T5-gate.log`: 2,544 tests, 0 errors, 0 failures, 5 skipped; both `route_reference_config_test` and `physical_practice_launch_test` pass on this base. Rescore of all 22 B1 baseline recordings at checkpoints `1044`, `1045`, `1107`, `1131`: 22/22 byte-identical at each.
+
+**After-merge sims and probes**, domain 50, shared merged install `1141-B10-merged-build.log`:
+
+| Run | Result |
+| --- | --- |
+| `1305-B10-sim-quick-ac.log` (AC power) | `qual nominal` PASS, 33 s, clearance 0.210 m; `basic nominal` PASS, 61 s, progress 5.48 m. |
+| `1307-B10-sim-route-healthy-ac.log` (AC power) | `parking free` PASS, 49 s; healthy camera and sim truth providers qualify, normal B9c bay finish. |
+| `1155-B10-sim-no-camera.log` | PASS, 16 s; refuses Ready: `Required capability camera_frames: unqualified provider missing`. |
+| `1155-B10-sim-placeholder.log` | PASS, 18 s; refuses Ready: `Required capability signal_state: unqualified provider oracle`. |
+| `1155-B10-sim-deadline.log`, `run_deadline_s=6` | PASS, 29 s; `outcome=3`, `reason="Run deadline expired"`, `progress_m=0.597`, `neutral_at_revocation=true`, `settled_speed_mps=0.0`. |
+| `1158-B10-sim-give-up-retry.log`, `parking occupied`, `route_hold_give_up_s=6`, `run_deadline_s=0` | PASS, 31 s; `outcome=3`, `result_s=6.33`, `reason="Hold give-up: Bay occupied: not entering"`, `neutral_at_revocation=true`, `settled_speed_mps=0.0`. First attempt `1156` hit the known recorder-discovery flake. |
+
+Earlier battery runs `1146`/`1148`/`1150` hit GPU P4 throttling and approximately 0.18× Gazebo RTF at 8–10 s, tripping the 0.35 s wall-clock scan timeout across qual, basic and parking; clean passes followed immediately on AC power.
+
+**Open / unverified / carried.** B10 route sims still used `truth_observer` for `route_landmarks`, `signal_state`, `conflict_occupancy` and `bay_occupancy` (B11a/B11b replace them with `observation_node`). The late-Complete deadline test checks an already-observed expiry, not the exact service-vs-timer serialization boundary. S-33 start light, the official time limit and intervention interpretation await the 16 December officials. S-29 car-bypass guard remains off, deferred past B11 as above. Physical launch is unchanged; no physical-car validation was performed. Wider integrated coverage remains B14.
