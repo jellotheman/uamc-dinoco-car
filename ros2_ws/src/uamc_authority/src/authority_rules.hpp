@@ -25,6 +25,37 @@ namespace uamc::authority
 {
 using TaskState = uamc_interfaces::msg::TaskState;
 
+// D-8 (B9): the bay finish, judged by authority from its own pose: every corner of the footprint
+// at least `min_clearance_m` inside the bay's lines, and the heading within `max_heading_rad` of the
+// bay's parked heading. The bay pose is its centre; the car pose is the rear axle.
+struct BayArea {double x; double y; double yaw; double length_m; double width_m;};
+struct CarFootprint {double front_m; double rear_m; double half_width_m;};
+
+inline bool bay_pose_proven(
+  double x, double y, double yaw, const BayArea & bay, const CarFootprint & car,
+  double min_clearance_m, double max_heading_rad)
+{
+  for (const double value : {x, y, yaw, bay.x, bay.y, bay.yaw, bay.length_m, bay.width_m,
+      car.front_m, car.rear_m, car.half_width_m, min_clearance_m, max_heading_rad}) {
+    if (!std::isfinite(value)) {return false;}
+  }
+  if (bay.length_m <= 0.0 || bay.width_m <= 0.0) {return false;}
+  const double h = std::remainder(yaw - bay.yaw, 2.0 * std::acos(-1.0));
+  if (std::abs(h) > max_heading_rad) {return false;}
+  const double c = std::cos(bay.yaw), s = std::sin(bay.yaw);
+  const double dx = x - bay.x, dy = y - bay.y;
+  const double u0 = c * dx + s * dy, v0 = -s * dx + c * dy;
+  const double ch = std::cos(h), sh = std::sin(h);
+  for (const double f : {car.front_m, -car.rear_m}) {
+    for (const double w : {car.half_width_m, -car.half_width_m}) {
+      const double u = u0 + ch * f - sh * w, v = v0 + sh * f + ch * w;
+      if (bay.length_m / 2.0 - std::abs(u) < min_clearance_m ||
+        bay.width_m / 2.0 - std::abs(v) < min_clearance_m) {return false;}
+    }
+  }
+  return true;
+}
+
 // Completion needs the matcher's current, post-epoch position near the declared route end.
 // The caller independently validates the route binding and joins its stamp to authority history.
 inline bool route_end_proven(
