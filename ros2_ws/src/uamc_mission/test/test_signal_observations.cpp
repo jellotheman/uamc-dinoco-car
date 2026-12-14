@@ -130,3 +130,44 @@ TEST(SignalObservations, SomeoneSeenInAPartlyObservedZoneIsOccupiedButNothingSee
   zones.zones[0].confidence = 0.0;
   EXPECT_EQ(uamc::zone_observation(zones, "cw").coverage, uamc_assessment::Coverage::Unknown);
 }
+
+namespace
+{
+using uamc_interfaces::msg::ZoneState;
+using uamc_assessment::Coverage;
+ZoneState row(const std::string & id, uint8_t occupancy, float confidence, float coverage)
+{
+  ZoneState result;
+  result.zone_id = id;
+  result.occupancy = occupancy;
+  result.confidence = confidence;
+  result.coverage = coverage;
+  return result;
+}
+uamc_interfaces::msg::ZoneObservation zones_with(std::vector<ZoneState> rows)
+{
+  uamc_interfaces::msg::ZoneObservation result;
+  result.meta.valid = true;
+  result.header.frame_id = "base_link";
+  result.header.stamp.sec = 5;
+  result.zones = std::move(rows);
+  return result;
+}
+}
+
+TEST(BasicZoneCoverage, AnAbsentZoneLeavesBasicsEvidenceAlone)
+{
+  EXPECT_FALSE(uamc::basic_zone_coverage(zones_with({}), "z_cw"));
+}
+TEST(BasicZoneCoverage, TheRegionChecksRowsReadAsTheyAlwaysDid)
+{
+  EXPECT_EQ(uamc::basic_zone_coverage(zones_with({row("z_cw", ZoneState::CLEAR, 1.0F, 1.0F)}), "z_cw"), Coverage::Clear);
+  EXPECT_EQ(uamc::basic_zone_coverage(zones_with({row("z_cw", ZoneState::OCCUPIED, 1.0F, 1.0F)}), "z_cw"), Coverage::Occupied);
+  EXPECT_EQ(uamc::basic_zone_coverage(zones_with({row("z_cw", ZoneState::UNKNOWN, 1.0F, 0.0F)}), "z_cw"), Coverage::Unknown);
+}
+TEST(BasicZoneCoverage, APartlySeenZeroConfidenceOrDuplicatedZoneIsUnknown)
+{
+  EXPECT_EQ(uamc::basic_zone_coverage(zones_with({row("z_cw", ZoneState::CLEAR, 1.0F, 0.5F)}), "z_cw"), Coverage::Unknown);
+  EXPECT_EQ(uamc::basic_zone_coverage(zones_with({row("z_cw", ZoneState::CLEAR, 0.0F, 1.0F)}), "z_cw"), Coverage::Unknown);
+  EXPECT_EQ(uamc::basic_zone_coverage(zones_with({row("z_cw", ZoneState::CLEAR, 1.0F, 1.0F), row("z_cw", ZoneState::CLEAR, 1.0F, 1.0F)}), "z_cw"), Coverage::Unknown);
+}

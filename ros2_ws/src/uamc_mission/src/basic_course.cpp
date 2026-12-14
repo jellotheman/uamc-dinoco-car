@@ -8,6 +8,7 @@
 
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "uamc_interfaces/msg/basic_state_v2.hpp"
+#include "uamc_mission/signal_observations.hpp"
 
 namespace uamc
 {
@@ -314,12 +315,12 @@ bool BasicCourse::collect_occupancy(std::int64_t now_ns, BasicEvidence & evidenc
   }
   const auto * intersection = find_zone(observed, intersection_zone_);
   if (evidence.stop_line_m && (*paired)->stop_line_observed && intersection) {
-    evidence.intersection = static_cast<Coverage>(intersection->occupancy);
+    evidence.intersection = *basic_zone_coverage(observed, intersection_zone_);
     evidence.intersection_stamp_ns = stamp_ns(zones_.stamp);
   }
   const auto * crosswalk = find_zone(observed, crosswalk_zone_);
   if (evidence.crosswalk_m && (*paired)->crosswalk_observed && crosswalk) {
-    evidence.crosswalk = static_cast<Coverage>(crosswalk->occupancy);
+    evidence.crosswalk = *basic_zone_coverage(observed, crosswalk_zone_);
     evidence.crosswalk_stamp_ns = stamp_ns(zones_.stamp);
   }
   return true;
