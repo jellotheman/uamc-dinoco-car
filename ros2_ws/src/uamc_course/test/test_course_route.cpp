@@ -12,6 +12,7 @@
 #include "gtest/gtest.h"
 #include "uamc_course/course_route.hpp"
 #include "uamc_course/lane_spans.hpp"
+#include "uamc_course/speed_spans.hpp"
 
 namespace uamc_course
 {
@@ -115,6 +116,60 @@ RouteSetup intermediate_setup(const std::string & overlay_file)
   setup.reference.min_radius_m = 0.411;
   setup.reference.spacing_m = 0.05;
   return setup;
+}
+
+TEST(SpeedSpans, TheIntermediateRouteDrivesTheRingZoneOnce)
+{
+  const auto route = build_course_route(intermediate_setup(data_path("practice_intermediate_section_overlay.yaml")));
+  const auto spans = speed_spans(*route.course, *route.path);
+  ASSERT_EQ(spans.size(), 1U);
+  EXPECT_EQ(spans[0].zone_id, "z_ring_speed");
+  EXPECT_DOUBLE_EQ(spans[0].speed_mps, 0.5);
+  EXPECT_GT(spans[0].begin_s_m, 8.22);
+  EXPECT_LT(spans[0].end_s_m, 17.68);
+  EXPECT_LT(spans[0].begin_s_m, spans[0].end_s_m);
+}
+
+TEST(SpeedSpans, TheRoundaboutRouteDrivesOneRingEdge)
+{
+  auto setup = intermediate_setup(data_path("practice_intermediate_section_overlay.yaml"));
+  setup.start_id = "start_ring_318"; setup.via = {"318"}; setup.to = "405";
+  const auto route = build_course_route(setup);
+  const auto spans = speed_spans(*route.course, *route.path);
+  ASSERT_EQ(spans.size(), 1U);
+  EXPECT_EQ(spans[0].zone_id, "z_ring_speed");
+  EXPECT_DOUBLE_EQ(spans[0].speed_mps, 0.5);
+}
+
+TEST(SpeedSpans, TheSignalAndParkingRoutesHaveNone)
+{
+  auto setup = intermediate_setup(data_path("practice_intermediate_section_overlay.yaml"));
+  setup.start_id = "start_bays"; setup.via = {}; setup.to = "226";
+  auto route = build_course_route(setup);
+  EXPECT_TRUE(speed_spans(*route.course, *route.path).empty());
+  setup.start_id = "start_route"; setup.via = {"56"}; setup.to = "330";
+  route = build_course_route(setup);
+  EXPECT_TRUE(speed_spans(*route.course, *route.path).empty());
+}
+
+TEST(SpeedSpans, AChangeOfLimitSplitsARun)
+{
+  std::ifstream in(data_path("practice_intermediate_section_overlay.yaml"));
+  std::stringstream text; text << in.rdbuf();
+  auto yaml = text.str();
+  const std::string anchor = "  - id: z_lane_north_road\n";
+  ASSERT_NE(yaml.find(anchor), std::string::npos);
+  yaml.insert(yaml.find(anchor), "  - id: z_lower_speed\n    kind: speed\n    edges: [1371, 1369]\n    rules:\n      - {type: speed_limit, params: {speed_mps: \"0.3\"}}\n");
+  const auto path = std::filesystem::temp_directory_path() / "b9b_speed_overlay.yaml";
+  std::ofstream(path) << yaml;
+  const auto route = build_course_route(intermediate_setup(path.string()));
+  const auto spans = speed_spans(*route.course, *route.path);
+  ASSERT_EQ(spans.size(), 3U);
+  EXPECT_DOUBLE_EQ(spans[0].speed_mps, 0.5);
+  EXPECT_DOUBLE_EQ(spans[1].speed_mps, 0.3);
+  EXPECT_DOUBLE_EQ(spans[2].speed_mps, 0.5);
+  EXPECT_NEAR(spans[0].end_s_m, spans[1].begin_s_m, 1e-6);
+  EXPECT_NEAR(spans[1].end_s_m, spans[2].begin_s_m, 1e-6);
 }
 
 TEST(LaneSpans, TheIntermediateRouteHasThreePaintedRunsOutsideJunctionsRingAndBays)
