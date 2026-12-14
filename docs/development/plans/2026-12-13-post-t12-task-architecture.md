@@ -1150,3 +1150,90 @@ until B12.
 
 Evidence: `increment-03-evidence/B8a/` (`before/`, `after-T1/` to `after-T6/`,
 `after-merged/`, `sim-*/`). Logs: `~/.local/state/uamc/runs/*B8a*`.
+
+## B8b (GL, second half) route estimate and latches, done 2026-12-14 (T1 and T4 reverted)
+
+Merged as `98169fd`; task plan
+[2026-12-14-b8b-route-estimate-and-latches.md](2026-12-14-b8b-route-estimate-and-latches.md).
+Each ticket its own commit:
+
+- T1 (`6e626d8`, S-21): the yield handler commits entry only if its previous
+  proposal was not a hold. **Reverted in `7db8796`** (see below).
+- T2 (`d751654`, S-23): the matcher refuses at start a route whose longest
+  stretch without a landmark exceeds `dead_reckoning_after_m`, naming it
+  (Intermediate: 8.22 to 17.68 m, 9.46 m against 13 m). Dead reckoning in a
+  run still faults.
+- T3 (`3b9a4c1`) and T4 (`71a3454`, S-8): the localizer takes the lane's
+  sideways offset and heading (never the position along the route) on lane
+  spans, with bounds, an age limit and a rate limit, for tasks that declare the
+  lane; the launch passes `task` to the matcher. **T4 reverted in `e1aed54`**
+  (see below); T3's localizer function stays, unused.
+- T5 (`6a33494`, S-22): the camera stop-line distance is wired to the yield and
+  signal handlers behind `route_camera_stop_lines`, off in every launch, until
+  the officials answer on traffic side and stop bars.
+- T6 (`ff0adc4`): interface docs. Plan ticks `f594228`.
+
+**T1 failure and revert.** Both Intermediate `nominal` runs (plain and
+`--odom-error car_like`) were held for good at `sl_junction_north`, "Stopped at
+the stop line; waiting for the junction to clear". From the recording: the car
+made its full stop at route s 17.02 m, released, and drove on; with T1's latch
+it was not counted as entered while moving, so at s 17.33 m it was held again,
+where the camera sees 0.8 of `z_junction_north_conflict` and the zone can never
+read clear. B8a's run made the same stop at 17.01 m and was entered within a
+second. The other B8b cases passed. Under rule 4 the T1 commit was reverted on
+`increment-3` (`7db8796`, keeping T5's camera test). **S-21 is open again** as a
+`diagnosing-bugs` ticket for the next session: why `entered_` stayed false
+after the release (a likely lead: `held_` records the handler's own last
+proposal, and the release and the crossing of the hold point fall on the same
+ticks), and a fix with a unit case for "full stop, release, drive past the hold
+point, never held again".
+
+| Check | Result |
+| --- | --- |
+| Tests written first (T1 to T5) | Failed before each edit. |
+| Rescore of the 22 B1 recordings (branch after T1 to T5; merged) | 22/22 byte-identical every time. |
+| `test-ros.sh --incremental --packages-above uamc_localization uamc_mission` (merged) | 1720 tests; only the known `route_reference_config_test` red. |
+| `localize` | Pass. |
+| `roundabout --cases empty,wait` | Both pass. |
+| `signal --cases green,red_green` | Both pass. |
+| `quick` (`qual nominal`, `basic nominal`) | Both pass. |
+| `intermediate --cases nominal,lane_dropout,crosswalk` (with T1) | `nominal` held for good at `sl_junction_north` (above). |
+| `intermediate --cases nominal --odom-error car_like` (with T1) | Same failure. |
+| `test-ros.sh --incremental --packages-above uamc_mission` (T1 reverted) | 1675 tests; only the known red. |
+| `intermediate --cases nominal,lane_dropout,crosswalk` (T1 reverted) | `nominal` drove the whole route but failed scoring: `cw_east_road` `no_standstill_before_entry` false (a stop before that crosswalk with everything clear). The run stops at the first failure, so the other two did not run. |
+| `intermediate --cases nominal --odom-error car_like` (T1 reverted) | Held for good at the roundabout, "Yielding to the ring", with no `sl_ring_318` snap. B8a never ran this case, so it may predate B8b. |
+| `test-ros.sh --incremental --packages-above uamc_localization` (T1 and T4 reverted) | 1359 tests; only the known red. |
+| `intermediate --cases nominal,crosswalk,lane_dropout` (T1 and T4 reverted) | All pass (244 s, 288 s, and `lane_dropout`). |
+| `intermediate --cases nominal --odom-error car_like` (T1 and T4 reverted, twice: domain 51 alongside, and domain 50) | Held at the roundabout both times, "Yielding to the ring" (ended by the new 90 s stall check). |
+
+Rescore after the reverts: not rerun; the reverts change mission and
+localization code only, not the scorers, and the merged rescore was 22/22.
+
+**T4 failure and revert.** With T1 reverted, `nominal` stopped before
+`cw_east_road`; T4's lane correction is the B8b change that moves the route
+estimate there, and B8a passed `nominal` without it. With T4 reverted too,
+`nominal`, `crosswalk` and `lane_dropout` pass. Under rule 4 T4 was
+reverted (`e1aed54`). **S-8 is open again** for the next session: rerun the
+two cases with T4 on a branch, compare the estimate against `/sim/route_truth`
+near `cw_east_road` and `sl_ring_318`, and find why a sideways and heading
+correction changes the stop and the ring snap.
+
+**New finding (not B8b):** Intermediate `nominal` with `--odom-error
+car_like` is held for good at the roundabout ("Yielding to the ring") even
+with T1 and T4 reverted. That case had never run on Intermediate before B8b
+(only `localize` used the odometry error), so there is no earlier result:
+the next session runs it at `f24b6d3` (B8a) and earlier to find where it
+starts, with a `diagnosing-bugs` ticket.
+
+**Speed-up added (`d145131`):** the Intermediate probe gives up after 90 s
+standing still with an unchanged mission reason, instead of waiting 600 s.
+Two Intermediate sims ran side by side on domains 50 and 51 without trouble
+(7 GB WSL, about 4 GB free).
+
+**Unverified.** The S-8 lane correction's effect on the car (C4); S-22 with the
+switch on; the mission's camera stop-line subscription (no test; the switch is
+off). The `uamc_localization` README says the longest landmark gap is 12.2 m,
+while T2 measures 9.46 m; not reconciled.
+
+Evidence: `increment-03-evidence/B8b/` (`before/`, `after-T1/` to `after-T5/`,
+`after-merged/`, `sim-*/`). Logs: `~/.local/state/uamc/runs/*B8b*`.
