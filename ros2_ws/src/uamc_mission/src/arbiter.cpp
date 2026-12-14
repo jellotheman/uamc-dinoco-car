@@ -46,6 +46,7 @@ ArbiterResult arbitrate(
 
   const Proposal * hold_winner = nullptr;
   const Proposal * cap_winner = nullptr;
+  const Proposal * narrating_cap = nullptr;
   const Proposal * path_winner = nullptr;
   for (const auto & proposal : proposals) {
     result.restart_standstill = result.restart_standstill || proposal.restart_standstill;
@@ -57,6 +58,11 @@ ArbiterResult arbitrate(
       (!cap_winner || *proposal.speed_cap_mps < *cap_winner->speed_cap_mps))
     {
       cap_winner = &proposal;
+    }
+    if (proposal.narrates && proposal.speed_cap_mps && std::isfinite(*proposal.speed_cap_mps) &&
+      (!narrating_cap || *proposal.speed_cap_mps < *narrating_cap->speed_cap_mps))
+    {
+      narrating_cap = &proposal;
     }
     if (proposal.owns_path) {
       if (proposal.kind != HandlerKind::Maneuver) {
@@ -93,8 +99,13 @@ ArbiterResult arbitrate(
     result.reverse = path_winner->reverse;
   }
 
-  const Proposal * narrator = hold_winner ? hold_winner : cap_winner ? cap_winner :
-    path_winner ? path_winner : proposals.empty() ? nullptr : &proposals.front();
+  const Proposal * first_narrating = nullptr;
+  for (const auto & proposal : proposals) {
+    if (proposal.narrates) {first_narrating = &proposal; break;}
+  }
+  const Proposal * narrator = hold_winner ? hold_winner : narrating_cap ? narrating_cap :
+    path_winner ? path_winner : first_narrating ? first_narrating :
+    proposals.empty() ? nullptr : &proposals.front();
   const Proposal * steerer = hold_winner && hold_winner->steering_rad ? hold_winner :
     path_winner && path_winner->steering_rad ? path_winner :
     narrator && narrator->steering_rad ? narrator : nullptr;

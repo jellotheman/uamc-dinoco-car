@@ -71,6 +71,8 @@ struct Proposal
   HandlerKind kind{HandlerKind::Constraint};
   // The handler's own phase, for the record.
   std::string phase;
+  // A non-narrating constraint still caps, without changing the mission phase or task epoch.
+  bool narrates{true};
   // The hold the handler asks for. ReleaseWhenStopped means "no hold wanted": travel, at the
   // cap below, as soon as any hold in force has dwelt. The other values are ordered by the
   // arbiter (see `hold_strength`).
