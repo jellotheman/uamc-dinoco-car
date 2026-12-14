@@ -35,7 +35,7 @@ fully observed clear exit say go. The roundabout entry and every route crosswalk
 `YieldHandler` (`yield_handler.hpp`), configured with its wording (`kRoundaboutYield`,
 `kCrosswalkYield`), its line and the overlay zone it yields to: it holds at the hold point while the
 zone is occupied (anyone seen in any part of it, even a partly seen zone), unknown, stale or not
-fully observed, and releases on a fresh, fully observed clear there. A crosswalk also releases on such a view taken up to 1.5 m before the hold point
+fully observed, and releases on a fresh, fully observed clear there. Crosswalks stop first (Q-1, B9): a full stop at the hold point, then go on the release window's whole clear view (taken in the window or during the stop, none occupied since), under route rule `crosswalk_full_stop`. A crosswalk also releases on such a view taken up to 1.5 m before the hold point
 (the session parameter `crosswalk_release_window_m`, 1.5 m in `route_rules.yaml`; `cw_east_road` is approached out of a turn and is seen whole only
 there). Once a crosswalk is released, only a fresh occupied observation holds it again, because the
 camera loses a zone that starts at the line during the last few centimetres; the release expires

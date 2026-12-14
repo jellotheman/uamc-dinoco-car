@@ -20,3 +20,6 @@ route_margin_m: 0.15
 route_lane_max_age_s: 0.25
 route_lane_entry_margin_m: 0.20
 route_lane_exit_margin_m: 0.50
+
+# Q-1 (B9): stop first, then go on a whole clear view in the window or during the stop, none occupied since.
+crosswalk_full_stop: true

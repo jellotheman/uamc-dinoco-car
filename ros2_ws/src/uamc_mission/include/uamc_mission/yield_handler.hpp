@@ -45,7 +45,8 @@ struct YieldWording
 // a fresh clear view taken during that hold (the engine then releases after its measured standstill
 // dwell). An ordinary stop line commits after release past the unmargined hold point and hands on
 // when the front reaches the line. A stop line held short of a crosswalk still yields up to the
-// crosswalk's near edge.
+// crosswalk's near edge. A crosswalk with full_stop ends its stop on the window release: a whole
+// clear view in the window or during the stop, none occupied since (Q-1, B9).
 // It holds for a route position while the route is not localised. Pure logic, stepped with injected
 // time.
 class YieldHandler : public RuleHandler<RouteEvidence>

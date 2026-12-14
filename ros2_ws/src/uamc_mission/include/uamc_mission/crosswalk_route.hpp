@@ -12,7 +12,8 @@
 namespace uamc
 {
 // Yield to the crossing (REQ-BASIC-02 on a route): the shared yield-to-zone rule (`YieldHandler`)
-// on the crosswalk's near edge and its zone.
+// on the crosswalk's near edge and its zone. Route crosswalks stop first when the session's
+// crosswalk_full_stop rule is on (Q-1, B9).
 // The release window (how far before the hold point a fresh, whole, clear view releases the car) is the
 // session parameter `crosswalk_release_window_m` (uamc_bringup/config/route_rules.yaml). The roundabout has none.
 inline constexpr YieldWording kCrosswalkYield{"crosswalk", "approach_crosswalk",

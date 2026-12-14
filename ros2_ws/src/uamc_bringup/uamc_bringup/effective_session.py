@@ -451,9 +451,15 @@ def validate_limits(limits, max_speed):
         raise ValueError('practice_limits.yaml.cruise_speed_mps: must not exceed profile.yaml.max_speed')
 
 
+_ROUTE_RULE_BOOLS = {'crosswalk_full_stop'}
+
+
 def validate_route_rules(rules):
     """Check the route tasks' mission rules (route_rules.yaml); the launch records and passes them on."""
-    _keys(rules, _ROUTE_RULE_DOUBLES, 'route_rules.yaml')
+    _keys(rules, _ROUTE_RULE_DOUBLES | _ROUTE_RULE_BOOLS, 'route_rules.yaml')
+    for name in sorted(_ROUTE_RULE_BOOLS):
+        if type(rules[name]) is not bool:
+            raise ValueError(f'route_rules.yaml.{name}: must be true or false')
     for name in sorted(_ROUTE_RULE_DOUBLES):
         _number(rules[name], f'route_rules.yaml.{name}', types=(float,), positive=True)
     if not (rules['route_bypass_shift_out_end_m'] < rules['route_bypass_return_start_m']

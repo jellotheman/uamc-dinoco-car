@@ -47,8 +47,10 @@ Proposal YieldHandler::propose(const HandlerInput & input, const RouteEvidence &
     } else if (stop_hold_ns_) {
       stopped_ = true;  // the hold engine released the hold after its measured standstill
     }
-    stopping = !stopped_ && !(stop_hold_ns_ && fresh &&
-      zone.coverage == uamc_assessment::Coverage::Clear && zone.stamp_ns >= *stop_hold_ns_);
+    // Q-1 (B9): crosswalks use the window release; stop lines need a fresh clear view during the stop.
+    const bool clear_for_stop = stop_hold_ns_ && (release_window_m_ > 0.0 ? released_ :
+      fresh && zone.coverage == uamc_assessment::Coverage::Clear && zone.stamp_ns >= *stop_hold_ns_);
+    stopping = !stopped_ && !clear_for_stop;
   }
   // After the engine releases an ordinary stop line, crossing the unmargined hold point
   // commits the approach even if the zone goes out of view. Hand-off still waits for the line.
