@@ -67,7 +67,8 @@ the interface messages.
   through this transform, the car's drawn pose slides over about 0.4 m instead of jumping. This
   was checked in the simulation (`test-sim.sh localize`, odometry error injected); the 0.4 m is a
   simulation-chosen starting value, not measured on the car.
-- **Not done (open).** No lane-tracker input for `d` and `psi` yet; no random-start search
+- **Lane correction (B8, S-8).** A task that declares the lane (B8) corrects `d` and `psi` from the lane camera on the route's lane spans (`observe_lane`); `s` is corrected by landmarks only.
+- **Not done (open).** No random-start search
   (D12's later increment); no second `robot_localization` instance.
 
 ## Node
