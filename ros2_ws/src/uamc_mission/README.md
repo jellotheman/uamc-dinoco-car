@@ -118,6 +118,10 @@ outside a bypass stretch" (handler `lane_obstacle`, a standing constraint
 passed to `TaskRunner::tick`). The hold releases when the obstacle goes.
 Other route tasks still rely on authority's scan veto.
 
+**Camera stop lines (B8b, S-22).** Wired through `route_camera_line`; off
+(`route_camera_stop_lines` false) until the stop-bar answer (D10) and a
+perception producer for the course bars.
+
 **No bypass of a detected car (B7, S-29).** With
 `route_bypass_refuse_cars` true, the bypass refuses before its departure
 when `/perception/objects` shows a car in its reach that cannot be classed

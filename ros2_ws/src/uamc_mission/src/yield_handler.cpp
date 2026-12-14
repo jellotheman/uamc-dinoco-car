@@ -13,7 +13,8 @@ Proposal YieldHandler::propose(const HandlerInput & input, const RouteEvidence &
   if (route_valid && !held_ && input.along_track_m + footprint_front_m_ >= line_.hold_s_m()) {
     entered_ = true;
   }
-  const auto target = decide_stop_target(std::nullopt, line_, input, limits_);
+  const auto target = decide_stop_target(
+    route_camera_line(evidence, input, limits_, evidence_timeout_ns_), line_, input, limits_);
   const auto zone = evidence.zone(zone_id_);
   const bool fresh = zone.stamp_ns > 0 && zone.stamp_ns <= input.now_ns &&
     input.now_ns - zone.stamp_ns <= evidence_timeout_ns_;

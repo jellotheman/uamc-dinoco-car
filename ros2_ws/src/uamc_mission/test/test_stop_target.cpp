@@ -14,6 +14,7 @@
 #include "uamc_course/reference.hpp"
 #include "uamc_course/snapshot.hpp"
 #include "uamc_mission/route_binding.hpp"
+#include "uamc_mission/route_evidence.hpp"
 #include "uamc_mission/stop_target.hpp"
 #include "uamc_mission/signal_handler.hpp"
 
@@ -333,6 +334,23 @@ TEST(SignalRoutes, TheVisitReadIsTheFirstNotYetCleared)
   const std::vector<SignalRoute> one{all[0]};
   EXPECT_EQ(signal_visit_at(one, 0.0), 0U);
   EXPECT_EQ(signal_visit_at(one, 27.9), 0U);
+}
+
+TEST(RouteCameraLine, OnlyAFreshDistanceWithTheSwitchOnIsUsed)
+{
+  RouteEvidence evidence;
+  evidence.stop_line_m = 0.50;
+  evidence.stop_line_stamp_ns = 1'000'000'000;
+  HandlerInput input{1'100'000'000, std::nullopt, std::nullopt, 0.0};
+  StopTargetLimits off;
+  EXPECT_FALSE(route_camera_line(evidence, input, off, 350'000'000));
+  StopTargetLimits on{0.30, 0.15, true};
+  EXPECT_EQ(route_camera_line(evidence, input, on, 350'000'000), 0.50);
+  input.now_ns = 1'400'000'000;
+  EXPECT_FALSE(route_camera_line(evidence, input, on, 350'000'000));
+  evidence.stop_line_m.reset();
+  input.now_ns = 1'100'000'000;
+  EXPECT_FALSE(route_camera_line(evidence, input, on, 350'000'000));
 }
 }  // namespace
 }  // namespace uamc

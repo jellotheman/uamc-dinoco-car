@@ -22,6 +22,7 @@
 #include "uamc_interfaces/msg/drive_intent_v2.hpp"
 #include "uamc_interfaces/msg/drive_request_v2.hpp"
 #include "uamc_interfaces/msg/bay_observation.hpp"
+#include "uamc_interfaces/msg/course_features.hpp"
 #include "uamc_interfaces/msg/lane_observation.hpp"
 #include "uamc_interfaces/msg/route_progress.hpp"
 #include "uamc_interfaces/msg/signal_observation.hpp"
@@ -235,6 +236,15 @@ public:
       stop_target_limits_.route_margin_m = declare_parameter<double>("route_margin_m");
       if (!std::isfinite(stop_target_limits_.route_margin_m) || stop_target_limits_.route_margin_m < 0.0) {
         throw std::invalid_argument("Invalid route margin");
+      }
+      // S-22: off until the stop-bar answer (D10) and a course-bar producer; no launch sets it.
+      stop_target_limits_.route_camera_lines = declare_parameter("route_camera_stop_lines", false);
+      if (stop_target_limits_.route_camera_lines) {
+        course_features_sub_ = create_subscription<uamc_interfaces::msg::CourseFeatures>(
+          "/perception/course_features", 5,
+          [this](const uamc_interfaces::msg::CourseFeatures & message) {
+            course_features_.update(message, message.header.stamp);
+          });
       }
       lane_limits_.max_age_s = declare_parameter<double>("route_lane_max_age_s");
       lane_limits_.entry_margin_m = declare_parameter<double>("route_lane_entry_margin_m");
@@ -1021,6 +1031,15 @@ private:
       evidence.exit = signal.exit;
       evidence.exit_stamp_ns = signal.exit_stamp_ns;
     }
+    if (course_features_.value && course_features_.current(now_ns, timeout_)) {
+      const auto & features = *course_features_.value;
+      if (features.valid && features.stop_line_observed &&
+        features.header.frame_id == "base_link" && std::isfinite(features.stop_line_distance_m))
+      {
+        evidence.stop_line_m = features.stop_line_distance_m;
+        evidence.stop_line_stamp_ns = stamp_ns(course_features_.stamp);
+      }
+    }
     if (zones_.value && !yield_zone_ids_.empty()) {
       evidence.zones = zone_observations(*zones_.value, yield_zone_ids_);
     }
@@ -1353,11 +1372,13 @@ private:
   Sample<uamc_interfaces::msg::RouteProgress> route_progress_;
   Sample<uamc_interfaces::msg::SignalObservation> signals_;
   Sample<uamc_interfaces::msg::ZoneObservation> zones_;
+  Sample<uamc_interfaces::msg::CourseFeatures> course_features_;
   Sample<uamc_interfaces::msg::BayObservation> bays_;
   std::unique_ptr<TaskRunner<RouteEvidence>> route_runner_;
   rclcpp::Subscription<uamc_interfaces::msg::RouteProgress>::SharedPtr route_sub_;
   rclcpp::Subscription<uamc_interfaces::msg::SignalObservation>::SharedPtr signal_sub_;
   rclcpp::Subscription<uamc_interfaces::msg::ZoneObservation>::SharedPtr zones_sub_;
+  rclcpp::Subscription<uamc_interfaces::msg::CourseFeatures>::SharedPtr course_features_sub_;
   rclcpp::Subscription<uamc_interfaces::msg::BayObservation>::SharedPtr bays_sub_;
   CourseContext course_;
   const uamc::task::TaskDefinition * task_{nullptr};

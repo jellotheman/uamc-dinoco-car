@@ -54,6 +54,10 @@ struct RouteEvidence
   std::optional<double> bypass_steering_rad;
   const char * bypass_refusal{nullptr};
   bool route_aligned{false};
+  // The camera's distance to a stop line ahead (S-22), and its stamp; used only while
+  // `StopTargetLimits::route_camera_lines` is on (off until D10 is answered).
+  std::optional<double> stop_line_m;
+  std::int64_t stop_line_stamp_ns{0};
 
   // The zone's evidence; Unknown and never observed when it is not here.
   ZoneEvidence zone(const std::string & zone_id) const

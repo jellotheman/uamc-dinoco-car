@@ -202,6 +202,19 @@ TEST(YieldHandler, AForwardSnapWhileHeldAtAStopLineKeepsTheFullStopRule)
   EXPECT_FALSE(line.done());
 }
 
+TEST(YieldHandler, WithTheSwitchOnAnAgreeingCameraLineSetsTheHoldPoint)
+{
+  // The crosswalk is 1.0 m along and the axle at 0.30 m: the route says 0.55 m after the margin,
+  // outside the 0.52 m stop distance. The camera says 0.50 m, within 0.30 m of the route's 0.70 m.
+  auto evidence = zone(Coverage::Occupied);
+  evidence.stop_line_m = 0.50;
+  evidence.stop_line_stamp_ns = kNow;
+  EXPECT_NE(crosswalk().propose(at(0.30), evidence).hold, HoldDirective::Wait);
+  YieldHandler with_camera(kCrosswalkYield, {uamc_course::StopRule::Yield, 1.0}, "z_cw", 0.52, 0.16,
+    0.30, 350'000'000, 0.0, false, StopTargetLimits{0.30, 0.15, true});
+  EXPECT_EQ(with_camera.propose(at(0.30), evidence).hold, HoldDirective::Wait);
+}
+
 TEST(YieldHandler, ACrosswalkClearedDuringTheHoldReleasesThroughTheRunner)
 {
   TaskRunner<RouteEvidence> runner("crosswalk", {"crosswalk"},
