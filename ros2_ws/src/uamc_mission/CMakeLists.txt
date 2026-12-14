@@ -41,7 +41,8 @@ add_library(practice_driving STATIC
   src/stop_target.cpp
   src/task_policy.cpp
   src/terminal_driver.cpp
-  src/yield_handler.cpp)
+  src/yield_handler.cpp
+  src/speed_zone_handler.cpp)
 target_compile_features(practice_driving PUBLIC cxx_std_17)
 target_include_directories(practice_driving PUBLIC include)
 target_link_libraries(practice_driving PUBLIC uamc_assessment::uamc_assessment
@@ -86,6 +87,8 @@ if(BUILD_TESTING)
   ament_add_gtest(roundabout_handler_test test/test_roundabout_handler.cpp)
   target_link_libraries(roundabout_handler_test practice_driving)
   target_compile_definitions(roundabout_handler_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
+  ament_add_gtest(speed_zone_handler_test test/test_speed_zone_handler.cpp)
+  target_link_libraries(speed_zone_handler_test practice_driving)
   ament_add_gtest(yield_handler_test test/test_yield_handler.cpp)
   target_link_libraries(yield_handler_test practice_driving)
   target_compile_definitions(yield_handler_test PRIVATE UAMC_COURSE_DATA_DIR="${uamc_course_DIR}/../data")
