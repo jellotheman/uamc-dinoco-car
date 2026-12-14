@@ -227,6 +227,12 @@ profile and task qualify it. Choose a path or trajectory binding once the
 maneuver establishes the geometry and any timing it needs.
 [Motion request](#if-request)
 
+Route tasks that declare the lane (the signal, roundabout and Intermediate
+tasks, B8) steer by it inside `lane_following` spans and by the course
+reference elsewhere. `DriveRequestV2.source` names the source that steers and
+`lane_source.stamp` is that source's stamp. Authority requires the course
+reference itself on a route task: a current lane never stands in for it.
+
 As of 2026-12-11 `uamc_course` builds the course reference for a planned route
 (fillet-smoothed, one arc-length parameter shared with the matcher) and the
 reference adapter outputs it as `ReferencePath`. Movements tighter than the
@@ -614,6 +620,10 @@ asking, `hold_owner` is the handler whose proposal narrates the tick. `epoch`
 equals the `TaskState` epoch of the same tick. The record is evidence, not a
 command: motion authority neither reads nor trusts it. `TaskState.handler` is the
 handler that owns the current phase, so an epoch never changes handler.
+`reference_source` is the source that steered this tick. On a route task with lane
+spans (B8) the record's `reason` is the task-state reason followed by the source
+reason in parentheses, for example "Following the route (Lane observation stale:
+steering by the course reference)"; `TaskState.reason` is unchanged.
 
 Joining an intent to a task state (T12): authority keeps the last intent that matched the state
 and uses the lower speed cap of it and the newest intent; a newer hold applies at once. This is
