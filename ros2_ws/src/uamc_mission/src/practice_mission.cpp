@@ -259,8 +259,9 @@ public:
       // B8: the lane camera steers inside the route's lane spans, for a task that declares it.
       if (task_->has_reference_source(uamc::task::Source::LaneTracker)) {
         lane_spans_ = uamc_course::lane_spans(*route_->course, *route_->path);
-        speed_spans_ = uamc_course::speed_spans(*route_->course, *route_->path);
       }
+      // B9 (S-18): every route task resolves speed spans from the route, independent of lane camera.
+      speed_spans_ = uamc_course::speed_spans(*route_->course, *route_->path);
       if (parking_rules) {
         setup_parking();
       }
