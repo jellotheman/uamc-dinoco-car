@@ -1189,3 +1189,25 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
   No physical readiness is implied.
 
 - **2026-12-14, B9 merged simulation closeout.** B9a `e495a08`, B9c `460a6e0` and B9b `8609f05` passed their targeted after-merge simulations, including authority bay finishes and the speed cap across a hold and bypass. See the [B9 closeout](../development/plans/2026-12-13-post-t12-task-architecture.md#b9-g7-rules-crosswalk-stop-first-speed-zones-authority-bay-finish-done-2026-12-14) for evidence and open limits. No physical readiness is implied.
+
+- **2026-12-14, B10 run limits and readiness (sim only).** At `0e5ac49`,
+  user approved B10-C/P/F/D/H/S: raw route camera frames (0.50 s acquisition
+  and advancing receipt), launch-selected qualified providers, unknown-rule
+  refusal with informational visibility, optional steady deadline from accepted
+  registration (0 off, max 3600), and selected route-rule wait give-up (75 ROS
+  seconds, 0 off, max 3600). Both expiries fault rather than finish; restore
+  inputs, reset and re-arm. Truth is permitted only for simulation; no detector
+  accuracy, physical latency or car readiness is established.
+  - Activation/revert: route launch records the effective settings. Disable the
+    deadline with `run_deadline_s:=0`, give-up with `route_hold_give_up_s:=0`;
+    reverting a runtime ticket after launch wiring also requires removing its
+    wiring and probe assertions. With the deadline disabled, a declared timed
+    event needs a separate approved timekeeper and Stop, not a claim of enforcement.
+  - S-33: no start-lamp behavior until the officials' 16 December answer; if
+    required, plan a separate data-gated binding and provider. S-29 supersedes
+    B7b's “off until B10”: the car-class bypass guard remains off; B11 must
+    qualify a real writer, provenance and route integration before enabling it,
+    and B12 must not ship routed bypass on the car without that evidence.
+  - The increment-03 physical fitness, fog rule and official time/intervention
+    semantics remain unresolved. B11 detector-in-loop with truth off and B12
+    physical commissioning remain required. See the [B10 plan](../development/plans/2026-12-14-b10-run-limits-and-readiness.md).

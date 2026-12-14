@@ -52,8 +52,8 @@ activation condition. Examples include a stop or yield criterion, a
 speed limit in a zone, or a closure that removes a turn or pass. A run
 records the rule effective for each affected decision. A change invalidates
 affected maneuver choices and references before motion relies on them.
-For an enforced deadline, supply mission and motion authorization with the
-deadline, its time source and expiry semantics. Practice rules and assignments are identified as team inputs.
+For an enforced deadline, the practice session records the setting and clock basis;
+authority enforces it as described in IF-RUN. Practice rules and assignments are team inputs.
 As of 2026-12-11 `uamc_course` loads the TechFest graph and the team's overlay
 into one typed snapshot (stable IDs, traffic side, route planning); the red bus
 lane and fog zone rules are still due from the organiser.
@@ -64,7 +64,9 @@ kinds of rule it handles, and mission binds each to the features on the planned 
 crosswalk to its overlay zone, the signal, the roundabout entry, the bay) and runs them in route
 order. The sim-only `intermediate` task finishes on the bay pose with reverse allowed; the route
 tasks' reference is the `CourseReference` source. Each overlay crosswalk may name the zone its
-crossing is observed in.
+crossing is observed in. Snapshot validation refuses unknown zone-rule types, including
+in unused zones. `visibility` is retained as informational practice metadata only:
+it neither imposes a fog speed cap nor demonstrates fog support. Closures use `closures`.
 [Course and event dependencies](README.md#external-dependencies)
 
 ### IF-SENSORS
@@ -122,6 +124,18 @@ yaw against the route, not against the line, so a line drawn off square to the r
 [Deployment and evidence](system-architecture.md#deployment-and-evidence)
 
 ### IF-OBSERVATIONS
+
+Simulation route tasks declare required camera, landmark and task-specific signal,
+conflict-zone and bay capabilities in the task registry. Bringup records selected
+providers; authority refuses missing, placeholder, oracle, wrong or duplicate typed
+publishers, and refuses truth unless explicitly in Simulation. Current valid
+zone/bay envelopes, and camera-adapter signal envelopes, establish liveness, not
+visibility or clear occupancy. Truth signal and landmark event publishers need not
+have observed an item at admission. The raw image stream independently remains
+fresh and well-formed within 0.50 s acquisition and advancing receipt age through
+motion; its loss faults the arm. This is separate from B8's lane fallback and
+Basic's derived course-feature `Camera` join. These checks are not source
+authentication, detector accuracy, or physical readiness.
 
 **Perception and association → mission, reference generation and recorder.**
 Identify what was observed, where and when, original sources, coverage,
@@ -310,6 +324,15 @@ revocation path. An accepted action cancellation uses the same withdrawal
 as operator Stop. Stop before Start registration invalidates the arm
 without creating a run. If Stop wins for an active run, the outcome is
 cancelled. Record deadline expiry and latched fault with their own reasons.
+
+For simulation routes, `run_deadline_s` is default-off, bounded to 0–3600 s,
+and starts at accepted registration on steady elapsed time (including holds).
+Expiry withdraws permission and latches FAULTED (3), reason `Run deadline expired`;
+reset and a fresh arm are required. `route_hold_give_up_s` defaults to 75 ROS
+seconds, zero disables it, and faults a continuous selected course-rule wait
+with `Hold give-up: <reason>`. Session settings record both values and clocks;
+legacy records without them do not imply an enforced setting. Neutral command
+is not proof of measured standstill. COMPLETED=1 and CANCELLED=2 remain distinct.
 
 Mission owns the one authoritative terminal result. A successful result
 requires the task's finish evidence, measured standstill where required,
@@ -588,8 +611,9 @@ Field-by-field review (2026-12-10). Mismatches left open:
 - IF-COURSE asks for each rule's source, revision, scope and activation. The
   set carries the course revision and a feature ID per proposal, not a per-rule
   revision; the overlay checksum stands in until rules change during a run.
-- IF-COURSE deadline, time source and expiry semantics (Semifinal) have no
-  field. Add them to `TaskState` when the Semifinal task defines them.
+- IF-COURSE practice deadline and clock are session settings enforced by authority
+  from registration, not a `TaskState` field. Official event timing and intervention
+  interpretation remain unconfirmed.
 - IF-STATE asks for quality or uncertainty. `RouteProgress` has `s` variance
   and a status, not a full covariance; `d` and heading carry validity only.
 - IF-OBSERVATIONS moving traffic asks for the time basis and usable horizon of

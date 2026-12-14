@@ -39,3 +39,15 @@ name is compared anywhere else in production code. `score_basic` reads the regis
 they serve and are not part of the registry.
 
 Run the tests with `colcon test --packages-select uamc_task`.
+
+## Route capability requirements (B10)
+
+`TaskDefinition::capabilities` and `tasks.capabilities(name)` list requirements in
+admission order; they do not select a provider. Every route task requires raw
+`camera_frames` and `route_landmarks`. Signal and Intermediate also require
+`signal_state`; signal, roundabout and Intermediate require
+`conflict_occupancy`; parking and Intermediate require `bay_occupancy`.
+Qualification and Basic declare none and retain their existing source joins.
+Bringup records the selected providers; authority qualifies them. Raw camera
+frames are independent of Basic's derived course-feature `Camera` source and of
+B8's lane-steering fallback.

@@ -65,3 +65,23 @@ reverse (only the sim-only `parking` and `intermediate` tasks do: the request's 
 Increment 2 "inherited Qualification gate" note.
 
 A bay finish (`parking`, `intermediate`) is proven by authority: the session's `parking_bay`, the car's `map → base_link` pose (current and after the task epoch) and the task's bay tolerances (B9, D-8). The pose is the localisation's; the check is authority's own.
+
+## Route admission and run deadline (B10)
+
+Authority qualifies the registry's required provider tokens against the
+launch-owned graph. Truth is permitted only in explicit `Simulation`;
+placeholder, missing, oracle, unknown, wrong or duplicate typed endpoints do
+not qualify. Zone/bay envelopes and camera-adapter signal envelopes must be
+valid and current; an event publisher need not already have seen an item. This
+is provenance and liveness, not proof of detection coverage. Route raw images
+must be well formed and current within 0.50 s in both acquisition and advancing
+receipt age from Ready through motion; loss latches a neutral fault. A healthy
+raw stream does not require the lane observation to be available.
+
+`run_deadline_s` is finite 0–3600, default 0 (off). Authority starts one steady
+clock budget at accepted registration, including holds and reservation; it is
+not renewed by activation or travel. Due expiry revokes FAULTED with `Run
+deadline expired`, outputs neutral and requires reset plus a fresh arm. A due
+expiry beats a matching Complete; an earlier serialized Stop stays CANCELLED.
+Neutral authorization is not measured standstill. This mechanism and its
+simulation tests do not establish physical latency or readiness.

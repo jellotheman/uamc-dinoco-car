@@ -1561,3 +1561,25 @@ With the practice launch running and the same ROS domain and workspace sourced,
 `ros2 run uamc_bringup run_control arm`, `start`, `stop`, or `reset` sends one
 request. Start submits the `obstacle_stop` task using the current arm ID. The
 command exits nonzero on refusal or timeout. See the [car commissioning runbook](../../../docs/guides/car-commissioning.md#t11--qualification-on-the-track) for the physical procedure.
+
+## Route readiness and run limits (B10, simulation only)
+
+Route `session.json` records `capability_providers`, selected from the graph,
+and `run_limits` with seconds and clock bases. Truth is a simulation rehearsal
+provider, not perception evidence. The camera adapter's signal envelope must be
+current; zones and bays still come from truth. Authority checks raw image
+freshness independently from B8 lane fallback. It does not require a visible
+landmark, green signal, clear zone or free bay to arm. No new physical task is
+admitted. Old sessions without `run_limits` merely have no recorded setting.
+
+Example simulation route with an optional steady deadline and ROS-time wait cap:
+
+```bash
+ros2 launch uamc_bringup practice.launch.py task:=parking course:=intermediate obstacle:=absent run_deadline_s:=120 route_hold_give_up_s:=75
+```
+
+`run_deadline_s` defaults to 0 (off), `route_hold_give_up_s` to 75; either may
+be zero to disable and must be finite 0–3600. Overrides are refused for Basic,
+Qualification and physical launch. Expiry is FAULTED, not completion or Stop;
+a neutral authorization must be followed by measured standstill. Actual event
+timing and camera latency on the car remain unconfirmed.
