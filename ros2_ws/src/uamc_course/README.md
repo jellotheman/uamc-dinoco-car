@@ -75,6 +75,7 @@ Contract: [IF-COURSE](../../../docs/design/interface-control.md#if-course).
 ### Speed limits and closures
 
 Each has one encoding. A **speed limit** is a zone rule `{type: speed_limit, params: {speed_mps: "0.5"}}`; the zone covers its `edges` plus, for a `polygon`, every edge whose midpoint lies inside it (resolved once in `CourseSnapshot::build`, `zone_edges`), and `speed_limits()` holds the lowest limit per edge. The old `speed_hints` list is gone (an overlay that still has one is refused). A malformed or missing `speed_mps`, or a speed zone that covers no edge, is a build error, never a missing limit. A **closure** is an entry of `closures` (what the planner reads); a zone rule with `penalty: closed` is refused so it cannot be silently ignored.
+- **Lane spans (B8).** `lane_following` zones list edges painted on both sides, where the lane camera may steer (B8); `lane_spans(course, path)` resolves them to route runs.
 - **Not here.** Localization (the [course matcher](../uamc_localization/README.md), T5), world writing (T6; it lives in [uamc_sim](../uamc_sim/README.md#intermediate-course-scene-sim-only) and reads the JSON export).
 
 ## Test data and practice data
