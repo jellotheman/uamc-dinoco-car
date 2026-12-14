@@ -200,7 +200,7 @@ These are not guessed here. Each has a safe default that this plan builds.
 
 ## T0. Install, helper scripts and the identity baseline (no commit)
 
-Status: `[ ]`
+Status: `[x]`
 
 1. Build the worktree's incremental install before any edit:
 
@@ -247,7 +247,7 @@ Pass: `total 22 same 22`.
 
 ## T1. S-21: a snap while held does not commit a yield-line entry
 
-Status: `[ ]`
+Status: `[x]`
 
 Kind: **behaviour**, only after a forward snap while the handler holds.
 
@@ -350,7 +350,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T2. S-23: the matcher refuses a route with a longer landmark gap than its dead-reckoning limit
 
-Status: `[ ]`
+Status: `[x]`
 
 Kind: **neutral for current routes**; a future route with a long gap is
 refused at launch with its stretch named.
@@ -495,7 +495,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T3. S-8: the localizer takes the lane's sideways offset and heading
 
-Status: `[ ]`
+Status: `[x]`
 
 Kind: **new function, unread** (nothing calls it until T4).
 
@@ -664,7 +664,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T4. S-8: the matcher reads the lane on tasks that declare it
 
-Status: `[ ]`
+Status: `[x]`
 
 Kind: **behaviour** on `signal_junction`, `roundabout` and `intermediate`:
 `map -> odom` follows the lane sideways on spans.
@@ -800,7 +800,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T5. S-22: the camera stop-line distance on routes, wired and off
 
-Status: `[ ]`
+Status: `[x]`
 
 Kind: **neutral** (off in every session).
 
@@ -937,7 +937,7 @@ Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
 
 ## T6. Interface and decisions
 
-Status: `[ ]`
+Status: `[x]`
 
 Kind: **docs**.
 
@@ -1024,3 +1024,38 @@ The implementer ticks each ticket and records here:
 Then it reports to the coordinator. The coordinator runs the after-merge
 checks, appends the B8 record to the post-T12 plan (with the two open
 decisions above), and moves the S-8, S-21, S-22 (wired, off) and S-23 rows.
+
+### Record (implementer, 2026-12-14)
+
+Worktree `/home/sreer/projects/uamc-b8b`, branch `b8b-route-estimate`. Logs in
+`~/.local/state/uamc/runs/*B8b*`; evidence in
+`~/.local/state/uamc/rewrite-delivery/increment-03-evidence/B8b/`. Every
+ticket: tests red first, then green, the `--packages-above` gate (only the
+known `route_reference_config_test` red; no flakes hit), and a rescore of
+`total 22 same 22`. The T0 baseline equals B8a's `after-merged`.
+
+| Ticket | Commit | Red log | Green logs | Rescore |
+| --- | --- | --- | --- | --- |
+| T1 | `6e626d8` | `0254-B8b-T1-red`, `0255-B8b-T1-red2` | `0254-B8b-T1-green`, `0255-B8b-T1-gate` | 22 same |
+| T2 | `d751654` | `0301-B8b-T2-red` | `0301-B8b-T2-green1`, T2-gate | 22 same |
+| T3 | `3b9a4c1` | `0307-B8b-T3-red` | `0307-B8b-T3-green`, T3-gate | 22 same |
+| T4 | `71a3454` | `0313-B8b-T4-red`, `0314-B8b-T4-red-py` | `0314-B8b-T4-green1`, `0315-B8b-T4-green2-py`, T4-gate | 22 same |
+| T5 | `6a33494` | `0320-B8b-T5-red` | `0321-B8b-T5-green1`, T5-gate | 22 same |
+| T6 | `ff0adc4` | none (docs) | `git diff --check` | not needed |
+
+Deviations (test data only; no behaviour beyond the tickets):
+- T1: the plan's second test started with a `Clear` zone at the stop line,
+  which releases the full-stop handler at once (hold already started, fresh
+  clear view). The first call uses `Occupied` so the car is held before the
+  snap. Both new tests were red without the edit.
+- T4: `test_course_task_setup.py` has no `launched` helper; the test uses the
+  file's `assemble` and makes the per-task `tmp_path` subdirectory. The Rig
+  in `test_course_matcher_node.cpp` gained an optional `task` argument and a
+  `see_lane` helper for the optional driving test, which is included
+  (`TheLaneOnASpanSetsTheSidewaysOffsetOnTheRouteProgress`).
+- T2: measured gap bounds are 8.22 to 17.68 m as planned. The localization
+  README already said the intermediate launch sets 13 m for a "12.2 m"
+  stretch; left unchanged (not part of the ticket).
+
+Unverified: sim cases (coordinator, After merge); T5's `practice_mission`
+subscription is not exercised by a test (switch off everywhere).
