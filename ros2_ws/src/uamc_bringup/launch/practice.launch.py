@@ -2,6 +2,7 @@
 
 import fcntl
 import json
+import math
 import os
 import shlex
 from pathlib import Path
@@ -321,6 +322,25 @@ def assemble(context):
     def value(name, default=None):
         return LaunchConfiguration(name, default=default).perform(context)
 
+    limit_arguments = {name: value(name, '') for name in ('run_deadline_s', 'route_hold_give_up_s')}
+    selected_task = tasks.canonical(value('task', 'obstacle_stop'))
+    for name, raw in limit_arguments.items():
+        if raw and (value('environment', 'simulation') == 'physical' or not tasks.route(selected_task)):
+            raise ValueError(f'{name}: only simulation route tasks accept run limits')
+    run_limits = None
+    if tasks.route(selected_task) and value('environment', 'simulation') != 'physical':
+        durations = {}
+        for name, default in (('run_deadline_s', 0.0), ('route_hold_give_up_s', 75.0)):
+            raw = limit_arguments[name]
+            try:
+                duration = float(raw) if raw else default
+            except ValueError:
+                raise ValueError(f'{name}: expected finite seconds between 0 and 3600') from None
+            if not math.isfinite(duration) or not 0.0 <= duration <= 3600.0:
+                raise ValueError(f'{name}: expected finite seconds between 0 and 3600')
+            durations[name] = duration
+        run_limits = {**durations, 'run_deadline_clock': 'steady', 'route_hold_give_up_clock': 'ros'}
+
     detector = value('detector', 'false') == 'true'
     observation = value('observation', 'false') == 'true'
     allow_unobserved = value('allow_unobserved_stopping_corridor', 'false') == 'true'
@@ -471,6 +491,8 @@ def assemble(context):
     }
     if basic:
         settings['parameters'] = standard_parameters
+    if run_limits is not None:
+        settings['run_limits'] = run_limits
     if route_rules:
         settings['route_rules'] = route_rules
     if tasks.route(task):
@@ -626,6 +648,10 @@ def assemble(context):
                 'capability_providers.' + key: provider
                 for key, provider in settings['capability_providers'].items()}}]
              if executable == 'motion_authority' and tasks.route(task) else []) +
+            ([{'run_deadline_s': run_limits['run_deadline_s']}] if
+             executable == 'motion_authority' and run_limits is not None else []) +
+            ([{'route_hold_give_up_s': run_limits['route_hold_give_up_s']}] if
+             executable == 'practice_mission' and run_limits is not None else []) +
             ([mission_trackers] if executable == 'practice_mission' else []) +
             ([{'parking_bay': parking_bay}] if executable in ('practice_mission', 'motion_authority')
              and parking_bay else []) +
@@ -710,6 +736,8 @@ def assemble(context):
 
 def generate_launch_description():
     return LaunchDescription([
+        DeclareLaunchArgument('run_deadline_s', default_value=''),
+        DeclareLaunchArgument('route_hold_give_up_s', default_value=''),
         DeclareLaunchArgument('headless', default_value='false', choices=['true', 'false']),
         DeclareLaunchArgument('environment', default_value='simulation', choices=['simulation', 'physical'],
                               description='simulation (Gazebo, the default) or physical (the car: '

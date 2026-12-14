@@ -174,6 +174,53 @@ def test_nonroute_has_no_provider_claims(tmp_path, monkeypatch, task):
                    if isinstance(p, dict))
 
 
+@pytest.mark.parametrize('task', ['signal_junction', 'roundabout', 'parking', 'intermediate'])
+def test_route_run_limit_defaults_and_parameters(tmp_path, monkeypatch, task):
+    built, settings = assemble(tmp_path, monkeypatch, task, None, 'normal')
+    assert settings['run_limits'] == {'run_deadline_s': 0.0, 'run_deadline_clock': 'steady',
+                                      'route_hold_give_up_s': 75.0, 'route_hold_give_up_clock': 'ros'}
+    for executable, parameter, expected in [('motion_authority', 'run_deadline_s', 0.0),
+                                             ('practice_mission', 'route_hold_give_up_s', 75.0)]:
+        assert any(p.get(parameter) == expected for p in built[executable]['parameters'] if isinstance(p, dict))
+
+
+def test_route_run_limit_overrides_round_trip_and_zero_disables(tmp_path, monkeypatch):
+    built, settings = assemble(tmp_path, monkeypatch, 'parking', None, 'normal',
+                               run_deadline_s='12.5', route_hold_give_up_s='0')
+    assert settings['run_limits']['run_deadline_s'] == 12.5
+    assert settings['run_limits']['route_hold_give_up_s'] == 0.0
+    assert any(p.get('run_deadline_s') == 12.5 for p in built['motion_authority']['parameters']
+               if isinstance(p, dict))
+    assert any(p.get('route_hold_give_up_s') == 0.0 for p in built['practice_mission']['parameters']
+               if isinstance(p, dict))
+
+
+@pytest.mark.parametrize('name', ['run_deadline_s', 'route_hold_give_up_s'])
+def test_physical_rejects_run_limits_before_physical_assembly(name):
+    launch = load_launch()
+    context = LaunchContext()
+    context.launch_configurations.update({'environment': 'physical', 'task': 'obstacle_stop', name: '0'})
+    with patch.object(launch, 'assemble_physical') as physical:
+        with pytest.raises(ValueError, match=name):
+            launch.assemble(context)
+        physical.assert_not_called()
+
+
+@pytest.mark.parametrize('name', ['run_deadline_s', 'route_hold_give_up_s'])
+@pytest.mark.parametrize('value', ['bad', 'nan', 'inf', '-1', '3600.01'])
+def test_invalid_route_limits_are_rejected_before_session_creation(tmp_path, monkeypatch, name, value):
+    with pytest.raises(ValueError, match=name):
+        assemble(tmp_path, monkeypatch, 'parking', None, 'normal', **{name: value})
+    assert not (tmp_path / 'recordings').exists()
+
+
+@pytest.mark.parametrize('task', ['basic_heat', 'obstacle_stop'])
+@pytest.mark.parametrize('name', ['run_deadline_s', 'route_hold_give_up_s'])
+def test_nonroute_rejects_even_zero_limit(tmp_path, monkeypatch, task, name):
+    with pytest.raises(ValueError, match=name):
+        assemble(tmp_path, monkeypatch, task, None, 'normal', course='', **{name: '0'})
+
+
 def test_basic_is_not_a_route_task():
     assert not tasks.route('basic_heat')
 
