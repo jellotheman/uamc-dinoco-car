@@ -211,9 +211,34 @@ nothing is confirmed; no detector messages, no observation messages.
   (the next overlay signal ahead and all its movements); otherwise empty.
 - **Landmark binding.** A confirmed sign gets the `landmark_id` of the next overlay sign of its
   type on the route (route cursor and overlay, not range); empty without a course.
-- **Truth reference.** When the camera node runs in a course session, the truth observer's signs
+- **Truth reference.** When the camera node and truth observer both run in a course session, the truth observer's signs
   and signals are published on `/sim/truth_signs` and `/sim/truth_signals` instead, so a topic
   never mixes sources.
+
+**Truth-off route occupancy (B11b; opt-in Intermediate simulation).** The only writer
+of `/perception/{landmarks,signals,zones,bays}` is `observation_node`. Its landmarks and
+signals use `SOURCE_CAMERA`; zones use `SOURCE_FUSED` with image and aligned scan input
+stamps; bays use `SOURCE_LIDAR` with the scan stamp alone. All name `observation_node`,
+use `base_link`, and keep their original acquisition time (image for zones, scan for
+bays). No timer renews old samples. Ordinal coverage and `pose_valid` are independent;
+bay pose is not measured by the scan query. An unreadable matching image invalidates
+signals; an empty but healthy camera envelope is not a detection.
+
+- `CLEAR`/`FREE` (coverage 1) requires the assessment library to certify the whole
+  authored rectangle from a qualified stamped scan. A blind or occluded portion is
+  `UNKNOWN` absent a contact. A scan return inside marks `OCCUPIED`, even on a partial
+  view. Unknown geometry cannot authorize clearance. Diagnostic camera coverage is a
+  conservative geometric fraction of the full zone, including kerbs; it never certifies
+  Clear. Placed camera pedestrians/cars can mark Occupied and unresolved overlapping
+  boxes can block Clear. The historical sign/signal model is not qualified for either class.
+- Parking still requires approach Free. In this mode it also requires a fresh, advancing
+  Free for the assigned bay acquired after the positioning hold starts and no earlier
+  than the end of a measured standstill dwell. Cached Free, stale/partial and wrong-source
+  evidence cannot permit first reverse. Independent rear swept stopping and bay finish
+  remain in authority.
+- Ready/Arm/Start use the existing provider registry and 0.50 s envelopes, not positive
+  detections. Landmarks need a matching endpoint before Arm, not a heartbeat; Start needs
+  a localised route. Basic, Basic-white and hybrid `observe` retain their original sources.
 
 ### IF-LANE
 
@@ -604,8 +629,9 @@ Topics (T5): the course matcher publishes `RouteProgress` on `/localization/rout
 `map` to `odom` transform on `/tf`, from `/odometry/filtered` and `/perception/landmarks`
 ([uamc_localization README](../../ros2_ws/src/uamc_localization/README.md)). `RouteProgress` gained
 `route_s_m` (distance along the whole route, the one arc-length parameterisation) and
-`snaps_accepted` / `snaps_rejected`. The sim-only truth observer publishes the simulator's own
-`RouteProgress` on `/sim/route_truth` for scoring.
+`snaps_accepted` / `snaps_rejected`. For scoring only, the sim-only truth observer (or `route_truth` when truth observations
+are disabled) projects `/sim/truth` onto the route and publishes `/sim/route_truth`.
+It is not a driving reference or a capability provider.
 
 Field-by-field review (2026-12-10). Mismatches left open:
 - IF-COURSE asks for each rule's source, revision, scope and activation. The

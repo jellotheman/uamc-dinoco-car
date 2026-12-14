@@ -78,6 +78,22 @@ must be well formed and current within 0.50 s in both acquisition and advancing
 receipt age from Ready through motion; loss latches a neutral fault. A healthy
 raw stream does not require the lane observation to be available.
 
+For truth-off Intermediate simulation, admission expects the sole root
+`observation_node` on these typed endpoints:
+
+| Capability | Topic | Type / envelope source |
+| --- | --- | --- |
+| `route_landmarks` | `/perception/landmarks` | `LandmarkEvent`; endpoint only |
+| `signal_state` | `/perception/signals` | `SignalObservation`; `SOURCE_CAMERA` |
+| `conflict_occupancy` | `/perception/zones` | `ZoneObservation`; `SOURCE_FUSED` |
+| `bay_occupancy` | `/perception/bays` | `BayObservation`; `SOURCE_LIDAR` |
+
+The state envelopes must be valid, advancing and current (0.50 s), with source ID
+`observation_node`. Healthy empty/Unknown can qualify admission, not a maneuver.
+`camera_frames` still uses `camera` and raw frames even during the run. Legacy
+truth is Simulation-only; oracle is never a qualified provider. No active DDS
+polling, additional time allowance, or change to authority's reverse/finish proof.
+
 `run_deadline_s` is finite 0–3600, default 0 (off). Authority starts one steady
 clock budget at accepted registration, including holds and reservation; it is
 not renewed by activation or travel. Due expiry revokes FAULTED with `Run

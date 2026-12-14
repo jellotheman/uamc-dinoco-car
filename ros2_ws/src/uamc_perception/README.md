@@ -423,6 +423,30 @@ The shared sample header applies ROS time to source age and steady time to
 source advancement. The stopping node, mission and authority each apply it
 to their own inputs. See the [interface control document](../../../docs/design/interface-control.md#shared-conventions).
 
+### Route zone and bay coverage (B11b)
+
+With `route_observations` in truth-off Intermediate, the same node publishes
+`/perception/zones` (`SOURCE_FUSED`, image header with image and scan references)
+and `/perception/bays` (`SOURCE_LIDAR`, scan header and scan reference alone).
+Only a full, unobstructed `assess_conflict_region` of the authored rectangle gives
+coverage 1 and Clear/Free. A positive return inside gives Occupied even if other
+rays are occluded. A missing transform, partial scan or unsupported rectangle is
+not free space. The optional camera-object hook still vetoes a clear crosswalk or
+conflict patch; it does not require the sign/light model to see people or cars.
+Image/scan pairing uses acquisition-time transforms and a maximum 0.20 s skew.
+Bays update independently at advancing scan stamps, including rear/side rays; an
+unavailable transform gets a bounded retry without changing the source stamp.
+Paint is a landmark, not evidence of an empty bay.
+
+The synthetic checks cover whole clear, occlusion, partial positive returns, source
+stamps, and refusal without qualifying inputs. Camera geometric coverage is
+diagnostic, not authorization; actual sightlines, LiDAR coverage and latency at the
+route holds are still for the coordinator's live sim probes. The [verified NCNN
+model](../../../docs/wiki/2026-12-13-verified-detector-training.md) has no
+pedestrian/car examples and no C3/C5 physical evidence. In simulation pass the
+profile's 0.052 m rear axle height for the paint projection; do not reuse that
+value as a physical calibration.
+
 ## Stopping assessment sources
 
 `stopping_assessment` answers a `/drive/request` whose `source` is a reference source

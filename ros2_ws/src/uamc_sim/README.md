@@ -298,6 +298,17 @@ lane is painted but the practice overlay's bus-lane and fog zones are generic ex
 elsewhere; the rendered shade of a sign depends on the sun direction; paint renders
 about 6 % darker than the old paint boxes; real paint, surface sheen and wear are C3.
 
+### Independent score-only route truth (B11b)
+
+In the combined Intermediate launch with `truth_observer:=false`, the simulator
+constructs no truth observation node. `route_truth` uses the same planned route,
+projection window and reacquisition rule as the legacy truth observer. It accepts
+advancing simulator pose samples on `/sim/truth` and publishes stamped `map`
+`RouteProgress` only on `/sim/route_truth`, for recording and scoring (including
+roundabout exit). It is guarded by the same Simulation session file as the lamp
+scheduler, which still runs and publishes `/sim/signal_truth`. Neither score input
+replaces the driving matcher. Standalone and hybrid observation launches are unchanged.
+
 ### The connected route (T6b)
 
 The manifest's `route` is one drivable route through the section, planned with

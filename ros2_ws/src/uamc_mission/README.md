@@ -47,7 +47,8 @@ camera loses a zone that starts at the line during the last few centimetres; the
 after the evidence timeout plus the time to drive the window and the stop distance at cruise. The
 roundabout has no window and keeps no release: every tick it goes only on a fresh clear ring. It never holds once the front is past the
 line. The ring arc and the exit are the route's own (`RouteFinishHandler` ends the run). Evidence comes
-from the truth observer today; `RouteEvidence::zones` carries each bound zone by ID.
+from the truth observer by default or `observation_node` in truth-off Intermediate;
+`RouteEvidence::zones` carries each bound zone by ID.
 
 `intermediate` (T12, sim only) is one run on the connected route: crosswalks, signal, roundabout,
 parking. The task lists the kinds it handles, and mission binds each to its features on the route from
@@ -135,7 +136,21 @@ car is not bypassed until the overtake is built", or "Waiting for current
 object observations before the bypass" without a current observation. Off
 by default: no task sets it until B10 declares moving traffic.
 
+B11b Amendment 1 defers S-29 activation to qualified car-class detection and B15.
+The existing fixed reach (2.85 m ahead by ±0.475 m) and refusal behavior remain
+unchanged and off by default. A static-post run with the guard off is not proof
+of a qualified static-obstacle policy; do not activate physical routed bypass on it.
+
 ### Parking (sim only, T11)
+
+B11b truth-off Intermediate additionally sets `route_parking_recheck`. After the
+positioning hold starts, advancing stopped-motion stamps must span the existing
+dwell; moving, missing or discontinuous measured motion resets it. First reverse
+requires the latest assigned-bay LiDAR Free acquired at or after the end of that
+dwell. An expired, occupied, incomplete or earlier result leaves `refused_bay`
+without a reverse path. This only gates entry; the sweep, signed motion permission
+and finish dwell remain independent in authority. The truth rehearsal retains
+its original planner behavior.
 
 `parking` drives the course route to its bay (`parking_bay` parameter, the overlay's `bay_s2`) with one
 `ParkingHandler` (`parking_handler.hpp`). Approach: it refuses with a reason and holds where it stands

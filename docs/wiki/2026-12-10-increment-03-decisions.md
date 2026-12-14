@@ -1234,3 +1234,23 @@ Dated entries per ticket, newest last. Each cites its commit on `increment-3`.
     and C5 camera/detector latency and CPU measurements. No physical readiness
     is implied. See the [B11a plan](../development/plans/2026-12-14-b11a-route-landmarks.md)
     for the targeted checks and incremental ROS gate.
+
+- **2026-12-14, B11b route occupancy and truth-off Intermediate (sim only).**
+  `6aa7f85`, `0fab5e1`, `0dc8554`, `9d54a34` implement observation ownership,
+  the measured rear bay re-check, independent scoring route truth and opt-in
+  assembly. Amendment 1 qualifies the verified offline sign/signal NCNN artifact
+  for the rehearsal, not people or cars. A whole LiDAR-proven rectangle may be
+  Clear without a camera object model; partial/occluded no-contact evidence is
+  Unknown, and contacts and overlapping camera objects still veto. S-29 remains
+  off; physical routed bypass needs separate qualified evidence. The B11a
+  rear-axle height is now passed from the simulation profile (0.052 m).
+  - Focused checks passed. The single package-above gate encountered a truncated
+    installed lane executable left by the interrupted build; the failed lane
+    shard passed after reinstall. All 22 archived B1 scores matched B10/before
+    byte-for-byte. These are bag-free/offline checks, not a driven route result.
+  - After merge: run the unscored LiDAR kerb doll hold/Stop and scored nominal
+    truth-off Intermediate. Record actual landmark continuity, sensor ages and
+    coverage/parking margins before claiming live qualification. B12 still needs
+    C3/C5 physical props, lens/mount and LiDAR coverage and Pi latency; B15 needs
+    real car-class and motion/gap evidence. No speed, scorer or car tag changed.
+    See the [B11b plan](../development/plans/2026-12-14-b11b-route-occupancy.md).

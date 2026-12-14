@@ -210,6 +210,45 @@ draws the course, the route, the car from `/sim/truth` and from the matcher, the
 signals from it, live and in replay (the replay launch hands it the same session directory).
 `headless:=true` omits the view.
 
+### Detector-backed Intermediate rehearsal (B11b, sim only)
+
+Truth is the default. For an opt-in bagged and scored nominal run use the verified
+sign/signal artifact, not an oracle or the packaged idle detector configuration:
+
+```bash
+export UAMC_NCNN_PREFIX="$HOME/.local/opt/ncnn"  # before building uamc_perception
+DETECTOR_YAML="$HOME/.local/share/uamc/training/verified-large/model/detector_params.yaml"
+./scripts/test-sim.sh intermediate --cases nominal --detector "$DETECTOR_YAML" \
+  --observation --no-truth-observer --install-base "$INSTALL" --domain 50
+```
+
+The equivalent launch selection is `task:=intermediate course:=intermediate
+obstacle:=absent camera:=true lidar:=true detector:=true observation:=true
+truth_observer:=false detector_params:=<absolute YAML>`. The launch refuses the
+oracle, disabled inputs, synthetic crosswalk schedule and graph/route overrides.
+`route_parking_recheck` is on only here, and the observation node receives the
+simulation profile's `rear_axle_height` (0.052 m). The car bypass guard is off by
+Amendment 1; no moving-car qualification follows from this run.
+
+| Mode | Route signs / signals | Landmarks | Conflict zones / bays |
+| --- | --- | --- | --- |
+| Default route truth | `truth_observer` | `truth_observer` | `truth_observer` |
+| Hybrid `observe` (configured detector or oracle fixture) | `observation_node` | `truth_observer` | `truth_observer` |
+| Truth-off Intermediate | `observation_node` | `observation_node` | `observation_node` |
+
+Hybrid truth signs/signals move to `/sim/truth_signs` and `/sim/truth_signals`;
+there are no relocated truth observations in truth-off. The recorder retains
+`/sim/truth`, `/sim/signal_truth`, `/sim/route_truth`, detections and the real
+observation streams. It does not await a first landmark before Arm. Quick and
+Basic have no route capability claims; Basic-white retains its lane landmark writer.
+
+The static `kerb_pedestrian` truth-off hold is deliberately incomplete: run
+`test/intermediate_smoke.py` directly with that case and the same launch selections,
+not the scorer. The probe requires a LiDAR return at the doll, Occupied in the widened
+authored crosswalk, measured standstill short of the line and a single operator Stop.
+Bag-free assembly and ROS fixtures do not demonstrate either live run. This is not
+physical readiness; see the [B11b plan](../../../docs/development/plans/2026-12-14-b11b-route-occupancy.md).
+
 ## Course matcher sim check (sim only)
 
 `./scripts/test-sim.sh localize [--odom-error car_like|none] --incremental` is the sim check of the
