@@ -473,6 +473,16 @@ def assemble(context):
         settings['parameters'] = standard_parameters
     if route_rules:
         settings['route_rules'] = route_rules
+    if tasks.route(task):
+        selected = {
+            'camera_frames': 'camera' if effective.camera else 'missing',
+            'route_landmarks': 'truth_observer' if course and not camera_landmarks else 'missing',
+            'signal_state': ('oracle' if value('oracle_detections', 'false') == 'true' else
+                             'observation_node') if observation else ('truth_observer' if course else 'missing'),
+            'conflict_occupancy': 'truth_observer' if course else 'missing',
+            'bay_occupancy': 'truth_observer' if course else 'missing',
+        }
+        settings['capability_providers'] = {key: selected[key] for key in tasks.capabilities(task)}
     if course:
         # D11: the run says it has a truth observer, with its stated noise, so nobody can mistake
         # its observations for perception evidence.
@@ -612,6 +622,10 @@ def assemble(context):
             prefix=owner_prefix, output='screen',
             parameters=[standard_parameters] +
             ([binding] if binding and executable in ('practice_mission', 'motion_authority') else []) +
+            ([{'session_environment': 'Simulation', **{
+                'capability_providers.' + key: provider
+                for key, provider in settings['capability_providers'].items()}}]
+             if executable == 'motion_authority' and tasks.route(task) else []) +
             ([mission_trackers] if executable == 'practice_mission' else []) +
             ([{'parking_bay': parking_bay}] if executable in ('practice_mission', 'motion_authority')
              and parking_bay else []) +

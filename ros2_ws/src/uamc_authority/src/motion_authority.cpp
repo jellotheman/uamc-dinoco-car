@@ -50,6 +50,54 @@ MotionAuthority::MotionAuthority(const rclcpp::NodeOptions & options)
   if (!task_) {
     throw std::invalid_argument("Unknown practice task");
   }
+  if (!task_->capabilities.empty()) {
+    session_environment_ = declare_parameter("session_environment", std::string("Physical"));
+    for (const auto capability : task_->capabilities) {
+      capability_providers_[capability] = declare_parameter(
+        std::string("capability_providers.") + uamc::task::to_string(capability), std::string("missing"));
+    }
+    using C = uamc::task::Capability;
+    if (capability_providers_.count(C::CameraFrames)) {
+      camera_sub_ = create_subscription<sensor_msgs::msg::Image>(
+        "/camera/image_raw", rclcpp::SensorDataQoS(), [this](const sensor_msgs::msg::Image & image) {
+          if (!current_stamp(image.header.stamp, now().nanoseconds(), 0.50)) {return;}
+          const bool valid = !image.header.frame_id.empty() && !image.encoding.empty() &&
+            image.height > 0 && image.width > 0 && image.step > 0 &&
+            static_cast<uint64_t>(image.height) * image.step == image.data.size();
+          camera_frame_.update(valid, image.header.stamp);
+        });
+    }
+    if (capability_providers_.count(C::SignalState)) {
+      signal_envelope_sub_ = create_subscription<uamc_interfaces::msg::SignalObservation>(
+        "/perception/signals", 10, [this](const uamc_interfaces::msg::SignalObservation & message) {
+          if (current_stamp(message.header.stamp, now().nanoseconds(), 0.50)) {
+            signal_envelope_.update(message.meta.valid && message.meta.source ==
+              uamc_interfaces::msg::ObservationMeta::SOURCE_CAMERA &&
+              message.meta.source_id == "observation_node", message.header.stamp);
+          }
+        });
+    }
+    if (capability_providers_.count(C::ConflictOccupancy)) {
+      zone_envelope_sub_ = create_subscription<uamc_interfaces::msg::ZoneObservation>(
+        "/perception/zones", 10, [this](const uamc_interfaces::msg::ZoneObservation & message) {
+          if (current_stamp(message.header.stamp, now().nanoseconds(), 0.50)) {
+            zone_envelope_.update(message.meta.valid && message.meta.source ==
+              uamc_interfaces::msg::ObservationMeta::SOURCE_TRUTH &&
+              message.meta.source_id == "truth_observer", message.header.stamp);
+          }
+        });
+    }
+    if (capability_providers_.count(C::BayOccupancy)) {
+      bay_envelope_sub_ = create_subscription<uamc_interfaces::msg::BayObservation>(
+        "/perception/bays", 10, [this](const uamc_interfaces::msg::BayObservation & message) {
+          if (current_stamp(message.header.stamp, now().nanoseconds(), 0.50)) {
+            bay_envelope_.update(message.meta.valid && message.meta.source ==
+              uamc_interfaces::msg::ObservationMeta::SOURCE_TRUTH &&
+              message.meta.source_id == "truth_observer", message.header.stamp);
+          }
+        });
+    }
+  }
   allow_unobserved_stopping_corridor_ = declare_parameter("allow_unobserved_stopping_corridor", false);
   if (allow_unobserved_stopping_corridor_ && task_->id != "obstacle_stop") {
     throw std::invalid_argument("Unobserved stopping corridor override requires Qualification");

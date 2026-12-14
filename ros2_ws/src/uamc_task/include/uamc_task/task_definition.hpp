@@ -22,6 +22,13 @@ enum class Source
 const char * to_string(Source source);
 std::optional<Source> parse_source(std::string_view name);
 
+enum class Capability
+{
+  CameraFrames, RouteLandmarks, SignalState, ConflictOccupancy, BayOccupancy
+};
+
+const char * to_string(Capability capability);
+
 // How the run ends. Each kind names the evidence that must lie in [near_m, far_m] while the
 // vehicle holds at a measured standstill. T9 to T11 add kinds (bay pose, route end).
 enum class FinishKind
@@ -79,6 +86,7 @@ struct TaskDefinition
   // Sources the TaskState must carry and authority joins to its own history of that input.
   // Empty when the task publishes no state authority gates on (Qualification).
   std::vector<Source> state_sources;
+  std::vector<Capability> capabilities;
   FinishRule finish;
   // Rule handlers by kind ID, in the order the run activates them. Arbiter ties go to the
   // earlier handler. Handlers with no entry here do not exist for this task. A route task (one

@@ -5,6 +5,22 @@ namespace
 {
 using namespace uamc::task;
 
+TEST(TaskDefinition, RouteCapabilityRequirementsAreExplicitAndOrdered)
+{
+  using C = Capability;
+  EXPECT_EQ(find_task("obstacle_stop")->capabilities, (std::vector<C>{}));
+  EXPECT_EQ(find_task("basic_heat")->capabilities, (std::vector<C>{}));
+  EXPECT_EQ(find_task("signal_junction")->capabilities,
+    (std::vector<C>{C::CameraFrames, C::RouteLandmarks, C::SignalState, C::ConflictOccupancy}));
+  EXPECT_EQ(find_task("roundabout")->capabilities,
+    (std::vector<C>{C::CameraFrames, C::RouteLandmarks, C::ConflictOccupancy}));
+  EXPECT_EQ(find_task("parking")->capabilities,
+    (std::vector<C>{C::CameraFrames, C::RouteLandmarks, C::BayOccupancy}));
+  EXPECT_EQ(find_task("intermediate")->capabilities,
+    (std::vector<C>{C::CameraFrames, C::RouteLandmarks, C::SignalState,
+      C::ConflictOccupancy, C::BayOccupancy}));
+}
+
 TEST(TaskDefinition, QualificationSteersFromTheLaneAndGatesOnNoTaskState)
 {
   const auto * task = find_task("obstacle_stop");

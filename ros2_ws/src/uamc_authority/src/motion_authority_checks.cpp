@@ -277,6 +277,57 @@ bool MotionAuthority::valid_motion(const Motion & motion) const
     motion.backend_session_id == backend_.value->backend_session_id;
 }
 
+std::string MotionAuthority::capability_blocker(int64_t ros_now, bool check_starting) const
+{
+  using C = uamc::task::Capability;
+  for (const auto capability : task_->capabilities) {
+    const auto & provider = capability_providers_.at(capability);
+    const std::string prefix = std::string("Required capability ") + uamc::task::to_string(capability) + ": ";
+    const bool camera = capability == C::CameraFrames;
+    const bool observation = capability == C::SignalState && provider == "observation_node";
+    if ((camera && provider != "camera") || (!camera && provider != "truth_observer" && !observation)) {
+      return prefix + "unqualified provider " + provider;
+    }
+    if (provider == "truth_observer" && session_environment_ != "Simulation") {
+      return prefix + "truth provider requires Simulation";
+    }
+    if (camera) {
+      if (!camera_frame_.current(ros_now, 0.50) || !camera_frame_.value.value_or(false)) {
+        return "Route camera image missing, invalid or stale";
+      }
+      continue;
+    }
+    if (!check_starting) {continue;}
+    const char * topic = nullptr;
+    const char * type = nullptr;
+    const Sample<bool> * envelope = nullptr;
+    switch (capability) {
+      case C::RouteLandmarks:
+        topic = "/perception/landmarks"; type = "uamc_interfaces/msg/LandmarkEvent"; break;
+      case C::SignalState:
+        topic = "/perception/signals"; type = "uamc_interfaces/msg/SignalObservation";
+        if (observation) {envelope = &signal_envelope_;} break;
+      case C::ConflictOccupancy:
+        topic = "/perception/zones"; type = "uamc_interfaces/msg/ZoneObservation";
+        envelope = &zone_envelope_; break;
+      case C::BayOccupancy:
+        topic = "/perception/bays"; type = "uamc_interfaces/msg/BayObservation";
+        envelope = &bay_envelope_; break;
+      case C::CameraFrames: break;
+    }
+    const auto endpoints = get_publishers_info_by_topic(topic);
+    if (endpoints.size() != 1 || endpoints[0].node_name() != provider ||
+      endpoints[0].node_namespace() != "/" || endpoints[0].topic_type() != type)
+    {
+      return prefix + "missing, duplicate or mismatched publisher";
+    }
+    if (envelope && (!envelope->current(ros_now, 0.50) || !envelope->value.value_or(false))) {
+      return prefix + "missing, invalid or stale envelope";
+    }
+  }
+  return {};
+}
+
 std::string MotionAuthority::blocker(int64_t ros_now, bool check_starting) const
 {
   if (clock_reset_) {
@@ -284,6 +335,9 @@ std::string MotionAuthority::blocker(int64_t ros_now, bool check_starting) const
   }
   if (ros_now <= 0 || SteadyClock::now() - clock_advanced_ > std::chrono::duration<double>(clock_timeout_)) {
     return "Simulation clock missing or paused";
+  }
+  if (const auto capability = capability_blocker(ros_now, check_starting); !capability.empty()) {
+    return capability;
   }
   const bool route_bootstrap = route_ && !is_active() && !is_reserved() &&
     route_feed_.current(ros_now, sensor_timeout_) && route_feed_.value.value_or(false);

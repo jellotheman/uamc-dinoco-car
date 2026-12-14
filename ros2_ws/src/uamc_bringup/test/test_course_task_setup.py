@@ -42,7 +42,7 @@ def load_launch():
     return module
 
 
-def assemble(tmp_path, monkeypatch, task, argument, case):
+def assemble(tmp_path, monkeypatch, task, argument, case, **overrides):
     """Assemble one launch of the task and case: the nodes it builds by executable, and session.json."""
     launch = load_launch()
     monkeypatch.setattr(Path, 'home', lambda: tmp_path)
@@ -51,6 +51,7 @@ def assemble(tmp_path, monkeypatch, task, argument, case):
     context.launch_configurations.update(
         environment='simulation', task=task, obstacle='absent', course='intermediate', camera='true',
         lidar='true', headless='true', record_root=str(tmp_path / 'recordings'), omit_record_topic='')
+    context.launch_configurations.update(overrides)
     if argument:
         context.launch_configurations[argument] = case
     with patch.object(launch, 'Node', wraps=launch.Node) as nodes:
@@ -126,6 +127,51 @@ def test_route_tasks_record_the_route_rules_they_pass_to_the_mission(
     else:
         assert 'route_rules' not in settings
         assert not any('crosswalk_release_window_m' in d for d in dicts if isinstance(d, dict))
+
+
+@pytest.mark.parametrize('task,expected', [
+    ('signal_junction', {'camera_frames': 'camera', 'route_landmarks': 'truth_observer',
+                         'signal_state': 'truth_observer', 'conflict_occupancy': 'truth_observer'}),
+    ('roundabout', {'camera_frames': 'camera', 'route_landmarks': 'truth_observer',
+                    'conflict_occupancy': 'truth_observer'}),
+    ('parking', {'camera_frames': 'camera', 'route_landmarks': 'truth_observer',
+                 'bay_occupancy': 'truth_observer'}),
+    ('intermediate', {'camera_frames': 'camera', 'route_landmarks': 'truth_observer',
+                      'signal_state': 'truth_observer', 'conflict_occupancy': 'truth_observer',
+                      'bay_occupancy': 'truth_observer'}),
+])
+def test_route_capability_providers_match_authority_parameters(tmp_path, monkeypatch, task, expected):
+    built, settings = assemble(tmp_path, monkeypatch, task, None, 'normal')
+    assert settings['capability_providers'] == expected
+    params = {k: v for p in built['motion_authority']['parameters'] if isinstance(p, dict)
+              for k, v in p.items()}
+    assert params['session_environment'] == 'Simulation'
+    assert {k.removeprefix('capability_providers.'): v for k, v in params.items()
+            if k.startswith('capability_providers.')} == expected
+
+
+@pytest.mark.parametrize('oracle,expected', [('false', 'observation_node'), ('true', 'oracle')])
+def test_observation_signal_provider_selection(tmp_path, monkeypatch, oracle, expected):
+    detector = tmp_path / 'detector.yaml'
+    detector.write_text('object_detector:\n  ros__parameters:\n    model_param: /models/m.param\n')
+    built, settings = assemble(tmp_path, monkeypatch, 'intermediate', None, 'normal', detector='true',
+                               observation='true', detector_params=str(detector), oracle_detections=oracle)
+    assert settings['capability_providers']['signal_state'] == expected
+    assert any(p.get('capability_providers.signal_state') == expected
+               for p in built['motion_authority']['parameters'] if isinstance(p, dict))
+
+
+def test_missing_route_camera_is_recorded(tmp_path, monkeypatch):
+    _, settings = assemble(tmp_path, monkeypatch, 'parking', None, 'normal', camera='false')
+    assert settings['capability_providers']['camera_frames'] == 'missing'
+
+
+@pytest.mark.parametrize('task', ['obstacle_stop', 'basic_heat'])
+def test_nonroute_has_no_provider_claims(tmp_path, monkeypatch, task):
+    built, settings = assemble(tmp_path, monkeypatch, task, None, 'normal', course='')
+    assert 'capability_providers' not in settings
+    assert not any('session_environment' in p for p in built['motion_authority']['parameters']
+                   if isinstance(p, dict))
 
 
 def test_basic_is_not_a_route_task():
