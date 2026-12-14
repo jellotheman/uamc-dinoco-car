@@ -201,6 +201,7 @@ def score(directory, trace):
         ledger.check(manifest['intermediate']['crosswalk'], 'never_touched_pedestrian', clearance > 0.0)
     route_events.bus_lane_check(recording, ledger, begin, end)
     route_events.lane_departure_check(recording, ledger, begin, end)
+    route_events.speed_zone_check(recording, ledger, begin, end)
     signal_events.junction_checks(signal, trace, recording, ledger)
 
     truth_times = sorted((stamp(m.header),) for m in recording.messages('/sim/truth'))
