@@ -27,6 +27,8 @@ public:
   /// Null without a course.
   const LandmarkBinder * binder() const {return binder_.get();}
 
+  const uamc_course::CourseSnapshot * course() const {return course_.get();}
+
   /// The car's route position for an image stamped `stamp`, when the progress is localised (or
   /// dead reckoning) and close enough in time.
   std::optional<double> route_s(const rclcpp::Time & stamp) const;
@@ -39,6 +41,7 @@ private:
   std::string route_id_;
   std::string course_revision_;
   double route_length_m_ = 0.0;
+  std::shared_ptr<const uamc_course::CourseSnapshot> course_;
   std::unique_ptr<LandmarkBinder> binder_;
   rclcpp::Subscription<uamc_interfaces::msg::RouteProgress>::SharedPtr subscription_;
   uamc_interfaces::msg::RouteProgress::ConstSharedPtr progress_;

@@ -171,3 +171,24 @@ TEST(BasicZoneCoverage, APartlySeenZeroConfidenceOrDuplicatedZoneIsUnknown)
   EXPECT_EQ(uamc::basic_zone_coverage(zones_with({row("z_cw", ZoneState::CLEAR, 0.0F, 1.0F)}), "z_cw"), Coverage::Unknown);
   EXPECT_EQ(uamc::basic_zone_coverage(zones_with({row("z_cw", ZoneState::CLEAR, 1.0F, 1.0F), row("z_cw", ZoneState::CLEAR, 1.0F, 1.0F)}), "z_cw"), Coverage::Unknown);
 }
+
+TEST(SignalObservations, OnlyObservationNodeLidarCanReportPartialBayOccupied)
+{
+  using uamc_assessment::Coverage;
+  using uamc_interfaces::msg::ObservationMeta;
+  uamc_interfaces::msg::BayObservation bays;
+  bays.meta.valid = true;
+  bays.meta.source = ObservationMeta::SOURCE_LIDAR;
+  bays.meta.source_id = "observation_node";
+  auto & bay = bays.bays.emplace_back();
+  bay.bay_id = "rear";
+  bay.confidence = 1.;
+  bay.coverage = .1;
+  bay.occupancy = bay.OCCUPIED;
+  EXPECT_EQ(uamc::bay_observations(bays, "rear").bay, Coverage::Occupied);
+  bay.occupancy = bay.FREE;
+  EXPECT_EQ(uamc::bay_observations(bays, "rear").bay, Coverage::Unknown);
+  bay.occupancy = bay.OCCUPIED;
+  bays.meta.source_id = "another";
+  EXPECT_EQ(uamc::bay_observations(bays, "rear").bay, Coverage::Unknown);
+}

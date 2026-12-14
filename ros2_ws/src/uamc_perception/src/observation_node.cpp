@@ -36,6 +36,23 @@ using uamc_interfaces::msg::SignObservation;
 
 constexpr char kSourceId[] = "observation_node";
 constexpr char kFrame[] = "base_link";
+constexpr double kEnvelopeAgeS = 0.50;
+
+uamc_assessment::Scan view_scan(const sensor_msgs::msg::LaserScan & scan)
+{
+  return {scan.angle_min, scan.angle_increment, scan.range_min, scan.range_max, scan.ranges};
+}
+
+bool usable_scan(const sensor_msgs::msg::LaserScan & scan)
+{
+  return !scan.header.frame_id.empty() && std::isfinite(scan.angle_min) &&
+    std::isfinite(scan.angle_increment) && scan.angle_increment > 0.0 &&
+    std::isfinite(scan.range_min) && std::isfinite(scan.range_max) &&
+    scan.range_min >= 0.0 && scan.range_max > scan.range_min &&
+    std::any_of(scan.ranges.begin(), scan.ranges.end(), [&](float r) {
+      return r >= scan.range_min && (r <= scan.range_max || std::isinf(r));
+    });
+}
 
 template<typename Message>
 void fill_header(Message & message, const std_msgs::msg::Header & image_header)
@@ -86,6 +103,11 @@ ObservationNode::ObservationNode(const rclcpp::NodeOptions & options)
   binding_ = std::make_unique<RouteBinding>(*this, route_observations);
   if (route_observations) {
     using uamc_interfaces::msg::AuthorityStatusV2;
+    occupancy_ = std::make_unique<RouteOccupancy>(binding_->course() ?
+      binding_->course()->overlay() : uamc_course::Overlay{});
+    zones_pub_ = create_publisher<uamc_interfaces::msg::ZoneObservation>("/perception/zones", 10);
+    bays_pub_ = create_publisher<uamc_interfaces::msg::BayObservation>("/perception/bays", 10);
+    bay_retry_ = create_wall_timer(std::chrono::milliseconds(20), [this]() {publish_bays();});
     landmarks_pub_ = create_publisher<uamc_interfaces::msg::LandmarkEvent>("/perception/landmarks", 20);
     landmark_sign_votes_ = std::make_unique<FrameVoter>(config_.sign_rule);
     authority_sub_ = create_subscription<AuthorityStatusV2>("/authority/status", 10,
@@ -132,7 +154,7 @@ ObservationNode::ObservationNode(const rclcpp::NodeOptions & options)
     });
   scan_sub_ = create_subscription<sensor_msgs::msg::LaserScan>(
     topic("scan_topic", "/scan"), rclcpp::SensorDataQoS(),
-    [this](sensor_msgs::msg::LaserScan::ConstSharedPtr scan) {scan_ = std::move(scan);});
+    [this](sensor_msgs::msg::LaserScan::ConstSharedPtr scan) {on_scan(std::move(scan));});
   last_report_ = now();
   watchdog_ = create_wall_timer(std::chrono::seconds(10), [this]() {report(now());});
   RCLCPP_INFO(
@@ -163,28 +185,109 @@ std::optional<CameraGeometry> ObservationNode::camera_for(const sensor_msgs::msg
   }
 }
 
+std::optional<tf2::Transform> ObservationNode::at(const std::string & target,
+  const std::string & source, const builtin_interfaces::msg::Time & stamp)
+{
+  try {
+    const auto transform = transforms_.lookupTransform(target, source, rclcpp::Time(stamp));
+    tf2::Transform result;
+    tf2::fromMsg(transform.transform, result);
+    return result;
+  } catch (const tf2::TransformException &) {
+    return std::nullopt;
+  }
+}
+
+void ObservationNode::on_scan(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
+{
+  if (!occupancy_) {scan_ = std::move(scan); return;}
+  if (scan->header.stamp.sec < 0) {return;}
+  const rclcpp::Time stamp(scan->header.stamp);
+  const double age = (now() - stamp).seconds();
+  if (stamp.nanoseconds() <= 0 || age < 0. || age > kEnvelopeAgeS ||
+    (scan_ && stamp <= rclcpp::Time(scan_->header.stamp))) {return;}
+  if (pending_bays_) {publish_bays();}
+  scan_ = std::move(scan);
+  scan_usable_ = usable_scan(*scan_);
+  pending_bays_ = scan_;
+  publish_bays();
+}
+
+void ObservationNode::publish_bays()
+{
+  if (!pending_bays_) {return;}
+  const auto & scan = *pending_bays_;
+  const auto age = (now() - rclcpp::Time(scan.header.stamp)).seconds();
+  const bool usable = scan_usable_ && age >= 0. && age <= kEnvelopeAgeS;
+  const auto map_from_scan = usable ? at("map", scan.header.frame_id, scan.header.stamp) :
+    std::nullopt;
+  if (usable && !map_from_scan && age < scan_max_skew_s_) {return;}
+  uamc_interfaces::msg::BayObservation message;
+  fill_header(message, scan.header);
+  message.meta.source = ObservationMeta::SOURCE_LIDAR;
+  message.meta.valid = usable;
+  if (!map_from_scan) {message.meta.reason = usable ? "No stamped scan transform" : "Unusable scan";}
+  for (const auto & region : occupancy_->bays(view_scan(scan),
+      map_from_scan ? std::optional(scan_transform(*map_from_scan)) : std::nullopt))
+  {
+    auto & bay = message.bays.emplace_back();
+    bay.bay_id = region.id;
+    bay.occupancy = static_cast<uint8_t>(region.coverage);
+    bay.coverage = region.fraction;
+    bay.confidence = region.coverage == uamc_assessment::Coverage::Unknown ? 0.f : 1.f;
+  }
+  bays_pub_->publish(message);
+  pending_bays_.reset();
+}
+
+void ObservationNode::publish_zones(const std_msgs::msg::Header & header, const FrameInput & frame,
+  const FrameResult & result, bool image_valid, bool scan_aligned)
+{
+  uamc_interfaces::msg::ZoneObservation message;
+  fill_header(message, header);
+  message.meta.source = ObservationMeta::SOURCE_FUSED;
+  message.meta.valid = image_valid && scan_aligned;
+  CameraCoverage camera;
+  if (image_valid) {
+    camera = {at("map", kFrame, header.stamp), &*frame.camera, frame.image.cols,
+      frame.image.rows, -rear_axle_height_m_, result.hazards};
+  }
+  std::optional<uamc_assessment::ScanTransform> transform;
+  uamc_assessment::Scan scan;
+  if (scan_aligned) {
+    scan = view_scan(*scan_);
+    uamc_interfaces::msg::SourceRef ref;
+    ref.stamp = scan_->header.stamp;
+    message.meta.inputs.push_back(ref);
+    const auto tf = at("map", scan_->header.frame_id, scan_->header.stamp);
+    if (tf) {transform = scan_transform(*tf);}
+  }
+  if (!message.meta.valid) {message.meta.reason = "Unusable image or missing aligned scan";}
+  else if (!transform) {message.meta.reason = "No stamped scan transform";}
+  for (const auto & region : occupancy_->zones(scan, message.meta.valid ? transform : std::nullopt, camera)) {
+    auto & zone = message.zones.emplace_back();
+    zone.zone_id = region.id;
+    zone.occupancy = static_cast<uint8_t>(region.coverage);
+    zone.coverage = region.fraction;
+    zone.confidence = region.coverage == uamc_assessment::Coverage::Unknown ? 0.f : 1.f;
+  }
+  zones_pub_->publish(message);
+}
+
 std::optional<std::vector<BodyPoint>> ObservationNode::scan_near(const rclcpp::Time & stamp)
 {
   if (!scan_ || std::abs((stamp - rclcpp::Time(scan_->header.stamp)).seconds()) > scan_max_skew_s_) {
     return std::nullopt;
   }
-  try {
-    const auto transform = transforms_.lookupTransform(
-      kFrame, scan_->header.frame_id, rclcpp::Time(scan_->header.stamp));
-    tf2::Transform base_from_scan;
-    tf2::fromMsg(transform.transform, base_from_scan);
-    const auto & origin = base_from_scan.getOrigin();
-    const auto & basis = base_from_scan.getBasis();
-    uamc_assessment::ScanTransform t{origin.x(), origin.y(), {{
-        {basis[0][0], basis[0][1], basis[0][2]},
-        {basis[1][0], basis[1][1], basis[1][2]},
-        {basis[2][0], basis[2][1], basis[2][2]}}}};
-    uamc_assessment::Scan scan{scan_->angle_min, scan_->angle_increment, scan_->range_min,
-      scan_->range_max, scan_->ranges};
-    return scan_points(scan, t);
-  } catch (const tf2::TransformException &) {
-    return std::nullopt;
+  auto body_from_scan = at(kFrame, scan_->header.frame_id, scan_->header.stamp);
+  if (occupancy_ && rclcpp::Time(scan_->header.stamp) != stamp) {
+    const auto body_from_map = at(kFrame, "map", stamp);
+    const auto map_from_scan = at("map", scan_->header.frame_id, scan_->header.stamp);
+    if (!body_from_map || !map_from_scan) {return std::nullopt;}
+    body_from_scan = *body_from_map * *map_from_scan;
   }
+  if (!body_from_scan) {return std::nullopt;}
+  return scan_points(view_scan(*scan_), scan_transform(*body_from_scan));
 }
 
 void ObservationNode::on_detections(vision_msgs::msg::Detection2DArray::ConstSharedPtr detections)
@@ -195,6 +298,9 @@ void ObservationNode::on_detections(vision_msgs::msg::Detection2DArray::ConstSha
   if (stamp.nanoseconds() <= 0) {
     return;
   }
+  const double age = (now() - stamp).seconds();
+  if (occupancy_ && (age < 0. || age > kEnvelopeAgeS ||
+    (last_stamp_ && stamp <= *last_stamp_))) {return;}
   // A restarted clock or a long silence ends the windows: votes from before it are not evidence.
   if (last_stamp_ && (stamp < *last_stamp_ || (stamp - *last_stamp_).seconds() > max_gap_s_)) {
     pipeline_->reset();
@@ -225,7 +331,12 @@ void ObservationNode::on_detections(vision_msgs::msg::Detection2DArray::ConstSha
     ++missed_images_;
     ++missed_since_report_;
   }
-  frame.scan = scan_near(stamp);
+  const bool image_matched = image && image->header.frame_id == detections->header.frame_id &&
+    !frame.image.empty();
+  const bool scan_aligned = scan_ && scan_usable_ &&
+    std::abs((stamp - rclcpp::Time(scan_->header.stamp)).seconds()) <= scan_max_skew_s_ &&
+    (now() - rclcpp::Time(scan_->header.stamp)).seconds() <= kEnvelopeAgeS;
+  if (!occupancy_ || scan_aligned) {frame.scan = scan_near(stamp);}
   for (const auto & d : detections->detections) {
     if (d.results.empty()) {
       continue;
@@ -243,6 +354,10 @@ void ObservationNode::on_detections(vision_msgs::msg::Detection2DArray::ConstSha
   if (landmarks_pub_) {
     publish_landmarks(detections->header, frame, result,
       image && image->header.frame_id == detections->header.frame_id);
+  }
+
+  if (occupancy_) {
+    publish_zones(detections->header, frame, result, image_matched && frame.camera.has_value(), scan_aligned);
   }
 
   const auto bound_s = binding_->route_s(stamp);
@@ -282,6 +397,7 @@ void ObservationNode::on_detections(vision_msgs::msg::Detection2DArray::ConstSha
   SignalObservation signals;
   fill_header(signals, detections->header);
   source_note(signals.meta);
+  if (occupancy_) {signals.meta.valid = image_matched;}
   for (const auto & s : result.signals) {
     std::vector<std::pair<std::string, std::string>> targets;  // movement, signal
     if (binding_->binder() && bound_s) {

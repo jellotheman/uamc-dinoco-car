@@ -17,6 +17,8 @@
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
 #include "uamc_interfaces/msg/authority_status_v2.hpp"
+#include "uamc_interfaces/msg/bay_observation.hpp"
+#include "uamc_interfaces/msg/zone_observation.hpp"
 #include "uamc_interfaces/msg/object_observation.hpp"
 #include "uamc_interfaces/msg/route_progress.hpp"
 #include "uamc_interfaces/msg/signal_observation.hpp"
@@ -25,6 +27,7 @@
 
 #include "landmark_events.hpp"
 #include "route_binding.hpp"
+#include "route_occupancy.hpp"
 #include "observation_pipeline.hpp"
 
 namespace uamc::observation
@@ -46,6 +49,12 @@ private:
     const FrameResult & result, bool matched_image_frame);
   std::optional<CameraGeometry> camera_for(const sensor_msgs::msg::Image & image) const;
   std::optional<std::vector<BodyPoint>> scan_near(const rclcpp::Time & stamp);
+  void on_scan(sensor_msgs::msg::LaserScan::ConstSharedPtr scan);
+  std::optional<tf2::Transform> at(const std::string & target, const std::string & source,
+    const builtin_interfaces::msg::Time & stamp);
+  void publish_bays();
+  void publish_zones(const std_msgs::msg::Header & header, const FrameInput & frame,
+    const FrameResult & result, bool image_valid, bool scan_aligned);
   void report(const rclcpp::Time & now);
 
   PipelineConfig config_;
@@ -59,6 +68,12 @@ private:
   double image_buffer_s_ = 1.0;  ///< images kept this long (by stamp) to find a detection's image
   size_t image_buffer_max_ = 150;
   sensor_msgs::msg::LaserScan::ConstSharedPtr scan_;
+  bool scan_usable_ = false;
+  sensor_msgs::msg::LaserScan::ConstSharedPtr pending_bays_;
+  rclcpp::Publisher<uamc_interfaces::msg::ZoneObservation>::SharedPtr zones_pub_;
+  rclcpp::Publisher<uamc_interfaces::msg::BayObservation>::SharedPtr bays_pub_;
+  rclcpp::TimerBase::SharedPtr bay_retry_;
+  std::unique_ptr<RouteOccupancy> occupancy_;
   double scan_max_skew_s_ = 0.2;
   double max_gap_s_ = 1.0;
   std::optional<rclcpp::Time> last_stamp_;

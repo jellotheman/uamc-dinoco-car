@@ -169,6 +169,7 @@ FrameResult ObservationPipeline::process(const FrameInput & frame)
     result.signals.push_back(std::move(seen));
   }
 
+  std::map<size_t, Placement> placements;
   for (const auto & vote : objects_.push(object_hits)) {
     if (!vote.confirmed || !vote.present) {
       continue;
@@ -193,7 +194,14 @@ FrameResult ObservationPipeline::process(const FrameInput & frame)
       continue;
     }
     seen.placement = placement;
+    placements.emplace(vote.index, placement);
     result.objects.push_back(std::move(seen));
+  }
+  for (const auto & hit : object_hits) {
+    const auto placed = placements.find(hit.index);
+    result.hazards.push_back({
+      frame.camera ? box_bearing_span(*frame.camera, frame.detections[hit.index].box) : BearingSpan{},
+      placed == placements.end() ? Placement{} : placed->second});
   }
   return result;
 }

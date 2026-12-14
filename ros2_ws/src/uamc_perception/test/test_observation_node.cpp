@@ -233,6 +233,54 @@ TEST_F(ObservationNodeTest, RouteLandmarksAreOptIn)
 {
   node_ = std::make_shared<ObservationNode>(options());
   EXPECT_EQ(node_->count_publishers("/perception/landmarks"), 0u);
+  EXPECT_EQ(node_->count_publishers("/perception/zones"), 0u);
+  EXPECT_EQ(node_->count_publishers("/perception/bays"), 0u);
+}
+
+TEST_F(ObservationNodeTest, RouteOccupancyHasScanProvenanceAndBaysAdvanceIndependently)
+{
+  using uamc_interfaces::msg::BayObservation;
+  using uamc_interfaces::msg::ZoneObservation;
+  using uamc_interfaces::msg::ObservationMeta;
+  node_ = std::make_shared<ObservationNode>(route_options());
+  std::vector<BayObservation> bays;
+  std::vector<ZoneObservation> zones;
+  auto bay_sub = helper_->create_subscription<BayObservation>("/perception/bays", 10,
+    [&](BayObservation::ConstSharedPtr m) {bays.push_back(*m);});
+  auto zone_sub = helper_->create_subscription<ZoneObservation>("/perception/zones", 10,
+    [&](ZoneObservation::ConstSharedPtr m) {zones.push_back(*m);});
+  ASSERT_TRUE(spin_until([&] {return scan_pub_->get_subscription_count() == 1 &&
+    image_pub_->get_subscription_count() == 1 && zone_sub->get_publisher_count() == 1; }));
+  const cv::Mat image(kHeight, kWidth, CV_8UC3, cv::Scalar(120, 120, 120));
+  const auto no_scan = node_->now();
+  send_frame(0, image, {}, false, &no_scan);
+  ASSERT_TRUE(spin_until([&] {return zones.size() == 1;}));
+  EXPECT_FALSE(zones.back().meta.valid);
+  const auto stamp = node_->now();
+  send_frame(0, image, {}, true, &stamp);
+  ASSERT_TRUE(spin_until([&] {return zones.size() == 2 && bays.size() == 1;}));
+  EXPECT_TRUE(zones.back().meta.valid);
+  EXPECT_EQ(zones.back().meta.source, ObservationMeta::SOURCE_FUSED);
+  ASSERT_EQ(zones.back().meta.inputs.size(), 2u);
+  EXPECT_EQ(zones.back().meta.inputs.back().stamp, zones.back().header.stamp);
+  ASSERT_FALSE(zones.back().zones.empty());
+  EXPECT_EQ(zones.back().zones.front().occupancy, uamc_interfaces::msg::ZoneState::UNKNOWN);
+  EXPECT_TRUE(bays.back().meta.valid);
+  EXPECT_EQ(bays.back().meta.source, ObservationMeta::SOURCE_LIDAR);
+  EXPECT_EQ(bays.back().meta.inputs.size(), 1u);
+  EXPECT_EQ(bays.back().header.stamp, zones.back().header.stamp);
+  EXPECT_EQ(bay_sub->get_publisher_count(), 1u);
+  sensor_msgs::msg::LaserScan scan;
+  scan.header.frame_id = "laser";
+  scan.header.stamp = node_->now();
+  scan.angle_increment = .01f;
+  scan.range_min = .05f;
+  scan.range_max = 8.f;
+  scan.ranges = {1.f};
+  scan_pub_->publish(scan);
+  ASSERT_TRUE(spin_until([&] {return bays.size() == 2;}));
+  EXPECT_EQ(bays.back().header.stamp, scan.header.stamp);
+  EXPECT_EQ(zones.size(), 2u);
 }
 
 TEST_F(ObservationNodeTest, ConfirmedSignBootstrapsOnlyFromFreshPostArmFrames)
@@ -274,12 +322,13 @@ TEST_F(ObservationNodeTest, ConfirmedSignBootstrapsOnlyFromFreshPostArmFrames)
   prior.route_s_m = std::max(0.0, path->s_of_edge_offset(sign->edge, sign->offset_m).front() - 1.0);
   const cv::Mat image(kHeight, kWidth, CV_8UC3, cv::Scalar(120, 120, 120));
   const auto box = sign_box(sim_camera(), 1.0, 0.30, 0.20, 0.06);
-  const auto frame = [&](const rclcpp::Time & stamp) {
+  const auto frame = [&](const rclcpp::Time & stamp, bool advancing = true) {
       prior.header.stamp = node_->now();
       progress->publish(prior);
       const auto count = signs_.size();
       send_frame(0, image, {{"crosswalk", 0.9, box}}, false, &stamp);
-      EXPECT_TRUE(spin_until([&] {return signs_.size() > count;}));
+      if (advancing) {EXPECT_TRUE(spin_until([&] {return signs_.size() > count;}));}
+      else {EXPECT_FALSE(spin_until([&] {return signs_.size() > count;}, 50ms));}
     };
   frame(node_->now());
   EXPECT_TRUE(events.empty());
@@ -289,10 +338,10 @@ TEST_F(ObservationNodeTest, ConfirmedSignBootstrapsOnlyFromFreshPostArmFrames)
   arm.header.stamp = node_->now();
   authority->publish(arm);
   spin_until([] {return false;}, 30ms);
-  frame(node_->now() - rclcpp::Duration::from_seconds(1.0));
+  frame(node_->now() - rclcpp::Duration::from_seconds(1.0), false);
   const auto first = node_->now();
   frame(first);
-  frame(first);  // replay cannot count as another view
+  frame(first, false);  // replay cannot count as another view
   frame(node_->now());
   EXPECT_TRUE(events.empty());
   const auto confirmed = node_->now();
@@ -305,7 +354,7 @@ TEST_F(ObservationNodeTest, ConfirmedSignBootstrapsOnlyFromFreshPostArmFrames)
   EXPECT_NEAR(events[0].ahead_m, 1.0, 0.08);
   ASSERT_EQ(signs_.back().signs.size(), 1u);
   EXPECT_TRUE(signs_.back().signs[0].landmark_id.empty()) << "display does not use ACQUIRING";
-  frame(confirmed);
+  frame(confirmed, false);
   EXPECT_EQ(events.size(), 1u);
 }
 
@@ -388,7 +437,7 @@ TEST_F(ObservationNodeTest, PaintedBayNeedsTwoConsecutiveViewsOnTheLandmarkEndpo
     EXPECT_EQ(events[0].header.stamp, static_cast<builtin_interfaces::msg::Time>(confirmed));
     EXPECT_NEAR(events[0].ahead_m, 1.26, 0.04);
     EXPECT_NEAR(events[0].lateral_m, 0.285, 0.03);
-    EXPECT_EQ(node_->count_publishers("/perception/bays"), 0u);
+    EXPECT_EQ(node_->count_publishers("/perception/bays"), 1u);
     node_.reset();
   }
 }

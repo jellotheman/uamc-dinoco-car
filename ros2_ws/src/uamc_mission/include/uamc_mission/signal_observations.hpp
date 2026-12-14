@@ -108,9 +108,8 @@ inline std::map<std::string, ZoneEvidence> zone_observations(
   return result;
 }
 
-// The assigned bay for the parking task: Clear (free) or Occupied only when exactly one matching
-// bay state was fully observed with a valid confidence; anything else is unknown. Freshness is
-// the handler's check.
+// Free needs full coverage; only the route LiDAR producer can report a partial occupied bay.
+// Freshness is the handler's check.
 inline RouteEvidence bay_observations(
   const uamc_interfaces::msg::BayObservation & bays, const std::string & bay_id)
 {
@@ -124,10 +123,16 @@ inline RouteEvidence bay_observations(
   }
   using State = uamc_interfaces::msg::BayState;
   if (match && std::isfinite(match->confidence) && match->confidence > 0.0 &&
-    match->confidence <= 1.0 && std::isfinite(match->coverage) && match->coverage == 1.0F)
+    match->confidence <= 1.0 && std::isfinite(match->coverage) &&
+    match->coverage > 0.0F && match->coverage <= 1.0F)
   {
-    if (match->occupancy == State::FREE) {result.bay = uamc_assessment::Coverage::Clear;}
-    if (match->occupancy == State::OCCUPIED) {result.bay = uamc_assessment::Coverage::Occupied;}
+    const bool full = match->coverage == 1.0F;
+    const bool route_lidar = bays.meta.source == uamc_interfaces::msg::ObservationMeta::SOURCE_LIDAR &&
+      bays.meta.source_id == "observation_node";
+    if (match->occupancy == State::FREE && full) {result.bay = uamc_assessment::Coverage::Clear;}
+    if (match->occupancy == State::OCCUPIED && (full || route_lidar)) {
+      result.bay = uamc_assessment::Coverage::Occupied;
+    }
     if (result.bay != uamc_assessment::Coverage::Unknown) {
       result.bay_stamp_ns = stamp_ns(bays.header.stamp);
     }

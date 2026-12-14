@@ -110,11 +110,18 @@ struct ObjectSeen
   Placement placement;  ///< from the LiDAR; always valid (an unplaced object is not reported)
 };
 
+struct OccupancyHazard
+{
+  BearingSpan bearing;
+  Placement placement;
+};
+
 struct FrameResult
 {
   std::vector<SignSeen> signs;
   std::vector<SignalSeen> signals;
   std::vector<ObjectSeen> objects;
+  std::vector<OccupancyHazard> hazards;
   /// Confirmed pedestrians and cars left out because no LiDAR range could be placed, with why.
   std::vector<std::string> unplaced;
 };

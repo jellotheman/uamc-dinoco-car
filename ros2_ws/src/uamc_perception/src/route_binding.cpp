@@ -24,7 +24,8 @@ RouteBinding::RouteBinding(rclcpp::Node & node, bool route_landmarks)
   auto route = uamc_course::build_course_route(*setup);
   course_revision_ = route.course->revision();
   route_length_m_ = route.path->length();
-  binder_ = std::make_unique<LandmarkBinder>(std::move(route.course), std::move(route.path));
+  course_ = std::move(route.course);
+  binder_ = std::make_unique<LandmarkBinder>(course_, std::move(route.path));
   subscription_ = node.create_subscription<RouteProgress>(
     "/localization/route_progress", 5,
     [this](RouteProgress::ConstSharedPtr message) {progress_ = std::move(message);});

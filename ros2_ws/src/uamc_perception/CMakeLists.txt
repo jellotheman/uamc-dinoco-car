@@ -127,7 +127,7 @@ endif()
 rclcpp_components_register_node(detector_node PLUGIN "uamc::detection::DetectorNode" EXECUTABLE object_detector)
 
 # The observation node (T8b): one composable component, also run standalone as `observation_node`.
-add_library(observation_component SHARED src/observation_node.cpp)
+add_library(observation_component SHARED src/observation_node.cpp src/route_occupancy.cpp)
 target_compile_features(observation_component PUBLIC cxx_std_17)
 target_include_directories(observation_component PUBLIC src)
 ament_target_dependencies(observation_component PUBLIC
@@ -158,6 +158,8 @@ if(BUILD_TESTING)
     UAMC_PERCEPTION_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
   ament_add_gtest(landmark_events_test test/test_landmark_events.cpp)
   target_link_libraries(landmark_events_test landmark_events)
+  ament_add_gtest(route_occupancy_test test/test_route_occupancy.cpp)
+  target_link_libraries(route_occupancy_test observation_component)
   ament_add_gtest(bay_landmarks_test test/test_bay_landmarks.cpp)
   target_link_libraries(bay_landmarks_test landmark_events)
   ament_add_gtest(camera_model_test test/test_camera_model.cpp)
