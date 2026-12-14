@@ -242,7 +242,14 @@ relaxation rules, sim-only disclaimer) stands unchanged.
 
 ## T0. Baseline and artifact preflight (no commit)
 
-Status: `[ ]`. Read B11a T0 and its green report. Set `STEP=B11b` and `EVID` to the
+Status: `[x]`. **T0 implemented** (no commit; `bbda271`). Logs `1309-B11b-T0-build.log`,
+`1316-B11b-T0-perception.log`, `1316-B11b-T0-matcher.log`, `1317-B11b-T0-base.log`
+passed. `B11b/T0-notes.txt` in local evidence pins model/config hashes, 0.4
+threshold and `/home/sreer/.local/opt/ncnn` (NCNN 20261211 backend built).
+The 300-frame, session-disjoint offline hold-out qualifies sign/light only under
+Amendment 1; live inference/publication ages remain unmeasured.
+
+ Read B11a T0 and its green report. Set `STEP=B11b` and `EVID` to the
 corresponding B11b evidence directory when copying A's `log/build/check` helpers; use
 the newly merged worktree's one incremental install and command from A. Pin the B10
 merged commit plus B11a, verify B10 launch/descriptor assumptions and check the same
@@ -258,7 +265,14 @@ baseline. Fallback: use original truth practice, not oracle-as-camera.
 
 ## T1. Route zones and bay observations in the existing owner (S-4, S-5, S-6)
 
-Status: `[ ]`. Files under `ros2_ws/src/`:
+Status: `[x]`. **T1 implemented** (`6aa7f85`). Red `1318-B11b-T1-red-build.log` (missing new
+header), `1319-B11b-T1-red-reader.log` (partial LiDAR Occupied refused). Green
+`1327-B11b-T1-green-recovery-build.log`, `1329-B11b-T1-green-fixtures-build.log`,
+`1330-B11b-T1-green-perception.log`, `1330-B11b-T1-green-mission.log`. An interrupted
+`1320` build left truncated artifacts, recovered on the same install. Synthetic and
+endpoint evidence only; no claim of live coverage at the widened release window.
+
+ Files under `ros2_ws/src/`:
 `uamc_perception/src/route_occupancy.{hpp,cpp}` and
 `uamc_perception/test/test_route_occupancy.cpp` (new);
 `uamc_perception/src/{observation_node,observation_pipeline,route_binding}.{hpp,cpp}`,
@@ -330,7 +344,14 @@ camera and scan (B11b T1)`.
 
 ## T2. Prove rear bay re-check and car guard through the route consumer (S-6, S-29)
 
-Status: `[ ]`. Files under `ros2_ws/src/`:
+Status: `[x]`. **T2 implemented** (`0fab5e1`), S-6 only per Amendment 1. Initial
+`1330-B11b-T2-red-build.log` failed to compile the new fixture (also outside its
+namespace, corrected before green); no standalone behavioral red claimed.
+`1332-B11b-T2-green-fixture-build.log`, `1332-B11b-T2-green-mission.log` passed,
+including existing car-guard behavior, unchanged and off. Rear coverage at the
+actual hold is unmeasured.
+
+ Files under `ros2_ws/src/`:
 `uamc_mission/src/{practice_mission,parking_handler,route_obstruction}.cpp`,
 `uamc_mission/src/route_obstruction.hpp`,
 `uamc_mission/include/uamc_mission/{parking_handler,route_evidence}.hpp`,
@@ -400,7 +421,11 @@ bypass. Commit `mission: demand live rear bay clearance and qualified car sighti
 
 ## T3. Keep independent scoring route truth without truth observations
 
-Status: `[ ]`. Files under `ros2_ws/src/uamc_sim/`:
+Status: `[x]`. **T3 implemented** (`0dc8554`). `1333-B11b-T3-red-build.log` failed for the new
+header, `1333-B11b-T3-green-build.log` and `1334-B11b-T3-green.log` passed. Scoring
+projection is independent of driving localization.
+
+ Files under `ros2_ws/src/uamc_sim/`:
 `include/uamc_sim/route_truth.hpp`, `src/route_truth_node.cpp`,
 `test/test_route_truth.cpp` (new); `include/uamc_sim/truth_observer.hpp`,
 `src/{truth_observer,truth_observer_node}.cpp`, `CMakeLists.txt`.
@@ -435,7 +460,19 @@ truth without truth observations (B11b T3)`.
 
 ## T4. Activate one owner and qualify the truth-off graph
 
-Status: `[ ]`. Files under `ros2_ws/src/`:
+Status: `[x]`. **T4 implemented** (`9d54a34`). `1338-B11b-T4-red-launch-focused.log` failed the
+new truth-off assertion (full red launch attempt timed out). Focused green
+`1340-B11b-T4-green-launch-focused.log`, `1344-B11b-T4-sim-child.log` and
+`1344-B11b-T4-authority-fixture.log`; no standalone authority red run. Shell/Python
+syntax `1342-B11b-T4-{syntax,python-syntax}.log` passed. The one package-above
+gate `1344-B11b-T4-gate.log` ran 2464 tests (five skipped); all but the lane shard
+passed. That shard had an exec-format error from the interrupted zero-byte install
+copy, then passed after `1354-B11b-T4-recover-install-build.log`,
+`1354-B11b-T4-retest-lane.log`. Rescore `1354-B11b-T4-rescore.log`: 22/22 byte-identical
+to B10/before. B11a axle-height handoff applied. No car guard switch or car case
+added. No Gazebo was run by the implementer.
+
+ Files under `ros2_ws/src/`:
 - `uamc_bringup/launch/practice.launch.py`,
   `uamc_bringup/test/test_course_task_setup.py`,
   `uamc_bringup/test/intermediate_smoke.py`;
@@ -575,7 +612,9 @@ and activation in that revert; B10 should refuse missing required inputs. Commit
 
 ## T5. Record what is (and is not) qualified
 
-Status: `[ ]`. Files: `docs/design/interface-control.md`,
+Status: `[x]`. **T5 implemented** (`19e3cf4`); `git diff --check` passed. No physical evidence.
+
+ Files: `docs/design/interface-control.md`,
 `docs/wiki/2026-12-10-increment-03-decisions.md`,
 `ros2_ws/src/{uamc_bringup,uamc_sim,uamc_authority,uamc_mission,uamc_perception}/README.md`.
 Document measured coverage, rear evidence, exact per-mode topic owners and B10
@@ -588,11 +627,9 @@ rehearsal contracts (B11b T5)`.
 ## After merge (coordinator)
 
 Use one merged install (`I`), the log helper above, domain 50 only, serially. Use
-`DETECTOR_YAML` from accepted T0 evidence. The typed car route-node proof plus T0
-artifact are prerequisites to run the *explicit sim* guard probe. Run that positive
-proof before using the guard on scored nominal; the nominal post is its negative
-control. Do not enable the guard by default afterward. For a non-nominal probe, no
-scorer consumes it. `crosswalk` truth schedule and `observe` oracle are not substitute
+`DETECTOR_YAML` from accepted T0 evidence. Amendment 1 controls: leave the car guard off, run the
+LiDAR kerb hold/Stop probe, then score nominal. No scorer consumes the intentionally
+incomplete kerb probe. `crosswalk` truth schedule and `observe` oracle are not substitute
 evidence.
 
 ```bash
@@ -606,19 +643,17 @@ probe() {
     --launch-arg observation=true --launch-arg oracle_detections=false "$@"
 }
 probe kerb_pedestrian
-probe detector_car --launch-arg route_bypass_refuse_cars=true
-# Only after both probes pass:
+# After the kerb probe passes:
 log sim-nominal ./scripts/test-sim.sh intermediate --cases nominal --detector "$DETECTOR_YAML" \
-  --observation --no-truth-observer --route-bypass-refuse-cars \
+  --observation --no-truth-observer \
   --install-base "$I" --domain 50 --evidence-dir "$EVID/sim-nominal"
 log daemon-stop env ROS_DOMAIN_ID=50 bash -ec 'source /opt/ros/jazzy/setup.bash; ros2 daemon stop'
 ```
 
 | Case | Acceptance and evidence |
 | --- | --- |
-| `nominal` | One canonical public publisher per topic, B10 map exact; no oracle or truth observation publishers; one accepted post-Arm camera snap and Start, no S-23 lost/dead reckoning; record sign/bay association, fresh signal and exit/ring/conflict Clear, B9 stops with release evidence incl. `z_cw_east_road`, successful static-post bypass with the guard on, and Free after measured positioning dwell before reverse, actual bay fit and B9c finish; one normal action/mission result and unchanged scorer all required checks pass with independent route truth. Report margins, p95 ages and any near misses. |
-| `kerb_pedestrian` | Real detector placed the doll in wider kerb region; OCCUPIED and no entry, measured standstill maintained then operator Stop. This is not a moving-pedestrian clearance test. |
-| `detector_car` | Real car detection and scan contact, stopped before departure with car-specific refusal reason (not only costmap/unknown), no bypass phase/path or collision and one operator Stop. Unit/route fixtures already cover partial, missing, stale and bad provenance. |
+| `nominal` | One canonical public publisher per topic, B10 map exact; no oracle or truth observation publishers; one accepted post-Arm camera snap and Start, no S-23 lost/dead reckoning; record sign/bay association, fresh signal and exit/ring/conflict Clear, B9 stops with release evidence incl. `z_cw_east_road`, successful static-post bypass with the guard off, and Free after measured positioning dwell before reverse, actual bay fit and B9c finish; one normal action/mission result and unchanged scorer all required checks pass with independent route truth. Report margins, p95 ages and any near misses. |
+| `kerb_pedestrian` | A matched LiDAR return hits the doll inside the widened kerb region; OCCUPIED and no entry, measured standstill maintained then operator Stop. This is not a moving-pedestrian clearance test. |
 
 For the recorded cases retain `session.json`, `check.json`, `score.json` where
 applicable, model/NCNN config identity and logs, bag/topic counts/source stamps
@@ -630,6 +665,10 @@ B14 owns wider coverage. Rerun only the failing sim alone if useful, use a fresh
 evidence parent; don't rerun all modes to fix a near miss.
 
 ## Close
+
+Implementation checks are complete as recorded above; live nominal and kerb proof
+remain open for the coordinator after merge. S-29/B15 and C3/C5/B12 evidence
+remain open.
 
 Tick each ticket only with its commit, red/green logs, one gate, 22 identity
 comparisons and actual probes/limitations. Coordinator review then append a dated B11
