@@ -1237,3 +1237,46 @@ while T2 measures 9.46 m; not reconciled.
 
 Evidence: `increment-03-evidence/B8b/` (`before/`, `after-T1/` to `after-T5/`,
 `after-merged/`, `sim-*/`). Logs: `~/.local/state/uamc/runs/*B8b*`.
+
+## S-21 and S-8 diagnose tickets, done 2026-12-14
+
+**S-21 fixed**, merge `f32ab38`, fix commit `f7e1b9c` (GPT 6.2 Sol worker;
+two GLM 5.3 Thinking attempts timed out before it, leaving the per-tick probe
+the third attempt reused). Root cause: the failed B8b T1 latch keyed on the
+handler's own previous proposal (`held_`), so the entry commit was lost when
+the release and the crossing of the hold point fell on the same ticks. Fix:
+an ordinary stop line commits after the hold engine's release once the car
+passes the unmargined hold point (`line − stop_distance`, the Q-2 stop
+point); `committed_after_stop_` then prevents any re-hold, while `done()`
+still waits for the front at the line. Below the commit point a fresh
+occupied view can still re-hold (correct: the car is barely off the stop
+point); held-short stops, crosswalks and the roundabout are unchanged, and
+the B9a T4 full-stop block stays editable. Unit case
+`StopLineYield.PassingTheHoldPointAfterReleaseCommitsEntry` pins the
+threshold (.35 stop, release, .38 may re-hold, .49 commits, .71 hands off);
+it fails against the reverted T1 logic (old-latch red log). Checks: 25/25
+yield_handler, `--packages-above uamc_mission` 1613 tests, only the known
+`route_reference_config_test` red and 2 physical skips. Sim reruns deferred
+to B9a's after-merge Intermediate cases by the user's decision (the three
+cases passed after the reverts at `cfc6a82`; the car_like ring hold is the
+separate open item below).
+
+**S-8 diagnosed, T4 stays reverted** (policy decision for the user), merge
+`276dc80`, diagnosis `bb14f7d` and
+[wiki](../../wiki/2026-12-14-s8-estimator-replay.md). The offline estimator
+replay (recorded bags through the localizer, ON vs OFF against
+`/sim/route_truth`) shows: (a) the lane observations themselves are biased
+(0.045-0.048 m, 0.118-0.133 rad RMS on the two spans feeding the failure)
+and T4 propagates that into the estimate (heading RMS 0.159/0.243 rad ON vs
+0.003/0.031 with truth substituted, same math); (b) the recorded `nominal`
+stop before `cw_east_road` was actually a `sl_junction_north` re-hold as its
+zone coverage fell to 0.8 — where the S-21 fix now applies; ON and OFF
+estimates differed by 0.2 mm there. No small math fix exists; any change to
+how lane observations are trusted (bounds, span gating, trust policy) is a
+user decision. Both `car_like` bags stalled at the ring with partial views
+in both modes — that ring stall is **not T4-specific** and stays the open
+odometry-error ticket (start unknown; bisect at `f24b6d3` and earlier).
+
+Checks: replay matched the recorded estimates exactly at all 6,560 stamps
+per bag (ON and OFF), and the recorded crosswalk fail/pass rescoring
+reproduced. All evidence is simulation-only.
