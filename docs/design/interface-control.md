@@ -219,6 +219,11 @@ the lane retains the original source stamp.
 
 ### IF-REFERENCE
 
+Speed zones (B9, S-18; sim only) are overlay `speed` zones with a `speed_limit` rule. A route
+with a limit below cruise gets a standing constraint, active from front-bumper entry until the
+rear bumper leaves; it remains active across holds and maneuvers and never raises cruise. The
+decision record names `speed_zone` as `cap_owner` when it wins, without changing mission phases.
+
 **Maneuver reference generation and mission → tracker, authorization and
 recording.** The selected motion reference identifies the active run and
 maneuver, reference revision, applicable course/route/rule context where
