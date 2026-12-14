@@ -360,7 +360,10 @@ def test_the_recorder_records_the_car_and_keeps_the_wall_clock(physical):
     command = recorder.cmd
     words = [part[0].text if hasattr(part[0], 'text') else str(part[0]) for part in command]
     assert '--use-sim-time' not in words
-    topics = words[words.index('--topics') + 1:words.index('--services')]
+    assert '--topics' not in words
+    pattern = words[words.index('--regex') + 1]
+    assert pattern.startswith('^(') and pattern.endswith(')$')
+    topics = [item.replace('\\/', '/') for item in pattern[2:-2].split('|')]
     assert topics == list(physical_practice.RECORD_TOPICS)
     for needed in ('/physical/backend', '/feedback/motion', '/imu/data_raw', '/wheel/twist',
                    '/wheel/encoder', '/diagnostics', '/camera/image_raw', '/camera/camera_info',
@@ -384,7 +387,9 @@ def test_a_recorder_fault_trial_still_works(physical):
     actions, nodes = assemble(launch, context)
     recorder, = (action for action in actions if type(action) is ExecuteProcess)
     words = [part[0].text for part in recorder.cmd]
-    assert '/scan' not in words[words.index('--topics'):]
+    pattern = words[words.index('--regex') + 1]
+    topics = [item.replace('\\/', '/') for item in pattern[2:-2].split('|')]
+    assert '/scan' not in topics
     assert '/scan' in nodes['session_monitor']['parameters'][0]['required_topics']
 
 

@@ -658,6 +658,32 @@ TEST_F(VehicleLinkTest, OnlyTrackingFramesAreMeasuredMotion)
   }
 }
 
+TEST_F(VehicleLinkTest, TransientBaselineDoesNotInvalidateValidMotionFeedback)
+{
+  PtyPair pty{true};
+  start(pty);
+  boot(pty);
+  feeder_ = std::make_unique<Feeder>(pty);
+  feeder_->start();
+  ASSERT_TRUE(wait_for([&] {
+    return !feedback_.empty() && feedback_.back().valid;
+  }));
+
+  size_t before;
+  {
+    std::lock_guard<std::mutex> l(mutex_);
+    before = feedback_.size();
+  }
+  feeder_->set_state('B');
+  std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  feeder_->set_state('V');
+  ASSERT_TRUE(wait_for([&] {return feedback_.size() > before + 5;}));
+  std::lock_guard<std::mutex> l(mutex_);
+  for (size_t i = before; i < feedback_.size(); ++i) {
+    EXPECT_TRUE(feedback_[i].valid) << feedback_[i].reason;
+  }
+}
+
 TEST_F(VehicleLinkTest, TheHandshakeCompletesAgainstARunningBoardThatOnlyAnswersQueries)
 {
   FakeCar car;  // already running: opening the port does not reset it, no banner unasked

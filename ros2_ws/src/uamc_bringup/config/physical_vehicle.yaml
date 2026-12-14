@@ -336,9 +336,9 @@ perception:
     weight (docs/reference/dinoco-vehicle-inspection.md); the floor is at z = -0.042 in base_link. paint_center_spacing_m 0.37: 35 cm clear
     between lines plus 2 cm paint, from the TechFest markings
     (docs/reference/techfest-racetrack.md); the 37 cm taped practice course uses it too.
-    lane_min_brightness 145 is CHOSEN, not measured: the lane_perception default, tuned on the
-    simulator's rendered paint. Check it against real camera frames of the taped course in the
-    T11 static lane check; auto exposure can move it.
+    lane_min_brightness 145: verified on 2026-12-14 against real Lenovo FHD frames on dark
+    outdoor asphalt (day and night, median asphalt ~84, shaded white pipes 150-255; indoor shiny
+    concrete glare may need a higher value in a local copy). Re-check under arena lighting.
 
 lidar:
   enabled: true

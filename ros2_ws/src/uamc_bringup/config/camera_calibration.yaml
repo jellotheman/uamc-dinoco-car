@@ -1,17 +1,21 @@
-# PROVISIONAL: simulator 1.5 rad horizontal FOV, centred pinhole, zero distortion.
-# Not measured on this camera. Replace with T9 calibration when available.
+# Measured on 2026-12-14 (T9 camera_intrinsics, Lenovo FHD Webcam SN0001, 640x480 mjpeg2rgb).
+# 28 of 45 views in ~/a6phys/cal2 (6x5 inner corners, 5 cm squares), RMS 0.227 px (limit 1.0 px),
+# k3 fixed at 0. Note: corner coverage warning (<70% x span: 0.21-0.81, y: 0.02-0.87); camera
+# mount (mounts.camera_link) remains the hand-measured estimate until T9 mount photos are taken.
 image_width: 640
 image_height: 480
 camera_name: uamc_camera
 camera_matrix:
   rows: 3
   cols: 3
-  data: [343.496, 0.0, 320.0, 0.0, 343.496, 240.0, 0.0, 0.0, 1.0]
+  data: [464.17363596939487, 0.0, 324.29280995428206, 0.0, 462.27905010794484, 221.4981946138001,
+    0.0, 0.0, 1.0]
 distortion_model: plumb_bob
 distortion_coefficients:
   rows: 1
   cols: 5
-  data: [0.0, 0.0, 0.0, 0.0, 0.0]
+  data: [-0.009226305750078307, -0.09924746038798708, -0.0022594887781524787, 0.0025394176567380064,
+    0.0]
 rectification_matrix:
   rows: 3
   cols: 3
@@ -19,4 +23,5 @@ rectification_matrix:
 projection_matrix:
   rows: 3
   cols: 4
-  data: [343.496, 0.0, 320.0, 0.0, 0.0, 343.496, 240.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+  data: [464.17363596939487, 0.0, 324.29280995428206, 0.0, 0.0, 462.27905010794484,
+    221.4981946138001, 0.0, 0.0, 0.0, 1.0, 0.0]

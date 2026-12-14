@@ -4,6 +4,7 @@ import fcntl
 import json
 import math
 import os
+import re
 import shlex
 from pathlib import Path
 import subprocess
@@ -215,11 +216,16 @@ def assemble_physical(context, value, selections):
         return [EmitEvent(event=Shutdown(reason='Vehicle link exited'))]
 
     # The recorder keeps the wall clock: there is no /clock on the car.
+    # Use an anchored --regex for the exact topic list alongside --services: in ROS 2 Jazzy
+    # rosbag2_transport, --topics + --services counts service-event subscriptions against the
+    # topic count and prematurely stops discovery ("All requested topics are subscribed") before
+    # slower sensor nodes (/scan, /camera/image_raw) advertise.
+    topic_regex = '^(' + '|'.join(re.escape(topic) for topic in topics) + ')$'
     recorder = ExecuteProcess(
         cmd=[
             *own_child, 'ros2', 'bag', 'record', '--node-name', 'uamc_recorder',
             '--disable-keyboard-controls', '--storage-preset-profile', 'zstd_fast',
-            '--output', str(bag), '--topics', *topics, '--services', *RECORD_SERVICES,
+            '--output', str(bag), '--regex', topic_regex, '--services', *RECORD_SERVICES,
         ],
         output='screen', name='uamc_recorder', sigterm_timeout='12',
     )

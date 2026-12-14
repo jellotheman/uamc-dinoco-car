@@ -155,6 +155,13 @@ VehicleLinkNode::VehicleLinkNode(const rclcpp::NodeOptions & options)
     [this](
       const sensor_bridge::WheelEncoderOutput & wheel, const sensor_bridge::WheelTwistOutput * twist,
       const rclcpp::Time & stamp) {
+      if (wheel.state == sensor_bridge::WheelState::Baseline) {
+        // Transient re-baseline (state B, e.g. a 30-42 ms ESP32 loop jitter) is not a hardware
+        // fault: omit this tick so motion_authority does not false-fault on a single sample.
+        // Persistent re-baselining still expires motion_authority's sensor_timeout_s staleness
+        // check, while state M/E and frame gaps still publish invalid immediately.
+        return;
+      }
       const MotionFeedbackSample sample = motion_feedback_from_wheel(wheel, twist);
       publish_feedback(stamp, sample.valid, sample.speed_mps, sample.reason);
     });
