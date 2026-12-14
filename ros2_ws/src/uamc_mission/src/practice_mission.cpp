@@ -35,6 +35,7 @@
 #include "uamc_mission/parking_handler.hpp"
 #include "uamc_mission/roundabout_handler.hpp"
 #include "uamc_mission/route_bypass.hpp"
+#include "uamc_mission/route_hold_give_up.hpp"
 #include "uamc_mission/route_lane_source.hpp"
 #include "uamc_mission/route_steps.hpp"
 #include "uamc_mission/route_steering.hpp"
@@ -220,6 +221,11 @@ public:
     }
     adapter_.emplace(tracker_->reference_frame(), timeout_, lookup);
     if (route_rules) {
+      route_hold_give_up_s_ = declare_parameter("route_hold_give_up_s", 0.0);
+      if (!std::isfinite(route_hold_give_up_s_) || route_hold_give_up_s_ < 0.0 ||
+        route_hold_give_up_s_ > 3600.0) {
+        throw std::invalid_argument("Invalid route_hold_give_up_s");
+      }
       route_finish_tolerance_m_ = declare_parameter("route_finish_tolerance_m", 0.20);
       // The route rules come from the session (uamc_bringup/config/route_rules.yaml), no code default.
       crosswalk_release_window_m_ = declare_parameter<double>("crosswalk_release_window_m");
@@ -689,6 +695,8 @@ private:
     if (basic_course_) {
       basic_course_->start();
     } else if (route_) {
+      hold_give_up_.emplace(static_cast<std::int64_t>(route_hold_give_up_s_ * 1e9));
+      hold_give_up_reason_.clear();
       // Entry `step` of the route sequence is the handler of that step's feature.
       const auto factory = [this](std::string_view kind, double, std::size_t step)
         -> std::unique_ptr<RuleHandler<RouteEvidence>> {
@@ -1077,7 +1085,7 @@ private:
     }
     const auto tick = route_runner_->tick(now_ns, cursor,
       cursor ? cursor->route_s_m : 0.0, evidence, fresh_motion(now_ns), steering.value_or(0.0),
-      nullptr, lane_obstacle);
+      hold_give_up_reason_.empty() ? nullptr : hold_give_up_reason_.c_str(), lane_obstacle);
     auto decision = tick.outcome;
     // One steering choice (D-6): the hold's frozen steering, else the path owner's, else the lane's.
     const auto published = route_steering(decision, tick.arbiter, steering);
@@ -1087,8 +1095,14 @@ private:
       decision.state = TaskState::Hold;
       decision.speed_mps = 0.0;
     }
-    state_.phase = tick.arbiter.narrative.activity;
-    state_.reason = untracked ? "Cannot track course: " + track_reason : tick.arbiter.narrative.reason;
+    if (const auto reason = hold_give_up_->update(now_ns, decision, tick.arbiter); reason) {
+      if (hold_give_up_reason_.empty()) {hold_give_up_reason_ = "Hold give-up: " + *reason;}
+      decision.state = TaskState::Fault;
+      decision.speed_mps = 0.0;
+    }
+    state_.phase = hold_give_up_reason_.empty() ? tick.arbiter.narrative.activity : "faulting";
+    state_.reason = !hold_give_up_reason_.empty() ? hold_give_up_reason_ :
+      untracked ? "Cannot track course: " + track_reason : tick.arbiter.narrative.reason;
     if (cursor) {state_.progress_m = std::max(state_.progress_m, cursor->route_s_m);}
     // The maneuver's travel is backward; its odometry progress (distance driven) keeps growing.
     const bool backward = tick.arbiter.reverse && decision.state == TaskState::Travel;
@@ -1098,9 +1112,9 @@ private:
     task.identity = state_.identity;
     task.phase_id = parking ? static_cast<std::uint8_t>(parking->phase()) :
       tick.arbiter.narrator == "route_finish" ? 1 : 0;
-    task.finish_status = tick.arbiter.hold == HoldDirective::FinishWhenStopped ?
+    task.finish_status = hold_give_up_reason_.empty() && tick.arbiter.hold == HoldDirective::FinishWhenStopped ?
       TaskStateMsg::FINISH_IN_BAND : TaskStateMsg::FINISH_NOT_REACHED;
-    task.reverse_allowed = tick.arbiter.reverse;
+    task.reverse_allowed = hold_give_up_reason_.empty() && tick.arbiter.reverse;
     task.route_valid = cursor && cursor->localised();
     if (progress && cursor) {
       task.route_edge_id = progress->edge_id;
@@ -1115,7 +1129,9 @@ private:
       task.sources[1].source.stamp = lane_.stamp;
     }
     task_states_->publish(time, std::move(task), tick.arbiter, route_source_, route_source_reason_);
-    if (decision.state == TaskState::Finish) {
+    if (!hold_give_up_reason_.empty()) {
+      request_terminal(Terminal::Fault, hold_give_up_reason_);
+    } else if (decision.state == TaskState::Finish) {
       request_terminal(Terminal::Complete, parking_binding_ ?
         "Parked in the bay at measured standstill" : "Route end reached at measured standstill");
     } else if (decision.fault) {
@@ -1383,6 +1399,9 @@ private:
   double footprint_rear_m_{0.0};
   double footprint_half_width_m_{0.0};
   double route_finish_tolerance_m_{0.20};
+  double route_hold_give_up_s_{0.0};
+  std::optional<RouteHoldGiveUp> hold_give_up_;
+  std::string hold_give_up_reason_;
   double crosswalk_release_window_m_{0.0};
   bool crosswalk_full_stop_{false};
   StopTargetLimits stop_target_limits_;
